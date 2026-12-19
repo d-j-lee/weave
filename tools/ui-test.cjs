@@ -26,6 +26,21 @@ const timeout = setTimeout(() => {
 app.once('browser-window-created', (_, win) => {
   const js = (expr) => win.webContents.executeJavaScript(expr, true);
   const click = (id) => js('document.querySelector(' + JSON.stringify(id) + ').click()');
+  // Closing a project destroys its own frame (or reloads the primary one).
+  // Observe that transition from Electron, even when the renderer disappears
+  // before executeJavaScript can return its acknowledgement.
+  async function closeAndObserve(wc, primary = false) {
+    const event = primary ? 'did-finish-load' : 'destroyed';
+    const closed = new Promise((resolve) => wc.once(event, resolve));
+    try {
+      await wc.executeJavaScript('void desk.closeWork()', true);
+    } catch (e) {
+      if (e.message !== 'Render frame was disposed before the request completed') throw e;
+    }
+    await closed;
+    assert.equal(wc.isDestroyed(), !primary);
+    if (primary) assert.equal((await js('desk.init()')).state, null);
+  }
   async function until(expr) {
     for (let i = 0; i < 700; i++) {
       if (await js(expr)) return;
@@ -267,7 +282,7 @@ app.once('browser-window-created', (_, win) => {
       dialog.showMessageBoxSync = () => 0;
       assert.equal(await childJS('desk.closeWork()'), false);
       dialog.showMessageBoxSync = () => 1;
-      await childJS('void desk.closeWork()');
+      await closeAndObserve(child);
       await until("document.querySelectorAll('#workList button').length===1");
       assert.equal(win.contentView.children.length, 0);
       await js('desk.open()');
@@ -276,7 +291,7 @@ app.once('browser-window-created', (_, win) => {
         (await fresh.executeJavaScript('desk.init()')).state.tasks[0].title,
         '검토 요청'
       );
-      await fresh.executeJavaScript('void desk.closeWork()');
+      await closeAndObserve(fresh);
       await until("document.querySelectorAll('#workList button').length===1");
       console.log(
         'PASS simultaneous projects, foreground gating, private summaries, same root reuse, overlap rejection, close and restore'
@@ -370,9 +385,7 @@ app.once('browser-window-created', (_, win) => {
       await js('desk.open()');
       const remaining = win.contentView.children[0].webContents;
       await remaining.executeJavaScript("desk.switchWork({id:'" + firstId + "'})");
-      const blank = new Promise((resolve) => win.webContents.once('did-finish-load', resolve));
-      await js('void desk.closeWork()');
-      await blank;
+      await closeAndObserve(win.webContents, true);
       assert.equal(win.contentView.children[0].webContents, remaining);
       assert.equal((await remaining.executeJavaScript('desk.worklist()')).items.length, 1);
       dialog.showOpenDialogSync = () => [pilotPath];

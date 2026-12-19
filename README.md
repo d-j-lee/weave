@@ -1,7 +1,7 @@
 # Weave
 
 [![Windows verification](https://github.com/d-j-lee/weave/actions/workflows/windows.yml/badge.svg?branch=main)](https://github.com/d-j-lee/weave/actions/workflows/windows.yml?query=branch%3Amain)
-**Windows x64 · 0.22.0 alpha · 2026-12-20** · [한국어 안내](README.ko.md) · [Try the offline demo](https://github.com/d-j-lee/weave/archive/refs/heads/preview.zip) · [Contribute](CONTRIBUTING.md)
+**Windows x64 · 0.23.0 alpha · 2026-12-20** · [한국어 안내](README.ko.md) · [Try the offline demo](https://github.com/d-j-lee/weave/archive/refs/heads/preview.zip) · [Contribute](CONTRIBUTING.md)
 
 **A Windows workspace for Claude Code and Codex.** Run two sessions side by side, follow a failed test back to its output, and review a proposed patch before it reaches your working tree.
 
@@ -11,11 +11,23 @@
 
 *Offline example · Four concurrent requests produced four approvals. The failed test, original output and incomplete acceptance criteria stay visible together.*
 
+## What should happen while you're away?
+
+Open **오토파일럿** beside the project goal. Write the outcome and the conditions that require your input. The local briefing tracks verified work, the current step and remaining work, even with no terminal open. Review a proposed goal before it takes effect. **Alt+7** takes you to decisions across open projects. Each decision records who acted, the evidence, expected impact and outcome.
+
+![Project autopilot showing a saved direction, autonomy slider, progress, proposed goal, decision and history](docs/media/director.png)
+
+**Try it offline.** Press **Alt+8** and create a Claude example. Enter a goal such as “Check links in the user guide” and put the same goal on the first line of the direction. Add “Check one document at a time” on the next line. Save at level 3 and request delegation. Inspect why a new session needs your decision. Choose level 4, save and try again with five calls. The simulated assessment and start leave three calls. Switch projects and stop all reservations.
+
+**On Windows**, level 4 is the default preference. Execution requires a separate approval for up to 60 minutes and 1–10 calls, including assessments and automated session turns. The matching Claude account, recent usage readings, project budget and local encryption must be available. Weave can open or resume a protected session. An existing idle terminal waits for your next request. The host checks fresh evidence at each turn boundary. Permission prompts stay with you. The project director never forwards private work to personal Codex. The separate session controls still support both providers.
+
+The project must remain open in Weave. Closing it cancels the grant. The saved policy and up to 80 decisions are encrypted locally. The accepted goal is part of the ordinary local project journal. Approved Claude sessions can change files and run commands under their current permissions. Natural-language conditions are guidance and cannot guarantee isolation. See the [Windows guide](docs/WINDOWS.md) for the data sent, cold-start behavior and limits.
+
 ## What happens when two projects need the last reviews?
 
 With 35% remaining, a 15-point safety margin and an estimated four points per request, four Codex calls fit. After assignment approval Weave holds room for the builders, both reviews and Claude’s final decision. A second project sees the remaining capacity before it sends code. Cancel the first run to release the unsent portion. This estimate is local to one running app. Other devices and provider-side consumption can still change the outcome.
 
-Try **오토파일럿 → 오프라인 상황 실험 → 다른 협업의 검토 여유 확보** in the [offline demo](https://github.com/d-j-lee/weave/archive/refs/heads/preview.zip). With repair off, an invalid patch or a definite syntax error stops the run before both reviews and the final decision. Unsupported languages stay marked as unchecked.
+Try **세션 오토파일럿 → 오프라인 상황 실험 → 다른 협업의 검토 여유 확보** in the [offline demo](https://github.com/d-j-lee/weave/archive/refs/heads/preview.zip). With repair off, an invalid patch or a definite syntax error stops the run before both reviews and the final decision. Unsupported languages stay marked as unchecked.
 
 ## One Claude lead, two account contexts
 
@@ -83,7 +95,7 @@ For a background Codex permission request, bring that project forward and choose
 
 ## How far can the next session go?
 
-Open **오토파일럿** in the offline demo. In **오프라인 상황 실험**, choose **한도 대기부터 복귀까지**. Click **대기 전환** to inspect why the session paused, then **복귀 확인** and **진행 재개** to compare the check with the decision to continue. Change **자동 진행 상한** to 12 to compare the default estimate with the project's learned estimate.
+Open **세션 오토파일럿** in the offline demo. In **오프라인 상황 실험**, choose **한도 대기부터 복귀까지**. Click **대기 전환** to inspect why the session paused, then **복귀 확인** and **진행 재개** to compare the check with the decision to continue. Change **자동 진행 상한** to 12 to compare the default estimate with the project's learned estimate.
 
 The preview estimates follow-up turns from the current readings. It holds back unreported calls and a safety margin. A future reset adds no capacity until the service reports new usage. The numbers below come from a simulated project.
 

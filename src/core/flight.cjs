@@ -8,6 +8,7 @@ const O = require('./oversight.js'),
   C = require('./criteria.js'),
   R = require('./runway.js');
 const { Meter } = require('./meter.cjs');
+const { directorOptions, deadline } = require('./director-launch.cjs');
 const History = require('./flight-history.cjs');
 const hour = 3600000;
 const probeTimeout = 120000;
@@ -16,6 +17,8 @@ const wakePrompt =
   'Weave 재개 확인입니다. 도구를 호출하거나 파일을 변경하지 말고, 직전의 미완료 단계와 다음 확인 항목만 두 줄로 답하세요.';
 const directive =
   '한 번에 한 단위만 수행하세요. 목표를 달성하면 WEAVE_DONE, 사람의 판단이 필요하거나 더 진행할 수 없으면 WEAVE_HOLD를 표시하세요. 권한 승인을 대신하거나 임의로 범위를 넓히지 마세요.';
+const investigate =
+  '이번 요청은 확인 전용입니다. 변경이나 추가 위임 없이 가장 중요한 사실 한 가지만 확인하고 근거와 함께 사용자에게 인계하세요.';
 function reply(dir, file, e, output) {
   if (!uuid(e.ticket)) return;
   const target = path.join(dir, e.ticket + '.reply');
@@ -71,7 +74,10 @@ class Flight {
             typeof p.note === 'string' &&
             typeof p.goal === 'string'
         );
-        this.config = R.options(p.config);
+        this.config =
+          p.directed === true
+            ? directorOptions({ ...p.config, direction: 'Weave' }).config
+            : R.options(p.config);
         const { history, ...point } = p;
         this.history = History.restore(history);
         this.point = point;
@@ -154,6 +160,7 @@ class Flight {
     if (!g) return;
     const point = {
       config: this.config,
+      ...(g.directed ? { directed: true } : {}),
       session: g.id,
       goal: g.goal,
       time: this.clock(),
@@ -269,13 +276,43 @@ class Flight {
       return '다른 작업이 진행 중입니다.';
     if (w.coach.current.mode === 'watch' || abstain(w.coach.current) || abstain(this.config))
       return '관찰 전용 지시를 확인하세요.';
-    if (!O.budget(d, this.clock()).left) return '프로젝트 자동 호출 한도를 소진했습니다.';
+    // The launch has already paid for the first hook, possibly the last
+    // available turn. No later hook inherits this allowance.
+    if (!this.grant?.initial && !O.budget(d, this.clock()).left)
+      return '프로젝트 자동 호출 한도를 소진했습니다.';
     return O.hold(d) || C.summary(d).hold;
   }
-  arm(input, confirm) {
+  // An initial prompt uses the first approved turn. Attaching to an existing
+  // operator turn starts with the full allowance for later Stop responses.
+  prepareGrant({ authority, id, goal, until, guide, initial, attached = false }) {
+    this.wakeAt = 0;
+    this.grant = {
+      authority,
+      id,
+      goal,
+      until,
+      ...(guide ? { directed: true, guide, owner: this.ws.director?.grant } : {}),
+      ...(initial ? { initial, finish: this.config.max === 1 } : {}),
+      left: this.config.max - (initial ? 1 : 0),
+      edits: 0,
+      steps: 0,
+      failures: 0,
+      handled: false,
+      started: attached,
+      chain: false,
+      wakes: 0,
+      progress: false,
+    };
+  }
+  arm(input, confirm, directed = false) {
     const w = this.ws,
       d = w.journal.data,
-      config = R.options(input);
+      { config, guide } = directed ? directorOptions(input) : { config: R.options(input) };
+    if (directed) {
+      check(w.provider === 'claude' && w.routing && w.coreAuthority?.pin, accountHold);
+      check(['busy', 'ready'].includes(w.phase), '핵심 세션 상태를 확인하세요.');
+      deadline(input.until, this.clock());
+    }
     check(
       !w.coach.arm && !w.auto.armed,
       '자동 진행을 시작하려면 기존 브리핑과 편집 검토 예약을 해제하세요.'
@@ -303,7 +340,7 @@ class Flight {
       check(!reason, reason);
       const view = this.view();
       check(['short', 'normal'].includes(view.level), view.why);
-      if (!confirm(config, view, d.goal)) {
+      if (!confirm(guide || config, view, d.goal)) {
         this.config = saved;
         return false;
       }
@@ -315,23 +352,23 @@ class Flight {
       const changed = this.eligibility();
       check(!changed, changed);
       if (authority) w.routing.assert(authority);
-      this.wakeAt = 0;
-      this.grant = {
+      // A session can already be working when the user enables the Director.
+      // Wait for fresh tool evidence, never submit text to an existing prompt.
+      const attached = directed && w.phase === 'busy';
+      this.prepareGrant({
         authority,
         id: d.session,
         goal: d.goal,
-        until: this.clock() + config.days * 24 * hour,
-        left: config.max,
-        edits: 0,
-        steps: 0,
-        failures: 0,
-        handled: false,
-        started: false,
-        chain: false,
-        wakes: 0,
-        progress: false,
-      };
-      this.save('armed', '다음 직접 요청부터 진행합니다.', 'arm', current);
+        guide,
+        attached,
+        until: directed ? deadline(input.until, this.clock()) : this.clock() + config.days * 24 * hour,
+      });
+      this.save(
+        attached ? 'active' : 'armed',
+        attached ? '현재 턴의 작업 근거와 종료 신호를 기다립니다.' : '다음 직접 요청부터 진행합니다.',
+        'arm',
+        current
+      );
       this.signal();
       check(this.armed, this.note);
       w.update();
@@ -390,6 +427,8 @@ class Flight {
     if (e.kind === 'StopFailure' && e.limited) this.meter.rateLimit(this.clock());
     if (!g) return;
     if (!this.currentAccount()) return this.cancel(accountHold, 'session');
+    if (g.owner && !w.director?.valid?.(g.owner))
+      return this.cancel('프로젝트 위임이 해제되었거나 달라졌습니다.', 'session');
     if (e.session && e.session !== g.id)
       return this.cancel('다른 작업 세션이 감지됐습니다.', 'session');
     if (e.kind === 'SessionEnd' && this.status === 'parking') return;
@@ -403,6 +442,8 @@ class Flight {
     }
     if (['parking', 'cooldown'].includes(this.status))
       return this.cancel('대기 중 새 이벤트가 도착했습니다.', 'activity');
+    if (g.initial && !['SessionStart', 'UserPromptSubmit'].includes(e.kind))
+      return this.cancel('시작 확인 전에 다른 작업이 감지됐습니다.', 'activity');
     if (e.kind === 'UserPromptSubmit') {
       if (this.status === 'waking') {
         if (!this.valid(e) || g.probe) return this.cancel('자동 복귀 대상이 달라졌습니다.', 'session');
@@ -415,13 +456,31 @@ class Flight {
       if (g.started)
         return this.cancel('새 요청을 감지하여 이전 자동 진행을 취소했습니다.', 'activity');
       if (!this.valid(e)) return this.cancel('요청을 현재 세션과 연결할 수 없습니다.', 'session');
+      const initial = g.initial;
+      if (
+        initial &&
+        (e.directorNonce !== initial.nonce ||
+          this.clock() >= initial.expires ||
+          (initial.valid && initial.valid() !== true))
+      )
+        return this.cancel('시작 요청이 일치하지 않거나 확인 시간이 지났습니다.', 'signal');
       const reason = this.eligibility();
       if (reason) return this.cancel(reason, 'eligibility');
+      const v = this.view();
+      if (
+        initial &&
+        (this.meter.limited ||
+          v.unverified ||
+          v.rows.some((r) => r.status !== 'fresh' || r.left <= v.reserve))
+      )
+        return this.cancel('시작 한도 조건이 달라졌습니다. 직접 확인하세요.', 'quota', v);
+      if (initial) delete g.initial;
       g.started = true;
       g.turnAt = this.clock();
       g.progress = true;
-      const v = this.view();
-      const short = v.level !== 'normal';
+      const guide = g.guide || this.config;
+      if (guide.investigate) g.finish = true;
+      const short = !initial && v.level !== 'normal';
       this.save(
         'active',
         short ? '작업 확대 보류 · 인계 우선' : '방향과 중단 조건을 요청에 연결했습니다.',
@@ -434,8 +493,9 @@ class Flight {
           additionalContext: [
             directive,
             '목표 · ' + g.goal,
-            '작업 방향 · ' + this.config.direction,
-            this.config.fallback ? '문제 발생 시 · ' + this.config.fallback : '',
+            '작업 방향 · ' + guide.direction,
+            guide.fallback ? '문제 발생 시 · ' + guide.fallback : '',
+            guide.investigate ? investigate : '',
             short
               ? '한도 여유가 작거나 미확인입니다. 범위를 넓히지 말고 현재 근거와 남은 일만 정리하세요.'
               : '',
@@ -489,7 +549,7 @@ class Flight {
     const reason = this.eligibility();
     if (reason) return this.cancel(reason, 'eligibility');
     const v = this.view();
-    const decision = R.decision(v, this.config, {
+    const decision = R.decision(v, g.guide || this.config, {
       failed: g.failed,
       handled: g.handled,
       remaining: g.left,
@@ -544,7 +604,34 @@ class Flight {
       return;
     }
     // All gates run synchronously in the host immediately before emitting the Stop response.
+    if (g.directed) {
+      const hold = w.director?.beforeTurn?.(e);
+      if (this.grant !== g) return;
+      if (hold !== '' || !this.valid(e) || this.clock() >= g.until)
+        return this.cancel(
+          (typeof hold === 'string' && hold) || '오토파일럿 승인 상태가 바뀌었습니다.',
+          'eligibility',
+          v
+        );
+      // The model may narrow scope, never supply the command. Only the
+      // user's own direction and this fixed verification request are sent.
+      if (
+        decision.kind === 'normal' &&
+        (g.guide.investigate || w.director?.turn?.action === 'investigate')
+      ) {
+        decision.kind = 'short';
+        decision.text = g.guide.direction + '\n' + investigate;
+      }
+    }
     if (!this.reserveTurn(decision.kind)) return this.cancel('한도 소진 또는 저장 실패', 'eligibility');
+    // Charging notifies every meter listener synchronously. Losing the
+    // relay or the operator's grant during notification must win over Stop.
+    if (this.grant !== g) return;
+    if (
+      g.directed &&
+      (!this.valid(e) || this.clock() >= g.until || (g.owner && !w.director?.valid?.(g.owner)))
+    )
+      return this.cancel('한도 예약 중 오토파일럿 승인이 달라졌습니다.', 'eligibility');
     // Distinguish initiating the wake check from choosing a real follow-up.
     const kind = g.probe
       ? g.failed
@@ -576,7 +663,10 @@ class Flight {
       g.finish = true;
       this.note = '마지막 승인 단계 · 종료 후 직접 확인하세요.';
     }
-    return { decision: 'block', reason: decision.text + ' ' + directive };
+    return {
+      decision: 'block',
+      reason: (g.directed ? '목표 · ' + g.goal + '\n' : '') + decision.text + ' ' + directive,
+    };
   }
   valid(e) {
     return (
@@ -596,6 +686,8 @@ class Flight {
     if (!this.armed) return;
     if (!this.currentAccount()) return this.cancel(accountHold, 'session');
     if (now >= g.until || w.disposed) return this.cancel('승인 기간이 끝났습니다.', 'timing');
+    if (g.initial && now >= g.initial.expires)
+      return this.cancel('첫 요청 확인 시간 초과 · 직접 확인하세요.', 'timing');
     if (this.meter.limited) return this.cancel('한도 초과 신호 · 자동 진행 해제', 'limit');
     if (this.status === 'cooldown' && now >= g.parkAt) {
       if (

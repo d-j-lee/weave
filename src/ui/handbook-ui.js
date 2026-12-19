@@ -190,7 +190,8 @@ const handbook = (() => {
         if (!$('newRun').disabled) await startForm(undefined, true);
       },
     ],
-    quota: ['오토파일럿 설정', () => flightUI.open()],
+    director: ['프로젝트 오토파일럿 열기', () => directorUI.open()],
+    quota: ['세션 오토파일럿 열기', () => flightUI.open()],
     palette: ['업무 찾기 열기', () => workUI.palette()],
     recap: ['복귀 요약 보기', () => workUI.recap()],
     task: ['할 일 작성 열기', () => workUI.taskForm()],
@@ -205,6 +206,7 @@ const handbook = (() => {
     if (id === 'example') return !state ? 'example' : example ? 'inbox' : 'settings';
     if (id === 'pilot') return state?.pilot ? 'pilot' : !state ? 'home' : 'settings';
     if (!state) return 'home';
+    if (id === 'director' && !state.director) return 'provider';
     if ((id === 'board' || id === 'team') && api.secondary) return 'palette';
     if (id === 'team' && isCodex()) return 'provider';
     if (id === 'team' && latestRun?.status === 'running') return 'board';

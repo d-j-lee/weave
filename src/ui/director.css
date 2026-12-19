@@ -1,0 +1,393 @@
+/* Keep the goal, delegation status and emergency stop together. */
+.directorTitle {
+  container-type: inline-size;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.directorTitle h1 {
+  flex: 1;
+}
+#director,
+#directorQuickStop {
+  padding: 5px 9px;
+  font-size: 12px;
+  gap: 7px;
+  border: 1px solid var(--rule-color);
+  min-height: 30px;
+}
+#director {
+  color: var(--brand);
+  background: var(--surface);
+}
+#director:is(:hover, [data-mode='active']) {
+  background: var(--brand-surface);
+  border-color: transparent;
+}
+#directorState {
+  color: var(--sub);
+}
+#director[data-mode='ask'] #directorState {
+  color: var(--ochre);
+}
+#directorSummary {
+  display: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--sub);
+}
+#directorQuickStop,
+#directorStop {
+  color: var(--danger);
+  background: var(--risk-surface);
+  border-color: var(--risk-line);
+}
+#directorQuickStop svg,
+#directorStop svg {
+  fill: currentColor;
+}
+@container (max-width: 710px) {
+  #director b span {
+    display: none;
+  }
+}
+@container (max-width: 570px) {
+  .directorTitle h1 {
+    flex: 0 0 100%;
+  }
+  #director {
+    min-width: 0;
+    flex: 1;
+    justify-content: start;
+  }
+  #director i:last-child {
+    margin-left: auto;
+  }
+  #directorSummary {
+    display: block;
+  }
+}
+@container (max-width: 400px) {
+  #directorSummary,
+  #director:has(+ #directorQuickStop:not([hidden])) i {
+    display: none;
+  }
+}
+#monitor.before-session .directorTitle h1 {
+  flex: 0 0 100%;
+}
+#monitor.before-session #director {
+  flex: 1;
+  min-width: 0;
+  justify-content: start;
+  padding-block: 9px;
+  background: var(--brand-surface);
+  border-color: transparent;
+}
+#monitor.before-session #director i:last-child {
+  margin-left: auto;
+}
+@container (min-width: 401px) {
+  #monitor.before-session #directorSummary {
+    display: block;
+  }
+}
+
+/* Keep the action bar visible while the brief or decision trail grows. */
+#dialog[open]:has(#directorPanel) {
+  --gutter: clamp(14px, 2vw, 24px);
+  width: min(960px, 96vw);
+  max-width: 96vw;
+  max-height: 94dvh;
+  padding: 0;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+#dialog:has(#directorPanel) > :is(.dialog-title, #body, #actions) {
+  padding: 13px var(--gutter);
+  margin: 0;
+  min-width: 0;
+}
+#dialog:has(#directorPanel) > .dialog-title {
+  border-bottom: 1px solid var(--rule-color);
+}
+#dialog:has(#directorPanel) > #body {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-block: 0;
+}
+#dialog:has(#directorPanel) > #actions {
+  border-top: 1px solid var(--rule-color);
+  background: var(--panel-bg);
+  max-height: 46dvh;
+  overflow-y: auto;
+}
+#directorPanel,
+#directorControls {
+  font-size: 13px;
+  width: 100%;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  word-break: keep-all;
+}
+:is(#directorPanel, #directorControls) small {
+  display: block;
+  color: var(--sub);
+  font-size: 12px;
+}
+.directorRow {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.directorContext {
+  padding: 12px 0;
+  color: var(--sub);
+}
+#directorProject {
+  color: var(--ink);
+}
+#directorStatus,
+#directorLevelName,
+#directorImpact,
+#directorCount,
+#directorBrief {
+  margin-left: auto;
+}
+#directorStatus,
+#directorLevelName {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--brand);
+}
+.directorColumns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+  gap: var(--gutter);
+  border-block: 1px solid var(--rule-color);
+  padding-block: 17px;
+}
+.directorMission {
+  border-right: 1px solid var(--rule-color);
+  padding-right: var(--gutter);
+}
+#directorPanel :is(label, strong) {
+  font-size: 14px;
+  font-weight: 650;
+}
+#directorPanel textarea {
+  line-height: 1.55;
+  margin: 7px 0;
+  padding: 8px 10px;
+}
+#directorPanel #directorGoal {
+  margin-bottom: 14px;
+}
+#directorPrivacy {
+  margin-bottom: 16px;
+}
+#dialog #directorLevel {
+  display: block;
+  width: 100%;
+  height: 24px;
+  margin: 8px 0 0;
+  padding: 0;
+  cursor: pointer;
+  border: 0;
+  background: transparent;
+  accent-color: var(--brand-fill);
+}
+.directorScale {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  color: var(--sub);
+  font-size: 12px;
+}
+.directorScale span:last-child {
+  text-align: right;
+}
+#directorLevelHint {
+  margin-top: 8px;
+}
+#directorPanel button {
+  padding: 5px 9px;
+  font-size: 12px;
+  gap: 5px;
+}
+#directorPanel button i svg {
+  width: 15px;
+  height: 15px;
+}
+#directorBrief,
+#directorAccept,
+#directorStart,
+#directorFollow,
+#directorConnect {
+  color: var(--brand);
+  border-color: var(--keyline);
+}
+#directorCold {
+  border-top: 1px solid var(--rule-color);
+  padding-top: 10px;
+  margin-top: 10px;
+}
+#directorCold small {
+  margin-bottom: 6px;
+}
+#directorPanel dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 9px 12px;
+  margin: 14px 0;
+}
+#directorPanel dt {
+  color: var(--sub);
+  font-weight: 600;
+}
+#directorPanel dd,
+#directorPanel p {
+  white-space: pre-wrap;
+  margin: 0;
+}
+#directorProposal,
+#directorPlan {
+  padding: 13px;
+  border-radius: 9px;
+  background: var(--panel-bg);
+}
+#directorProposal {
+  margin-bottom: 12px;
+  background: var(--cool);
+}
+#directorProposal p {
+  margin: 6px 0 10px;
+}
+#directorGoalNote:not(:empty) {
+  margin-bottom: 8px;
+}
+#directorImpact {
+  font-size: 12px;
+  color: var(--brand);
+  font-weight: 600;
+}
+#directorPlan[data-impact='medium'] #directorImpact {
+  color: var(--ochre);
+}
+#directorPlan[data-impact='high'] #directorImpact {
+  color: var(--danger);
+}
+#directorReason {
+  color: var(--sub);
+  padding-top: 5px;
+}
+#directorNext {
+  padding-top: 6px;
+  font-weight: 550;
+}
+#directorPanel summary {
+  cursor: pointer;
+  padding-block: 8px;
+  color: var(--brand);
+}
+#directorEvidence ul {
+  color: var(--sub);
+  margin: 0 0 10px;
+  padding-left: 18px;
+}
+#directorNote:not(:empty) {
+  margin-top: 8px;
+}
+#directorHistory > summary {
+  color: var(--ink);
+  font-weight: 600;
+  padding: 13px 0;
+}
+#directorTotal {
+  font-size: 12px;
+  color: var(--sub);
+  margin-left: 5px;
+  font-weight: 400;
+}
+#directorEntries {
+  padding-bottom: 12px;
+}
+#directorEntries details {
+  border-top: 1px solid var(--rule-color);
+}
+.directorRecord {
+  display: inline-grid;
+  width: calc(100% - 22px);
+  grid-template-columns: 108px 78px minmax(0, 1fr) auto;
+  gap: 4px;
+  color: var(--ink);
+  vertical-align: top;
+}
+.directorRecord time {
+  color: var(--sub);
+  font-size: 12px;
+}
+#directorEntries dl {
+  margin: 0 0 8px;
+  background: var(--panel-bg);
+  padding: 13px;
+}
+.directorAdvanced {
+  padding-block: 9px;
+  border-top: 1px solid var(--rule-color);
+}
+#directorPanel .directorAdvanced :is(strong, button) {
+  font-size: 12px;
+  color: var(--sub);
+  border: none;
+}
+#directorControls .directorRow {
+  justify-content: end;
+}
+#directorMessage:not(:empty) {
+  color: var(--danger);
+  margin-bottom: 6px;
+}
+#directorBudget {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-right: auto;
+}
+#directorControls :is(select, button) {
+  padding: 7px 12px;
+}
+#directorControls #directorLimit {
+  width: auto;
+  background: var(--surface);
+}
+#directorTerms {
+  margin-bottom: 8px;
+}
+@media (max-width: 740px) {
+  .directorColumns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .directorMission {
+    padding: 0 0 14px;
+    border: 0;
+    border-bottom: 1px solid var(--rule-color);
+  }
+  .directorRecord {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) auto;
+  }
+  .directorRecord > span {
+    grid-row: 2;
+    grid-column: 1 / -1;
+  }
+  #directorPanel .directorAdvanced strong {
+    display: none;
+  }
+  #directorPanel .directorAdvanced button {
+    padding-inline: 2px;
+  }
+  #directorControls :is(select, button) {
+    padding: 6px 8px;
+  }
+}

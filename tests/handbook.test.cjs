@@ -77,3 +77,29 @@ test('local labs do not carry an observation or a mutable topic between runs', (
   assert.equal(H.rehearsal(21, 50, 15, 'normal').view.rows[0].left, 21);
   assert.equal(JSON.stringify(H.topics), body);
 });
+test('project guidance is searchable by the actual autonomy labels and preserves the session quota entry point', () => {
+  const { levels } = require('../src/core/director.js');
+  const topic = H.topics.find((t) => t.id === 'autopilot');
+  assert.equal(topic.steps[0].action, 'quota');
+  for (const query of [
+    ...levels.map((label, i) => i + ' ' + label),
+    '최종 목표',
+    '요청 상한',
+    '기존 세션',
+    '새 세션',
+    '입력 대기',
+    '선택과 개입 기록',
+    '암호화',
+  ]) {
+    assert(
+      H.search(query).some((r) => r.id === topic.id && topic.steps[r.step]?.action === 'director'),
+      query
+    );
+  }
+  for (const query of ['AI 브리핑 1회', '세션 1회 시작', '기존 자동 개입 승인']) {
+    assert(
+      H.search(query).some((r) => r.id === topic.id && Number.isInteger(r.note)),
+      query
+    );
+  }
+});

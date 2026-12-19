@@ -71,6 +71,7 @@ class Workspace {
       try {
         if (!this.disposed) {
           this.flight.tick();
+          this.director.tick();
           if (this.flight.enabled) {
             const view = this.flight.view();
             const key = view.level + view.wake;
@@ -81,6 +82,7 @@ class Workspace {
           }
         }
       } catch (err) {
+        this.director.cancel('예약 처리 실패', 'pilot');
         this.flight.cancel('예약 처리 실패 · 세션을 직접 확인하세요.');
         this.problem = err.message;
         this.update();
@@ -92,6 +94,7 @@ class Workspace {
     return this.journal.data.provider;
   }
   bindProvider() {
+    this.director?.cancel('서비스 변경');
     this.experience?.dispose();
     this.flight?.dispose();
     this.bindOtherQuota();
@@ -103,6 +106,7 @@ class Workspace {
     );
     this.experience = new (require('./experience.cjs').Experience)(this);
     if (this.provider === 'codex') this.flight.enabled = true;
+    this.director = new (require('./director-runtime.cjs').Director)(this);
   }
   bindOtherQuota() {
     this.otherMeter?.listeners.delete(this.otherChanged);
@@ -148,9 +152,13 @@ class Workspace {
     }
     this.meters.claude = meter;
     if (this.provider === 'claude') this.bindProvider();
-    else this.bindOtherQuota();
+    else {
+      this.bindOtherQuota();
+      this.director = new (require('./director-runtime.cjs').Director)(this);
+    }
   }
   forgetProfiles() {
+    this.director.store.forget();
     this.flight.forget();
     for (const suffix of ['.flight', '.codex.flight'])
       for (const ext of ['', '.tmp']) fs.rmSync(this.journal.file + suffix + ext, { force: true });
@@ -182,6 +190,7 @@ class Workspace {
   get active() {
     return (
       this.flight.armed ||
+      this.director?.active ||
       this.validation.busy ||
       this.coach.busy ||
       this.batch.active ||
@@ -210,16 +219,22 @@ class Workspace {
         helpers: [...this.helpers.values()],
         coach: this.coach.snapshot(),
         flight,
+        director: {
+          busy: this.director.busy,
+          needsReview: !!this.director.needsReview && this.director.store.available,
+          armed: this.director.armed,
+          left: this.director.grant?.left || 0,
+        },
       },
       this.batch.run,
       away
     );
   }
-  snapshot() {
+  snapshot(includeDirector = true) {
     const { alternate, ...current } = this.journal.data;
     const pendingPermissionId =
       this.provider === 'codex' ? (this.pty?.pendingPermissionId ?? null) : null;
-    return {
+    const state = {
       checking: !!this.probe,
       routing: this.routing?.snapshot(this.active || !!this.coach.arm || !!this.auto.armed),
       pendingPermission: !!pendingPermissionId,
@@ -252,6 +267,8 @@ class Workspace {
       problem: this.problem,
       helpers: [...this.helpers.values()].map(({ proc, cancel, ...h }) => h),
     };
+    if (includeDirector && this.director) state.director = this.director.snapshot(state);
+    return state;
   }
   update() {
     this.pendingState = false;
@@ -269,6 +286,7 @@ class Workspace {
     });
     this.auto.set(false);
     this.generation++;
+    this.director.changed('프로젝트 한도 변경');
     this.flight.cancel('프로젝트 설정 변경');
     this.coach.clear('프로젝트 설정을 변경하여 기존 예약을 해제했습니다.');
     this.update();
@@ -282,7 +300,7 @@ class Workspace {
       !['review', 'coach', 'follow', 'turn'].includes(kind) ||
       !b.left ||
       this.disposed ||
-      (this.closing && kind !== 'turn')
+      (this.closing && kind !== 'turn' && !(kind === 'coach' && !this.pty))
     )
       return false;
     try {
@@ -308,12 +326,13 @@ class Workspace {
     this.update();
     return true;
   }
-  setGoal(goal) {
+  setGoal(goal, byDirector = false) {
     if (this.journal.data.goal === goal) return;
     const rows = this.journal.data.criteria;
     const criteria = C.invalidate(rows, 'goal');
     if (rows === criteria) this.journal.set({ goal });
     else this.journal.setCriteria(criteria, { goal }, 'stale');
+    if (!byDirector) this.director.changed('목표 변경');
     this.flight.cancel('목표 변경');
     this.coach.clear('목표 변경 · 기존 AI 예약과 결과를 초기화했습니다.');
     this.update();
@@ -342,6 +361,7 @@ class Workspace {
     );
     const rows = C.modify(this.journal.data, cmd, randomUUID, source);
     this.journal.setCriteria(rows, {}, cmd.op);
+    this.director.changed('완료 기준 변경');
     this.coach.clear('완료 기준 변경 · 기존 AI 예약과 결과를 초기화했습니다.');
     this.update();
     return true;
@@ -496,6 +516,7 @@ class Workspace {
             this.experience.start();
           }
           if (uuid(e.ticket)) require('./flight.cjs').reply(this.inbox, f, e, output);
+          this.director.observe(e, output);
           if (e.ticket || e.limited || this.flight.armed) this.update();
           if (!output?.decision) this.coach.observe(e);
           if (trigger && !this.closing && !output?.decision)
@@ -561,7 +582,8 @@ class Workspace {
   start(
     { resume = false, powershell = false, observer = true, protect = false, cols, rows },
     wakePrompt,
-    authority
+    authority,
+    preparedId
   ) {
     check(!this.disposed, '닫힌 프로젝트입니다.');
     check(!this.batch.locked, '패치 적용 중입니다.');
@@ -570,10 +592,13 @@ class Workspace {
     this.routing?.assert(authority);
     check(!this.routing || authority.unit === 'private', 'Claude 핵심 세션 권한을 확인하세요.');
     check(this.bin.claude, 'Windows 네이티브 claude.exe가 필요합니다.');
-    const id = resume ? this.journal.data.session : randomUUID();
+    const id = resume ? this.journal.data.session : preparedId || randomUUID();
     check(id, '이어갈 세션이 없습니다.');
     const dims = size({ cols, rows });
-    if (!wakePrompt) this.flight.cancel('수동 세션 연결');
+    if (!wakePrompt) {
+      this.director.cancel('수동 세션 연결');
+      this.flight.cancel('수동 세션 연결');
+    }
     this.flight.enabled = !!(protect && observer && this.cap.hooks);
     this.flight.startOptions = { ...dims, powershell, observer, protect };
     let settings;
@@ -592,6 +617,10 @@ class Workspace {
           settings,
           JSON.stringify(config(this.bin.node, this.inbox, this.flight.enabled))
         );
+        if (this.flight.grant?.initial) {
+          this.flight.signal();
+          check(this.flight.armed, this.flight.note);
+        }
       }
       const { exe, args, env } = launch(this.bin, id, resume, settings, powershell, wakePrompt);
       this.pty = this.ptyFactory(exe, args, {
@@ -628,6 +657,7 @@ class Workspace {
         if (exitCode !== 0 && !this.stopped && !parked)
           this.problem = 'Claude Code가 종료되었습니다. 종료 코드 ' + exitCode;
         this.experience.clear();
+        this.director.cancel('핵심 세션 종료', 'pilot');
         this.record(this.stopped ? 'Closed' : 'Exited');
       });
       this.phase = 'started';
@@ -646,6 +676,7 @@ class Workspace {
     }
   }
   kill() {
+    this.director.cancel('직접 종료');
     this.flight.cancel('직접 종료');
     this.closing = true;
     this.generation++;
@@ -663,8 +694,10 @@ class Workspace {
       (this.flight.status !== 'armed' || (/[\x03\x1b]/.test(str) && !str.startsWith('\x1b['))) &&
       str &&
       !/^(?:\x1b\[[IO]|\x1b\[[?>]?[\d;]+[Rc]|\x1b\][^\x07]*?(?:\x07|\x1b\\))+$/.test(str)
-    )
+    ) {
+      this.director.cancel('직접 입력');
       this.flight.cancel('직접 입력 · 자동 진행과 복귀 취소');
+    }
     if (!this.closing && !this.disposed) this.pty?.write(str);
   }
   resize(dims) {
@@ -809,6 +842,7 @@ class Workspace {
   }
   dispose() {
     this.disposed = true;
+    this.director.cancel('프로젝트 닫힘');
     clearInterval(this.pace);
     this.otherMeter?.listeners.delete(this.otherChanged);
     this.experience.dispose();

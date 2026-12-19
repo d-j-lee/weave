@@ -1,0 +1,184 @@
+'use strict';
+const fs = require('node:fs');
+const path = require('node:path');
+const { createHash, randomBytes } = require('node:crypto');
+const { check } = require('./policy.cjs');
+
+// This is a record of intent and decisions only. An execution grant, session,
+// account identifier, terminal stream or provider response is never restored.
+const limit = 80;
+const maxBytes = 4 * 1024 * 1024;
+const unavailable = '오토파일럿 기록의 업무 범위와 로컬 암호화를 확인하세요.';
+const invalid = '오토파일럿 기록 형식을 확인하세요.';
+function binding(ws) {
+  const route = ws.routing;
+  const fields = [
+    ws.journal.file,
+    route?.folder,
+    ws.provider,
+    route?.meterKey?.(),
+    route?.profileFolder,
+    route?.settings?.scope,
+    route?.settings?.domain,
+  ];
+  return createHash('sha256').update(JSON.stringify(fields)).digest('hex');
+}
+function text(s, max) {
+  check(
+    typeof s === 'string' &&
+      s.length <= max &&
+      !/[\x00-\x08\x0b-\x0c\x0e-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/.test(s),
+    invalid
+  );
+  return s;
+}
+function decision(row) {
+  check(row && typeof row === 'object', invalid);
+  const { at, actor, choice, context, reason, impact, evidence, outcome, goal } = row;
+  check(
+    Number.isSafeInteger(at) &&
+      at >= 0 &&
+      at <= 8640000000000000 &&
+      ['user', 'pilot'].includes(actor) &&
+      ['low', 'medium', 'high'].includes(impact) &&
+      Array.isArray(evidence) &&
+      evidence.length <= 8,
+    invalid
+  );
+  return {
+    at,
+    actor,
+    choice: text(choice, 900),
+    context: text(context, 900),
+    reason: text(reason, 900),
+    impact,
+    evidence: Array.from(evidence, (s) => text(s, 400)),
+    outcome: text(outcome, 900),
+    ...(goal === undefined ? {} : { goal: text(goal, 300) }),
+  };
+}
+function record(data) {
+  check(data && typeof data === 'object', invalid);
+  const { direction, level, history, revision } = data;
+  check(
+    Number.isInteger(level) &&
+      level >= 0 &&
+      level <= 4 &&
+      Number.isSafeInteger(revision) &&
+      revision >= 0 &&
+      Array.isArray(history),
+    invalid
+  );
+  // Entries arrive newest first. Keep that order even after a system clock adjustment.
+  return {
+    direction: text(direction, 2400),
+    level,
+    history: Array.from(history.slice(0, limit), decision),
+    revision,
+  };
+}
+class DirectorStore {
+  constructor(ws, cipher) {
+    this.ws = ws;
+    this.cipher = cipher;
+    this.scope = binding(ws);
+    this.prefix = ws.journal.file + '.director.';
+    this.file = this.prefix + this.scope.slice(0, 32) + '.enc';
+  }
+  get available() {
+    try {
+      return (
+        !this.blocked &&
+        !this.ws.routing?.broken &&
+        this.scope === binding(this.ws) &&
+        this.cipher?.isEncryptionAvailable() === true &&
+        typeof this.cipher.encryptString === 'function' &&
+        typeof this.cipher.decryptString === 'function' &&
+        !(
+          process.platform === 'linux' &&
+          this.cipher.getSelectedStorageBackend &&
+          ['basic_text', 'unknown'].includes(this.cipher.getSelectedStorageBackend())
+        )
+      );
+    } catch {
+      return false;
+    }
+  }
+  load() {
+    try {
+      const stat = fs.lstatSync(this.file, { throwIfNoEntry: false });
+      if (!stat) return null;
+      check(
+        this.available && stat.isFile() && stat.nlink === 1 && stat.size > 0 && stat.size <= maxBytes
+      );
+      const saved = JSON.parse(this.cipher.decryptString(fs.readFileSync(this.file)));
+      check(saved.v === 1 && saved.scope === this.scope && saved.history.length <= limit);
+      return record(saved);
+    } catch {
+      // A failed restore must not turn the next edit into an implicit overwrite.
+      this.blocked = true;
+      throw Error('오토파일럿 기록을 복원하지 못했습니다. 기존 기록을 보존합니다.');
+    }
+  }
+  save(data) {
+    check(this.available, unavailable);
+    const payload = JSON.stringify({ v: 1, scope: this.scope, ...record(data) });
+    const tmp = this.file + '.' + randomBytes(8).toString('hex') + '.tmp';
+    let fd;
+    try {
+      const bytes = this.cipher.encryptString(payload);
+      check(
+        Buffer.isBuffer(bytes) &&
+          bytes.length > 0 &&
+          bytes.length <= maxBytes &&
+          !bytes.equals(Buffer.from(payload)) &&
+          this.cipher.decryptString(bytes) === payload
+      );
+      fd = fs.openSync(tmp, 'wx', 0o600);
+      fs.writeFileSync(fd, bytes);
+      fs.fsyncSync(fd);
+      fs.closeSync(fd);
+      fd = null;
+      fs.renameSync(tmp, this.file);
+    } catch {
+      if (typeof fd === 'number') {
+        try {
+          fs.closeSync(fd);
+        } catch {}
+      }
+      if (fd !== undefined) {
+        try {
+          fs.rmSync(tmp, { force: true });
+        } catch {}
+      }
+      throw Error('오토파일럿 기록을 저장하지 못했습니다. 기존 기록을 보존합니다.');
+    }
+  }
+  forget() {
+    // Project erasure covers inactive providers, old profiles and interrupted writes.
+    const dir = path.dirname(this.prefix);
+    const prefix = path.basename(this.prefix);
+    let files = [],
+      failed = false;
+    try {
+      files = fs.readdirSync(dir);
+    } catch (e) {
+      failed = e.code !== 'ENOENT';
+    }
+    for (const file of files) {
+      if (
+        !file.startsWith(prefix) ||
+        !/^[0-9a-f]{32}\.enc(?:\.(?:[0-9a-f]{16}\.)?tmp)?$/.test(file.slice(prefix.length))
+      )
+        continue;
+      try {
+        fs.rmSync(path.join(dir, file), { force: true });
+      } catch {
+        failed = true;
+      }
+    }
+    this.blocked = failed;
+    check(!failed, '일부 오토파일럿 기록을 지우지 못했습니다. 파일 권한을 확인하세요.');
+  }
+}
+module.exports = { DirectorStore };

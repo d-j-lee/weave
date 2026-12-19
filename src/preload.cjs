@@ -9,6 +9,7 @@ for (const method of [
   'refreshAccount',
   'codexSend',
   'learn',
+  'director',
   'autopilot',
   'worklist',
   'switchWork',

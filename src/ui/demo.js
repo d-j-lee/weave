@@ -127,7 +127,9 @@ window.makeExample = (index = 0, fork) => {
     review: true,
     version: 'Claude Code · 예시',
   };
-  const emit = () => api.cb?.(structuredClone(state));
+  const director = WeaveDirectorDemo.create();
+  const inspect = () => structuredClone({ ...state, director: director.snapshot(state, api.run) });
+  const emit = () => api.cb?.(inspect());
   function push(kind, message = '', tool = '', action) {
     const why = WeaveCriteria.reasonFor({ kind, tool });
     if (why) {
@@ -168,7 +170,7 @@ window.makeExample = (index = 0, fork) => {
       emit();
       return true;
     },
-    init: async () => ({ info, state: structuredClone(state) }),
+    init: async () => ({ info, state: inspect() }),
     routeProbe: async () => structuredClone(state.routing),
     routeSave: async ({ scope, domain, profile }) => {
       const site = domain.trim().toLowerCase();
@@ -436,6 +438,7 @@ window.makeExample = (index = 0, fork) => {
     replay++;
     cancel();
     coach.override = null;
+    if (director.snapshot(state, api.run).armed) director.command({ op: 'stop' }, state, api.run);
     oldStop();
   };
   api.forget = () => {
@@ -447,6 +450,7 @@ window.makeExample = (index = 0, fork) => {
   api.goal = (g) => {
     cancel();
     if (g !== state.goal) state.criteria = WeaveCriteria.invalidate(state.criteria, 'goal');
+    director.command({ op: 'save', ...director.snapshot(state, api.run), goal: g }, state, api.run);
     oldGoal(g);
   };
   const mint = '\x1b[38;2;135;228;192m',
@@ -693,7 +697,13 @@ window.makeExample = (index = 0, fork) => {
     return true;
   };
   api.secondary = secondary;
-  api.inspect = () => structuredClone(state);
+  api.inspect = inspect;
+  api.director = async (req) => {
+    const result = director.command(req, state, api.run);
+    if (['save', 'accept'].includes(req.op)) cancel();
+    emit();
+    return structuredClone(result);
+  };
   api.task = async (cmd) => {
     const { tasks, message } = WeaveWork.modify(state, cmd, () => crypto.randomUUID());
     state.tasks = tasks;
@@ -721,6 +731,7 @@ window.makeExample = (index = 0, fork) => {
     state.otherSession = false;
     state.provider = 'claude';
     api.screen = '';
+    director.reset();
     return resetAll();
   };
   if (secondary) {

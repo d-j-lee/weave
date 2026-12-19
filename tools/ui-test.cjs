@@ -457,6 +457,68 @@ app.once('browser-window-created', (_, win) => {
       console.log(
         'PASS real Node copies through Electron, project limits, reference comparison, explicit apply and reverse'
       );
+      // Only exercise local intent, never the model or the protected launch path.
+      // Headless Linux has no OS keyring. Keep the fixture scoped to this store.
+      const directorStore = pilotWorkspace.director.store;
+      const previousCipher = directorStore.cipher;
+      try {
+        if (process.platform === 'linux') {
+          directorStore.cipher = {
+            isEncryptionAvailable: () => true,
+            encryptString: (s) => Buffer.from(Buffer.from(s).toString('base64')),
+            decryptString: (b) => Buffer.from(b.toString(), 'base64').toString(),
+          };
+          pilotWorkspace.update();
+        }
+        await until("state.director?.persistent && !document.querySelector('#director').hidden");
+        const before = (await js('desk.init()')).state;
+        const goal = '동시 요청을 한 번만 처리하기';
+        const direction = '비공개 기준을 우선해 줘.\n<b id="privateRule">운영 배포 금지</b>';
+        await click('#director');
+        assert.equal(await js('typeof desk.director'), 'function');
+        for (const [field, value] of Object.entries({ Goal: goal, Direction: direction, Level: '0' }))
+          await js(
+            '(() => {const el=document.getElementById("director' +
+              field +
+              '");el.value=' +
+              JSON.stringify(value) +
+              ';el.dispatchEvent(new Event("input"))})()'
+          );
+        assert(await js("!document.querySelector('#directorSave').disabled"));
+        await click('#directorSave');
+        await until("state.director.level===0 && document.querySelector('#directorEntries details')");
+        const saved = (await js('desk.init()')).state;
+        assert.equal(saved.goal, goal);
+        assert.equal(saved.director.direction, direction);
+        assert.equal(saved.director.history[0].actor, 'user');
+        assert.equal(saved.director.history[0].goal, goal);
+        assert.equal(directorStore.load().direction, direction);
+        assert(!saved.active && !saved.director.armed && !saved.director.busy);
+        assert.deepEqual(saved.policy.charges, before.policy.charges);
+        assert(!JSON.stringify(saved.events).includes('privateRule'));
+        assert(
+          await js(
+            "document.querySelector('#directorEntries').textContent.includes('privateRule') && !document.querySelector('#privateRule') && document.querySelector('#directorBrief').disabled"
+          )
+        );
+        const restore = {
+          op: 'save',
+          goal: before.goal,
+          direction: before.director.direction,
+          level: before.director.level,
+          revision: before.director.revision,
+        };
+        assert(await js('desk.director(' + JSON.stringify(restore) + ').then(()=>false,()=>true)'));
+        assert.equal((await js('desk.init()')).state.director.revision, saved.director.revision);
+        await click('#close');
+        restore.revision = saved.director.revision;
+        await js('desk.director(' + JSON.stringify(restore) + ')');
+        assert.equal((await js('desk.init()')).state.goal, before.goal);
+        console.log('PASS native autopilot local save, Korean multiline history and stale revision');
+      } finally {
+        directorStore.cipher = previousCipher;
+        pilotWorkspace.update();
+      }
       await click('#goalChecks');
       await click('#actions .primary');
       await js("document.querySelector('.criteriaForm textarea').value='비공개 승인 조건'");
@@ -549,6 +611,12 @@ app.once('browser-window-created', (_, win) => {
       const projects = await childJS('desk.worklist()');
       assert.equal(projects.items.length, 2);
       assert(!JSON.stringify(projects).includes('비공개 작업'));
+      assert(!JSON.stringify(projects).includes('privateRule'));
+      assert(
+        await js(
+          "desk.director({op:'defer',revision:state.director.revision}).then(()=>false,e=>e.message.includes('현재 프로젝트'))"
+        )
+      );
       assert(!/비공개 승인 조건|개인 확인 근거|once\.cjs/.test(JSON.stringify(projects)));
       assert(
         await js(
@@ -932,6 +1000,8 @@ app.once('browser-window-created', (_, win) => {
       await until("!document.querySelector('#timeline').innerText.includes('한글 판단 기록')");
       assert.equal((await js('desk.init()')).state.criteria.length, 0);
       assert.equal((await js('desk.init()')).state.learning.rows.check.length, 0);
+      assert.equal((await js('desk.init()')).state.director.history.length, 0);
+      assert(!fs.existsSync(directorStore.file));
       console.log('PASS local IPC, project open, literal text, journal, URL rejection and purge');
       await click('#health');
       await click('#actions button:first-child');

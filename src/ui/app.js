@@ -760,6 +760,7 @@ function sync(s) {
   workspace.classList.toggle('before-session', !s.active && !$('term').classList.contains('ended'));
   learningUI.sync();
   flightUI.sync();
+  directorUI.sync();
   criteriaUI.header();
   verification.update(last);
   monitor.update(last);

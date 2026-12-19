@@ -27,6 +27,7 @@ Read the [development notes](AGENTS.md), [design](docs/Weave-Blueprint.ko.md) an
 | --- | --- | --- |
 | Switching projects and returning to work | [Worklist](src/core/worklist.js) | `node --test tests/worklist.test.cjs` |
 | Sharing a status update | [Report fields](src/core/share.js) | `node --test tests/share.test.cjs` |
+| Project direction, authority and intervention history | [Project director](src/core/director-runtime.cjs) | `node --test tests/director*.test.cjs` and `python tools/director-test.py` after rebuilding the preview |
 | Automatic continuation and quota | [Flight controller](src/core/flight.cjs) | `node --test tests/flight.test.cjs tests/codex.test.cjs` |
 | Claude and Codex collaboration | [Team coordination](src/core/team.cjs) | `node --test tests/team.test.cjs` |
 | Local UI and desktop permissions | [Main process](src/main.cjs) and [preload](src/preload.cjs) | `npm run test:ui` |

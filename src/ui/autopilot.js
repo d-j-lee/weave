@@ -121,7 +121,7 @@ const flightUI = (() => {
       const head = row(
         'flightHead',
         icon('bolt'),
-        node('strong', '', '오토파일럿'),
+        node('strong', '', '세션 오토파일럿'),
         flex(),
         node('span', '', stateText),
         icon('right')
@@ -601,7 +601,7 @@ const flightUI = (() => {
     };
     panel.oninput = refresh;
     scenario.onchange = refresh;
-    modal('오토파일럿', [panel, point], actions);
+    modal('세션 오토파일럿', [panel, point], actions);
     refresh();
   }
   on('autopilot', open);

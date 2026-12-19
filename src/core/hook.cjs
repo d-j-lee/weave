@@ -41,6 +41,15 @@ function minimize(input) {
     nested: !!input.agent_id && !['SubagentStart', 'SubagentStop'].includes(input.hook_event_name),
   };
 }
+// The CLI receives this exact inert request, never the user's direction.
+// Only its single-use id may enter the mailbox. Do not retain prompt text.
+function directorPrompt(id) {
+  return (
+    'Weave 시작 확인입니다. 이 요청의 추가 지시에 목표와 작업 방향이 모두 있으면 그 범위에서 한 단위만 진행하세요. ' +
+    '없으면 도구 호출이나 변경 없이 WEAVE_HOLD만 답하세요. 확인 번호 ' +
+    id
+  );
+}
 // CLI statusLine is shell-form on Windows. Encode the fixed script, never the JSON payload.
 function statusCommand(node, dir) {
   const args = [node, __filename, dir, 'meter'];
@@ -105,6 +114,10 @@ async function record(dir, stream, mode) {
   if (chat) {
     e.ticket = randomUUID();
     e.at = now;
+    if (e.kind === 'UserPromptSubmit' && typeof raw.prompt === 'string') {
+      const id = raw.prompt.slice(-36);
+      if (/^[0-9a-f-]{36}$/.test(id) && raw.prompt === directorPrompt(id)) e.directorNonce = id;
+    }
     if (e.kind === 'Stop') {
       e.chain = raw.stop_hook_active === true;
       const work = [raw.background_tasks, raw.session_crons];
@@ -133,7 +146,7 @@ async function record(dir, stream, mode) {
       if (!fs.existsSync(answer)) continue;
       const buf = fs.readFileSync(answer);
       fs.unlinkSync(answer);
-      if (buf.length && buf.length < 8192) {
+      if (buf.length && buf.length < 24576) {
         const { createDecipheriv, createHash } = require('node:crypto');
         const d = createDecipheriv(
           'aes-256-gcm',
@@ -149,6 +162,5 @@ async function record(dir, stream, mode) {
     }
   }
 }
-if (require.main === module)
-  record(process.argv[2], process.stdin, process.argv[3]).catch(() => {});
-module.exports = { minimize, config, EVENTS, TOOLS };
+if (require.main === module) record(process.argv[2], process.stdin, process.argv[3]).catch(() => {});
+module.exports = { minimize, config, EVENTS, TOOLS, directorPrompt };

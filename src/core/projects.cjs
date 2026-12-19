@@ -45,6 +45,7 @@ function inherit(slots, ws) {
     if (other === ws) continue;
     other.coach.global = ws.coach.global;
     if (!other.coach.override) {
+      other.director?.changed('전역 방향 변경');
       other.flight?.cancel('전역 방향 변경');
       other.coach.clear('전역 방향이 변경되어 AI 예약과 결과를 초기화했습니다.');
     }
@@ -53,6 +54,7 @@ function inherit(slots, ws) {
 }
 function suspend(slots) {
   for (const { ws } of slots) {
+    ws.director?.cancel('전체 예약 해제');
     ws.flight?.cancel('전체 예약 해제');
     if (ws.auto.armed) ws.arm(false);
     else if (Number.isInteger(ws.generation)) ws.generation++;

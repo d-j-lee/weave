@@ -49,6 +49,10 @@ const assets = {
   '/learning.css': ['ui/learning.css', 'text/css'],
   '/runway.js': ['core/runway.js', 'text/javascript'],
   '/continuity.js': ['ui/continuity.js', 'text/javascript'],
+  '/director.js': ['core/director.js', 'text/javascript'],
+  '/director-demo.js': ['ui/director-demo.js', 'text/javascript'],
+  '/director-ui.js': ['ui/director-ui.js', 'text/javascript'],
+  '/director.css': ['ui/director.css', 'text/css'],
   '/autopilot.js': ['ui/autopilot.js', 'text/javascript'],
   '/autopilot.css': ['ui/autopilot.css', 'text/css'],
   '/focus.js': ['core/focus.js', 'text/javascript'],
@@ -673,6 +677,12 @@ async function handle(slot, key, arg) {
     ['review', 'briefCoach', 'reserveCoach', 'arm', 'autopilot', 'start'].includes(key)
   )
     throw Error('진행 중인 협업을 마친 후 다시 시도하세요.');
+  if (
+    ws.director.active &&
+    arg &&
+    ['autopilot', 'arm', 'reserveCoach', 'delegate', 'continueTeam'].includes(key)
+  )
+    throw Error('프로젝트 오토파일럿을 먼저 중지하세요.');
   switch (key) {
     case 'routeProbe': {
       check(arg === undefined);
@@ -781,8 +791,20 @@ async function handle(slot, key, arg) {
         return false;
       return ws.experience.command(arg);
     }
+    case 'director': {
+      check(isFront() && !opening, '현재 프로젝트에서 다시 요청하세요.');
+      if (['arm', 'brief', 'start', 'connect'].includes(arg?.op)) {
+        check(
+          process.platform === 'win32' && process.arch === 'x64' && info.hooks && info.batch,
+          'Windows용 Claude Code와 Hooks, 제한 모드가 필요합니다.'
+        );
+        ws.drain();
+      }
+      return ws.director.command(arg, ask, isFront);
+    }
     case 'autopilot': {
       if (arg === false) {
+        if (ws.flight.grant?.directed) ws.director.cancel('세션 자동 진행 해제');
         ws.flight.cancel('사용자가 자동 진행을 해제했습니다.');
         return true;
       }
@@ -842,6 +864,8 @@ async function handle(slot, key, arg) {
       )
         return false;
       ws.coach.configure(arg);
+      ws.director.changed('개입 정책 변경');
+      ws.update();
       if (['global', 'reset'].includes(arg.scope)) inherit(projects(), ws);
       return true;
     case 'reserveCoach':
@@ -1200,6 +1224,7 @@ async function handle(slot, key, arg) {
         ? require('./core/journal.cjs').next(ws.journal.data, { kind: 'Note', message })
         : {};
       ws.journal.set({ ...patch, tasks });
+      if (ws.director.active) ws.director.changed('등록한 업무 변경');
       ws.update();
       return true;
     }
@@ -1232,7 +1257,7 @@ async function handle(slot, key, arg) {
       if (
         ask(
           '이 프로젝트의 Weave 기록을 삭제할까요?',
-          '계정 연결 설정, 목표, 완료 기준과 근거, 검증 및 학습 기록, 진행 지점, 한도, 복구본, 할 일, 암호화한 변경안, 메모, 최근 세션 연결과 최근 목록의 경로가 사라집니다. Claude Code와 Codex 자체 기록과 코드는 유지됩니다.',
+          '계정 연결 설정, 오토파일럿 방향과 선택 이력, 목표, 완료 기준과 근거, 검증 및 학습 기록, 진행 지점, 한도, 복구본, 할 일, 암호화한 변경안, 메모, 최근 세션 연결과 최근 목록의 경로가 사라집니다. Claude Code와 Codex 자체 기록과 코드는 유지됩니다.',
           '삭제'
         )
       ) {

@@ -39,6 +39,13 @@
     /\b[a-z][a-z0-9+.-]{0,16}:\/\/[^\s/@]+@|\b(?:server|data source)\s*=\s*[^;\r\n]{1,255};\s*(?:database|initial catalog|user id|uid)\s*=/,
   ];
 
+  // Private Claude may work on company material. Reuse only the credential
+  // tripwire there, without applying public Codex disclosure rules.
+  function hasCredential(value) {
+    const text = value.normalize('NFKC').toLowerCase();
+    return credentials.some((r) => r.test(text));
+  }
+
   const personalData = [
     /[\p{L}\p{N}._%+'-]@[\p{L}\p{N}][\p{L}\p{N}-]{0,62}\.[\p{L}\p{N}-]{2}/u,
     /주민[ _-]?등록[ _-]?번호|주민번호|개인[ _-]?정보|고객[ _-]?(?:명|정보|전화|번호|주소)|계좌[ _-]?번호|카드[ _-]?번호/,
@@ -114,5 +121,5 @@
     };
     walk(payload);
   }
-  return { checkUnit, checkPayload };
+  return { checkUnit, checkPayload, hasCredential };
 });

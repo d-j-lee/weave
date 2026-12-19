@@ -24,6 +24,7 @@
     <link rel="stylesheet" href="studio.css" />
     <link rel="stylesheet" href="handbook.css" />
     <link rel="stylesheet" href="sessions.css" />
+    <link rel="stylesheet" href="director.css" />
   </head>
   <body>
     <header>
@@ -132,11 +133,18 @@
                 <button id="fixTrace"><i data-i="cycle"></i>수정 턴 재생</button>
               </div>
               </div>
-              <h1>
-                <button class="plain" id="goalLine" title="작업 목표 수정">
-                  <span id="lensGoal"></span><i data-i="pen"></i>
+              <div class="directorTitle">
+                <h1>
+                  <button class="plain" id="goalLine" title="작업 목표 수정">
+                    <span id="lensGoal"></span><i data-i="pen"></i>
+                  </button>
+                </h1>
+                <button id="director" aria-haspopup="dialog" hidden>
+                  <i data-i="compass"></i><b><span>프로젝트 </span>오토파일럿</b><span id="directorState"></span>
+                  <span id="directorSummary"></span><i data-i="right"></i>
                 </button>
-              </h1>
+                <button id="directorQuickStop" aria-label="프로젝트 자동 개입 중지" title="프로젝트 자동 개입 중지" hidden><i data-i="stop"></i>중지</button>
+              </div>
               <nav aria-label="목표부터 인계까지" id="journey"></nav>
               <button id="returnStrip" hidden aria-haspopup="dialog">
                 <i data-i="pulse"></i><b>복귀 요약</b><span></span><i data-i="right"></i>
@@ -462,8 +470,100 @@
       ><button id="returnInfo" hidden></button><span id="signal"><b class="dot"></b> 로컬</span
       ><span id="signalText"></span>
       <div class="space"></div>
-      <span id="cli"></span><span class="mono">Weave 0.22.0</span>
+      <span id="cli"></span><span class="mono">Weave 0.23.0</span>
     </footer>
+    <template id="directorTemplate">
+      <section id="directorPanel">
+        <div class="directorRow directorContext">
+          <strong id="directorProject"></strong>
+          <span id="directorScope"></span>
+          <span id="directorStatus" role="status"></span>
+        </div>
+        <div class="directorColumns">
+          <section class="directorMission" aria-label="목표와 개입 범위">
+            <label for="directorGoal">최종 목표</label>
+            <textarea id="directorGoal" rows="2" maxlength="300" aria-describedby="directorPrivacy" placeholder="완료라고 판단할 결과를 적어 주세요."></textarea>
+            <div class="directorRow">
+              <label for="directorDirection">작업 방향과 예외 대응</label>
+              <small id="directorCount"></small>
+            </div>
+            <textarea id="directorDirection" rows="4" maxlength="2400" aria-describedby="directorPrivacy" placeholder="검증은 작은 단위로 이어 가고, 실패하면 재현부터 해 줘. 운영 배포 금지."></textarea>
+            <small id="directorPrivacy"></small>
+            <div class="directorRow">
+              <label for="directorLevel">자율 개입 범위</label>
+              <output id="directorLevelName" for="directorLevel"></output>
+            </div>
+            <input id="directorLevel" type="range" min="0" max="4" step="1" value="4" aria-describedby="directorLevelHint" />
+            <div class="directorScale" aria-hidden="true"><span>관찰</span><span>매번 확인</span><span>완전 자율</span></div>
+            <small id="directorLevelHint"></small>
+          </section>
+          <section id="directorDecision" aria-label="진행 브리핑과 권장 행동">
+            <div class="directorRow">
+              <strong id="directorSource"></strong>
+              <button id="directorBrief"><i data-i="pulse"></i>AI 브리핑 1회</button>
+            </div>
+            <dl class="directorProgress">
+              <dt>완료</dt><dd id="directorDone"></dd>
+              <dt>현재</dt><dd id="directorCurrent"></dd>
+              <dt>남은 일</dt><dd id="directorRemaining"></dd>
+            </dl>
+            <div id="directorProposal" hidden>
+              <strong>목표 수정 제안</strong>
+              <p id="directorProposedGoal"></p>
+              <small id="directorGoalNote"></small>
+              <div class="directorRow">
+                <button id="directorAccept">목표에 반영</button>
+                <button id="directorDismiss">기존 목표 유지</button>
+              </div>
+            </div>
+            <div id="directorPlan">
+              <div class="directorRow">
+                <strong id="directorLabel"></strong>
+                <span id="directorImpact"></span>
+              </div>
+              <p id="directorReason"></p>
+              <p id="directorNext"></p>
+              <details id="directorEvidence">
+                <summary>판단 근거</summary>
+                <ul></ul>
+              </details>
+              <div class="directorRow">
+                <button id="directorFollow" hidden></button>
+                <button id="directorDefer">판단 보류</button>
+                <button id="directorStart"><i data-i="play"></i>세션 1회 시작</button>
+              </div>
+              <div id="directorCold" hidden>
+                <small id="directorMeter"></small>
+                <button id="directorConnect"><i data-i="terminal"></i>한도 확인용 세션 열기</button>
+              </div>
+            </div>
+            <small id="directorNote"></small>
+          </section>
+        </div>
+        <details id="directorHistory">
+          <summary>선택과 개입 기록 <span id="directorTotal"></span></summary>
+          <div id="directorEntries"></div>
+        </details>
+        <div class="directorRow directorAdvanced">
+          <strong>세부 설정</strong>
+          <button id="directorFlight">세션 한도와 복귀<i data-i="right"></i></button>
+          <button id="directorCoach">턴 개입 정책<i data-i="right"></i></button>
+        </div>
+      </section>
+      <div id="directorControls">
+        <div id="directorMessage" role="alert"></div>
+        <small id="directorTerms"></small>
+        <div class="directorRow">
+          <label id="directorBudget">요청 상한
+            <select id="directorLimit"></select>
+          </label>
+          <button id="directorReset">편집 취소</button>
+          <button id="directorSave">방향 저장</button>
+          <button id="directorArm" class="primary">자동 개입 켜기</button>
+          <button id="directorStop"><i data-i="stop"></i>자동 개입 중지</button>
+        </div>
+      </div>
+    </template>
     <dialog id="dialog" aria-labelledby="title">
       <div class="dialog-title">
         <h2 id="title"></h2>
@@ -489,6 +589,8 @@
     <script src="focus.js"></script>
     <script src="desk.js"></script>
     <script src="runway.js"></script>
+    <script src="director.js"></script>
+    <script src="director-demo.js"></script>
     <script src="adapt.js"></script>
     <script src="handbook.js"></script>
     <script src="app.js"></script>
@@ -504,6 +606,7 @@
     <script src="workspace.js"></script>
     <script src="desk-ui.js"></script>
     <script src="monitor.js"></script>
+    <script src="director-ui.js"></script>
     <script src="sessions.js"></script>
     <script src="work.js"></script>
     <script src="team.js"></script>

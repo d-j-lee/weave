@@ -9,6 +9,7 @@ const workUI = (() => {
     lastHash = '';
   const close = () => $('dialog').close();
   const go = (target) => {
+    if (target === 'director') return directorUI.open();
     if (target === 'flight') return flightUI.open();
     if (target === 'criteria') {
       monitor.open();
@@ -106,6 +107,7 @@ const workUI = (() => {
         a.pauseAll = async () => {
           for (const o of demos) {
             const s = o.inspect();
+            if (s.director?.armed) await o.director({ op: 'stop' });
             if (s.armed) o.arm(false);
             if (s.coach.remaining || s.coach.status === 'working') await o.cancelCoach();
           }
@@ -824,6 +826,7 @@ const workUI = (() => {
               ['bolt', 'AI 브리핑 요청', () => monitor.briefDialog(false)],
             ]
           : []),
+        ['compass', '프로젝트 오토파일럿', directorUI.open],
         ['settings', '개입 설정', monitor.settingsDialog],
         ['settings', '환경 및 기록 설정', settings],
         ...(!example ? [['folder', '최근 목록 관리', manageRecent]] : []),

@@ -73,6 +73,8 @@
       return result(2, '기준 막힘', 'criteria', '막힌 완료 기준과 남은 조건을 확인하세요.');
     if (gap.stale)
       return result(2, '근거 재확인', 'criteria', '기준을 확인한 뒤 작업 상태가 바뀌었습니다.');
+    if (s.director?.needsReview)
+      return result(2, '오토파일럿 확인', 'director', '프로젝트에서 제안과 판단 근거를 확인하세요.');
     if (s.coach?.result?.decision === 'human')
       return result(2, '판단 요청', 'monitor', 'AI가 직접 판단할 항목을 제시했습니다.');
     if (
@@ -134,6 +136,7 @@
       '완료 기준의 근거가 현재 코드에도 유효한지 확인하세요.',
       'criteria',
     ],
+    director: ['ask', '오토파일럿 확인', '프로젝트에서 제안과 판단 근거를 확인하세요.', 'director'],
     human: ['ask', '브리핑 판단 요청', '직접 판단이 필요한 사항과 제안을 검토하세요.', 'monitor'],
     wake: [
       'info',
@@ -163,6 +166,7 @@
     if (review?.kind === 'ReviewFailed' && review.seq > s.read) hits.add('reviewFailed');
     if (gap.blocked) hits.add('criteria');
     else if (gap.stale) hits.add('criteriaStale');
+    if (s.director?.needsReview && !f.approval && !f.failed) hits.add('director');
     if (s.coach?.result?.decision === 'human') hits.add('human');
     // Only the next actionable step for a given proposal belongs in the queue.
     if (run && !run.archived && !run.applied) {
@@ -217,13 +221,13 @@
       pulse: pulse(s, run, away),
       count: s.tasks?.length || 0,
       active: !!s.active,
-      briefing: s.coach?.status === 'working',
+      briefing: s.coach?.status === 'working' || !!s.director?.busy,
       delta: Number.isSafeInteger(away) ? Math.max(0, s.seq - away) : 0,
       reserved:
         count(s.remaining, 5) +
         count(s.coach?.remaining, 3) +
         Number(!!s.coach?.investigation) +
-        count(s.flight?.remaining, 12) +
+        Math.max(count(s.flight?.remaining, 12), s.director?.armed ? count(s.director.left, 10) : 0) +
         count(s.flight?.wakesLeft, 3),
     };
   }

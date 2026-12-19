@@ -129,6 +129,17 @@ function same(before, after) {
   return identities.has(before) && identities.get(before) === identities.get(after);
 }
 
+function restrictedEnv(base) {
+  // Only the account location and OS runtime settings are needed. Do not
+  // forward project paths, developer secrets or logging destinations.
+  const runtime =
+    /^(?:CLAUDE_CONFIG_DIR|HOME|USERPROFILE|HOMEDRIVE|HOMEPATH|XDG_CONFIG_HOME|XDG_DATA_HOME|APPDATA|LOCALAPPDATA|PROGRAMDATA|PROGRAMFILES(?:\(X86\))?|WINDIR|SYSTEMROOT|PATH|PATHEXT|TEMP|TMP|TMPDIR|LANG|LC_ALL|CLAUDE_CODE_GIT_BASH_PATH)$/i;
+  const env = Object.fromEntries(Object.entries(base).filter(([key]) => runtime.test(key)));
+  env.CLAUDE_CODE_RESTRICTED = '1';
+  env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = '1';
+  return env;
+}
+
 async function probe(exe, domain = '', profile = '') {
   if (!local(exe) || (process.platform === 'win32' && !/\.exe$/i.test(exe)))
     return unknown('unavailable');
@@ -147,13 +158,7 @@ async function probe(exe, domain = '', profile = '') {
   } catch {
     return unknown('profile');
   }
-  // Only the account location and OS runtime settings are needed. Do not
-  // forward project paths, developer secrets or logging destinations.
-  const runtime =
-    /^(?:CLAUDE_CONFIG_DIR|HOME|USERPROFILE|HOMEDRIVE|HOMEPATH|XDG_CONFIG_HOME|XDG_DATA_HOME|APPDATA|LOCALAPPDATA|PROGRAMDATA|PROGRAMFILES(?:\(X86\))?|WINDIR|SYSTEMROOT|PATH|PATHEXT|TEMP|TMP|TMPDIR|LANG|LC_ALL|CLAUDE_CODE_GIT_BASH_PATH)$/i;
-  const env = Object.fromEntries(Object.entries(base).filter(([key]) => runtime.test(key)));
-  env.CLAUDE_CODE_RESTRICTED = '1';
-  env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = '1';
+  const env = restrictedEnv(base);
   let cwd;
   try {
     cwd = await fs.mkdtemp(path.join(os.tmpdir(), 'weave-status-'));
@@ -188,4 +193,4 @@ async function probe(exe, domain = '', profile = '') {
     if (cwd) await fs.rm(cwd, { force: true, recursive: true, maxRetries: 3 }).catch(() => {});
   }
 }
-module.exports = { probe, same, normalizeDomain, workerEnv };
+module.exports = { probe, same, normalizeDomain, workerEnv, restrictedEnv };

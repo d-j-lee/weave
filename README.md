@@ -1,63 +1,23 @@
-# Weave
+# Weave · 0.18.0 offline preview
 
-[![Windows verification](https://github.com/d-j-lee/weave/actions/workflows/windows.yml/badge.svg?branch=main)](https://github.com/d-j-lee/weave/actions/workflows/windows.yml?query=branch%3Amain)
-**Windows x64 · 0.18.0 alpha** · [한국어 안내](README.ko.md) · [Try the offline demo](https://github.com/d-j-lee/weave/archive/refs/heads/preview.zip) · [Contribute](CONTRIBUTING.md)
+[한국어 안내](https://github.com/d-j-lee/weave/blob/cf1555fa59f0745c1f2169a589b0947ec388287e/README.ko.md) · [Desktop app and source](https://github.com/d-j-lee/weave/tree/cf1555fa59f0745c1f2169a589b0947ec388287e) · [Download this demo](https://github.com/d-j-lee/weave/archive/refs/heads/preview.zip)
 
-**A Windows workspace for Claude Code and Codex.** See which project needs your attention, follow a failed test back to its output, and review a proposed patch before it reaches your working tree.
+Extract the ZIP and open **Weave-Preview.html** in a desktop browser. Choose **예시 · Tour → English** for a guided walkthrough. The controls remain in Korean. In a narrow window, use **Ctrl+Shift+P** and search for **Tour**.
 
-여러 프로젝트의 권한 요청과 실패를 한곳에서 확인하고, 터미널 원문과 검증 근거를 따라 변경 여부를 결정하세요.
+Trace a failed payment test, find a permission request in another project with **Alt+7**, review a blocked patch and prepare a team update in two languages. This example runs offline with simulated projects. It does not connect to an agent, read your working tree or launch a shell.
 
-![Weave desktop showing a payment test that expected one approval and received four, the live terminal, and a linked decision panel](docs/media/workspace.png)
+## 한국어로 체험하기
 
-*Offline example · Four concurrent requests produced four approvals. The failed test, original output and incomplete acceptance criteria stay visible together.*
+압축을 풀고 데스크톱 브라우저에서 **Weave-Preview.html**을 여세요. **예시 · Tour**에서 결제 테스트 실패의 원인, 다른 프로젝트의 권한 요청, 변경 적용을 막은 검토 의견, 팀 공유용 요약을 차례로 살펴볼 수 있습니다.
 
-## Try it in 90 seconds
+세 개의 가상 프로젝트를 사용합니다. 계정 연결, 실제 파일 변경, 터미널 명령 실행은 데스크톱 앱에서만 가능합니다.
 
-[Download the demo ZIP](https://github.com/d-j-lee/weave/archive/refs/heads/preview.zip), extract it and open **Weave-Preview.html** in a desktop browser. No install, sign-in or API key is needed. This is an offline simulation with three sample projects. The desktop UI is in Korean. Choose **예시 · Tour → English** for the walkthrough. In narrow windows use **Ctrl+Shift+P** and search for `Tour`.
+## Verify the file · 파일 확인
 
-| Try this | What to look for |
-| --- | --- |
-| **Trace the test failure** | Expand the red row. Compare the expected and actual counts with the terminal output. |
-| **Find the waiting project** | Press **Alt+7** outside a text field. The permission request in `identity-api` comes first. Opening it grants nothing. |
-| **Inspect the proposed fix** | Read the review graph. A patch can pass a sequential test and still be blocked by a concurrency finding. |
-| **Prepare a team update** | Switch between Korean and English. Both reports use the same snapshot and omit project names, paths, prompts, notes and terminal output. |
-
-<details>
-<summary>See the cross-project queue and the review that blocked the patch</summary>
-
-![Pending permission in one project and three independent concerns in a second project](docs/media/attention.png)
-
-![Review graph and diff in the simulated blocked payment change](docs/media/review.png)
-
-</details>
-
-## Work with real projects
-
-1. Use Windows 11 x64, Git for Windows, Node.js 24 and a provider CLI you have signed in to. Use Windows-native Claude Code or Codex with ChatGPT sign-in. PowerShell 7 is optional.
-2. Open a trusted folder. Start the session yourself. **Ctrl+K** switches projects, **Ctrl+Shift+P** works inside the terminal, and **Alt+6** opens the in-app guide.
-3. For delegated work, select the files and review the assignment. In team mode Claude coordinates one or two Codex implementation sessions, two independent reviews and the final assessment. Applying a change requires a separate confirmation.
-
-**Windows build** · From a [successful main run](https://github.com/d-j-lee/weave/actions/workflows/windows.yml?query=branch%3Amain), download **Weave-unsigned-windows-x64**. GitHub sign-in is required and artifacts expire after seven days. Extract the outer ZIP, compare the inner ZIP with `SHA256SUMS.txt`, then extract it and run `Weave\Weave.exe`. The build is unsigned. Follow your organization's software policy.
-
-**Build from a trusted checkout**
+Compare the result with SHA256SUMS.txt in this folder. 아래 명령의 결과를 같은 폴더의 SHA256SUMS.txt와 대조하세요.
 
 ```powershell
-git clone https://github.com/d-j-lee/weave.git
-Set-Location .\weave
-npm ci --ignore-scripts
-npm test
-npm run preview
-npm run test:public
-npm start
+Get-FileHash -Algorithm SHA256 .\Weave-Preview.html
 ```
 
-### What stays under your control
-
-- **Sessions** · Up to five project views retain their own terminal, work history and tasks. Claude Code runs through Windows ConPTY. Codex uses its app server. Weave keeps the two providers' sessions separate.
-- **Continuation** · Set direction, stop conditions and an automatic call budget. Weave checks observed usage and pending reservations again before dispatch. Limits are estimates. Automatic return requires separate permission and the app to stay open.
-- **Data** · Recent folder paths are opt-in and encrypted. Local project history can include plaintext goals, notes, tasks, session IDs and file paths. Live providers can receive selected code. Review the scope and your organization's rules before using real data.
-- **Validation** · Windows CI exercises the desktop, native terminal and packaged build. Automated provider scenarios use fixtures. Tests that execute project code in a copy still require trusted code.
-
-[Windows guide](docs/WINDOWS.md) · [Design](docs/Weave-Blueprint.ko.md) · [Test evidence and limits](docs/STATUS.md) · [Report a bug or propose a workflow](https://github.com/d-j-lee/weave/issues/new/choose) · [Security](SECURITY.md)
-
-Weave is an independent experimental project. Its source is public. The author has not selected a redistribution license for the project’s own code. [Third-party notices](THIRD-PARTY.md)
+This branch contains a snapshot of the preview for [source commit cf1555fa](https://github.com/d-j-lee/weave/commit/cf1555fa59f0745c1f2169a589b0947ec388287e). The HTML includes the license notices for xterm.js and its fit addon.

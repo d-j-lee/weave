@@ -127,15 +127,27 @@ async function input(wc, text) {
 }
 
 async function openDesk(wc) {
+  // Windows CI and a folded project rail may expose only the compact launcher.
   await until(
     () =>
       js(
         wc,
-        "document.querySelector('#openSessions')?.offsetWidth > 0 && Number(document.querySelector('#workTotal').textContent) > 0"
+        "Number(document.querySelector('#workTotal').textContent)>0 && !document.querySelector('#workMenu').hidden"
       ),
-    'session launcher'
+    'session roster'
   );
-  await click(wc, '#openSessions');
+  const layout = await js(
+    wc,
+    "({ width:innerWidth, rail: document.querySelector('#openSessions').offsetWidth, menu:document.querySelector('#workMenu').offsetWidth })"
+  );
+  console.log('Session launcher', layout);
+  if (layout.rail) await click(wc, '#openSessions');
+  else {
+    assert(layout.menu > 0, 'Missing compact launcher');
+    await click(wc, '#workMenu');
+    assert(await js(wc, "!!document.querySelector('#sessionsJump')?.offsetWidth"));
+    await click(wc, '#sessionsJump');
+  }
   await until(
     () => js(wc, "document.querySelector('#dialog[open] #sessionDesk')?.offsetHeight > 0"),
     'session manager'
@@ -270,6 +282,9 @@ async function checkCapacity(win, view, target, b) {
   await assert.rejects(call(current, 'forkWork', { label: '초과', provider: 'claude' }));
   assert.equal(prompts.length, count);
   assert(!opened.has(selected));
+  // Also exercise the compact route on wide displays.
+  if (await js(current, "!!document.querySelector('#openSessions').offsetWidth"))
+    await click(current, '#toggleRail');
   await openDesk(current);
   assert.equal(await js(current, "document.querySelectorAll('.sessionRow').length"), 5);
   assert(await js(current, "document.querySelector('.sessionForm button').disabled"));

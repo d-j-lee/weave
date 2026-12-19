@@ -862,9 +862,18 @@ const workUI = (() => {
       jump.id = 'queueJump';
       jump.append(icon('right'));
       jump.title = '전체 프로젝트의 확인할 일 열기 (Alt+7)';
-      const restoreJump = document.activeElement?.id === jump.id;
-      banner.replaceChildren(jump, node('span', '', '예약 ' + n + '회 · 브리핑 중 ' + count + '건'));
-      if (restoreJump) jump.focus({ preventScroll: true });
+      const sessions = button('병렬 세션 ' + snapshot.items.length + '개', sessionUI.open, 'plain');
+      sessions.id = 'sessionsJump';
+      sessions.append(icon('right'));
+      sessions.title = '병렬 세션 관리 (Alt+8)';
+      const restore = document.activeElement?.id;
+      banner.replaceChildren(
+        jump,
+        sessions,
+        node('span', '', '예약 ' + n + '회 · 브리핑 중 ' + count + '건')
+      );
+      for (const control of [jump, sessions])
+        if (restore === control.id) control.focus({ preventScroll: true });
       if (n || count) {
         const pause = button(
           '전체 예약 해제',

@@ -2066,12 +2066,12 @@ header #modes button:hover {
   height: 6px;
   border-radius: 50%;
 }
-#dialog #queueJump {
+#dialog :is(#queueJump, #sessionsJump) {
   padding: 3px 0;
   font-size: 13px;
   color: var(--brand);
 }
-#dialog #queueJump i {
+#dialog :is(#queueJump, #sessionsJump) i {
   width: 15px;
 }
 #dialog #body:has(#shareScope) textarea {

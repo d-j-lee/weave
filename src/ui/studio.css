@@ -1940,3 +1940,232 @@ header #modes button:hover {
   background: var(--pass-surface);
   border-radius: 6px;
 }
+
+/* Keep local evidence, cross-project state and outgoing text visibly scoped. */
+#dialog[open]:has(#inboxRows, #shareScope) {
+  display: grid;
+  width: min(646px, 95vw);
+  max-height: min(91dvh, 880px);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  padding-bottom: 18px;
+}
+#dialog:has(#inboxRows, #shareScope) > #body {
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+  min-width: 0;
+}
+#dialog:has(#inboxRows, #shareScope) > #actions {
+  flex-wrap: wrap;
+  margin-top: 15px;
+}
+#dialog .queueScope {
+  display: flex;
+  flex: none;
+  padding: 3px;
+  background: var(--raised);
+  border: 1px solid var(--rule-color);
+  border-radius: 9px;
+  gap: 3px;
+}
+#dialog .queueScope button {
+  min-width: 0;
+  background: none;
+  color: var(--sub);
+  border: 1px solid transparent;
+  font-size: 13px;
+  padding: 7px 6px;
+  flex: 1;
+}
+#dialog .queueScope [aria-pressed='true'] {
+  color: var(--brand);
+  background: var(--panel-bg);
+  box-shadow: 0 1px 2px #0a1b3312;
+  border-color: var(--rule-color);
+  font-weight: 650;
+}
+#queueSummary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  flex: none;
+}
+#queueSummary select {
+  max-width: min(260px, 100%);
+  text-overflow: ellipsis;
+  font-size: 13px;
+}
+#queueCount {
+  font-size: 13px;
+  color: var(--ink);
+  font-weight: 600;
+  white-space: pre;
+}
+#queueNote,
+#dialog .shareScopeNote {
+  display: block;
+  line-height: 1.6;
+  color: var(--sub);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+  margin: 0;
+}
+#inboxRows {
+  overflow: auto;
+  flex: 1 1 auto;
+  min-height: 106px;
+  margin: 0;
+  padding: 4px 6px 4px 5px;
+  gap: 0;
+  display: block;
+}
+#dialog #inboxRows .issue {
+  width: 100%;
+  border: 0;
+  border-radius: 0;
+  border-top: 1px solid var(--rule-color);
+  padding: 12px 8px;
+  align-items: baseline;
+}
+#dialog #inboxRows .issue:hover,
+#dialog #inboxRows .issue:focus-visible {
+  background: var(--brand-surface);
+}
+#inboxRows .issueText {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+}
+#inboxRows .issueText small {
+  flex-basis: 100%;
+  font-size: 13px;
+}
+#inboxRows .issueText > span {
+  order: 1;
+  font-size: 12px;
+}
+#inboxRows .issueText > strong {
+  order: 0;
+}
+#inboxRows .issueText > small {
+  order: 2;
+}
+#inboxRows .issue i {
+  align-self: center;
+}
+#inbox.peerRisk::after {
+  content: '';
+  background: var(--danger);
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+#dialog #queueJump {
+  padding: 3px 0;
+  font-size: 13px;
+  color: var(--brand);
+}
+#dialog #queueJump i {
+  width: 15px;
+}
+#dialog #body:has(#shareScope) textarea {
+  width: 100%;
+  min-height: 146px;
+  margin: 0;
+  resize: vertical;
+  line-height: 1.65;
+}
+#dialog #teamReport {
+  background: var(--surface);
+  font-family: inherit;
+  font-size: 13.5px;
+  white-space: pre-wrap;
+}
+@media (max-width: 620px) {
+  #dialog[open]:has(#inboxRows, #shareScope) {
+    padding: 15px;
+  }
+  #dialog .queueScope button {
+    font-size: 12px;
+    padding-inline: 2px;
+  }
+  #dialog #inboxRows .issue {
+    gap: 7px;
+    padding: 10px 4px;
+  }
+  #dialog #queueProject {
+    width: 100%;
+    max-width: 100%;
+  }
+  #dialog .jumpSummary {
+    gap: 5px 12px;
+  }
+}
+#dialog .reportInfo {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+#reportLanguage {
+  padding: 6px 7px;
+  font-size: 13px;
+  color: var(--ink);
+}
+#dialog:has(.demoSteps) {
+  width: min(580px, 95vw);
+}
+#dialog .tourIntro {
+  display: grid;
+  gap: 7px;
+  background: var(--brand-surface);
+  padding: 16px;
+  border-radius: 9px;
+  line-height: 1.55;
+}
+.tourIntro b {
+  color: var(--brand);
+}
+#dialog .demoSteps button {
+  display: grid;
+  height: auto;
+  width: 100%;
+  grid-template-columns: 24px minmax(0, 1fr) 18px;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 10px;
+  text-align: left;
+  border: 0;
+  background: none;
+  border-radius: 0;
+  border-bottom: 1px solid var(--rule-color);
+  white-space: normal;
+}
+#dialog .demoSteps button:hover {
+  background: var(--raised);
+}
+.demoSteps span {
+  display: grid;
+  gap: 3px;
+}
+#dialog .demoSteps i {
+  color: var(--brand);
+}
+#dialog :is(.tourIntro, .demoSteps) small {
+  font-size: 13px;
+  color: var(--sub);
+  font-weight: 400;
+  line-height: 1.5;
+}
+#dialog:has(.demoSteps) #actions {
+  flex-wrap: wrap;
+}
+#dialog #tourLanguage {
+  margin-right: auto;
+  color: var(--brand);
+}

@@ -9,6 +9,7 @@ const workUI = (() => {
     lastHash = '';
   const close = () => $('dialog').close();
   const go = (target) => {
+    if (target === 'flight') return flightUI.open();
     if (target === 'criteria') {
       monitor.open();
       return criteriaUI.list();
@@ -131,10 +132,16 @@ const workUI = (() => {
           listen((s) => {
             if (a === activeDemo) f(s);
           });
-        a.switchWork = async ({ id, attention }) => {
+        a.switchWork = async ({ id, attention, signal }) => {
           const dest = demos.find((d) => d.id === id);
           if (!dest) return;
-          const target = attention ? W.attention(dest.inspect(), dest.run).target : null;
+          let target = attention ? W.attention(dest.inspect(), dest.run).target : null;
+          if (signal !== undefined) {
+            const item = W.entry(dest.id, dest.inspect(), dest.run, dest.away);
+            const row = W.queue([item]).find((r) => r.id === signal);
+            if (!row) throw Error('확인할 일이 바뀌었습니다. 최신 목록에서 다시 선택하세요.');
+            target = row.target;
+          }
           if (dest !== activeDemo) {
             a.away = pending.get(a)?.since ?? state.seq;
             a.unsent = $('demoInput').value;
@@ -211,11 +218,13 @@ const workUI = (() => {
     const reserved = list.items.reduce((sum, p) => sum + p.reserved, 0);
     $('workQuota').textContent = reserved ? '예약 ' + reserved + '회' : '브리핑 중';
     show($('workQuota'), reserved > 0 || list.items.some((p) => p.briefing));
-    const need = list.items.filter((p) => p.rank <= 2).length;
+    const need = list.items.filter((p) => p.signals?.length).length;
+    deskUI.roster(list, displayName);
     $('workTotal').textContent = list.items.length;
     $('workBadge').textContent = need;
     show($('workBadge'), !!need);
-    $('workMenu').title = '업무 전환과 명령 검색 · 우선 확인 ' + need + '건 (Ctrl+Shift+P)';
+    $('workMenu').title =
+      '업무 전환과 명령 검색 (Ctrl+Shift+P) · 확인할 프로젝트 ' + need + '개 (Alt+7)';
     show($('openMore'), !example);
     if ($('dialog').open) {
       document.querySelector('.jumpSummary')?.refresh();
@@ -764,6 +773,7 @@ const workUI = (() => {
             deskUI.openPins();
           },
         ],
+        ...(example ? [['compass', '예시 둘러보기 · Tour', () => demoTour()]] : []),
         ['layout', '보기 설정', deskUI.display],
         ['book', 'Weave 사용 안내 · 개념과 흐름', () => handbook.open(), 'Alt 6'],
         ['pulse', '복귀 요약', () => recap()],
@@ -777,6 +787,8 @@ const workUI = (() => {
         ['globe', '웹 브라우저', () => go('web'), 'Alt 3'],
         ['book', '기록 보기', () => go('log'), 'Alt 4'],
         ['copy', '작업 인계문 작성', handoff],
+        ['lock', '팀 공유용 요약', () => handoff('', true)],
+        ['stack', '전체 프로젝트 확인할 일', () => deskUI.inbox(true), 'Alt 7'],
         ['pulse', '작업 요약', () => go('monitor'), 'Alt 5'],
         ...(!api.secondary ? [['route', '위임 검토', () => go('board'), 'Alt 0']] : []),
         ['cycle', '구독과 사용량', subscriptions.open],
@@ -826,11 +838,14 @@ const workUI = (() => {
     function summary() {
       const n = snapshot.items.reduce((sum, p) => sum + p.reserved, 0);
       const count = snapshot.items.filter((p) => p.briefing).length;
-      const important = snapshot.items.filter((p) => p.rank <= 2).length;
-      banner.replaceChildren(
-        node('span', '', '먼저 확인 ' + important + '건'),
-        node('span', '', '예약 ' + n + '회 · 브리핑 중 ' + count + '건')
-      );
+      const important = W.queue(snapshot.items).length;
+      const jump = button('전체 확인할 일 ' + important + '건', () => deskUI.inbox(true), 'plain');
+      jump.id = 'queueJump';
+      jump.append(icon('right'));
+      jump.title = '전체 프로젝트의 확인할 일 열기 (Alt+7)';
+      const restoreJump = document.activeElement?.id === jump.id;
+      banner.replaceChildren(jump, node('span', '', '예약 ' + n + '회 · 브리핑 중 ' + count + '건'));
+      if (restoreJump) jump.focus({ preventScroll: true });
       if (n || count) {
         const pause = button(
           '전체 예약 해제',
@@ -888,7 +903,20 @@ const workUI = (() => {
   document.addEventListener(
     'keydown',
     (e) => {
-      if (!state || e.isComposing || !e.ctrlKey || e.altKey || $('dialog').open) return;
+      if (!state || e.isComposing || e.keyCode === 229 || $('dialog').open) return;
+      if (
+        e.code === 'Digit7' &&
+        e.altKey &&
+        !e.ctrlKey &&
+        !e.shiftKey &&
+        !e.target.closest?.('#console,textarea,input,select,[contenteditable]')
+      ) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!e.repeat) deskUI.inbox(true);
+        return;
+      }
+      if (!e.ctrlKey || e.altKey) return;
       if (
         (e.code === 'KeyK' && !e.shiftKey && !e.target.closest?.('#console,textarea,input')) ||
         (e.shiftKey && e.code === 'KeyP')

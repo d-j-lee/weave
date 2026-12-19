@@ -1,0 +1,30 @@
+name: "Feature request · 기능 제안"
+description: "Show where a workflow could improve. 더 편해졌으면 하는 작업을 알려 주세요."
+body:
+  - type: markdown
+    attributes:
+      value: |
+        English or 한국어. Describe the workflow using invented data.
+        실제 업무 코드, 터미널 원문, 경로, 계정 정보는 제외해 주세요.
+        For sensitive reports, follow the [security guidance](https://github.com/d-j-lee/weave/blob/main/SECURITY.md).
+  - type: textarea
+    id: workflow
+    attributes:
+      label: "What are you trying to do? · 어떤 일을 하려 하나요?"
+      description: "What takes too long or is easy to miss today? Include any workaround you use."
+      placeholder: "I review two projects at once and lose my place when I switch to a permission request."
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: "What would success look like? · 어떤 결과를 기대하나요?"
+      description: "Give one example we could use to check the improvement."
+      placeholder: "After responding in project B, I can return directly to the same evidence in project A."
+    validations:
+      required: true
+  - type: textarea
+    id: constraints
+    attributes:
+      label: "Constraints or tradeoffs · 제약과 고려 사항"
+      description: "Optional. Mention any approvals, privacy boundaries, quota limits or keyboard behavior that matter."

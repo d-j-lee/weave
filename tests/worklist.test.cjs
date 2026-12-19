@@ -8,6 +8,8 @@ const { initial, next, Journal } = require('../src/core/journal.cjs');
 const {
   entry,
   attention,
+  signals,
+  queue,
   changes,
   digest,
   modify,
@@ -69,6 +71,154 @@ test('permission prompts outrank local risk and proposed changes, never inferred
   s.events.push({ seq: 4, kind: 'UserPromptSubmit' });
   assert.equal(attention(s, run).target, 'board');
   assert.equal(attention(s, { ...run, stale: true }).label, '기준 변경');
+});
+test('the primary status and all independent current decisions share no private payloads', () => {
+  const s = {
+    ...base(),
+    phase: 'approval',
+    problem: 'secret exception',
+    goal: 'secret goal',
+    flight: { enabled: true, note: 'secret text', view: { level: 'limited', why: 'secret quota' } },
+    checks: [{ status: 'failed', names: ['secret.test.js'] }],
+    criteria: [{ status: 'blocked', title: 'secret criterion' }, { status: 'stale' }],
+    coach: { result: { decision: 'human', draft: 'secret draft' } },
+    events: [{ kind: 'PostToolUseFailure', tool: 'secret command', seq: 1 }],
+    seq: 1,
+  };
+  const run = { team: true, status: 'running', awaiting: true, names: ['secret.ts'] };
+  const before = structuredClone({ s, run });
+  const row = entry('demo-0', s, run);
+  assert.equal(row.rank, 0);
+  assert.equal(row.target, 'term');
+  assert.deepEqual(row.signals, [
+    'approval',
+    'failed',
+    'quota',
+    'validation',
+    'tool',
+    'assignment',
+    'criteria',
+    'human',
+  ]);
+  assert.deepEqual(row.signals, signals(s, run));
+  const all = queue([row]);
+  assert.deepEqual(
+    all.map((x) => x.target),
+    ['term', 'term', 'flight', 'validation', 'monitor', 'board', 'criteria', 'monitor']
+  );
+  assert.doesNotMatch(JSON.stringify([row, all]), /secret/);
+  assert.deepEqual({ s, run }, before);
+  s.phase = 'ready';
+  assert.equal(queue([entry('demo-0', s, run)])[0].id, 'failed');
+});
+test('global queue prioritizes decisions across projects and refuses arbitrary target or label data', () => {
+  const a = { id: 'one', name: 'same', signals: ['human', 'tool', 'tool', 'failed', 'proposal'] };
+  const b = { id: 'two', name: 'same', signals: ['approval', 'tool', 'human'] };
+  const c = { id: 'three', signals: ['approval'] };
+  const forged = {
+    ...a,
+    target: 'run command',
+    title: 'secret',
+    label: 'secret',
+    detail: 'secret',
+    signals: ['secret', '__proto__', 'constructor', ['approval'], null, 'human'],
+  };
+  const rows = queue([a, b, c, forged, { id: 'oops/private', signals: ['failed'] }, null, {}]);
+  assert.deepEqual(
+    rows.map((x) => [x.projectId, x.id, x.level]),
+    [
+      ['two', 'approval', 'risk'],
+      ['three', 'approval', 'risk'],
+      ['one', 'failed', 'risk'],
+      ['one', 'tool', 'risk'],
+      ['two', 'tool', 'risk'],
+      ['one', 'human', 'ask'],
+      ['two', 'human', 'ask'],
+      ['one', 'proposal', 'info'],
+    ]
+  );
+  for (const row of rows) {
+    assert.deepEqual(Object.keys(row).sort(), [
+      'detail',
+      'id',
+      'level',
+      'projectId',
+      'target',
+      'title',
+    ]);
+    assert(row.detail && row.title);
+  }
+  assert.doesNotMatch(JSON.stringify(rows), /secret|private|run command|__proto__|constructor/);
+  rows[0].title = 'tampered';
+  assert.equal(queue([b])[0].title, '권한 확인');
+  assert.deepEqual(queue([]), []);
+});
+test('quiet projects omit the new field and never infer approval or failure from text or old events', () => {
+  const s = {
+    ...base(),
+    tasks: [{ waiting: false }, { waiting: true }],
+    helpers: [{ status: 'running' }],
+    events: [
+      { seq: 1, kind: 'PermissionRequest' },
+      { seq: 2, kind: 'StopFailure' },
+      { seq: 3, kind: 'UserPromptSubmit' },
+      { seq: 4, kind: 'PostToolUseFailure', nested: true },
+      { seq: 5, kind: 'Note', message: 'PermissionRequest FAIL 승인 필요' },
+      { seq: 6, kind: 'ReviewDone' },
+    ],
+    checks: [{ status: 'failed', reviewed: true }],
+    seq: 6,
+  };
+  for (const phase of ['busy', 'ready']) {
+    const row = entry('one', { ...s, phase }, { status: 'running' });
+    assert.equal(Object.hasOwn(row, 'signals'), false);
+    assert.deepEqual(queue([row]), []);
+  }
+  assert.deepEqual(signals({ ...s, active: false, phase: 'approval' }), []);
+  s.events.push({ seq: 7, kind: 'StopFailure' });
+  assert.deepEqual(signals(s), ['tool']);
+  s.coach = { since: 8 };
+  assert.deepEqual(signals(s), []);
+  s.events.push({ seq: 8, kind: 'ReviewFailed' });
+  assert.deepEqual(signals(s), ['reviewFailed']);
+  assert.deepEqual(signals({ ...s, provider: 'codex' }), []);
+  assert.deepEqual(signals({ ...s, read: 8 }), []);
+});
+test('validation, quota and wake each lead to the current actionable step', () => {
+  const s = {
+    ...base(),
+    flight: { enabled: true, armed: true, status: 'parked', view: { level: 'wait' } },
+    checks: [{ status: 'interrupted' }],
+    criteria: [{ status: 'stale' }],
+  };
+  assert.deepEqual(signals(s), ['testError', 'criteriaStale', 'wake']);
+  s.flight.view.level = 'limited';
+  s.checks[0].status = 'stale';
+  assert.deepEqual(signals(s), ['quota', 'testStale', 'criteriaStale']);
+  s.flight = { status: 'error', armed: false };
+  s.checks[0].reviewed = true;
+  s.criteria[0].status = 'verified';
+  assert.deepEqual(signals(s), ['flightError']);
+  s.flight = { enabled: false, view: { level: 'limited' } };
+  assert.deepEqual(signals(s), []);
+});
+test('a proposal has one actionable signal and closed, applied or archived work cannot be reopened by it', () => {
+  const s = base();
+  const run = { id: 'run', status: 'ready', verdict: 'clear', patchOK: true };
+  assert.deepEqual(signals(s, run), ['proposal']);
+  for (const change of [{ archived: true }, { applied: true }, { status: 'cancelled' }])
+    assert.deepEqual(signals(s, { ...run, ...change }), []);
+  assert.deepEqual(signals(s, { ...run, status: 'failed' }), ['delegateFailure']);
+  assert.deepEqual(signals(s, { ...run, verdict: 'check' }), ['decision']);
+  assert.deepEqual(signals(s, { ...run, verdict: 'block' }), ['blocked']);
+  assert.deepEqual(signals(s, { ...run, stale: true, verdict: 'block' }), ['stale']);
+  s.policy.strict = true;
+  assert.deepEqual(signals(s, run), ['comparison']);
+  s.checks = [{ id: 'test', runId: run.id, status: 'running' }];
+  assert.deepEqual(signals(s, run), []);
+  run.checkId = 'test';
+  s.checks[0].status = 'passed';
+  assert.deepEqual(signals(s, run), ['proposal']);
 });
 test('resume deltas stay honest across the ring boundary, nested edits and failures', () => {
   let s = initial();

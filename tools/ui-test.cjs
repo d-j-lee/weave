@@ -567,12 +567,55 @@ app.once('browser-window-created', (_, win) => {
         )
       );
       await childJS("document.querySelector('#handoff').click()");
+      assert(await childJS("!document.querySelector('#dialog textarea').value.includes('private-')"));
+      await childJS("document.querySelector('#dialog textarea').value='private-team-fixture'");
+      await childJS("document.querySelector('#shareTeam').click()");
+      const teamMarkdown = await childJS("document.querySelector('#teamReport').value");
+      assert(teamMarkdown.startsWith('## 팀 공유용 요약'));
       assert(
-        await childJS("!document.querySelector('#dialog textarea').value.includes('private-')")
+        !teamMarkdown.includes('private-') &&
+          !teamMarkdown.includes(second) &&
+          !teamMarkdown.includes('프로젝트 B')
       );
+      assert(await childJS("document.querySelector('#teamReport').readOnly"));
+      await childJS("document.querySelector('#sharePrivate').click()");
+      assert.equal(
+        await childJS("document.querySelector('#dialog textarea').value"),
+        'private-team-fixture'
+      );
+      console.log('PASS private handoff stays out of team Markdown and original draft survives');
       await childJS("document.querySelector('#close').click()");
       assert.deepEqual(bufferA, []);
       assert.deepEqual(bufferB, ['only B']);
+      assert(pending.signals.includes('approval'));
+      assert(!JSON.stringify(pending).includes('private-'));
+      const navigate = (params) =>
+        childJS(
+          'desk.switchWork(' + JSON.stringify({ id: firstId, ...params }) + ').then(()=>true,()=>false)'
+        );
+      assert.equal(await navigate({ signal: 'apply' }), false);
+      assert.equal(await navigate({ signal: 'approval', target: 'board' }), false);
+      hostA.phase = 'ready';
+      hostA.update();
+      assert.equal(await navigate({ signal: 'approval' }), false);
+      assert.equal(win.contentView.children[0].webContents, child);
+      hostA.phase = 'approval';
+      hostA.update();
+      await childJS('workUI.fetchList()');
+      await childJS('deskUI.inbox(true)');
+      const issues = await childJS("document.querySelector('#inboxRows').innerText");
+      assert(issues.includes('권한 확인') && !/private-|비공개 작업|첫 폴더의 메모/.test(issues));
+      await childJS("document.querySelector('[data-issue=approval]').click()");
+      await until("tab==='term' && document.querySelector('#board').hidden");
+      assert.equal(win.contentView.children.length, 0);
+      assert.deepEqual(bufferA, []);
+      assert.equal(hostA.phase, 'approval');
+      await click('#openBoard');
+      await js("desk.switchWork({id:'" + projects.self + "'})");
+      assert.equal(win.contentView.children[0].webContents, child);
+      console.log(
+        'PASS cross-project queue rechecks stale and forged targets without writing to the terminal'
+      );
       // Exercise the production meter and sandboxed renderer with no model or system clock changes.
       assert.equal(hostB.flight.meter, hostA.flight.meter);
       hostB.flight.enabled = true;

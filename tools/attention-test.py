@@ -1,0 +1,186 @@
+"""Offline cross-project triage and team handoff. Run after npm run preview."""
+import os
+from pathlib import Path
+
+from playwright.sync_api import expect, sync_playwright
+
+
+with sync_playwright() as pw:
+    browser = pw.chromium.launch(executable_path=os.environ.get("WEAVE_TEST_CHROMIUM"))
+    page = browser.new_page(viewport={"width": 1440, "height": 920}, offline=True)
+    page.set_default_timeout(7000)
+    errors, requests = [], []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
+    page.on("request", lambda request: requests.append(request.url))
+    # Inspect the exact copy without touching the tester's system clipboard.
+    page.add_init_script("""
+        window.clipboardWrites = [];
+        Object.defineProperty(navigator, 'clipboard', {
+            value: {writeText: async text => window.clipboardWrites.push(text)}
+        });
+    """)
+    url = (Path(__file__).resolve().parents[1] / "dist" / "Weave-Preview.html").as_uri()
+    page.goto(url)
+    loc, click, js = page.locator, page.click, page.evaluate
+    press = page.keyboard.press
+
+    def fits(*selectors):
+        for query in ("#dialog", "#body", "#actions", *selectors):
+            gap = loc(query).evaluate("e => e.scrollWidth - e.clientWidth")
+            assert gap <= 2, (page.viewport_size, query, gap)
+
+    def global_queue():
+        expect(loc("#scopeAll")).to_have_attribute("aria-pressed", "true")
+        expect(approval).to_have_count(1)
+        expect(rows.first).to_have_attribute("data-issue", "approval")
+        expect(approval).to_contain_text("identity-api")
+        assert sum("ledger-api" in text for text in rows.all_inner_texts()) >= 2
+        assert "config/session.json" not in page.inner_text("#inboxRows")
+        fits("#inboxRows")
+
+    loc("#lensStream .has-fail").first.wait_for()
+    assert js("typeof window.desk === 'undefined'")
+    rows = loc("#inboxRows .issue")
+    approval = loc('#inboxRows .issue[data-issue="approval"]')
+    unsent = "미전송 입력 · 테스트 범위 확인"
+    page.fill("#demoInput", unsent)
+    press("Alt+7")
+    expect(loc("#dialog")).to_be_hidden()
+    expect(loc("#demoInput")).to_have_value(unsent)
+    page.focus("#workMenu")
+    page.dispatch_event("#workMenu", "keydown", {
+        "key": "7", "code": "Digit7", "altKey": True, "isComposing": True
+    })
+    expect(loc("#dialog")).to_be_hidden()
+    click("#inbox")
+    expect(approval).to_have_count(0)
+    expect(loc('[data-issue="terminal"]')).to_be_visible()
+    click("#scopeAll")
+    global_queue()
+    approval.focus()
+    press("ArrowDown")
+    expect(rows.nth(1)).to_be_focused()
+    press("End")
+    expect(rows.last).to_be_focused()
+    press("Home")
+    expect(approval).to_be_focused()
+    page.select_option("#queueProject", label="identity-api")
+    expect(rows).to_have_count(1)
+    expect(approval).to_be_visible()
+    page.select_option("#queueProject", label="storefront-web")
+    expect(rows).to_have_count(0)
+    expect(loc("#queueCount")).to_contain_text("우선 확인 0")
+    click("#scopeHere")
+    expect(loc("#scopeHere")).to_have_attribute("aria-pressed", "true")
+    expect(loc("#queueProject")).to_be_hidden()
+    expect(approval).to_have_count(0)
+    expect(loc('[data-issue="terminal"]')).to_be_visible()
+    click("#close")
+    page.focus("#workMenu")
+    press("Alt+7")
+    global_queue()
+    approval.click()
+    expect(loc("#projectName")).to_have_text("identity-api")
+    expect(loc("#dialog")).to_be_hidden()
+    expect(loc("#demoInput")).to_have_value("")
+    assert js("tab==='term' && state.phase==='approval' && state.events.at(-1).kind==='PermissionRequest'")
+    print("PASS scoped inbox, IME and input isolation, priority and approval-free navigation")
+
+    js("window.identityFixture = api; void 0")
+    loc("#workList").get_by_text("ledger-api", exact=True).click()
+    expect(loc("#demoInput")).to_have_value(unsent)
+    click("#theme")
+    assert js("document.documentElement.dataset.theme === 'dark'")
+    page.set_viewport_size({"width": 390, "height": 740})
+    click("#workMenu")
+    click("#queueJump")
+    global_queue()
+    approval.focus()
+    # A user in the other simulated session resolves the request while this list stays open.
+    js("identityFixture.input('/deny')")
+    expect(approval).to_have_count(0)
+    expect(loc("#scopeAll")).to_be_focused()
+    assert js("""async () => {
+        try { await api.switchWork({id: identityFixture.id, signal: "approval"}); }
+        catch { return true; }
+        return false;
+    }""")
+    expect(loc("#inboxRows")).to_contain_text("ledger-api")
+    expect(loc("#projectName")).to_have_text("ledger-api")
+    expect(loc("#demoInput")).to_have_value(unsent)
+    click("#close")
+    print("PASS live withdrawal of resolved background requests, palette and mobile dark mode")
+
+    js("api.note('CONFIDENTIAL_NOTE'); api.write('CONFIDENTIAL_OUTPUT\\r\\n')")
+    snapshot = js("[state.seq, state.read, state.session]")
+    click("#handoff")
+    private = loc("#dialog textarea:visible")
+    draft = private.input_value() + "\nCONFIDENTIAL_DRAFT · 검토 전"
+    private.fill(draft)
+    click("#shareTeam")
+    report = loc("#teamReport")
+    expect(report).to_be_visible()
+    assert report.evaluate("e => e.readOnly")
+    text = report.input_value()
+    assert text.startswith("## 팀 공유용 요약") and "예시" in text
+    for prohibited in [
+        "CONFIDENTIAL_", "ledger-api", "identity-api", "authorize.ts", "Expected  1",
+        "Received  4", unsent, *js("[state.cwd, state.session, state.goal, state.tasks[0].title]")
+    ]:
+        assert prohibited not in text, prohibited
+    fits()
+    js("api.task({op:'add',title:'CONFIDENTIAL_FOLLOWUP',reason:'',waiting:true})")
+    assert report.input_value() == text
+    loc("#reportLanguage").select_option("en")
+    english = report.input_value()
+    assert english.startswith("## Team update") and "0 awaiting a response" in english
+    assert "CONFIDENTIAL_" not in english and unsent not in english
+    fits("#reportLanguage")
+    loc("#reportLanguage").select_option("ko")
+    assert report.input_value() == text
+    assert js("clipboardWrites") == []
+    click("#actions .primary")
+    assert js("clipboardWrites") == [text]
+    loc("#actions").get_by_text("새로고침", exact=True).click()
+    updated = report.input_value()
+    assert updated != text and "응답 대기 1건" in updated and "CONFIDENTIAL_" not in updated
+    click("#sharePrivate")
+    expect(private).to_have_value(draft)
+    click("#close")
+    expect(loc("#demoInput")).to_have_value(unsent)
+    assert js("[state.seq, state.read, state.session]") == snapshot
+    page.set_viewport_size({"width": 1440, "height": 920})
+    press("Control+Shift+p")
+    page.fill(".jumpSearch", "팀 공유용 요약")
+    press("Enter")
+    expect(report).to_be_visible()
+    assert "CONFIDENTIAL_" not in report.input_value()
+    fits()
+    assert js("clipboardWrites") == [text]
+    assert requests == [url] and not errors, (requests, errors)
+    print("PASS private edits retained, team clipboard isolation, direct report and offline boundaries")
+    click("#close")
+    click("#demoLabel")
+    click("#tourLanguage")
+    expect(loc("#title")).to_have_text("Weave tour")
+    click('[data-tour="4"]')
+    assert report.input_value().startswith("## Team update")
+    assert "1 awaiting a response" in report.input_value()
+    assert "CONFIDENTIAL_" not in report.input_value()
+    click("#close")
+    click("#demoLabel")
+    click('[data-tour="3"]')
+    expect(loc("#board")).to_be_visible()
+    click("#demoLabel")
+    click('[data-tour="2"]')
+    expect(loc("#scopeAll")).to_have_attribute("aria-pressed","true")
+    click("#close")
+    click("#demoLabel")
+    click('[data-tour="1"]')
+    expect(loc("#lensStream .has-fail.expanded").first).to_be_visible()
+    assert js("[state.seq, state.read, state.session]") == snapshot
+    assert js("clipboardWrites") == [text]
+    assert requests == [url] and not errors, (requests, errors)
+    print("PASS Korean and English snapshot parity, four tour actions and no unintended writes")
+    browser.close()

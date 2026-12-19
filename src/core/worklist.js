@@ -10,21 +10,37 @@
 })(globalThis, function (lens, C, O) {
   'use strict';
   const limit = 5;
-  function attention(s, run) {
+  // The sidebar needs one primary status. The cross-project inbox can show
+  // several independent decisions. Derive their shared facts once per entry.
+  function facts(s) {
+    const events = s.events || [];
+    const since = s.coach?.since || 1;
+    const f = s.flight;
+    return {
+      approval: s.active && s.phase === 'approval',
+      failed: !!s.problem || s.phase === 'failed',
+      wake: f?.armed && ['cooldown', 'parking', 'parked', 'waking'].includes(f.status),
+      quota: f?.enabled && ['limited', 'wait'].includes(f.view?.level),
+      tool: s.active && lens.signal(events.filter((e) => e.seq >= since)).failures,
+      issue: O.attention(s),
+      checking: s.checks?.[0]?.status === 'running',
+      gap: C.summary(s),
+      review: events.findLast((e) => e.kind === 'ReviewDone' || e.kind === 'ReviewFailed'),
+    };
+  }
+  function attention(s, run, f = facts(s)) {
     const result = (rank, label, target, detail) => ({ rank, label, target, detail });
-    if (s.active && s.phase === 'approval')
+    if (f.approval)
       return result(0, '권한 확인', 'term', '터미널에서 요청 내용과 대상 경로를 확인하세요.');
-    if (s.problem || s.phase === 'failed')
-      return result(1, '세션 점검', 'term', '세션 연결과 마지막 오류를 확인하세요.');
-    if (s.flight?.armed && ['cooldown', 'parking', 'parked', 'waking'].includes(s.flight.status))
+    if (f.failed) return result(1, '세션 점검', 'term', '세션 연결과 마지막 오류를 확인하세요.');
+    if (f.wake)
       return result(
         2,
         s.flight.status === 'waking' ? '재개 확인' : '초기화 대기',
         'monitor',
         '구독 여유와 자동 복귀 시점을 확인하세요.'
       );
-    if (s.flight?.enabled && ['limited', 'wait'].includes(s.flight.view?.level))
-      return result(1, '한도 주의', 'monitor', '진행 지점과 구독 한도를 확인하세요.');
+    if (f.quota) return result(1, '한도 주의', 'monitor', '진행 지점과 구독 한도를 확인하세요.');
     if (run?.team && run.awaiting)
       return result(1, '배정 확인', 'board', 'Claude의 파일 배정과 검토 기준을 확인하세요.');
     if (run?.status === 'failed')
@@ -36,19 +52,16 @@
         'board',
         '검토 이후 원본이 바뀌었습니다. 변경 범위를 다시 확인하세요.'
       );
-    const recent = s.events.filter((e) => e.seq >= (s.coach?.since || 1));
-    if (s.active && lens.signal(recent).failures)
+    if (f.tool)
       return result(
         1,
         '실패 단서',
         'monitor',
         '최근 턴에 실패 기록이 있습니다. 출력과 재실행 결과를 대조하세요.'
       );
-    const issue = O.attention(s);
-    if (issue)
-      return result(1, issue, 'validation', '최근 검증 결과와 대상 코드의 상태를 확인하세요.');
-    if (s.checks?.[0]?.status === 'running')
-      return result(4, '검증 중', 'validation', '검증 진행 상황을 확인하세요.');
+    const { issue, checking, gap, review } = f;
+    if (issue) return result(1, issue, 'validation', '최근 검증 결과와 대상 코드의 상태를 확인하세요.');
+    if (checking) return result(4, '검증 중', 'validation', '검증 진행 상황을 확인하세요.');
     if (run?.status === 'ready' && !run.applied) {
       if (run.verdict === 'block' || !run.patchOK)
         return result(1, '적용 차단', 'board', '검토 근거와 적용 조건을 확인하세요.');
@@ -56,7 +69,6 @@
         return result(2, '비교 검증 필요', 'board', '같은 테스트로 원본과 변경안을 비교하세요.');
       return result(2, '변경안 검토', 'board', '원본과 변경안을 대조한 뒤 적용 여부를 결정하세요.');
     }
-    const gap = C.summary(s);
     if (gap.blocked)
       return result(2, '기준 막힘', 'criteria', '막힌 완료 기준과 남은 조건을 확인하세요.');
     if (gap.stale)
@@ -78,7 +90,6 @@
       return result(4, '작업 중', 'monitor', '최근 출력을 확인할 수 있습니다.');
     if (s.active && (!s.seen || s.observerMuted))
       return result(4, '터미널 연결', 'term', 'Hooks가 연결되지 않아 작업 단계를 알 수 없습니다.');
-    const review = s.events.findLast((e) => e.kind === 'ReviewDone' || e.kind === 'ReviewFailed');
     if (review && review.seq > s.read)
       return result(
         3,
@@ -94,12 +105,118 @@
       ? result(5, '입력 대기', 'term', '핵심 세션에서 계속하세요.')
       : result(6, '세션 대기', 'term', '세션을 시작하거나 기존 작업을 이어가세요.');
   }
+  // Order is shared by all inboxes. Only the keys leave the owning project.
+  // Details are fixed guidance, never an exception, prompt, filename or excerpt.
+  const catalog = {
+    approval: ['risk', '권한 확인', '터미널에서 요청 내용과 대상 경로를 확인하세요.', 'term'],
+    failed: ['risk', '세션 점검', '세션 연결과 마지막 오류를 확인하세요.', 'term'],
+    flightError: [
+      'risk',
+      '진행 지점 오류',
+      '자동 진행을 다시 켜기 전에 저장 상태를 점검하세요.',
+      'flight',
+    ],
+    quota: ['risk', '한도 주의', '구독 잔여량과 다음 요청에 필요한 여유를 확인하세요.', 'flight'],
+    delegateFailure: ['risk', '위임 중단', '중단된 단계와 원인을 확인하세요.', 'board'],
+    validation: ['risk', '테스트 실패', '실패한 테스트와 검증한 코드 범위를 대조하세요.', 'validation'],
+    testError: ['risk', '검증 미완료', '검증 기록에서 누락이나 실행 오류를 확인하세요.', 'validation'],
+    tool: ['risk', '실패 단서', '최근 턴의 실패 기록과 재시도 결과를 대조하세요.', 'monitor'],
+    reviewFailed: ['risk', '독립 검토 오류', '최근 검토가 중단된 이유를 확인하세요.', 'review'],
+    assignment: ['ask', '배정 확인', 'Claude가 제안한 담당 파일과 검토 기준을 확인하세요.', 'board'],
+    stale: ['ask', '원본 변경 감지', '검토한 시점과 현재 원본의 차이를 확인하세요.', 'board'],
+    blocked: ['ask', '변경안 적용 차단', '검토 근거와 적용 조건을 대조하세요.', 'board'],
+    decision: ['ask', '변경안 판단 요청', '종합 의견과 남은 쟁점을 검토하세요.', 'board'],
+    comparison: ['ask', '비교 검증 필요', '같은 테스트로 원본과 변경안을 비교하세요.', 'board'],
+    testStale: ['ask', '검증 갱신', '최근 테스트 이후 달라진 코드 범위를 확인하세요.', 'validation'],
+    criteria: ['ask', '완료 기준 막힘', '막힌 기준과 해결에 필요한 조건을 확인하세요.', 'criteria'],
+    criteriaStale: [
+      'ask',
+      '근거 재확인',
+      '완료 기준의 근거가 현재 코드에도 유효한지 확인하세요.',
+      'criteria',
+    ],
+    human: ['ask', '브리핑 판단 요청', '직접 판단이 필요한 사항과 제안을 검토하세요.', 'monitor'],
+    wake: [
+      'info',
+      '자동 복귀 확인',
+      '구독 초기화 시점과 같은 대화의 재개 상태를 확인하세요.',
+      'flight',
+    ],
+    proposal: ['info', '변경안 최종 검토', '원본과 변경안을 대조해 적용 여부를 결정하세요.', 'board'],
+  };
+  const order = Object.keys(catalog);
+  function signals(s, run, f = facts(s)) {
+    const hits = new Set();
+    if (f.approval) hits.add('approval');
+    if (f.failed) hits.add('failed');
+    if (s.flight?.status === 'error') hits.add('flightError');
+    // A scheduled wait already has a recovery path. An actual limit takes priority.
+    if (f.quota && (!f.wake || s.flight.view.level === 'limited')) hits.add('quota');
+    else if (f.wake) hits.add('wake');
+    if (f.tool) hits.add('tool');
+    if (f.issue) {
+      const status = s.checks[0].status;
+      if (status === 'failed') hits.add('validation');
+      else if (status === 'stale') hits.add('testStale');
+      else if (['error', 'incomplete', 'interrupted'].includes(status)) hits.add('testError');
+    }
+    const { review, gap } = f;
+    if (
+      review?.kind === 'ReviewFailed' &&
+      !review.nested &&
+      review.seq > s.read &&
+      (review.provider || 'claude') === (s.provider || 'claude')
+    )
+      hits.add('reviewFailed');
+    if (gap.blocked) hits.add('criteria');
+    else if (gap.stale) hits.add('criteriaStale');
+    if (s.coach?.result?.decision === 'human') hits.add('human');
+    // Only the next actionable step for a given proposal belongs in the queue.
+    if (run && !run.archived && !run.applied) {
+      if (run.status === 'failed') hits.add('delegateFailure');
+      else if (run.status === 'running' && run.team && run.awaiting) hits.add('assignment');
+      else if (run.status === 'ready') {
+        if (run.stale) hits.add('stale');
+        else if (run.verdict === 'block' || !run.patchOK) hits.add('blocked');
+        else if (run.verdict !== 'clear') hits.add('decision');
+        else if (!f.checking) hits.add(O.gate(s, run) ? 'comparison' : 'proposal');
+      }
+    }
+    return order.filter((id) => hits.has(id));
+  }
+  function queue(items) {
+    // A changing project name, delta or arrival order of signals must not reorder
+    // ties. Keep the project list's stable order within each category.
+    const projects = new Map();
+    for (const item of items) {
+      if (
+        typeof item?.id !== 'string' ||
+        !/^[a-zA-Z0-9_-]{1,64}$/.test(item.id) ||
+        !Array.isArray(item.signals)
+      )
+        continue;
+      if (!projects.has(item.id)) projects.set(item.id, new Set());
+      const ids = projects.get(item.id);
+      for (const id of item.signals)
+        if (typeof id === 'string' && Object.hasOwn(catalog, id)) ids.add(id);
+    }
+    const rows = [];
+    for (const id of order) {
+      const [level, title, detail, target] = catalog[id];
+      for (const [projectId, ids] of projects)
+        if (ids.has(id)) rows.push({ projectId, id, level, title, detail, target });
+    }
+    return rows;
+  }
   function entry(id, s, run, away) {
+    const f = facts(s);
+    const ids = signals(s, run, f);
     return {
       id,
       name: s.name,
       ...(s.provider === 'codex' ? { provider: 'codex' } : {}),
-      ...attention(s, run),
+      ...attention(s, run, f),
+      ...(ids.length ? { signals: ids } : {}),
       count: s.tasks?.length || 0,
       active: !!s.active,
       briefing: s.coach?.status === 'working',
@@ -287,5 +404,5 @@
     }
     return { tasks };
   }
-  return { attention, entry, limit, changes, digest, modify, restore };
+  return { attention, signals, queue, entry, limit, changes, digest, modify, restore };
 });

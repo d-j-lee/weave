@@ -17,6 +17,7 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm test
       - run: npm run preview
+      - run: npm run test:public
       - run: npm run test:startup
       - run: npm run test:recent
       - run: npm run test:ui

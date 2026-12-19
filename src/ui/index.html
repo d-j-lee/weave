@@ -61,7 +61,7 @@
       </button>
 
       <button id="guide" hidden>실습 안내</button>
-      <button class="badge demo" id="demoLabel" hidden>예시 모드</button>
+      <button class="badge demo" id="demoLabel" aria-haspopup="dialog" title="오프라인 예시 둘러보기 · Guided demo" hidden>예시 · Tour</button>
       <button id="display" class="icon" title="보기 설정" aria-label="보기 설정" aria-haspopup="dialog"><i data-i="layout"></i></button>
       <button id="theme" class="icon" title="어두운 테마" aria-label="어두운 테마"><i data-i="moon"></i></button>
       <button id="health" class="icon" aria-label="환경 및 기록 설정" title="환경 및 기록 설정"><i data-i="settings"></i></button>
@@ -459,7 +459,7 @@
       ><button id="returnInfo" hidden></button><span id="signal"><b class="dot"></b> 로컬</span
       ><span id="signalText"></span>
       <div class="space"></div>
-      <span id="cli"></span><span class="mono">Weave 0.17.0</span>
+      <span id="cli"></span><span class="mono">Weave 0.18.0</span>
     </footer>
     <dialog id="dialog" aria-labelledby="title">
       <div class="dialog-title">
@@ -481,6 +481,7 @@
     <script src="lens.js"></script>
     <script src="story.js"></script>
     <script src="worklist.js"></script>
+    <script src="share.js"></script>
     <script src="handoff.js"></script>
     <script src="focus.js"></script>
     <script src="desk.js"></script>

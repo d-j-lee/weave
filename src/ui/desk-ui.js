@@ -209,35 +209,117 @@ const deskUI = (() => {
     show(el);
     tick();
   }
+  let allRows = [],
+    projects = [],
+    viewingAll = false,
+    filterProject = '';
+  function roster(list, name) {
+    projects = list.items.map((p) => ({
+      id: p.id,
+      name: name(p),
+      here: p.id === list.self,
+      service: p.provider === 'codex' ? 'Codex' : 'Claude',
+    }));
+    allRows = WeaveWork.queue(list.items);
+    if (!projects.some((p) => p.id === filterProject)) filterProject = '';
+    refreshInbox();
+  }
   function sync(a, live, locate) {
     groups = live;
     reveal = locate;
     source = a.target;
     entries = D.queue(state, latestRun, a);
+    refreshInbox();
+    teamPulse(latestRun);
+  }
+  function refreshInbox() {
     const trigger = $('inbox');
-    const key = entries.map((e) => e.id + e.level).join('|');
+    const otherRisk = allRows.some(
+      (r) => r.level === 'risk' && projects.some((p) => !p.here && p.id === r.projectId)
+    );
+    const key = [entries.length, entries[0]?.level, allRows.length, otherRisk].join('|');
     if (trigger.dataset.key !== key) {
       trigger.dataset.key = key;
-      trigger.dataset.level = entries[0]?.level || '';
-      trigger.querySelector('b').textContent = entries.length;
-      trigger.title = '확인할 일 ' + entries.length + '건 · 우선순위와 근거';
-      show(trigger, !!entries.length);
+      trigger.dataset.level = entries[0]?.level || allRows[0]?.level || '';
+      trigger.classList.toggle('peerRisk', otherRisk);
+      putText(trigger.querySelector('b'), entries.length || allRows.length);
+      putText(
+        trigger.querySelector('span'),
+        !entries.length && allRows.length ? '전체 확인' : '확인할 일'
+      );
+      trigger.title =
+        '현재 프로젝트 ' +
+        entries.length +
+        '건 · 전체 프로젝트 주요 상태 ' +
+        allRows.length +
+        '건 (Alt+7)';
+      trigger.setAttribute('aria-label', '확인할 일 · ' + trigger.title);
+      show(trigger, !!(entries.length || allRows.length));
     }
-    teamPulse(latestRun);
     if ($('inboxRows') && $('dialog').open) renderInbox($('inboxRows'));
   }
   function renderInbox(list) {
-    const sig = JSON.stringify(entries);
+    const filtered = filterProject ? allRows.filter((r) => r.projectId === filterProject) : allRows;
+    const rows = viewingAll ? filtered : entries;
+    const sig = JSON.stringify([
+      viewingAll,
+      filterProject,
+      projects,
+      rows,
+      entries.length,
+      allRows.length,
+    ]);
     if (list.dataset.key === sig) return;
     list.dataset.key = sig;
-    const focused = document.activeElement?.dataset.issue;
+    const project = $('queueProject');
+    const options = JSON.stringify(projects);
+    if (project.dataset.key !== options) {
+      project.replaceChildren(
+        new Option('모든 프로젝트 (' + projects.length + ')', ''),
+        ...projects.map((p) => new Option(p.name, p.id))
+      );
+      project.dataset.key = options;
+    }
+    project.value = filterProject;
+    putText($('scopeHere'), '현재 프로젝트 ' + entries.length);
+    putText($('scopeAll'), '전체 주요 상태 ' + allRows.length);
+    $('scopeHere').setAttribute('aria-pressed', String(!viewingAll));
+    $('scopeAll').setAttribute('aria-pressed', String(viewingAll));
+    const risks = rows.filter((r) => r.level === 'risk').length;
+    const asks = rows.filter((r) => r.level === 'ask').length;
+    putText(
+      $('queueCount'),
+      '우선 확인 ' + risks + '  ·  판단 ' + asks + '  ·  경과 ' + (rows.length - risks - asks)
+    );
+    show($('queueSummary'), viewingAll);
+    putText(
+      $('queueNote'),
+      viewingAll
+        ? '프로젝트의 주요 상태만 모았습니다. 항목을 선택해 해당 화면에서 직접 확인하세요.'
+        : state.name + ' · 이 프로젝트의 터미널 단서와 자세한 근거를 함께 표시합니다.'
+    );
+    const focused = document.activeElement?.dataset.item;
+    const scroll = list.scrollTop;
     list.replaceChildren();
-    for (const [i, e] of entries.entries()) {
+    for (const [i, e] of rows.entries()) {
+      const p = e.projectId && projects.find((p) => p.id === e.projectId);
       const row = button(
         '',
-        () => {
-          if (!entries.includes(e) && !entries.some((x) => JSON.stringify(x) === JSON.stringify(e)))
-            return inbox();
+        async () => {
+          if (!row.isConnected || !list.contains(row)) return;
+          if (p) {
+            // Dispatch a navigation request only. The host derives the target
+            // again, so an expired issue can never redirect to a different one.
+            dismiss();
+            try {
+              await api.switchWork({ id: p.id, signal: e.id });
+            } catch (error) {
+              tell(error.message);
+              await workUI.fetchList();
+            }
+            return;
+          }
+          if (!entries.some((x) => JSON.stringify(x) === JSON.stringify(e))) return;
           dismiss();
           if (e.target === 'flight') return flightUI.open();
           studio.go(e.target, source);
@@ -245,12 +327,14 @@ const deskUI = (() => {
         'issue'
       );
       row.dataset.issue = e.id;
+      row.dataset.item = (p?.id || 'local') + '/' + e.id;
       row.dataset.level = e.level;
+      const origin = p ? p.name + ' · ' + p.service + (p.here ? ' · 현재' : '') : e.origin;
       row.append(
         node('b', 'issueNo mono', String(i + 1).padStart(2, '0')),
         box(
           'issueText',
-          node('span', '', e.origin),
+          node('span', '', origin),
           node('strong', '', e.title),
           node('small', '', e.detail)
         ),
@@ -258,7 +342,7 @@ const deskUI = (() => {
       );
       list.append(row);
     }
-    if (!entries.length)
+    if (!rows.length)
       list.append(
         node(
           'p',
@@ -266,25 +350,63 @@ const deskUI = (() => {
           '현재 대기 중인 판단이 없습니다. 완료 기준과 테스트 실행 여부는 별도로 확인하세요.'
         )
       );
-    if (focused)
-      list.querySelector('[data-issue="' + focused + '"]')?.focus({ preventScroll: true });
+    list.scrollTop = scroll;
+    if (focused) {
+      const row = [...list.children].find((b) => b.dataset.item === focused);
+      (row || $(viewingAll ? 'scopeAll' : 'scopeHere')).focus({ preventScroll: true });
+      if (row) row.scrollIntoView({ block: 'nearest' });
+    }
   }
-  function inbox() {
+  function inbox(all = false) {
+    viewingAll = all === true || (!entries.length && !!allRows.length);
+    filterProject = '';
     const list = box('issueList');
     list.id = 'inboxRows';
+    const scope = (value) => {
+      viewingAll = value;
+      filterProject = '';
+      renderInbox(list);
+      list.scrollTop = 0;
+    };
+    const here = button('', () => scope(false)),
+      every = button('', () => scope(true));
+    here.id = 'scopeHere';
+    every.id = 'scopeAll';
+    const picker = node('select');
+    picker.id = 'queueProject';
+    picker.setAttribute('aria-label', '프로젝트 필터');
+    picker.onchange = () => {
+      filterProject = picker.value;
+      renderInbox(list);
+      list.scrollTop = 0;
+    };
+    const count = node('span');
+    count.id = 'queueCount';
+    count.setAttribute('role', 'status');
+    const summary = box('queueSummary', picker, count);
+    summary.id = 'queueSummary';
+    const hint = node('small', 'muted');
+    hint.id = 'queueNote';
+    const switcher = box('queueScope', here, every);
+    switcher.setAttribute('role', 'group');
+    switcher.setAttribute('aria-label', '확인 범위');
+    list.onkeydown = (e) => {
+      if (
+        e.isComposing ||
+        e.altKey ||
+        e.ctrlKey ||
+        !['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)
+      )
+        return;
+      const rows = [...list.querySelectorAll('button')];
+      const index = rows.indexOf(e.target);
+      if (index < 0) return;
+      e.preventDefault();
+      const next = { Home: 0, End: rows.length - 1, ArrowDown: index + 1, ArrowUp: index - 1 }[e.key];
+      rows[Math.min(rows.length - 1, Math.max(0, next))].focus();
+    };
+    modal('확인할 일', [switcher, summary, hint, list], [button('닫기', dismiss)]);
     renderInbox(list);
-    modal(
-      '확인할 일',
-      [
-        node(
-          'small',
-          'muted',
-          '현재 프로젝트 · ' + state.name + ' · 항목을 열면 판단에 필요한 근거로 이동합니다.'
-        ),
-        list,
-      ],
-      [button('닫기', dismiss)]
-    );
   }
   function pinCount() {
     $('pinList').querySelector('b').textContent = pins.length;
@@ -574,5 +696,5 @@ const deskUI = (() => {
     repaint();
     modal('검토 버전 비교', [panel], [inspect, button('닫기', dismiss, 'primary')]);
   }
-  return { init, sync, clear, font, tick, pinButton, compare, inbox, openPins, display };
+  return { init, roster, sync, clear, font, tick, pinButton, compare, inbox, openPins, display };
 })();

@@ -27,6 +27,7 @@ const meter = new (require('./core/meter.cjs').Meter)();
 const codexMeter = new (require('./core/meter.cjs').Meter)('codex');
 const origin = 'weave://desk/';
 const assets = {
+  '/share.js': ['core/share.js', 'text/javascript'],
   '/handbook.js': ['core/handbook.js', 'text/javascript'],
   '/handbook-ui.js': ['ui/handbook-ui.js', 'text/javascript'],
   '/handbook.css': ['ui/handbook.css', 'text/css'],
@@ -373,7 +374,15 @@ async function handle(slot, key, arg) {
     check(!opening, '프로젝트를 여는 중입니다.');
     const dest = projects().find((s) => s.id === arg?.id);
     check(dest, '프로젝트가 닫혔습니다.');
-    const target = arg.attention === true ? dest.ws.entry(dest.id, dest.away).target : undefined;
+    let target;
+    if (Object.hasOwn(arg, 'signal')) {
+      // Resolve only an existing signal against the owning workspace now. A
+      // renderer can request navigation, never a destination or an approval.
+      check(Object.keys(arg).length === 2 && typeof arg.signal === 'string');
+      const row = work.queue([dest.ws.entry(dest.id, dest.away)]).find((r) => r.id === arg.signal);
+      check(row, '확인할 일이 바뀌었습니다. 최신 목록에서 다시 선택하세요.');
+      target = row.target;
+    } else if (arg.attention === true) target = dest.ws.entry(dest.id, dest.away).target;
     activate(dest, target);
     return true;
   }

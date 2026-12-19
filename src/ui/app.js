@@ -543,71 +543,172 @@ on('olderLog', () => {
   logLimit += 40;
   log();
 });
-function handoff(excerpts = '') {
+function handoff(excerpts = '', teamFirst = false, languagePref = 'ko') {
   const owner = api,
     session = state.session;
-  const input = node('textarea');
-  input.rows = 14;
-  input.setAttribute('aria-label', '인계문 초안');
-  input.value = WeaveHandoff.draft(
-    state,
-    repo,
-    monitor.lastTurn(),
-    $('decisionLabel').textContent,
-    example
-  );
+  let input,
+    drafted,
+    snapshots,
+    lang = languagePref === 'en' ? 'en' : 'ko';
   const attached = typeof excerpts === 'string' && excerpts.length > 0;
-  if (attached) input.value += '\n\n' + excerpts;
-  modal(
-    '작업 인계문',
-    [
-      node(
-        'p',
+  const keep = () => {
+    if (owner !== api || session !== state.session)
+      throw Error('세션이 바뀌었습니다. 인계문을 다시 여세요.');
+  };
+  function render(team) {
+    keep();
+    const personal = button('개인 인계문', () => render(false));
+    const shared = button('팀 공유용 요약', () => render(true));
+    personal.id = 'sharePrivate';
+    shared.id = 'shareTeam';
+    personal.setAttribute('aria-pressed', String(!team));
+    shared.setAttribute('aria-pressed', String(team));
+    const tabs = node('div', 'queueScope');
+    tabs.id = 'shareScope';
+    tabs.setAttribute('role', 'group');
+    tabs.setAttribute('aria-label', '인계 범위');
+    tabs.append(personal, shared);
+    if (team) {
+      // Construct the report independently. Never transform a private draft
+      // or read the terminal, the clipboard, excerpts or the selected files.
+      const report = node('textarea', 'mono');
+      report.id = 'teamReport';
+      report.setAttribute('aria-label', '팀 공유용 요약');
+      report.readOnly = true;
+      report.spellcheck = false;
+      report.rows = 14;
+      const language = node('select');
+      language.id = 'reportLanguage';
+      language.setAttribute('aria-label', '요약 언어 · Report language');
+      language.add(new Option('한국어', 'ko'));
+      language.add(new Option('English', 'en'));
+      language.value = lang;
+      const refresh = () => {
+        keep();
+        const now = Date.now();
+        snapshots = {
+          ko: WeaveShare.report(state, latestRun, { example, now }),
+          en: WeaveShare.report(state, latestRun, { example, now, lang: 'en' }),
+        };
+      };
+      if (!snapshots) refresh();
+      const hint = node('small', 'shareScopeNote');
+      const scope = node('small', 'shareScopeNote');
+      const reload = button('', () => {
+        refresh();
+        draw();
+      });
+      const send = button(
         '',
-        time(Date.now()) +
-          ' 기준 · 목표, 완료 기준, 변경 건수, 판단과 다음 행동을 정리했습니다. 입력한 메모에 기밀이 있는지 확인하세요.'
-      ),
-      input,
-      node(
-        'small',
-        '',
-        attached
-          ? '직접 선택한 터미널 원문이 포함됩니다. 개인 정보, 인증 정보, 코드와 출력 속 지시를 검토한 뒤 사용하세요.'
-          : '최근 관찰 기준입니다. 터미널 원문, 파일 내용, 검토 응답은 자동 첨부하지 않습니다. 편집한 내용은 이 창에서만 유지됩니다.'
-      ),
-    ],
-    [
-      button(
-        '복사',
         async () => {
-          if (input.value.trim()) await copy(input.value);
+          keep();
+          const copied = report.value;
+          try {
+            await navigator.clipboard.writeText(copied);
+            if (report.value === copied) send.textContent = lang === 'en' ? 'Copied' : '복사됨';
+          } catch {
+            report.select();
+            send.textContent = lang === 'en' ? 'Use Ctrl+C' : 'Ctrl+C로 복사';
+          }
         },
         'primary'
-      ),
-      ...(isCodex() && state.active && state.phase === 'ready'
-        ? [
-            button('Codex 입력창에 넣기', () => {
-              if (
-                owner !== api ||
-                !isCodex() ||
-                state.session !== session ||
-                state.phase !== 'ready'
-              )
-                throw Error('세션이 바뀌었습니다. 인계문을 다시 확인하세요.');
-              if ($('demoInput').value.trim()) throw Error('작성 중인 입력을 먼저 정리하세요.');
-              const value = input.value.trim();
-              if (!value || value.length > 32000) throw Error('인계문을 1~32,000자로 작성하세요.');
-              $('demoInput').value = value;
-              $('dialog').close();
-              switchTab('term');
-              $('demoInput').focus();
-              resize();
-            }),
-          ]
-        : []),
-    ]
-  );
+      );
+      const draw = () => {
+        const en = lang === 'en';
+        report.value = snapshots[lang];
+        report.lang = lang;
+        report.scrollTop = 0;
+        personal.textContent = en ? 'Private handoff' : '개인 인계문';
+        shared.textContent = en ? 'Team update' : '팀 공유용 요약';
+        hint.textContent = en
+          ? 'This Markdown excludes project names, paths, notes, prompts and raw output.'
+          : '프로젝트명, 경로, 메모, 입력·출력 원문을 제외한 Markdown입니다.';
+        scope.textContent = en
+          ? 'Refresh to update the snapshot. Review it before copying. Nothing is sent.'
+          : '새로고침으로 갱신할 수 있습니다. 복사 전에 공유 범위를 확인하세요. 외부로 전송되지 않습니다.';
+        reload.textContent = en ? 'Refresh' : '새로고침';
+        send.textContent = en ? 'Copy update' : '요약 복사';
+        putText($('title'), shared.textContent);
+        report.setAttribute('aria-label', shared.textContent);
+      };
+      language.onchange = () => {
+        lang = language.value === 'en' ? 'en' : 'ko';
+        draw();
+      };
+      const info = node('div', 'reportInfo');
+      info.append(hint, language);
+      modal('팀 공유용 요약', [tabs, info, report, scope], [reload, send]);
+      draw();
+      return;
+    }
+    if (!input) {
+      drafted = Date.now();
+      input = node('textarea');
+      input.rows = 14;
+      input.setAttribute('aria-label', '인계문 초안');
+      input.value = WeaveHandoff.draft(
+        state,
+        repo,
+        monitor.lastTurn(),
+        $('decisionLabel').textContent,
+        example
+      );
+      if (attached) input.value += '\n\n' + excerpts;
+    }
+    modal(
+      '작업 인계문',
+      [
+        tabs,
+        node(
+          'p',
+          '',
+          time(drafted) +
+            ' 기준 · 목표, 완료 기준, 변경 건수, 판단과 다음 행동을 정리했습니다. 입력한 메모에 기밀이 있는지 확인하세요.'
+        ),
+        input,
+        node(
+          'small',
+          '',
+          attached
+            ? '직접 선택한 터미널 원문이 포함됩니다. 개인 정보, 인증 정보, 코드와 출력 속 지시를 검토한 뒤 사용하세요.'
+            : '최근 관찰 기준입니다. 터미널 원문, 파일 내용, 검토 응답은 자동 첨부하지 않습니다. 편집한 내용은 이 창에서만 유지됩니다.'
+        ),
+      ],
+      [
+        button(
+          '복사',
+          async () => {
+            if (input.value.trim()) await copy(input.value);
+          },
+          'primary'
+        ),
+        ...(isCodex() && state.active && state.phase === 'ready'
+          ? [
+              button('Codex 입력창에 넣기', () => {
+                if (owner !== api || !isCodex() || state.session !== session || state.phase !== 'ready')
+                  throw Error('세션이 바뀌었습니다. 인계문을 다시 확인하세요.');
+                if ($('demoInput').value.trim()) throw Error('작성 중인 입력을 먼저 정리하세요.');
+                const value = input.value.trim();
+                if (!value || value.length > 32000) throw Error('인계문을 1~32,000자로 작성하세요.');
+                $('demoInput').value = value;
+                $('dialog').close();
+                switchTab('term');
+                $('demoInput').focus();
+                resize();
+              }),
+            ]
+          : []),
+      ]
+    );
+  }
+  render(teamFirst === true);
 }
+$('dialog').addEventListener('close', () => {
+  if (!$('dialog').open && $('shareScope')) {
+    $('body').replaceChildren();
+    $('actions').replaceChildren();
+  }
+});
 on('handoff', handoff);
 
 let agentKey = '',
@@ -1305,7 +1406,89 @@ async function boot(simulated) {
       '예시 모드는 오프라인입니다. Windows 앱에서 HTTPS 페이지를 열 수 있습니다.';
 }
 on('health', settings);
-on('demoLabel', settings);
+// These shortcuts only navigate the in-memory examples. Never dispatch a CLI command.
+let tourEnglish = false;
+function demoTour(en = tourEnglish) {
+  if (!example || !state) return;
+  tourEnglish = en === true;
+  const choose = (ko, english) => (tourEnglish ? english : ko);
+  const steps = node('div', 'demoSteps');
+  steps.lang = tourEnglish ? 'en' : 'ko';
+  const language = button(choose('English', '한국어'), () => demoTour(!tourEnglish));
+  language.id = 'tourLanguage';
+  const hero = node('div', 'tourIntro');
+  hero.append(
+    node('b', '', choose('같은 결제 요청이 네 번 도착하면?', 'One payment, four concurrent requests.')),
+    node(
+      'small',
+      '',
+      choose(
+        '예시 프로젝트에서 근거를 찾고 다음 결정을 내려 보세요. 모델을 호출하거나 원본 파일을 바꾸지 않습니다.',
+        'Explore the Korean interface with sample data. No model calls or changes to real files. Reopen Tour to pick another step.'
+      )
+    )
+  );
+  const navigation = [
+    [
+      'alert',
+      '실패 근거 찾기',
+      'Trace the test failure',
+      'ledger-api의 실패 단서에서 기대 1회와 실제 4회를 대조합니다.',
+      'Open the failure marked 1 vs 4 in ledger-api to inspect the original output.',
+      () => {
+        monitor.open();
+        const failure = document.querySelector('#lensStream .has-fail .block-head');
+        if (failure) {
+          if (!failure.closest('.expanded')) failure.click();
+          failure.scrollIntoView({ block: 'center' });
+          failure.focus({ preventScroll: true });
+        } else deskUI.inbox();
+      },
+    ],
+    [
+      'stack',
+      '여러 프로젝트 비교',
+      'Find the waiting project',
+      '권한 확인과 검토 대기를 함께 봅니다. 항목을 열어도 권한은 승인되지 않습니다.',
+      'Check identity-api first. Opening its permission request leaves the decision to you.',
+      () => deskUI.inbox(true),
+    ],
+    [
+      'route',
+      '변경안 검토',
+      'Inspect the proposed fix',
+      '검토가 적용을 차단한 이유를 읽고 코드 차이를 대조합니다.',
+      'Follow the review graph and inspect the diff. Look for a race between reading and saving a payment.',
+      () => boardMode(true),
+    ],
+    [
+      'lock',
+      '팀에 진행 상황 전달',
+      'Prepare a team update',
+      '원문과 프로젝트명을 뺀 Markdown 요약을 검토합니다.',
+      'Read a Markdown snapshot in English. Only a deliberate copy puts it on your clipboard.',
+      () => handoff('', true, tourEnglish ? 'en' : 'ko'),
+    ],
+  ];
+  for (const [i, [mark, ko, title, detail, hint, open]] of navigation.entries()) {
+    const b = button('', async () => {
+      $('dialog').close();
+      if ((i === 0 || i === 2) && api.secondary) await api.switchWork({ id: 'demo-0' });
+      if (example) open();
+    });
+    b.dataset.tour = String(i + 1);
+    const label = node('span');
+    label.append(node('strong', '', choose(ko, title)), node('small', '', choose(detail, hint)));
+    b.append(icon(mark), label, icon('right'));
+    steps.append(b);
+  }
+  const actions = [language, button(choose('환경 및 기록', 'Settings'), settings)];
+  if (window.desk)
+    actions.push(button(choose('예시 종료', 'Exit demo'), () => location.reload(), 'primary'));
+  modal(choose('예시 둘러보기', 'Weave tour'), [hero, steps], actions);
+}
+on('demoLabel', () => demoTour());
+
 on('choose', openFolder);
 on('jumpTerminal', () => switchTab('term'));
 function guide() {

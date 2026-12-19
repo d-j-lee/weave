@@ -4,6 +4,7 @@ const fs = require('node:fs'),
 const root = path.resolve(__dirname, '..');
 const read = (f) => fs.readFileSync(path.join(root, f), 'utf8');
 const map = {
+  'share.js': 'src/core/share.js',
   'handbook.js': 'src/core/handbook.js',
   'handbook-ui.js': 'src/ui/handbook-ui.js',
   'handbook.css': 'src/ui/handbook.css',

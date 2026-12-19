@@ -1154,6 +1154,45 @@
     margin: 0;
   }
 }
+
+/* An offline entry point beside the project controls, even when the sidebar is hidden. */
+#tryDirector,
+#dialog #tourDirector {
+  background: var(--brand-surface);
+  color: var(--brand);
+  border-color: transparent;
+  font-weight: 650;
+}
+#tryDirector {
+  flex: none;
+  min-height: 31px;
+  padding: 5px 9px;
+  gap: 5px;
+  font-size: 12px;
+}
+#tryDirector svg {
+  width: 14px;
+  height: 14px;
+}
+#tryDirector:hover,
+#dialog #tourDirector:hover {
+  border-color: var(--brand);
+}
+@container (max-width: 900px) {
+  #director:has(~ #tryDirector:not([hidden])) b span {
+    display: none;
+  }
+}
+/* Keep replay controls clear of the goal on small screens. */
+#monitor .lens-overline:has(#playTrace:not([hidden])) {
+  height: auto;
+  min-height: 27px;
+}
+@media (max-width: 365px) {
+  #monitor .lens-overline:has(#playTrace:not([hidden])) #inbox span {
+    display: none;
+  }
+}
 </style>
     <style>@layer foundation {
   /* Workflow canvas and decision inspector */
@@ -13043,6 +13082,71 @@ header #branch {
   font-weight: 650;
   color: var(--brand);
 }
+#directorPreview {
+  background: var(--panel-bg);
+  padding: 8px 10px;
+  border-top: 1px solid var(--rule-color);
+}
+#directorPreview > #directorTry,
+#directorPreview > #directorStep {
+  color: var(--brand);
+  border-color: var(--keyline);
+}
+#directorPreview > #directorTry {
+  margin-right: 6px;
+}
+#directorPreview > label,
+#directorPreview > select {
+  font-size: 12px;
+}
+#directorPreview > select {
+  background: var(--surface);
+  width: auto;
+  padding: 5px;
+}
+#directorUsage {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+#directorLast,
+#directorPreviewHint {
+  flex-basis: 100%;
+}
+#directorPanel #directorLast {
+  color: var(--ink);
+}
+#directorConsent[open] {
+  width: min(530px, 94vw);
+  max-height: 92dvh;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  padding: 0;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+#directorConsent > div {
+  padding: 14px clamp(14px, 3vw, 22px);
+}
+#directorConsentTitle {
+  font-size: 17px;
+}
+#directorSimulation {
+  margin: 6px 0 0;
+  color: var(--brand);
+  line-height: 1.5;
+}
+#directorConsentDetail {
+  white-space: pre-wrap;
+  font-size: 13px;
+  line-height: 1.55;
+  border-block: 1px solid var(--rule-color);
+  background: var(--panel-bg);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+#directorConsent > .directorRow {
+  justify-content: end;
+}
 .directorColumns {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
@@ -13247,6 +13351,17 @@ header #branch {
   margin-bottom: 8px;
 }
 @media (max-width: 740px) {
+  #directorPreview {
+    padding-inline: 6px;
+    gap: 6px;
+  }
+  #directorPreview > #directorTry {
+    margin-right: auto;
+  }
+  #directorUsage {
+    margin-left: 0;
+    flex: 1 0 180px;
+  }
   .directorColumns {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -13270,6 +13385,22 @@ header #branch {
   }
   #directorControls :is(select, button) {
     padding: 6px 8px;
+  }
+}
+@media (max-width: 420px) {
+  #directorTry[hidden] ~ #directorStep {
+    padding-inline: 6px;
+    margin-left: auto;
+  }
+  #directorTry[hidden] ~ small {
+    order: 1;
+  }
+  #directorTry:not([hidden]) + label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
 }
 </style>
@@ -13392,6 +13523,7 @@ header #branch {
                   <span id="directorSummary"></span><i data-i="right"></i>
                 </button>
                 <button id="directorQuickStop" aria-label="프로젝트 자동 개입 중지" title="프로젝트 자동 개입 중지" hidden><i data-i="stop"></i>중지</button>
+                <button id="tryDirector" aria-label="오토파일럿 체험" aria-haspopup="dialog" title="오토파일럿 체험 · 오프라인 예시에서 목표와 개입 범위 설정하기" hidden><i data-i="play"></i>체험</button>
               </div>
               <nav aria-label="목표부터 인계까지" id="journey"></nav>
               <button id="returnStrip" hidden aria-haspopup="dialog">
@@ -13718,7 +13850,7 @@ header #branch {
       ><button id="returnInfo" hidden></button><span id="signal"><b class="dot"></b> 로컬</span
       ><span id="signalText"></span>
       <div class="space"></div>
-      <span id="cli"></span><span class="mono">Weave 0.23.0</span>
+      <span id="cli"></span><span class="mono">Weave 0.23.1</span>
     </footer>
     <template id="directorTemplate">
       <section id="directorPanel">
@@ -13726,6 +13858,22 @@ header #branch {
           <strong id="directorProject"></strong>
           <span id="directorScope"></span>
           <span id="directorStatus" role="status"></span>
+        </div>
+        <div id="directorPreview" class="directorRow" hidden>
+          <button id="directorTry" title="목표와 방향이 준비된 새 예시 프로젝트 열기"><i data-i="plus"></i>새 작업 체험</button>
+          <label for="directorScenario">예시 상황</label>
+          <select id="directorScenario">
+            <option value="normal">정상 진행</option>
+            <option value="cold">사용률 미수신</option>
+            <option value="limited">한도 대기</option>
+            <option value="approval">권한 요청</option>
+            <option value="failure">도구 실패</option>
+            <option value="stalled">진행 근거 없음</option>
+          </select>
+          <small id="directorUsage"></small>
+          <button id="directorStep" hidden><i data-i="right"></i>다음 이벤트</button>
+          <small id="directorLast" role="status" hidden></small>
+          <small id="directorPreviewHint" role="status" hidden></small>
         </div>
         <div class="directorColumns">
           <section class="directorMission" aria-label="목표와 개입 범위">
@@ -13812,6 +13960,19 @@ header #branch {
         </div>
       </div>
     </template>
+    <template id="directorConsentTemplate">
+      <dialog id="directorConsent" aria-labelledby="directorConsentTitle" aria-describedby="directorSimulation">
+        <div>
+          <h2 id="directorConsentTitle"></h2>
+          <p id="directorSimulation">오프라인 예시입니다. 아래 승인 절차를 체험해도 실제 전송이나 파일 변경, 과금은 발생하지 않습니다.</p>
+        </div>
+        <div id="directorConsentDetail" tabindex="0" role="region" aria-label="승인 범위"></div>
+        <div class="directorRow">
+          <button id="directorDecline" autofocus>취소</button>
+          <button id="directorConfirm" class="primary"></button>
+        </div>
+      </dialog>
+    </template>
     <dialog id="dialog" aria-labelledby="title">
       <div class="dialog-title">
         <h2 id="title"></h2>
@@ -13829,7 +13990,7 @@ header #branch {
 
 </script>
     <script>// In-memory example only. No IPC, network calls, disk access or CLI commands.
-window.makeExample = (index = 0, fork) => {
+window.makeExample = (index = 0, fork, pool) => {
   const start = Date.now(),
     stamp = (n) => start - n * 60000;
   const inputs = [
@@ -13957,8 +14118,22 @@ window.makeExample = (index = 0, fork) => {
     review: true,
     version: 'Claude Code · 예시',
   };
-  const director = WeaveDirectorDemo.create();
-  const inspect = () => structuredClone({ ...state, director: director.snapshot(state, api.run) });
+  let director;
+  // The displayed lock is a snapshot. Check the live work again before changing accounts.
+  const routeLocked = () =>
+    !!(
+      state.active ||
+      state.armed ||
+      director.active ||
+      director.running ||
+      state.coach.until ||
+      state.coach.status === 'working' ||
+      state.checks[0]?.status === 'running' ||
+      state.helpers.some((h) => h.status === 'running') ||
+      api.run?.status === 'running'
+    );
+  const routeSnapshot = () => ({ ...state.routing, locked: routeLocked() });
+  const inspect = () => structuredClone({ ...director.snapshot(), routing: routeSnapshot() });
   const emit = () => api.cb?.(inspect());
   function push(kind, message = '', tool = '', action) {
     const why = WeaveCriteria.reasonFor({ kind, tool });
@@ -14001,8 +14176,14 @@ window.makeExample = (index = 0, fork) => {
       return true;
     },
     init: async () => ({ info, state: inspect() }),
-    routeProbe: async () => structuredClone(state.routing),
+    routeProbe: async () => routeSnapshot(),
     routeSave: async ({ scope, domain, profile }) => {
+      if (routeLocked()) throw Error('세션과 예약을 종료하고 업무 범위를 변경하세요.');
+      if (
+        !['personal', 'work', 'unset'].includes(scope) ||
+        !['keep', 'default', 'choose'].includes(profile)
+      )
+        throw Error('업무 구분과 로그인 설정을 확인하세요.');
       const site = domain.trim().toLowerCase();
       if (
         site &&
@@ -14011,8 +14192,13 @@ window.makeExample = (index = 0, fork) => {
         throw Error('회사 이메일 도메인을 입력하세요.');
       const custom = profile === 'choose' || (profile === 'keep' && state.routing.custom);
       const kind = custom ? (site ? 'company' : 'unknown') : 'personal';
-      if (scope !== 'personal' && state.provider === 'codex' && state.active)
-        throw Error('Codex 세션을 먼저 종료하세요.');
+      if (
+        scope === state.routing.scope &&
+        site === state.routing.domain &&
+        custom === state.routing.custom &&
+        profile !== 'choose'
+      )
+        return routeSnapshot();
       state.routing = {
         epoch: state.routing.epoch + 1,
         privateClaude:
@@ -14026,8 +14212,20 @@ window.makeExample = (index = 0, fork) => {
         reason: !custom ? 'gmail' : site ? 'domain' : 'unmatched',
         locked: false,
       };
+      // Match Workspace.replaceClaudeMeter, including when Claude is inactive.
+      // The project journal, tests, criteria and unsent drafts stay with the project.
+      const empty = { session: null, helpers: [], learning: WeaveAdapt.empty() };
+      if (state.provider === 'claude') Object.assign(state, empty);
+      else {
+        alt = empty;
+        state.otherSession = false;
+      }
+      cancel();
+      coach.override = null;
+      coach.since = state.seq + 1;
+      director.rebind();
       emit();
-      return structuredClone(state.routing);
+      return routeSnapshot();
     },
     onstate: (f) => (api.cb = f),
 
@@ -14052,24 +14250,38 @@ window.makeExample = (index = 0, fork) => {
       emit();
     },
     note: (m) => push('Note', m),
-    start({ resume } = {}) {
+    start({ resume, observer, protect } = {}) {
+      if (state.active) throw Error('이미 연결된 세션입니다.');
       if (state.provider === 'claude' && !state.routing.privateClaude)
         throw Error('업무에 맞는 Claude 프로필을 확인하세요.');
       if (state.provider === 'codex' && state.routing.scope !== 'personal')
         throw Error('개인 업무에서만 Codex를 직접 시작할 수 있습니다.');
-      if (!resume) state.session = state.provider + '-demo-' + index;
+      if (resume && !state.session) throw Error('이어갈 대화가 없습니다.');
+      director.manual({ observer, protect });
+      if (!resume) state.session = crypto.randomUUID();
       state.active = true;
-      state.seen = true;
+      state.seen = !state.observerMuted;
       state.phase = 'ready';
       push('SessionStart');
+      api.write(
+        '\r\n  ' +
+          (state.provider === 'claude' ? 'Claude Code' : 'Codex') +
+          ' · ' +
+          (resume ? '대화 재개' : '새 세션') +
+          ' · 오프라인 예시\r\n  요청을 입력하세요. 실제 명령이나 모델 호출은 실행되지 않습니다.\r\n'
+      );
+      // Replay the original payment example only on its own fresh manual session.
+      if (!secondary && !resume && state.provider === 'claude') api.trace(false);
     },
     stop() {
       state.active = false;
+      state.seen = false;
       state.armed = false;
       state.phase = 'idle';
       push('Closed');
     },
     arm: (x) => {
+      if (x && director.active) throw Error('프로젝트 오토파일럿을 먼저 중지하세요.');
       if (x && !WeaveChecks.budget(state).left) throw Error('자동 호출 한도를 확인하세요.');
       state.armed = !!x;
       state.remaining = x || 0;
@@ -14194,11 +14406,13 @@ window.makeExample = (index = 0, fork) => {
     state.armed = false;
     state.remaining = 0;
     state.policy = { ...state.policy, strict, limit };
+    director.changed('프로젝트 한도 변경');
     push('Limits');
     return true;
   };
   api.reserveCoach = async (a) => {
     const n = a?.n || 0;
+    if (n && director.active) throw Error('프로젝트 오토파일럿을 먼저 중지하세요.');
     if (n && WeaveCriteria.summary(state).hold) throw Error('완료 기준을 확인한 뒤 예약하세요.');
     if (n && WeaveChecks.hold(state)) throw Error('테스트 결과를 확인한 뒤 예약하세요.');
     if (n && !WeaveChecks.budget(state).left) throw Error('자동 호출 한도를 확인하세요.');
@@ -14268,7 +14482,8 @@ window.makeExample = (index = 0, fork) => {
     replay++;
     cancel();
     coach.override = null;
-    if (director.snapshot(state, api.run).armed) director.command({ op: 'stop' }, state, api.run);
+    director.stop('직접 종료');
+    director.interrupt();
     oldStop();
   };
   api.forget = () => {
@@ -14280,7 +14495,7 @@ window.makeExample = (index = 0, fork) => {
   api.goal = (g) => {
     cancel();
     if (g !== state.goal) state.criteria = WeaveCriteria.invalidate(state.criteria, 'goal');
-    director.command({ op: 'save', ...director.snapshot(state, api.run), goal: g }, state, api.run);
+    if (g !== state.goal) director.changed('목표 변경');
     oldGoal(g);
   };
   const mint = '\x1b[38;2;135;228;192m',
@@ -14332,7 +14547,7 @@ window.makeExample = (index = 0, fork) => {
     const id = ++replay;
     clearBrief();
     if (!play) {
-      state.events.splice(-1, 1);
+      if (state.events.at(-1)?.kind === 'Stop') state.events.pop();
       state.events.push(
         {
           provider: state.provider,
@@ -14491,6 +14706,7 @@ window.makeExample = (index = 0, fork) => {
     if (cmd.op === 'verified' && ['approval', 'busy'].includes(state.phase))
       throw Error('세션 입력 대기 후 확인하세요.');
     state.criteria = WeaveCriteria.modify(state, cmd, () => crypto.randomUUID(), source);
+    director.changed('완료 기준 변경');
     cancel();
     push('Criterion', '', '', cmd.op);
     return true;
@@ -14528,15 +14744,19 @@ window.makeExample = (index = 0, fork) => {
   };
   api.secondary = secondary;
   api.inspect = inspect;
-  api.director = async (req) => {
-    const result = director.command(req, state, api.run);
-    if (['save', 'accept'].includes(req.op)) cancel();
-    emit();
-    return structuredClone(result);
+  api.director = async (req) => structuredClone(await director.command(req));
+  api.seedDirector = (goal, direction) => director.seed(goal, direction);
+  api.previewScenario = (value) => director.scenario(value);
+  api.previewStep = () => director.step();
+  api.autopilot = async (input) => {
+    if (input !== false) throw Error('예시 위임은 프로젝트 오토파일럿에서 설정하세요.');
+    director.stop('세션 자동 진행 해제');
+    return true;
   };
   api.task = async (cmd) => {
     const { tasks, message } = WeaveWork.modify(state, cmd, () => crypto.randomUUID());
     state.tasks = tasks;
+    if (director.active) director.changed('등록한 업무 변경');
     if (message) push('Note', message);
     else emit();
     return true;
@@ -14544,16 +14764,23 @@ window.makeExample = (index = 0, fork) => {
   const oldConfigure = api.configureCoach;
   api.inherit = (policy) => {
     coach.global = policy;
-    if (!coach.override) cancel();
+    if (!coach.override) {
+      cancel();
+      director.changed('전역 방향 변경');
+    }
     emit();
   };
   api.configureCoach = async (input) => {
     const result = await oldConfigure(input);
+    director.changed('개입 정책 변경');
+    emit();
     if (['reset', 'global'].includes(input.scope)) api.share?.(coach.global);
     return result;
   };
   const resetAll = api.forget;
   api.forget = () => {
+    director.stop('프로젝트 기록 삭제');
+    director.interrupt();
     Object.assign(state, WeaveChecks.initial(), { testPanel: null, testMatch: '' });
     state.tasks = [];
     state.criteria = [];
@@ -14579,13 +14806,6 @@ window.makeExample = (index = 0, fork) => {
       );
     api.arm = (x) => {
       if (x) throw Error('예약 재생 예시는 ledger-api에서 사용할 수 있습니다.');
-    };
-    api.input = (q) => {
-      if (q.trim() === '/deny' && state.phase === 'approval') {
-        state.phase = 'ready';
-        push('Stop');
-        api.write('  예시 요청 거절 · 현재 읽은 코드만 근거로 사용합니다.\r\n');
-      } else api.write('  로컬 예시 · 실제 입력은 전송하지 않습니다.\r\n');
     };
     api.review = async ({ role, request }) => {
       const h = {
@@ -14633,14 +14853,15 @@ window.makeExample = (index = 0, fork) => {
   let alt = { session: null, helpers: [], learning: WeaveAdapt.empty() };
   api.provider = async (provider) => {
     if (provider === state.provider) return;
-    if (state.active) throw Error('먼저 세션을 종료하세요.');
+    if (state.active || director.active) throw Error('먼저 세션과 예약을 종료하세요.');
     const { session, helpers, learning } = state;
     Object.assign(state, alt, { provider, otherSession: !!session, seen: false });
     alt = { session, helpers, learning };
+    director.rebind();
     api.screen = '';
     emit();
   };
-  api.refreshAccount = async () => emit();
+  api.refreshAccount = async () => director.refreshAccount();
   api.codexSend = async ({ message }) => {
     if (!state.active || state.provider !== 'codex') return;
     push('UserPromptSubmit');
@@ -14651,6 +14872,39 @@ window.makeExample = (index = 0, fork) => {
     );
     push('Stop');
   };
+  const special = api.input;
+  api.input = (q) => {
+    if (!state.active) return;
+    const cmd = q.trim();
+    if (q === '\x1b') {
+      director.stop('직접 입력');
+      if (!director.interrupt()) special(q);
+      return;
+    }
+    if (state.provider !== 'claude') return;
+    if (state.phase === 'approval') {
+      if (cmd === '/deny') {
+        director.deny();
+      } else api.write('  권한 확인 대기 · /deny 를 입력하면 거절합니다.\r\n');
+      return;
+    }
+    if (!routingAllowed()) throw Error('업무에 맞는 Claude 계정을 확인하세요.');
+    if (director.running) throw Error('진행 중인 예시 턴을 먼저 확인하세요.');
+    if (cmd === '/status' && secondary)
+      return api.write(
+        '  ' +
+          (state.phase === 'ready' ? '요청 대기' : '상태 확인') +
+          ' · 예시 프로젝트 · 자동 개입 ' +
+          (director.active ? '켜짐' : '꺼짐') +
+          '\r\n'
+      );
+    if (cmd === '/help' || cmd === '/status' || (cmd === '/edit' && !director.active))
+      return special(q);
+    if (cmd) director.user(cmd);
+  };
+  function routingAllowed() {
+    return state.routing.privateClaude;
+  }
   const trace = api.trace;
   api.trace = async (play, repair) => {
     if (fork)
@@ -14661,10 +14915,18 @@ window.makeExample = (index = 0, fork) => {
       return api.write(
         'Codex · ChatGPT Plus · 오프라인 예시\r\n❯ 지금 남은 검증은?\r\n● PowerShell(npm test)\r\n  PASS  8건 통과\r\n● 병렬 요청의 중복 승인을 확인했습니다. 운영 환경 검증은 남아 있습니다.\r\n'
       );
+    if (play && (director.active || director.running))
+      throw Error('자동 개입과 진행 중인 예시 턴을 먼저 중지하세요.');
     if (play && !repair) api.screen = '';
     return trace(play, repair);
   };
-  api.restoreScreen = () => (api.screen ? display?.(api.screen) : api.trace(false));
+  director = WeaveDirectorDemo.create({ state, api, push, emit, cancel, charge, pool });
+  let restored = false;
+  api.restoreScreen = () => {
+    if (api.screen) display?.(api.screen);
+    else if (!restored && state.active) api.trace(false);
+    restored = true;
+  };
 
   return api;
 };
@@ -15785,8 +16047,14 @@ window.attachScenario = function (api) {
       bytes: files.reduce((n, f) => n + new TextEncoder().encode(f.content).length, 0),
     };
   };
+  function delegationRoute() {
+    const { director, routing, provider } = api.inspect();
+    if (director?.armed || director?.busy) throw Error('프로젝트 오토파일럿을 먼저 중지하세요.');
+    if (provider !== 'claude') throw Error('핵심 세션을 Claude Code로 전환하세요.');
+    return routing;
+  }
   api.delegate = async (req) => {
-    const route = api.inspect().routing;
+    const route = delegationRoute();
     if (!req.team && !route.privateClaude) throw Error('업무에 맞는 Claude 프로필을 확인하세요.');
     if (req.team && route.scope !== 'personal') {
       if (
@@ -15812,7 +16080,10 @@ window.attachScenario = function (api) {
       .catch((e) => console.error(e.message));
     return true;
   };
-  api.continueTeam = (id) => engine.release(id);
+  api.continueTeam = (id) => {
+    delegationRoute();
+    return engine.release(id);
+  };
   api.halt = () => engine.stop();
   api.recheck = async () => true;
   api.merge = async ({ reverse }) => {
@@ -19524,219 +19795,6 @@ window.raceLab = async function (count) {
 });
 
 </script>
-    <script>// Each example project owns a simulator. No timers, terminal input, storage or CLI.
-window.WeaveDirectorDemo = {
-  create() {
-    const D = WeaveDirector;
-    let policy = D.options(),
-      revision = 0,
-      history = [],
-      left = 0,
-      until = 0,
-      note = '',
-      advice = null,
-      needsReview = false,
-      dismissed = false,
-      binding;
-    function reset() {
-      policy = D.options();
-      history = [];
-      left = until = 0;
-      advice = null;
-      needsReview = false;
-      dismissed = false;
-      note = '';
-      revision++;
-    }
-    function snapshot(s, run) {
-      const key = [s.provider, s.routing.epoch].join('/');
-      if (binding && key !== binding) reset();
-      binding = key;
-      if (Date.now() >= until) left = until = 0;
-      const armed = !!until;
-      const enabled = s.provider === 'claude' && s.routing.privateClaude && s.routing.scope !== 'unset';
-      const decision = D.evaluate(
-        { ...s, flight: { enabled: true, view: { level: 'normal' } } },
-        policy,
-        { run, armed, advice }
-      );
-      if (dismissed || decision.proposedGoal === s.goal) decision.proposedGoal = '';
-      if (
-        advice &&
-        s.goal &&
-        decision.proposedGoal &&
-        ['start', 'resume', 'continue', 'investigate'].includes(decision.action)
-      )
-        Object.assign(decision, {
-          action: 'ask',
-          label: '목표 변경 검토',
-          reason: '현재 목표와 다른 초안이 있습니다.',
-          next: '목표 적용 여부를 결정하세요.',
-          auto: false,
-          consensus: true,
-        });
-      return {
-        ...policy,
-        revision,
-        armed,
-        needsReview,
-        until,
-        left,
-        history,
-        decision,
-        note,
-        busy: false,
-        persistent: false,
-        enabled,
-        advice: !!advice,
-      };
-    }
-    function command(req, s, run) {
-      const before = snapshot(s, run);
-      const log = (actor, choice, reason, outcome, d = snapshot(s, run).decision) => {
-        needsReview = actor === 'pilot' && !!(d.proposedGoal || d.consensus || d.action === 'complete');
-        note = outcome;
-        history = [
-          {
-            at: Date.now(),
-            actor,
-            choice,
-            context: d.current + ' · ' + d.remaining,
-            reason,
-            impact: d.impact,
-            evidence: d.evidence,
-            outcome,
-            goal: s.goal,
-          },
-          ...history,
-        ].slice(0, 80);
-        revision++;
-      };
-      if (req.revision !== revision && req.op !== 'stop') throw Error('최신 방향을 다시 확인하세요.');
-      const stop = () => {
-        left = until = 0;
-      };
-      const goal = (value) => {
-        if (value !== s.goal) s.criteria = WeaveCriteria.invalidate(s.criteria, 'goal');
-        s.goal = value;
-        advice = null;
-        dismissed = false;
-        stop();
-      };
-      const start = (d) => {
-        if (!d.auto || !['start', 'resume'].includes(d.action)) throw Error(d.reason);
-        s.session ||= 'demo-director';
-        Object.assign(s, { active: true, seen: true, phase: 'ready' });
-        s.events.push({ kind: 'SessionStart', provider: s.provider, time: Date.now(), seq: ++s.seq });
-        log('pilot', d.label, d.reason, '예시 세션을 열었습니다. 실제 요청은 보내지 않았습니다.', d);
-      };
-      switch (req.op) {
-        case 'save':
-          policy = D.options(req);
-          goal(req.goal.trim());
-          log(
-            'user',
-            '작업 방향 저장',
-            D.levels[policy.level] + ' · ' + (policy.direction || '방향 지움'),
-            '목표와 방향을 갱신하고 기존 위임을 해제했습니다.'
-          );
-          break;
-        case 'stop':
-        case 'defer':
-          stop();
-          log(
-            'user',
-            req.op === 'stop' ? '위임 해제' : '판단 보류',
-            before.decision.reason,
-            '직접 판단할 때까지 자동 진행을 멈춥니다.',
-            before.decision
-          );
-          break;
-        case 'accept':
-          if (!before.decision.proposedGoal) throw Error('현재 목표 초안을 다시 확인하세요.');
-          goal(before.decision.proposedGoal);
-          log(
-            'user',
-            '목표 확정',
-            before.decision.reason,
-            '새 목표를 적용하고 이전 위임을 해제했습니다.',
-            before.decision
-          );
-          break;
-        case 'dismiss':
-          stop();
-          dismissed = true;
-          log('user', '초안 제외', before.decision.reason, '기존 목표를 유지합니다.', before.decision);
-          break;
-        case 'brief':
-        case 'arm':
-        case 'start': {
-          if (!before.enabled || !policy.direction || !policy.level)
-            throw Error('계정과 방향을 확인하세요.');
-          if (req.op === 'start') {
-            if (before.decision.proposedGoal) throw Error('목표 변경을 검토하세요.');
-            start(
-              D.evaluate({ ...s, flight: { enabled: true, view: { level: 'normal' } } }, policy, {
-                run,
-                armed: true,
-                advice,
-              })
-            );
-            break;
-          }
-          const arm = req.op === 'arm';
-          if (arm) {
-            left = req.limit;
-            until = Date.now() + 3600000;
-          }
-          log(
-            'user',
-            arm ? '위임 시작' : '브리핑 요청',
-            D.levels[policy.level],
-            arm ? '예시 위임 시작' : '예시 상황 평가'
-          );
-          dismissed = false;
-          advice = {
-            action: 'continue',
-            impact: 'low',
-            consensus: false,
-            goal: policy.direction.split('\n')[0].slice(0, 300),
-            done: '확인한 근거를 기준으로 판단합니다.',
-            current: s.active ? '최근 턴 검토' : '세션 시작 전 방향 확인',
-            remaining: '완료 기준과 비교할 근거 수집',
-            next: '검증할 항목 한 가지를 선택하세요.',
-            reason: '예시 방향과 작업 상태를 검토했습니다.',
-          };
-          if (s.name === 'ledger-api' && s.criteria?.some((c) => c.status === 'blocked'))
-            Object.assign(advice, {
-              done: '같은 키로 순차 재시도한 결과를 확인했습니다.',
-              current: '동시 요청이 겹치는 구간을 검토 중입니다.',
-              remaining: '키를 먼저 선점한 뒤 4건의 동시 요청으로 재검증하세요.',
-            });
-          if (arm) left--;
-          const d = snapshot(s, run).decision;
-          log('pilot', d.label, d.reason, d.next, d);
-          if (arm && left && d.auto && !s.active) {
-            start(d);
-            left--;
-          }
-          if (arm && (!left || d.consensus || d.action === 'complete')) stop();
-          break;
-        }
-        case 'refresh':
-          advice = null;
-          dismissed = false;
-          break;
-        default:
-          throw Error('지원하지 않는 예시입니다.');
-      }
-      return snapshot(s, run);
-    }
-    return { snapshot, command, reset };
-  },
-};
-
-</script>
     <script>// Same deterministic projection in Electron, renderer and the offline rehearsal.
 // No free-form fields or executable policies in the learning store.
 (function (root, build) {
@@ -20197,7 +20255,7 @@ window.WeaveDirectorDemo = {
       notes: [
         [
           '오프라인 예시를 따라 해 보려면',
-          '예시 상단에서 예시 · Tour를 선택합니다. 실패 근거, 전체 프로젝트 상태, 변경안 검토와 팀 공유용 요약을 열 수 있습니다. English를 누르면 체험 설명과 팀 요약을 영어로 볼 수 있습니다.',
+          '목표 옆 체험에서 자동 개입 켜기 → 위임 시작을 누르세요. 기본 5회 중 4회를 쓰고 검증 결과를 돌려줍니다. 예시 · Tour에서는 실패 근거, 다른 프로젝트의 판단 요청, 변경안 검토와 팀 요약을 확인합니다. English를 누르면 체험 설명과 팀 요약을 영어로 볼 수 있습니다.',
         ],
         [
           '첫 요청을 어떻게 쓰면 좋을까요?',
@@ -21640,6 +21698,7 @@ function sync(s) {
     s.observerMuted,
     s.session,
     s.checking,
+    !!(s.director?.armed || s.director?.busy),
     s.account,
     s.routing,
     !!term,
@@ -21698,6 +21757,10 @@ function updateConnection(s, last) {
       : 'ConPTY';
   if ($('term').classList.contains('ended')) $('via').textContent = '종료한 세션 · 읽기 전용';
   subscriptions.sync(last);
+  if (!s.active && (s.director?.armed || s.director?.busy)) {
+    $('start').disabled = $('resume').disabled = true;
+    $('runText').textContent = '직접 연결하려면 목표 옆 오토파일럿에서 자동 개입을 먼저 중지하세요.';
+  }
 }
 function updateHistory(s, last) {
   if (!last || last.seq > s.seq) logLimit = 12;
@@ -22208,6 +22271,8 @@ async function openFolder() {
 }
 async function begin(resume) {
   if (loading) return;
+  if (state.director?.armed || state.director?.busy)
+    return tell('프로젝트 오토파일럿을 먼저 중지하세요.');
   if (!isCodex() && !routingUI.privateClaude()) return routingUI.open();
   loading = true;
   try {
@@ -22223,7 +22288,6 @@ async function begin(resume) {
       cols: term.cols,
       rows: term.rows,
     });
-    if (example) api.trace(false);
     if (isCodex()) $('demoInput').focus();
     else term.focus();
   } finally {
@@ -22281,6 +22345,18 @@ async function boot(simulated) {
 on('health', settings);
 // These shortcuts only navigate the in-memory examples. Never dispatch a CLI command.
 let tourEnglish = false;
+let openingExample = false;
+async function openDirectorExample() {
+  if (!example || !state || openingExample) return;
+  openingExample = true;
+  try {
+    $('dialog').close();
+    if ((await api.tryDirector()) !== false && example) directorUI.open();
+  } finally {
+    openingExample = false;
+  }
+}
+on('tryDirector', openDirectorExample);
 function demoTour(en = tourEnglish) {
   if (!example || !state) return;
   tourEnglish = en === true;
@@ -22355,7 +22431,10 @@ function demoTour(en = tourEnglish) {
     b.append(icon(mark), label, icon('right'));
     steps.append(b);
   }
-  const actions = [language, button(choose('환경 및 기록', 'Settings'), settings)];
+  const trial = button(choose('오토파일럿 체험', 'Try autopilot'), openDirectorExample);
+  trial.id = 'tourDirector';
+  trial.setAttribute('aria-haspopup', 'dialog');
+  const actions = [language, trial, button(choose('환경 및 기록', 'Settings'), settings)];
   if (window.desk)
     actions.push(button(choose('예시 종료', 'Exit demo'), () => location.reload(), 'primary'));
   modal(choose('예시 둘러보기', 'Weave tour'), [hero, steps], actions);
@@ -23231,6 +23310,1720 @@ const handbook = (() => {
 
 </script>
     <script>'use strict';
+// The desktop and offline rehearsal run this same state machine. Only the host
+// provides an account verifier, encrypted store, model transport and PTY launcher.
+(function (root, bind) {
+  if (typeof module === 'object') module.exports = bind;
+  else root.WeaveDirectorEngine = bind;
+})(
+  globalThis,
+  function ({
+    randomInt,
+    check,
+    text,
+    hasCredential,
+    abstain,
+    budget,
+    D,
+    DirectorStore,
+    advise,
+    launchDirector,
+  }) {
+    const stale = '판단 시점의 상태가 바뀌었습니다. 최신 브리핑을 확인하세요.';
+    const storage = '오토파일럿 기록을 저장할 수 없어 자동 개입을 해제했습니다.';
+    const hour = 3600000;
+    const bounded = (s, max = 900) =>
+      String(s || '')
+        .replace(/[\x00-\x08\x0b-\x0c\x0e-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, ' ')
+        .slice(0, max);
+    function goalText(s) {
+      const goal = text(s, 300).replace(/[\r\n\t]+/g, ' ');
+      check(
+        goal === bounded(goal) && goal.isWellFormed() && !hasCredential(goal),
+        '목표의 제어 문자나 인증 정보를 확인하세요.'
+      );
+      return goal;
+    }
+    function eligible(s) {
+      const r = s.routing;
+      return (
+        s.provider === 'claude' &&
+        !!r?.privateClaude &&
+        ((r.scope === 'personal' && r.kind === 'personal') ||
+          (r.scope === 'work' && r.kind === 'company'))
+      );
+    }
+
+    // A project outlives individual terminals. Only user policy and an audit trail
+    // cross an application restart. A grant is bound to one policy and one session.
+    class Director {
+      constructor(w, deps = {}) {
+        this.w = w;
+        this.advise = deps.advise || advise;
+        this.launch = deps.launch || launchDirector;
+        this.store = new DirectorStore(w, w.seal);
+        this.policy = D.options();
+        this.history = [];
+        this.note = '';
+        this.revision = randomInt(1, 2 ** 40);
+        try {
+          const saved = this.store.load();
+          if (saved) {
+            this.policy = D.options(saved);
+            this.history = saved.history;
+            this.note = '방향과 판단 기록을 복원했습니다. 자동 개입은 해제 상태입니다.';
+          }
+        } catch (e) {
+          this.note = e.message;
+        }
+      }
+      get armed() {
+        return !!this.grant;
+      }
+      get busy() {
+        return !!this.job;
+      }
+      get active() {
+        return this.armed || this.busy;
+      }
+      get now() {
+        return this.w.flight.clock();
+      }
+      facts() {
+        return this.w.snapshot(false);
+      }
+      // Neither meter reservations, unread counters nor UI refreshes are new user work.
+      key(s) {
+        const r = this.w.batch.run;
+        return JSON.stringify([
+          s.seq,
+          s.goal,
+          s.phase,
+          s.active,
+          s.session,
+          s.routing?.epoch,
+          s.tasks,
+          s.criteria,
+          s.checks?.[0],
+          r?.id,
+          r?.status,
+          r?.awaiting,
+          r?.applied,
+          r?.archived,
+        ]);
+      }
+      decision(s, trigger = 'update', armed = this.armed) {
+        const advice = this.advice && this.evaluated === this.key(s) ? this.advice : null;
+        const d = D.evaluate(s, this.policy, {
+          run: this.w.batch.run,
+          armed,
+          directed: !!this.grant?.attached,
+          trigger,
+          advice,
+          now: this.now,
+        });
+        if (d.proposedGoal === s.goal || this.dismissed === d.proposedGoal) d.proposedGoal = '';
+        if (
+          d.proposedGoal &&
+          advice &&
+          s.goal &&
+          ['start', 'resume', 'continue', 'investigate'].includes(d.action)
+        )
+          Object.assign(d, {
+            action: 'ask',
+            label: '목표 변경 검토',
+            reason: '현재 목표와 다른 초안이 있습니다.',
+            next: '목표를 비교하고 적용 여부를 결정하세요.',
+            auto: false,
+            consensus: true,
+          });
+        return d;
+      }
+      snapshot(s = this.facts()) {
+        const persistent = this.store.available;
+        const g = this.grant;
+        if (!persistent)
+          return {
+            ...D.options(),
+            revision: this.revision,
+            armed: false,
+            busy: false,
+            left: 0,
+            until: 0,
+            history: [],
+            persistent: false,
+            enabled: false,
+            advice: false,
+            decision: D.evaluate(s, D.options(), { run: this.w.batch.run }),
+            note: this.store.blocked ? this.note : '업무 범위와 로컬 암호화 상태를 확인하세요.',
+          };
+        return {
+          ...this.policy,
+          revision: this.revision,
+          armed: !!g,
+          needsReview: !!this.needsReview,
+          busy: this.busy,
+          until: g?.until || 0,
+          left: g?.left || 0,
+          decision: this.decision(s),
+          history: this.history,
+          note: this.note,
+          persistent,
+          advice: !!this.advice && this.evaluated === this.key(s),
+          enabled: persistent && eligible(s) && !!this.w.cap.hooks && !!this.w.cap.batch,
+        };
+      }
+      clear() {
+        this.job?.abort();
+        this.job = null;
+        this.grant = null;
+        this.turn = null;
+        if (this.w.flight.grant?.directed) this.w.flight.cancel('프로젝트 위임 해제');
+      }
+      record(
+        actor,
+        choice,
+        reason,
+        outcome,
+        d = this.decision(this.facts()),
+        goal = this.w.journal.data.goal
+      ) {
+        const item = {
+          at: this.now,
+          actor,
+          choice: bounded(choice),
+          reason: bounded(reason || d.reason),
+          outcome: bounded(outcome),
+          context: bounded(d.current + ' · ' + d.remaining),
+          impact: d.impact,
+          evidence: d.evidence.slice(0, 8).map((x) => bounded(x, 400)),
+          goal: bounded(goal, 300),
+        };
+        const history = [item, ...this.history].slice(0, 80);
+        const revision = this.revision + 1;
+        try {
+          this.store.save({ ...this.policy, history, revision });
+        } catch {
+          this.clear();
+          this.note = storage;
+          return false;
+        }
+        this.needsReview =
+          actor === 'pilot' &&
+          !!(d.proposedGoal || d.consensus || d.action === 'complete' || choice === '자동 개입 종료');
+        this.history = history;
+        this.revision = revision;
+        this.note = item.outcome;
+        return true;
+      }
+      cancel(reason, actor = 'user') {
+        if (!this.active) return;
+        const d = this.decision(this.facts());
+        this.clear();
+        this.record(
+          actor,
+          actor === 'user' ? '위임 해제' : '자동 개입 종료',
+          reason,
+          reason + ' · 추가 요청을 보내지 않습니다.',
+          d
+        );
+        this.w.update();
+      }
+      changed(reason) {
+        this.advice = null;
+        this.dismissed = null;
+        if (!this.policy.direction && !this.active && !this.history.length) return;
+        this.clear();
+        this.record(
+          'user',
+          reason,
+          '작업 조건이 바뀌었습니다.',
+          '최신 조건으로 다시 판단합니다. 기존 위임은 해제했습니다.'
+        );
+      }
+      save(input, accepted = false) {
+        const policy = D.options(input);
+        const goal = goalText(input.goal);
+        check(
+          !hasCredential(policy.direction) && policy.direction.isWellFormed(),
+          '방향에 포함된 인증 정보나 문자를 확인하세요.'
+        );
+        const before = this.policy;
+        const previousReview = this.needsReview;
+        const oldGoal = this.w.journal.data.goal;
+        this.clear();
+        const previous = { ...before, history: this.history, revision: this.revision };
+        const facts = this.facts();
+        this.policy = policy;
+        this.advice = null;
+        this.dismissed = null;
+        const ok = this.record(
+          'user',
+          accepted ? '목표 초안 적용' : '작업 방향 저장',
+          [
+            oldGoal && oldGoal !== goal && '이전 목표 · ' + oldGoal,
+            D.levels[policy.level],
+            policy.direction || '방향 비움',
+          ]
+            .filter(Boolean)
+            .join('\n'),
+          '목표와 방향을 갱신했습니다. 새로 위임하기 전까지 직접 판단합니다.',
+          this.decision({ ...facts, goal }),
+          goal
+        );
+        if (!ok) {
+          this.policy = before;
+          throw Error(storage);
+        }
+        // An encrypted-store failure must never invalidate previously verified criteria.
+        try {
+          this.w.setGoal(goal, true);
+        } catch (e) {
+          this.policy = before;
+          this.needsReview = previousReview;
+          this.history = previous.history;
+          this.revision = previous.revision;
+          this.note = '목표 저장 실패 · 이전 방향을 유지합니다.';
+          try {
+            this.store.save(previous);
+          } catch {
+            this.store.blocked = true;
+            this.note = storage;
+          }
+          throw e;
+        }
+      }
+      consent(op, limit, ask) {
+        const connect = op === 'connect',
+          start = op === 'start',
+          arm = op === 'arm';
+        const label = connect
+          ? '보호 세션 열기'
+          : start
+            ? '한 번 시작'
+            : arm
+              ? '위임 시작'
+              : '브리핑 요청';
+        const detail = [
+          this.w.cwd,
+          'Claude · ' + (this.w.routing.settings.scope === 'work' ? '회사 계정' : '개인 계정'),
+          connect
+            ? '현재 대화를 이어가거나 새 세션을 엽니다. 사용률 확인을 위한 보호 연결이며 작업 지시는 보내지 않습니다. 측정값이 없으면 직접 한 턴 진행하세요.'
+            : [
+                '목표 · ' + (this.w.journal.data.goal || '초안 검토 전'),
+                '개입 · ' +
+                  D.levels[this.policy.level] +
+                  ' · 최대 ' +
+                  limit +
+                  '회' +
+                  (arm ? ' · 60분 동안 이 프로젝트가 백그라운드에 있어도 적용' : ''),
+                '방향 · ' + this.policy.direction,
+                !start &&
+                  '브리핑은 방향·목표·개입 단계, 업무와 완료 기준 각 앞 8개 제목·상태와 개수, 세션·검증 상태, 최근 이벤트 24개 종류와 도구명을 제한 모드 Claude에 보냅니다. 터미널 본문과 소스는 제외합니다. 브리핑마다 CLI 예산 상한 $1을 요청합니다. 실제 과금과 구독 사용량은 다를 수 있습니다.',
+                (start || (arm && this.policy.level >= 3)) &&
+                  '실행 시 핵심 Claude 세션은 현재 권한으로 파일을 읽고 변경하거나 명령을 실행할 수 있습니다. 방향과 목표가 세션에 전달됩니다. 권한 요청은 직접 판단하세요.',
+                arm &&
+                  '브리핑과 실행을 합산합니다. 목표·방향 변경, 중지, 프로젝트 종료 시 위임을 해제합니다. 이미 시작한 턴은 유지됩니다.',
+              ]
+                .filter(Boolean)
+                .join('\n\n'),
+        ].join('\n\n');
+        return ask('이 프로젝트에서 ' + label + '을 진행할까요?', detail, label);
+      }
+      async command(req, ask, front = () => true) {
+        const w = this.w;
+        check(!w.disposed && w.director === this && req && typeof req === 'object' && front(), stale);
+        const { op, revision } = req;
+        check(op === 'stop' || revision === this.revision, stale);
+        if (op === 'stop') {
+          this.cancel('사용자가 자동 개입을 중지했습니다.');
+          return this.snapshot();
+        }
+        check(this.store.available, storage);
+        const s = this.facts(),
+          d = this.decision(s);
+        try {
+          if (op === 'save') this.save(req);
+          else if (op === 'accept') {
+            check(d.proposedGoal, stale);
+            this.save({ ...this.policy, goal: d.proposedGoal }, true);
+          } else if (op === 'dismiss' || op === 'defer') {
+            if (op === 'dismiss') {
+              check(d.proposedGoal, stale);
+              this.dismissed = d.proposedGoal;
+            }
+            this.clear();
+            check(
+              this.record(
+                'user',
+                op === 'dismiss' ? '초안 제외' : '판단 보류',
+                d.reason,
+                '현재 목표를 유지하고 자동 개입을 멈췄습니다.',
+                d
+              ),
+              storage
+            );
+          } else {
+            check(['arm', 'brief', 'start', 'connect'].includes(op));
+            check(
+              !this.active &&
+                !w.flight.armed &&
+                !w.coach.arm &&
+                !w.auto.armed &&
+                !w.batch.active &&
+                !w.batch.locked &&
+                !w.coach.busy &&
+                !w.validation.busy,
+              '기존 예약이나 실행 중인 작업을 먼저 확인하세요.'
+            );
+            check(
+              this.snapshot(s).enabled && !s.pendingPermission && s.phase !== 'approval',
+              '업무 범위와 Claude 계정, 권한 요청을 확인하세요.'
+            );
+            const { level, direction } = this.policy;
+            if (op !== 'connect') {
+              check(
+                level &&
+                  direction &&
+                  !abstain(this.policy) &&
+                  !abstain(w.coach.current) &&
+                  w.coach.current.mode !== 'watch',
+                '관찰 전용 설정이나 작업 방향을 확인하세요.'
+              );
+              goalText(s.goal);
+            }
+            const limit = op === 'arm' ? req.limit : 1;
+            check(Number.isInteger(limit) && limit >= 1 && limit <= 10, '호출 상한은 1~10회입니다.');
+            if (op === 'connect') check(!s.active, stale);
+            if (op === 'start')
+              check(level === 4 && !s.active && ['start', 'resume'].includes(d.action), d.reason);
+            const authority = w.privateGrant(true);
+            const consent = this.consent(op, limit, ask);
+            const confirmed = typeof consent?.then === 'function' ? await consent : consent;
+            check(w.director === this && !w.disposed && front() && revision === this.revision, stale);
+            if (!confirmed) {
+              this.record(
+                'user',
+                '실행 승인 취소',
+                '요청 범위와 한도를 검토한 뒤 취소했습니다.',
+                '새 세션이나 요청을 시작하지 않았습니다.',
+                d
+              );
+              return this.snapshot();
+            }
+            w.drain();
+            check(
+              front() &&
+                revision === this.revision &&
+                !this.active &&
+                this.key(s) === this.key(this.facts()),
+              stale
+            );
+            w.routing.assert(authority);
+            if (op === 'connect') {
+              await w.startChecked(
+                { cols: 110, rows: 32, protect: true, observer: true, resume: !!s.session },
+                () => front() && revision === this.revision
+              );
+              this.record(
+                'user',
+                '보호 세션 열기',
+                '사용률 측정과 이벤트 연결',
+                '작업 지시는 보내지 않았습니다.'
+              );
+            } else {
+              const g = {
+                op,
+                authority,
+                until: this.now + hour,
+                left: limit,
+                goal: s.goal,
+                session: s.session,
+                pty: w.pty,
+              };
+              this.grant = g;
+              check(
+                this.record(
+                  'user',
+                  op === 'brief' ? 'AI 브리핑 요청' : op === 'start' ? '한 번 시작' : '위임 시작',
+                  D.levels[level] + ' · 최대 ' + limit + '회',
+                  op === 'arm' ? '진행 상황을 최대 60분 동안 확인합니다.' : '이번 요청만 승인했습니다.',
+                  d
+                ),
+                storage
+              );
+              await this.cycle(g);
+            }
+          }
+          return this.snapshot();
+        } finally {
+          w.update();
+        }
+      }
+      valid(g) {
+        const w = this.w;
+        if (
+          !g ||
+          this.grant !== g ||
+          w.disposed ||
+          w.director !== this ||
+          this.now >= g.until ||
+          !this.store.available ||
+          w.journal.data.goal !== g.goal ||
+          w.pty !== g.pty ||
+          w.auto.armed ||
+          w.coach.arm ||
+          (w.flight.armed && !g.attached) ||
+          (w.journal.data.session !== g.session && w.pending !== g.session)
+        )
+          return false;
+        try {
+          w.routing.assert(g.authority);
+          return true;
+        } catch {
+          return false;
+        }
+      }
+      tick() {
+        const g = this.grant;
+        if (!g) return;
+        if (!this.valid(g) || (g.attached && !this.w.flight.grant?.directed))
+          return this.cancel(
+            this.now >= g.until
+              ? '위임 시간이 끝났습니다.'
+              : g.attached && !this.w.flight.armed
+                ? this.w.flight.note
+                : stale,
+            'pilot'
+          );
+        if (!this.busy && !g.attached) void this.cycle(g);
+      }
+      async cycle(g) {
+        const w = this.w;
+        if (!this.valid(g)) return this.cancel(stale, 'pilot');
+        let changed = false;
+        const job = (this.job = new AbortController());
+        const valid = () => this.job === job && this.valid(g);
+        try {
+          const s = this.facts(),
+            key = this.key(s);
+          const { level } = this.policy;
+          const busy = s.active && s.phase === 'busy';
+          const ready = s.flight.view;
+          const canCheck =
+            ready.level === 'normal' &&
+            !ready.unverified &&
+            budget(s, this.now).left &&
+            w.flight.willFit('coach');
+          if (s.problem || s.phase === 'approval' || s.phase === 'failed' || s.phase === 'ending')
+            return this.cancel(this.decision(s).reason, 'pilot');
+          if (
+            !canCheck ||
+            w.coach.busy ||
+            w.batch.active ||
+            w.validation.busy ||
+            (s.active && !['ready', 'busy'].includes(s.phase)) ||
+            s.helpers.some((h) => h.status === 'running') ||
+            (busy && (level < 3 || g.op === 'brief'))
+          ) {
+            if (g.op !== 'arm') throw Error('진행 중인 작업과 최신 한도, 안전 여유를 확인하세요.');
+            if (!g.waiting) {
+              changed = true;
+              g.waiting = true;
+              this.record(
+                'pilot',
+                '상황 관찰',
+                this.decision(s).reason,
+                '추가 호출 없이 변경을 기다립니다.'
+              );
+            }
+            return;
+          }
+          if (g.checked === key) return;
+          changed = true;
+          g.waiting = false;
+          g.checked = key;
+          const once = g.op !== 'arm';
+          if (!busy && g.op !== 'start') {
+            w.update();
+            const result = await this.advise(w, {
+              ...this.policy,
+              authority: g.authority,
+              valid,
+              signal: job.signal,
+              onDispatch: () => {
+                check(valid() && g.left > 0, stale);
+                g.left--;
+                check(
+                  this.record(
+                    'pilot',
+                    'Claude 자문',
+                    '승인된 요약 범위에서 다음 행동을 확인합니다.',
+                    '브리핑 1회 사용'
+                  ),
+                  storage
+                );
+                w.update();
+              },
+            });
+            check(valid() && this.key(this.facts()) === key && D.valid(result), stale);
+            this.advice = result;
+            this.evaluated = key;
+            this.dismissed = null;
+            const d = this.decision(this.facts());
+            check(this.record('pilot', d.label, d.reason, d.next, d), storage);
+            if (!g.left && !once)
+              this.note = '승인한 호출을 모두 사용했습니다. 추가 요청을 멈췄습니다.';
+            if (
+              once ||
+              !g.left ||
+              d.consensus ||
+              d.action === 'complete' ||
+              ['ask', 'complete', 'hold'].includes(result.action) ||
+              result.consensus ||
+              result.impact === 'high'
+            ) {
+              this.clear();
+              return;
+            }
+          }
+          // Busy attachment only listens for a future, independently validated Stop.
+          // No text is sent to an existing terminal by the scheduler.
+          const current = this.facts();
+          const candidate = () =>
+            this.decision(busy ? { ...this.facts(), phase: 'ready' } : this.facts());
+          const d = candidate();
+          if (!d.auto || !g.left) {
+            if (once || d.consensus || d.action === 'complete') this.cancel(d.reason, 'pilot');
+            return;
+          }
+          const input = {
+            ...this.policy,
+            investigate:
+              d.action === 'investigate' ||
+              (this.evaluated === key && this.advice?.action === 'investigate'),
+            authority: g.authority,
+            reserve: w.flight.config.reserve,
+            max: g.left,
+            until: g.until,
+            wake: false,
+            fallback: '변경 없이 직전 실패 원인 한 가지만 확인하고 사용자에게 인계하세요.',
+            valid: () => valid() && this.key(this.facts()) === key && candidate().auto,
+          };
+          if (current.active) {
+            await w.verifyClaude(g.authority);
+            w.drain();
+            check(input.valid(), stale);
+            check(
+              w.flight.arm(input, () => input.valid(), true),
+              stale
+            );
+            g.attached = true;
+            check(
+              this.record(
+                'pilot',
+                '세션 연결',
+                d.reason,
+                busy
+                  ? '진행 중인 턴의 종료 신호에서 다시 판단합니다.'
+                  : '다음 직접 요청에서 진행 근거를 확인합니다.',
+                d
+              ),
+              storage
+            );
+          } else {
+            await this.launch(w, {
+              ...input,
+              resume: !!s.session,
+              onDispatch: () => {
+                check(this.grant === g && this.job === job && g.left > 0, stale);
+                g.left--;
+                g.attached = true;
+                check(
+                  this.record(
+                    'pilot',
+                    d.label,
+                    d.reason,
+                    '첫 요청을 예약했습니다. 보호된 연결을 확인합니다.',
+                    d
+                  ),
+                  storage
+                );
+              },
+            });
+            if (this.grant !== g) return;
+            g.pty = w.pty;
+            g.session = w.pending || w.journal.data.session;
+            check(g.attached && g.pty && w.flight.grant?.directed, stale);
+          }
+        } catch (error) {
+          if (this.grant === g) {
+            this.cancel(error.message || stale, 'pilot');
+            if (g.op !== 'arm') throw error;
+          }
+        } finally {
+          if (this.job === job) {
+            this.job = null;
+            if (changed) this.w.update();
+          }
+        }
+      }
+      beforeTurn() {
+        const g = this.grant;
+        if (!g?.attached || !this.valid(g) || g.left <= 0) return stale;
+        const d = this.decision(this.facts(), 'stop');
+        if (!d.auto) return d.reason;
+        this.turn = d;
+        return '';
+      }
+      observe(e, output) {
+        if (e.nested || !this.policy.direction || this.w.disposed) return;
+        const g = this.grant;
+        if (g?.attached && output?.decision === 'block' && this.turn) {
+          g.left--;
+          this.record(
+            'pilot',
+            this.turn.label,
+            this.turn.reason,
+            '후속 한 단계를 요청했습니다.',
+            this.turn
+          );
+          this.turn = null;
+        } else if (g?.attached && !this.w.flight.grant?.directed) {
+          this.cancel(this.w.flight.note || stale, 'pilot');
+        } else if (['PermissionRequest', 'StopFailure', 'SessionEnd'].includes(e.kind) && g) {
+          this.cancel(this.decision(this.facts()).reason, 'pilot');
+        } else if (['Stop', 'PermissionRequest', 'StopFailure'].includes(e.kind)) {
+          const d = this.decision(this.facts(), 'update', false);
+          this.record('pilot', d.label, d.reason, d.next, d);
+          this.w.update();
+        } else if (e.kind === 'UserPromptSubmit' && g?.attached) {
+          this.record(
+            'pilot',
+            '진행 확인',
+            '입력과 현재 세션의 연결을 확인했습니다.',
+            '다음 턴 경계에서 다시 판단합니다.'
+          );
+        }
+      }
+    }
+    return { Director };
+  }
+);
+
+</script>
+    <script>// Only usage observations and estimates cross this module's boundary. The browser
+// runs the same accounting against its own in-memory fixture, without host access.
+(function (root, build) {
+  if (typeof module === 'object')
+    module.exports = build(require('./runway.js'), require('./policy.cjs').check);
+  else
+    root.WeaveMeter = build(root.WeaveRunway, (ok, message = '잘못된 요청입니다.') => {
+      if (!ok) throw Error(message);
+    });
+})(globalThis, function (R, check) {
+  'use strict';
+  // Even the cheapest such calls together cover 100% of the newly observed period.
+  const deferredLimit = Math.ceil(100 / Math.min(...Object.values(R.costs).flat()));
+  const holdLifetime = 10 * 60000;
+  const invalidHold = '협업 한도 보호 시간이 지났거나 배정이 바뀌었습니다. 다시 확인하세요.';
+  // A hold belongs to the two meter instances, not a project name, account label or UI ID.
+  // Neither a held call nor a release is a provider observation or a dispatch.
+  function holdDelegation(meters, counts, reserve, now = Date.now()) {
+    check(Number.isSafeInteger(now) && Number.isInteger(reserve) && reserve >= 5 && reserve <= 50);
+    const entries = ['claude', 'codex'].map((provider) => {
+      const m = meters[provider],
+        calls = counts[provider];
+      check(m instanceof Meter && m.provider === provider && Number.isSafeInteger(calls) && calls > 0);
+      m.expire(now);
+      return [m, { calls, reserve, start: now, until: now + holdLifetime }];
+    });
+    // Check and publish all claims synchronously before invoking any observer.
+    for (const [m, item] of entries)
+      check(
+        R.fitsDelegation(m.view(reserve, now), item.calls),
+        (m.provider === 'claude' ? 'Claude Code' : 'Codex') +
+          ' · 구현부터 종합 판단까지 필요한 구독 여유가 부족합니다.'
+      );
+    const hold = Object.freeze({
+      release() {
+        clearTimeout(timer);
+        const changed = entries.filter(([m]) => m.holds.delete(hold));
+        for (const [m] of changed) m.notify();
+      },
+    });
+    const timer = setTimeout(hold.release, holdLifetime);
+    timer.unref?.();
+    for (const [m, item] of entries) m.holds.set(hold, item);
+    try {
+      for (const [m] of entries) m.notify();
+      return hold;
+    } catch (error) {
+      hold.release();
+      throw error;
+    }
+  }
+  // One conservative pool per app instance. No account credentials or private billing endpoints.
+  class Meter {
+    constructor(provider = 'claude') {
+      this.provider = provider;
+      this.windows = {};
+      this.peak = [0, 0];
+      this.pending = [0, 0];
+      this.holds = new Map();
+      this.covered = [0, 0];
+      this.deferred = [[], []];
+      this.lastProbeAt = 0;
+      this.limited = false;
+      this.listeners = new Set();
+      this.waking = null;
+      this.spent = 0;
+    }
+    get keys() {
+      return this.single ? R.keys.slice(0, 1) : R.keys;
+    }
+    notify() {
+      for (const fn of this.listeners) fn();
+    }
+    defer(i, at, amount) {
+      const records = this.deferred[i];
+      records.push({ at, amount });
+      if (records.length > deferredLimit) {
+        records.sort((a, b) => a.at - b.at);
+        records.shift();
+      }
+    }
+    // Claude must start the approved prompt to get a fresh status line. Booking
+    // it never fabricates a reading. Codex can measure first and uses take().
+    reserveProbe(now = Date.now()) {
+      check(this.provider === 'claude' && Number.isSafeInteger(now) && now >= this.lastProbeAt);
+      this.spent++;
+      this.lastProbeAt = now;
+      for (const [i, k] of R.keys.entries()) {
+        const estimate = R.costs.short[i];
+        if (this.windows[k]?.reset > now) this.pending[i] += Math.max(estimate, this.peak[i]);
+        else this.defer(i, now, estimate);
+      }
+      this.notify();
+    }
+    sample(raw, now = Date.now(), { partial = false } = {}) {
+      const clean = R.normalize(raw, now, this.provider);
+      const beforeProbe = now < this.lastProbeAt;
+      const rejected = (item, old) =>
+        !item ||
+        (old &&
+          (now < old.at ||
+            (old.reset > now && (old.minutes !== item.minutes || item.used < old.used))));
+      // Check the complete read before notifying peers or reconciling either period.
+      // A duration change alone is not evidence of a reset in the active period.
+      if (
+        this.provider === 'codex' &&
+        !partial &&
+        this.keys.some((k) => rejected(clean[k], this.windows[k]))
+      )
+        this.unverified = true;
+      let changed = false;
+      for (const [i, k] of R.keys.entries()) {
+        const item = clean[k],
+          old = this.windows[k];
+        if (rejected(item, old)) continue;
+        // Sparse or pre-probe notifications can tighten a known period, never replace it.
+        if (partial || beforeProbe) {
+          if (!old || item.minutes !== old.minutes || item.reset !== old.reset || item.used <= old.used)
+            continue;
+          item.at = old.at;
+        }
+        // Do not let an out-of-order status redraw replenish the same period.
+        if (old && old.reset > now) {
+          item.reset = Math.max(old.reset, item.reset);
+          const delta = item.used - old.used;
+          this.peak[i] = Math.max(this.peak[i], Math.ceil(delta * 10) / 10);
+          // Only reconcile reservations on a verified read. Never credit a later
+          // reservation with a usage increase that preceded it.
+          if (!beforeProbe) {
+            if (partial || this.unverified)
+              this.covered[i] = Math.min(this.pending[i], this.covered[i] + delta);
+            else {
+              this.pending[i] = Math.max(0, this.pending[i] - this.covered[i] - delta);
+              this.covered[i] = 0;
+            }
+          }
+        } else {
+          this.pending[i] = 0;
+          this.covered[i] = 0;
+          this.peak[i] = 0;
+        }
+        if (this.deferred[i].length && !beforeProbe && !partial && !this.unverified) {
+          // The first reading gives a baseline, not proof of payment for a probe
+          // or a reservation made before the secondary window was reported.
+          const minutes = item.minutes ?? [300, 10080][i];
+          const since = item.reset - (minutes + 5) * 60000; // Same tolerance as normalize.
+          for (const call of this.deferred[i]) if (call.at >= since) this.pending[i] += call.amount;
+          this.deferred[i].length = 0;
+        }
+        this.windows[k] = item;
+        changed = true;
+      }
+      if (
+        !partial &&
+        !beforeProbe &&
+        this.limited &&
+        !this.unverified &&
+        this.keys.every((k) => this.windows[k]?.at === now && this.windows[k].used < 100) &&
+        now >= this.retryAfter
+      )
+        this.limited = false;
+      if (changed) this.notify();
+      return changed;
+    }
+    rateLimit(now = Date.now()) {
+      this.limited = true;
+      const blocked = Object.values(this.windows).filter((x) => x.used >= 95 && x.reset > now);
+      this.retryAfter = blocked.length ? Math.max(...blocked.map((x) => x.reset)) : now + 10 * 60000;
+      this.notify();
+    }
+    expire(now) {
+      // A suspended computer may run a request callback before the timeout callback.
+      for (const [hold, item] of this.holds) if (now >= item.until) hold.release();
+    }
+    view(reserve, now = Date.now(), learned, hold) {
+      this.expire(now);
+      if (hold !== undefined) {
+        const item = this.holds.get(hold);
+        check(item && now >= item.start, invalidHold);
+      }
+      if (!this.holds.size) return R.project(this, reserve, now, learned);
+      const held = [0, 0];
+      let holdReserve = 0;
+      for (const [owner, item] of this.holds) {
+        holdReserve = Math.max(holdReserve, item.reserve);
+        if (owner === hold) continue;
+        for (const [i, cost] of R.costs.delegate.entries())
+          held[i] += R.delegationCost(item.calls, cost, Math.max(R.costs.short[i], this.peak[i]));
+      }
+      return R.project({ ...this, held, holdReserve }, reserve, now, learned);
+    }
+    take(kind, reserve, now = Date.now(), learned, hold) {
+      const v = this.view(reserve, now, learned, hold);
+      const choice = v.actions.find((a) => a.kind === kind);
+      check(
+        choice?.ok,
+        v.level === 'normal' || v.level === 'short'
+          ? '이 작업은 안전 여유를 넘을 수 있습니다. 구독 한도를 확인하세요.'
+          : v.why
+      );
+      if (hold !== undefined) {
+        const item = this.holds.get(hold);
+        check(kind === 'delegate' && R.fitsDelegation(v, item.calls), invalidHold);
+        item.calls--;
+        if (!item.calls) this.holds.delete(hold);
+      }
+      this.spent++;
+      choice.estimate.forEach((x, i) => (this.pending[i] += x));
+      if (this.provider === 'codex' && this.single) {
+        const prediction = kind === 'normal' && Number.isFinite(learned?.[1]) ? learned[1] : 0;
+        this.defer(1, now, Math.max(R.costs[kind][1], prediction));
+      }
+      this.notify();
+    }
+  }
+  return { Meter, holdDelegation };
+});
+
+</script>
+    <script>// Offline readings are fixtures. Projections and debits use the desktop meter.
+// Projects in one workspace share the account ledger. Their scenario and
+// learned cost forecasts stay local, including while a session is hidden.
+(function (root, build) {
+  if (typeof module === 'object')
+    module.exports = build(
+      require('../core/meter.cjs'),
+      require('../core/runway.js'),
+      require('../core/adapt.js')
+    );
+  else root.WeavePreviewMeter = build(root.WeaveMeter, root.WeaveRunway, root.WeaveAdapt);
+})(globalThis, function (M, R, A) {
+  'use strict';
+  const { Meter } = M;
+  const reserve = R.defaults().reserve;
+  function create(state, clock = Date.now, pool) {
+    const meters = pool?.meters ?? new Map();
+    let scenario;
+    function read(meter) {
+      const now = clock();
+      const codex = meter.provider === 'codex';
+      const reading = (used_percentage, until, minutes) => ({
+        used_percentage,
+        resets_at: Math.floor(now / 1000) + until * 60,
+        minutes,
+      });
+      return meter.sample(
+        {
+          five_hour: reading(codex ? 19 : 32, 75, 300),
+          seven_day: reading(codex ? 38 : 50, 26 * 60, 10080),
+        },
+        now
+      );
+    }
+    function current(provider) {
+      if (provider !== 'claude' && provider !== 'codex') throw Error('구독을 확인하세요.');
+      // Choosing a different simulated Claude profile swaps the pool. Do not
+      // discard outstanding estimates on an edit to the project classification.
+      const { kind, custom, domain } = state.routing || {};
+      const key =
+        provider === 'codex'
+          ? 'codex'
+          : JSON.stringify([kind, !!custom, kind === 'company' ? domain : '']);
+      if (!meters.has(key)) {
+        const meter = new Meter(provider);
+        read(meter);
+        meters.set(key, meter);
+      }
+      return meters.get(key);
+    }
+    function sample(provider = 'claude') {
+      const ok = read(current(provider));
+      if (provider === 'claude' && ok && scenario === 'cold') scenario = 'normal';
+      if (ok) pool?.changed();
+      return ok;
+    }
+    function reset() {
+      if (!pool) meters.clear();
+      scenario = 'normal';
+      current('claude');
+      current('codex');
+    }
+    reset();
+    // Mask the fixture without replacing its ledger. Selecting another scenario
+    // must never refund a previous request or change the other provider's quota.
+    function setScenario(value) {
+      scenario = value;
+    }
+    function forecast(provider, now) {
+      return provider === state.provider && state.learning
+        ? A.profile(state.learning, now).normal
+        : undefined;
+    }
+    function view(provider = state.provider) {
+      const meter = current(provider);
+      const now = clock();
+      const learned = forecast(provider, now);
+      if (provider === 'claude') {
+        if (scenario === 'cold') return R.project({ provider }, reserve, now, learned);
+        if (scenario === 'limited') {
+          const windows = {
+            ...meter.windows,
+            five_hour: { ...meter.windows.five_hour, used: 100 },
+          };
+          return R.project({ ...meter, windows, limited: true }, reserve, now, learned);
+        }
+      }
+      return meter.view(reserve, now, learned);
+    }
+    function can(kind, provider = state.provider) {
+      return view(provider).actions.some((action) => action.kind === kind && action.ok);
+    }
+    function take(kind, provider = state.provider) {
+      if (!can(kind, provider)) throw Error(view(provider).why);
+      const now = clock();
+      current(provider).take(kind, reserve, now, forecast(provider, now));
+      pool?.changed();
+      return true;
+    }
+    return { view, take, can, setScenario, reset, sample };
+  }
+  return { create };
+});
+
+</script>
+    <script>// Timed, in-memory hook and terminal fixtures. A Stop can request continuation
+// only through the owning project's controller. No command is interpreted.
+(function (root, build) {
+  if (typeof module === 'object') module.exports = build(() => require('../core/clearance.cjs'));
+  else root.WeavePreviewTurns = build(() => root.WeaveClearance);
+})(globalThis, function (getClearance) {
+  'use strict';
+  const docs = [
+    [
+      ['Read', 'docs/guide.md', '예시 안내서의 링크 5개 중 내부 경로 4개를 찾았습니다.'],
+      ['Grep', 'docs/guide.md', '시작 안내, 설정, 문제 해결, 단축키 문서를 가리킵니다.'],
+      '내부 링크 4개를 분리했습니다. 다음은 대상 파일 확인입니다.',
+    ],
+    [
+      ['Glob', 'docs/*.md', '예시 문서 목록과 내부 링크 4개를 대조했습니다.'],
+      ['Read', 'docs/setup.md', '설정 문서의 설치 항목으로 연결되는지 확인했습니다.'],
+      '대상 파일 4개를 찾았습니다. 외부 링크 1개는 별도 확인이 필요합니다.',
+    ],
+    [
+      ['Read', 'docs/guide.md', '외부 주소 1개를 확인 목록에 남겼습니다.'],
+      '예시 내부 링크 4개 확인 · 외부 링크 1개 미검증. 외부 사이트에 접속하지 않았습니다.',
+    ],
+  ];
+  const review = [
+    [
+      ['Read', 'example/plan.md', '예시 계획에서 검토할 항목 두 개를 골랐습니다.'],
+      ['Grep', 'example/plan.md', '정상 입력과 경계 입력의 기대 결과를 구분했습니다.'],
+      '검토 범위를 정했습니다. 다음은 각 입력과 예시 결과의 대조입니다.',
+    ],
+    [
+      ['Glob', 'example/cases/*', '정상 입력과 경계 입력의 예시 두 건을 찾았습니다.'],
+      ['Read', 'example/cases/normal.json', '정상 입력의 기대값과 기록값이 일치합니다.'],
+      '정상 입력 예시를 확인했습니다. 경계 입력 검토가 남았습니다.',
+    ],
+    [
+      ['Read', 'example/cases/boundary.json', '경계 입력에는 기대값만 있고 기록값이 없습니다.'],
+      '예시 두 건 중 정상 입력 한 건을 확인했습니다. 경계 입력은 실행 근거가 더 필요합니다.',
+    ],
+  ];
+  const failure = [
+    [
+      ['Read', 'example/check.json', 'FAIL  예시 결과 파일을 찾을 수 없습니다.', 'PostToolUseFailure'],
+      '검증을 중단했습니다. 다음에 확인할 사항은 결과 파일의 이름입니다.',
+    ],
+    [
+      ['Glob', 'example/*.json', '예시 폴더에는 check.sample.json만 있습니다.'],
+      '검증 결과가 비어 있습니다. 원본 결과를 확인할 때까지 재시도하지 않습니다.',
+    ],
+  ];
+  const permission = [
+    [
+      [
+        'Read',
+        'example/private.json',
+        '권한 요청 예시 · 읽기 전에 범위를 확인하세요. 거절하려면 /deny 를 입력하세요.',
+        'PermissionRequest',
+      ],
+    ],
+  ];
+  const stalled = [['새 도구 실행 근거가 없습니다. 작업 범위를 확인해 주세요.']];
+
+  function scenario(mode, goal) {
+    if (mode === 'approval') return permission;
+    if (mode === 'failure') return failure;
+    if (mode === 'stalled') return stalled;
+    return /링크|안내|문서|\b(?:docs?|links?|guide|readme)\b/i.test(goal) ? docs : review;
+  }
+  function echo(prompt) {
+    const clearance = getClearance();
+    const text = prompt.trim().replace(/[\r\n\t]+/g, ' ');
+    if (
+      !text ||
+      /[<>\p{Bidi_Control}\x00-\x1f\x7f-\x9f]/u.test(text) ||
+      !clearance ||
+      clearance.hasCredential(text)
+    )
+      return '직접 요청 · 내용 생략';
+    return text.length <= 180 ? text : text.slice(0, 179).toWellFormed() + '…';
+  }
+  function create({ state, write, emit, push, onEvent }) {
+    let run;
+    function finish() {
+      clearTimeout(run?.timer);
+      run = undefined;
+    }
+    function live(job) {
+      if (!job || job !== run) return false;
+      if (
+        !state.active ||
+        state.provider !== 'claude' ||
+        state.session !== job.session ||
+        state.routing?.epoch !== job.epoch
+      ) {
+        finish();
+        return false;
+      }
+      return true;
+    }
+    function interrupted() {
+      return state.pendingPermission || ['approval', 'failed', 'ending'].includes(state.phase);
+    }
+    function event(job, kind, tool = '', flags = {}) {
+      push(kind, '', tool);
+      return (
+        live(job) &&
+        onEvent({ kind, tool, automatic: job.automatic || job.turn > 0, ...flags }) === true
+      );
+    }
+    function schedule(job) {
+      // Each turn takes the same time regardless of how many tools are shown.
+      const delay = 3600 / job.plan[job.turn].length;
+      job.timer = setTimeout(() => {
+        if (live(job)) step();
+      }, delay);
+    }
+    function start({ automatic = false, prompt = '', mode = 'normal', resume = false } = {}) {
+      if (live(run) || !state.active || state.provider !== 'claude' || interrupted() || !state.session)
+        return false;
+      const job = (run = {
+        session: state.session,
+        epoch: state.routing?.epoch,
+        automatic,
+        turn: 0,
+        index: 0,
+        plan: scenario(mode, state.goal || (automatic ? '' : prompt)),
+      });
+      state.phase = 'busy';
+      const title = automatic ? (resume ? '승인한 작업 재개' : '승인한 작업 시작') : echo(prompt);
+      write('\r\n❯ ' + title + '\r\n  오프라인 예시 · 실제 파일 접근이나 모델 호출 없음\r\n');
+      event(job, 'UserPromptSubmit');
+      if (live(job)) schedule(job);
+      return true;
+    }
+    function step() {
+      const job = run;
+      if (!live(job)) return false;
+      if (interrupted()) {
+        finish();
+        emit();
+        return false;
+      }
+      clearTimeout(job.timer);
+      const turn = job.plan[job.turn];
+      const item = turn[job.index++];
+      if (typeof item === 'string') {
+        write('● ' + item + '\r\n');
+        state.phase = 'ready';
+        const done = job.turn + 1 === job.plan.length && job.plan !== stalled;
+        const next = event(job, 'Stop', '', {
+          summary: item,
+          done,
+          halt: done,
+          idle: true,
+          chain: job.turn > 0,
+          progress: turn.length > 1,
+          failed: job.plan === failure && job.turn === 0,
+        });
+        if (!live(job)) return true;
+        if (next && !interrupted() && job.turn + 1 < job.plan.length) {
+          job.turn++;
+          job.index = 0;
+          state.phase = 'busy';
+          write(
+            '  오토파일럿 · ' +
+              (job.plan === failure ? '실패 원인 한 가지 확인' : '다음 단계 진행') +
+              '\r\n'
+          );
+        } else finish();
+      } else {
+        const [tool, path, result, kind = 'PostToolUse'] = item;
+        write('● ' + tool + '(' + path + ')\r\n  └  ' + result + '\r\n');
+        if (kind === 'PermissionRequest') state.phase = 'approval';
+        event(job, kind, tool, { summary: result });
+        if (!live(job)) return true;
+        if (kind === 'PermissionRequest') finish();
+      }
+      if (live(job)) schedule(job);
+      emit();
+      return true;
+    }
+    function cancel() {
+      if (!live(run)) return false;
+      const job = run;
+      finish();
+      if (interrupted()) {
+        emit();
+        return false;
+      }
+      state.phase = 'ready';
+      write('  Esc · 예시 턴을 중지했습니다.\r\n');
+      push('Interrupt', '', '');
+      onEvent({ kind: 'Interrupt', tool: '', automatic: job.automatic || job.turn > 0 });
+      emit();
+      return true;
+    }
+    return {
+      start,
+      step,
+      cancel,
+      get running() {
+        return live(run);
+      },
+    };
+  }
+  return { create };
+});
+
+</script>
+    <script>// In-memory adapters for the same Director used in the Windows main process.
+// No desk bridge, real credentials, subprocesses, disk access or network calls.
+(function (root) {
+  'use strict';
+  const R = WeaveRunway;
+  function check(ok, why = '요청을 확인하세요.') {
+    if (!ok) throw Error(why);
+  }
+  function text(value, max = 500) {
+    check(typeof value === 'string' && value.length <= max && !value.includes('\0'));
+    return value.trim();
+  }
+  // Model responses are illustrative. Nothing here certifies a real task or
+  // promotes the simulated wording to a verified criterion.
+  function assessment(s, direction) {
+    const first = WeaveLens.safe(direction.split('\n')[0], 300).toWellFormed();
+    const draft = first.replace(/^(?:목표|goal)\s*[:·]\s*/i, '');
+    const explicit = first !== draft;
+    const related =
+      !!s.goal && s.goal.split(/\s+/).some((word) => word.length >= 2 && first.includes(word));
+    const goal = (!s.goal || explicit || related) && draft ? draft : s.goal || '확인할 결과 정하기';
+    const gap = WeaveCriteria.summary(s);
+    const permission = s.phase === 'approval';
+    const next = gap.first?.title || s.tasks?.find((t) => !t.waiting)?.title;
+    const docs = /링크|안내|문서|\b(?:docs?|links?|guide|readme)\b/i.test(goal);
+    const failed = WeaveLens.signal(s.events).failures > 0;
+    const answer = {
+      action: 'continue',
+      impact: 'low',
+      consensus: false,
+      goal,
+      done: gap.total ? '등록된 기준에서 확인한 근거만 반영했습니다.' : '검증된 완료 기준이 없습니다.',
+      current: s.active
+        ? '최근 턴의 진행 근거를 검토했습니다.'
+        : s.session
+          ? '중단한 대화와 현재 목표를 대조했습니다.'
+          : '첫 작업의 범위를 확인했습니다.',
+      remaining: next
+        ? '다음 항목 · ' + next
+        : docs
+          ? '내부 링크의 대상 파일과 외부 주소를 구분해 확인하세요.'
+          : '정상 입력과 경계 입력의 근거를 확인하세요.',
+      next: docs
+        ? '사용 안내의 내부 링크부터 확인하세요.'
+        : '예시 계획에서 가장 작은 검증 항목부터 확인하세요.',
+      reason: '현재 목표 안에서 한 단위씩 검증할 수 있습니다.',
+    };
+    if (s.name === 'ledger-api' && gap.blocked)
+      Object.assign(answer, {
+        done: '순차 재시도 시 기존 승인을 반환했습니다.',
+        current: '동시 요청 4건에서 중복 승인이 관찰됐습니다.',
+        remaining: '키를 먼저 선점한 뒤 동일한 조건으로 재검증하세요.',
+      });
+    if (permission || gap.blocked || gap.stale || goal !== s.goal)
+      Object.assign(answer, {
+        action: 'ask',
+        consensus: true,
+        impact: permission ? 'high' : 'medium',
+        reason: goal !== s.goal ? '목표 초안을 확인해야 합니다.' : '진행을 막는 조건이 남아 있습니다.',
+        next: goal !== s.goal ? '제안된 목표를 검토하세요.' : '범위와 검증 근거를 확인하세요.',
+      });
+    else if (failed)
+      Object.assign(answer, {
+        action: 'investigate',
+        impact: 'medium',
+        reason: '도구 실패가 기록됐습니다.',
+        next: '원인을 한 가지만 확인하세요.',
+      });
+    return answer;
+  }
+
+  class MemoryStore {
+    constructor(w) {
+      this.rows = w.rows;
+      this.key = w.storageKey;
+      this.available = true;
+    }
+    load() {
+      return this.rows.get(this.key);
+    }
+    save(data) {
+      this.rows.set(this.key, data);
+    }
+  }
+  const { Director } = WeaveDirectorEngine({
+    D: WeaveDirector,
+    check,
+    text,
+    hasCredential: WeaveClearance.hasCredential,
+    abstain: WeaveLens.abstain,
+    budget: WeaveChecks.budget,
+    randomInt: () => crypto.getRandomValues(new Uint32Array(1))[0] + 1,
+    DirectorStore: MemoryStore,
+    async advise(w, request) {
+      check(request.valid());
+      const answer = assessment(w.journal.data, request.direction);
+      w.reserve('coach');
+      request.onDispatch();
+      // Keep an actual cancellation boundary between billing and completion.
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(resolve, 520);
+        request.signal.addEventListener(
+          'abort',
+          () => {
+            clearTimeout(timer);
+            reject(Error('브리핑을 중지했습니다.'));
+          },
+          { once: true }
+        );
+      });
+      check(request.valid());
+      return answer;
+    },
+    async launchDirector(w, input) {
+      check(input.valid() && !w.pty && !w.flight.armed);
+      w.reserve('normal');
+      w.flight.attach(input, true);
+      input.onDispatch();
+      w.open(input.resume, true);
+    },
+  });
+
+  function create({ state: s, api, push, emit, cancel, charge, pool }) {
+    const meter = WeavePreviewMeter.create(s, Date.now, pool);
+    const rows = new Map();
+    let mode = 'normal',
+      last = '',
+      protectedSession = true,
+      queued,
+      heartbeat;
+    let director;
+    const turns = WeavePreviewTurns.create({
+      state: s,
+      write: (data) => api.write(data),
+      emit,
+      push,
+      onEvent: observe,
+    });
+    const scope = () => [s.provider, s.routing.epoch].join('/');
+    const flight = {
+      clock: Date.now,
+      config: R.defaults(),
+      grant: null,
+      note: '',
+      get armed() {
+        return !!this.grant;
+      },
+      willFit(kind) {
+        return meter.can(kind);
+      },
+      cancel(note) {
+        if (!this.grant) return;
+        this.note = note;
+        this.grant = null;
+        queued = null;
+      },
+      attach(input, initial) {
+        const left = input.max - Number(initial);
+        this.grant = {
+          directed: true,
+          started: !initial && s.phase === 'busy',
+          owner: director.grant,
+          progress: false,
+          handled: false,
+          chain: false,
+          finish: !left || input.investigate,
+          left,
+          fallback: input.fallback,
+        };
+        this.note = initial
+          ? '첫 요청 확인 중'
+          : this.grant.started
+            ? '현재 턴의 종료 신호 대기'
+            : '다음 직접 요청 대기';
+      },
+      arm(input, confirm) {
+        check(protectedSession && s.active && !this.armed && confirm());
+        this.attach(input, false);
+        return true;
+      },
+      snapshot() {
+        const g = this.grant;
+        return {
+          enabled: protectedSession,
+          config: this.config,
+          armed: !!g,
+          status: g ? (g.started ? 'active' : 'armed') : this.note ? 'hold' : 'off',
+          note: this.note,
+          remaining: g?.left || 0,
+          until: g?.owner?.until || 0,
+          wakesLeft: 0,
+          wakeAt: 0,
+          history: [],
+          view: meter.view(),
+          intent: g
+            ? {
+                failed: !!g.failed,
+                handled: g.handled,
+                progress: !g.started || g.progress,
+                finish: !!g.finish,
+              }
+            : null,
+        };
+      },
+    };
+    const w = {
+      rows,
+      flight,
+      journal: { data: s },
+      cap: { hooks: true, batch: true },
+      get cwd() {
+        return s.cwd;
+      },
+      get storageKey() {
+        const { scope, domain, kind, custom } = s.routing;
+        // Like the host, restore history for this profile and work scope only.
+        // Runtime approvals still use the strictly increasing routing epoch.
+        return JSON.stringify([s.provider, scope, domain, kind, !!custom]);
+      },
+      get director() {
+        return director;
+      },
+      get pty() {
+        return s.active ? s.session : null;
+      },
+      get batch() {
+        return { run: api.run, active: api.run?.status === 'running' };
+      },
+      get coach() {
+        return {
+          current: s.coach.override || s.coach.global,
+          arm: !!s.coach.until,
+          busy: s.coach.status === 'working',
+        };
+      },
+      get validation() {
+        return { busy: s.checks?.[0]?.status === 'running' };
+      },
+      get auto() {
+        return { armed: s.armed };
+      },
+      routing: {
+        get settings() {
+          return s.routing;
+        },
+        assert(grant) {
+          check(
+            grant === scope() &&
+              s.provider === 'claude' &&
+              s.routing.privateClaude &&
+              s.routing.scope !== 'unset',
+            '예시 프로젝트와 계정을 확인하세요.'
+          );
+        },
+      },
+      privateGrant() {
+        const key = scope();
+        this.routing.assert(key);
+        return key;
+      },
+      async verifyClaude(grant) {
+        this.routing.assert(grant);
+      },
+      drain() {},
+      setGoal(value) {
+        if (s.goal !== value) s.criteria = WeaveCriteria.invalidate(s.criteria, 'goal');
+        s.goal = value;
+        cancel();
+      },
+      reserve(kind) {
+        check(meter.can(kind), meter.view().why);
+        check(charge(kind === 'coach' ? 'coach' : 'turn'), '프로젝트 자동 호출 한도를 확인하세요.');
+        meter.take(kind);
+      },
+      async startChecked(options, valid) {
+        check(valid() && !s.active);
+        if (mode === 'cold') {
+          meter.sample();
+          mode = 'normal';
+        }
+        this.open(options.resume, false);
+      },
+      open(resume, automatic) {
+        check(!s.active && s.provider === 'claude');
+        if (!resume) s.session = crypto.randomUUID();
+        check(s.session);
+        protectedSession = true;
+        Object.assign(s, { active: true, seen: true, phase: 'ready', observerMuted: false });
+        push('SessionStart');
+        api.write('\r\n  Claude Code · ' + (resume ? '대화 재개' : '새 세션') + ' · 오프라인 예시\r\n');
+        if (automatic) queued = { automatic: true, mode, resume };
+        else api.write('  한도 보호 연결 · 직접 요청을 기다립니다.\r\n');
+      },
+      snapshot() {
+        return { ...s, flight: flight.snapshot() };
+      },
+      update() {
+        // start() must see the fully attached grant and the new session ID.
+        if (queued && !director.busy && director.grant?.attached) {
+          const next = queued;
+          queued = null;
+          if (!turns.start(next)) director.cancel('예시 세션 연결을 확인하세요.', 'pilot');
+        }
+        emit();
+        schedule();
+      },
+    };
+    function schedule() {
+      clearTimeout(heartbeat);
+      if (director.armed)
+        heartbeat = setTimeout(() => {
+          director.tick();
+          schedule();
+        }, 1000);
+    }
+    function observe(e) {
+      // Only fixture captions reach the preview. Keep the event journal metadata-only.
+      last = e.summary || (e.kind === 'Interrupt' ? '예시 턴을 중지했습니다.' : '');
+      const g = flight.grant;
+      let output;
+      if (g) {
+        if (!director.valid(g.owner)) flight.cancel('위임 상태 변경');
+        else if (['PermissionRequest', 'StopFailure', 'SessionEnd', 'Interrupt'].includes(e.kind))
+          flight.cancel('권한, 중단 또는 세션 종료 · 직접 확인하세요.');
+        else if (e.kind === 'UserPromptSubmit') {
+          if (g.started) flight.cancel('새 직접 요청 · 기존 진행 해제');
+          else {
+            g.started = true;
+            g.progress = true;
+            flight.note = '방향과 중단 조건을 요청에 연결했습니다.';
+          }
+        } else if (e.kind === 'PostToolUse' || e.kind === 'PostToolUseFailure') {
+          g.progress = true;
+          if (e.kind === 'PostToolUseFailure') g.failed = true;
+        } else if (e.kind === 'Stop') {
+          const progress = e.progress !== false && g.progress;
+          const choice = R.decision(
+            meter.view(),
+            { ...flight.config, fallback: g.fallback },
+            {
+              blocked: !!e.halt || g.chain !== e.chain,
+              remaining: g.left,
+              progress,
+              failed: g.failed,
+              handled: g.handled,
+            }
+          );
+          if (g.finish) flight.cancel('마지막 승인 단계를 마쳤습니다. 결과를 확인하세요.');
+          else if (e.halt) flight.cancel('완료 또는 판단 요청 신호 · 근거를 확인하세요.');
+          else if (!['normal', 'short'].includes(choice.kind)) flight.cancel(choice.text);
+          else {
+            const hold = director.beforeTurn(e);
+            if (hold) flight.cancel(hold);
+            else {
+              try {
+                w.reserve(choice.kind);
+                g.left--;
+                g.chain = true;
+                g.progress = false;
+                g.handled ||= !!g.failed;
+                g.failed = false;
+                g.finish = !g.left || choice.kind === 'short';
+                flight.note = g.finish ? '마지막 승인 단계' : '다음 한 단위를 요청했습니다.';
+                output = { decision: 'block' };
+              } catch (error) {
+                flight.cancel(error.message);
+              }
+            }
+          }
+        }
+      }
+      director.observe(e, output);
+      emit();
+      return output?.decision === 'block';
+    }
+    function rebind() {
+      last = '';
+      clearTimeout(heartbeat);
+      queued = null;
+      flight.grant = null;
+      flight.note = '';
+      director = new Director(w);
+    }
+    rebind();
+    return {
+      snapshot() {
+        const state = w.snapshot();
+        const data = director.snapshot(state);
+        return {
+          ...state,
+          otherQuota: meter.view(s.provider === 'codex' ? 'claude' : 'codex'),
+          director: { ...data, persistent: false },
+          preview: { scenario: mode, last, running: turns.running, waiting: !!director.grant?.waiting },
+        };
+      },
+      seed(goal, direction) {
+        check(!s.active && !s.session && !s.goal && !director.history.length);
+        director.save({ goal, direction, level: 4 });
+      },
+      async command(req) {
+        const owner = director;
+        const answer = await owner.command(
+          req,
+          (...args) => directorUI.confirm(...args),
+          () => req.op === 'stop' || api.isCurrent?.() !== false
+        );
+        return { ...answer, persistent: false };
+      },
+      stop(reason) {
+        director.cancel(reason);
+      },
+      changed(reason) {
+        director.changed(reason);
+      },
+      get active() {
+        return director.active;
+      },
+      get running() {
+        return turns.running;
+      },
+      user(prompt) {
+        if (turns.running || s.phase === 'approval')
+          throw Error('현재 턴이나 권한 요청을 먼저 확인하세요.');
+        return turns.start({ prompt, mode });
+      },
+      deny() {
+        last = '예시 권한 요청을 거절했습니다. 요청한 파일을 읽지 않았습니다.';
+        s.phase = 'ready';
+        push('Stop');
+        api.write('  예시 요청 거절 · 현재 읽은 코드만 근거로 사용합니다.\r\n');
+      },
+      interrupt() {
+        return turns.cancel();
+      },
+      step() {
+        return turns.step();
+      },
+      scenario(value) {
+        check(
+          ['normal', 'cold', 'limited', 'approval', 'failure', 'stalled'].includes(value) &&
+            !turns.running &&
+            !director.busy &&
+            (!director.armed || director.grant.waiting),
+          '진행 중인 예시 작업을 먼저 확인하세요.'
+        );
+        mode = value;
+        meter.setScenario(value);
+        if (value === 'normal' && meter.view().level === 'unknown') meter.sample();
+        emit();
+        director.tick();
+      },
+      refreshAccount() {
+        meter.sample('codex');
+        emit();
+      },
+      manual({ observer = true, protect = true }) {
+        check(!director.active, '프로젝트 오토파일럿을 먼저 중지하세요.');
+        last = '';
+        protectedSession = !!(observer && protect);
+        s.observerMuted = !observer;
+        if (mode === 'cold' && protectedSession) {
+          meter.sample();
+          mode = 'normal';
+        }
+      },
+      rebind,
+      reset() {
+        rows.clear();
+        mode = 'normal';
+        meter.reset();
+        protectedSession = true;
+        rebind();
+      },
+    };
+  }
+  root.WeaveDirectorDemo = { create };
+})(globalThis);
+
+</script>
+    <script>'use strict';
 // Only the host reads login status or chooses a local profile. These controls
 // display classifications and predict the effect of edits without granting access.
 const routingUI = (() => {
@@ -23404,16 +25197,18 @@ const routingUI = (() => {
       putText(directRule, type.value === 'personal' ? '개인 계정 확인 후 허용' : '차단');
       putText(teamRule, teamText(type.value, known));
       domain.setAttribute('aria-invalid', String(invalid));
-      putText(
-        help,
-        invalid
-          ? '회사 이메일에서 @ 뒤의 도메인만 입력하세요. Gmail은 개인 계정입니다.'
-          : profile.value === 'choose'
-            ? example
-              ? '예시 프로필을 사용하며 실제 폴더를 열지 않습니다.'
-              : '저장할 때 프로젝트 밖에서 해당 계정으로 로그인한 Claude 설정 폴더를 선택하세요.'
-            : '회사 계정은 도메인이 정확히 일치할 때만 구분합니다. 이메일 주소는 입력하지 마세요.'
-      );
+      const guidance = invalid
+        ? '회사 이메일에서 @ 뒤의 도메인만 입력하세요. Gmail은 개인 계정입니다.'
+        : profile.value === 'choose'
+          ? example
+            ? '예시 프로필을 사용하며 실제 폴더를 열지 않습니다.'
+            : '저장할 때 프로젝트 밖에서 해당 계정으로 로그인한 Claude 설정 폴더를 선택하세요.'
+          : '회사 계정은 도메인이 정확히 일치할 때만 구분합니다. 이메일 주소는 입력하지 마세요.';
+      const notice =
+        example && dirty && !invalid
+          ? ' 변경하면 이전 Claude 대화 이어가기가 해제되고 검토 결과와 학습이 초기화됩니다. 프로젝트 기록과 작성 중인 입력은 유지됩니다.'
+          : '';
+      putText(help, guidance + notice);
       show(lock, !!saved.locked);
       probe.disabled = pending || dirty || stale || !owner.routeProbe;
       save.disabled = pending || blocked || invalid || !dirty || !owner.routeSave;
@@ -23476,7 +25271,14 @@ const routingUI = (() => {
       note.textContent = '';
       refresh();
     };
-    load(state.routing || { scope: 'unset', kind: 'unknown', reason: 'unchecked', locked: true });
+    load(
+      (example ? owner.inspect().routing : state.routing) || {
+        scope: 'unset',
+        kind: 'unknown',
+        reason: 'unchecked',
+        locked: true,
+      }
+    );
     refresh();
     panel.append(
       group('routeHeader', deskName, badge),
@@ -23541,18 +25343,11 @@ const subscriptions = (() => {
     );
   }
   function quota(k, now = Date.now()) {
-    if (!example) return k === provider() ? state.flight.view : state.otherQuota;
-    return WeaveRunway.project(
-      {
-        windows: {
-          five_hour: { used: k === 'codex' ? 19 : 32, reset: now + 75 * 60000, at: now },
-          seven_day: { used: k === 'codex' ? 38 : 50, reset: now + 26 * 3600000, at: now },
-        },
-      },
-      15,
-      now
-    );
+    // Dashboard, team planner and project autopilot share one pair of readings.
+    const measured = k === provider() ? state.flight?.view : state.otherQuota;
+    return measured || WeaveRunway.project({ provider: k }, 15, now);
   }
+  const directing = () => state.director?.armed || state.director?.busy;
   // The displayed balance has already deducted the undispatched stages.
   // Keep this separate from requests already sent but not yet observed.
   function holdText(view) {
@@ -23579,7 +25374,9 @@ const subscriptions = (() => {
         'small',
         '',
         fresh
-          ? fmt(r.reset) + ' 초기화 예정' + (r.pending ? ' · 미반영 요청 차감' : '')
+          ? fmt(r.reset) +
+              ' 초기화 예정' +
+              (r.pending ? ' · 미반영 ' + Number(r.pending.toFixed(2)) + '%p 차감' : '')
           : '새 관측값 대기'
       )
     );
@@ -23628,6 +25425,7 @@ const subscriptions = (() => {
         state.active ||
         state.checking ||
         state.flight?.armed ||
+        directing() ||
         state.coach?.status === 'working'
       );
       actions.append(pick);
@@ -23657,7 +25455,7 @@ const subscriptions = (() => {
     const panel = $('subPanel');
     if (!panel) return;
     const old = document.activeElement.id;
-    const block = state.flight?.armed || state.active;
+    const block = directing() || state.flight?.armed || state.active;
     const intro = group(
       'subHead',
       node('strong', '', state.name),
@@ -23671,7 +25469,11 @@ const subscriptions = (() => {
         node(
           'strong',
           '',
-          block ? '세션을 종료하면 구독을 바꿀 수 있습니다.' : '목표와 검증 근거는 프로젝트에 남습니다.'
+          directing()
+            ? '자동 개입을 중지하고 세션을 종료하면 구독을 바꿀 수 있습니다.'
+            : block
+              ? '세션을 종료하면 구독을 바꿀 수 있습니다.'
+              : '목표와 검증 근거는 프로젝트에 남습니다.'
         ),
         node(
           'p',
@@ -23715,9 +25517,13 @@ const subscriptions = (() => {
           handoff();
         })
       );
-    if (state.flight?.armed) actions.push(button('자동 진행 해제', () => api.autopilot(false)));
+    if (directing())
+      actions.push(
+        button('자동 개입 중지', () => api.director({ op: 'stop', revision: state.director.revision }))
+      );
+    else if (state.flight?.armed) actions.push(button('자동 진행 해제', () => api.autopilot(false)));
     else if (state.active) actions.push(button('세션 종료', () => api.stop()));
-    if (!state.active && !state.flight?.armed) {
+    if (!block) {
       for (const resume of state.session ? [true, false] : [false]) {
         const go = button(
           resume ? '최근 대화 이어가기' : '새 세션 시작',
@@ -24731,10 +26537,43 @@ const flightUI = (() => {
   let refresh,
     stamp = '',
     demoNow;
+  function projectUsage(view, reserve) {
+    return R.project(
+      {
+        windows: Object.fromEntries(
+          view.rows.map(({ at, used, reset, minutes }, i) => [
+            R.keys[i],
+            at ? { at, used, reset, minutes } : undefined,
+          ])
+        ),
+        limited: view.level === 'limited',
+        provider: state.provider,
+        single: view.rows.length === 1,
+        unverified: view.unverified,
+        pending: view.rows.map((x) => x.pending || 0),
+        held: view.rows.map((x) => x.held || 0),
+        holdReserve: view.holdReserve,
+        peak: view.actions
+          .find((a) => a.kind === 'short')
+          .estimate.map((x, i) => (x > R.costs.short[i] ? x : 0)),
+      },
+      reserve,
+      Date.now(),
+      learningUI.profile().normal
+    );
+  }
   const sample = (step, cfg) => {
+    if (step === 0)
+      return {
+        enabled: true,
+        config: cfg,
+        view: projectUsage(state.flight.view, cfg.reserve),
+        armed: false,
+        status: 'off',
+        note: '',
+      };
     const now = demoNow;
     const [a, b, end] = [
-      [32, 50, 75],
       [79, 50, 36],
       [91, 60, 14],
       [91, 60, -1],
@@ -24744,20 +26583,20 @@ const flightUI = (() => {
       [74, 51, 95],
       [5, 48, 299],
       [65, 50, 75],
-    ][step];
+    ][step - 1];
     const view = R.project(
       {
         provider: state.provider,
         ...(step === 9 ? { held: [8, 2], holdReserve: 20 } : {}),
         windows: {
           five_hour: {
-            used: isCodex() && !step ? 19 : a,
+            used: a,
             minutes: 300,
             reset: now + end * 60000,
             at: now,
           },
           seven_day: {
-            used: isCodex() && !step ? 38 : b,
+            used: b,
             minutes: 10080,
             reset: now + 26 * 3600000,
             at: now,
@@ -24771,9 +26610,8 @@ const flightUI = (() => {
     return { enabled: true, config: cfg, view, armed: false, status: 'off', note: '' };
   };
   function live() {
-    if (!example) return state.flight;
-    if (!demoNow) demoNow = Date.now();
-    return sample(0, R.defaults());
+    if (example && !demoNow) demoNow = Date.now();
+    return state.flight;
   }
   function sync() {
     const f = live(),
@@ -24829,6 +26667,7 @@ const flightUI = (() => {
               ' · 안전 여유 ' +
               v.reserve +
               '%' +
+              (r.pending ? ' · 미반영 ' + Number(r.pending.toFixed(2)) + '%p 차감' : '') +
               (r.held ? ' · 협업 보호분 ' + Number(r.held.toFixed(2)) + '%p 차감' : '');
             const reset = node('small', 'quotaReset', when(r.reset) + ' 초기화 예정');
             reading.append(reset);
@@ -24923,7 +26762,7 @@ const flightUI = (() => {
     panel.append(horizon);
     const scenario = select(
       [
-        '여유 있음',
+        '현재 예시 사용량',
         '안전 여유에 근접',
         '5시간 한도 임박',
         '초기화 시각 경과',
@@ -25047,31 +26886,7 @@ const flightUI = (() => {
         days: Number(days.value),
       };
       const current = example ? sample(+scenario.value, plan) : liveState;
-      const view = example
-        ? current.view
-        : R.project(
-            {
-              windows: Object.fromEntries(
-                current.view.rows.map(({ at, used, reset, minutes }, i) => [
-                  R.keys[i],
-                  at ? { at, used, reset, minutes } : undefined,
-                ])
-              ),
-              limited: current.view.level === 'limited',
-              provider: state.provider,
-              single: current.view.rows.length === 1,
-              unverified: current.view.unverified,
-              pending: current.view.rows.map((x) => x.pending || 0),
-              held: current.view.rows.map((x) => x.held || 0),
-              holdReserve: current.view.holdReserve,
-              peak: current.view.actions
-                .find((a) => a.kind === 'short')
-                .estimate.map((x, i) => (x > R.costs.short[i] ? x : 0)),
-            },
-            plan.reserve,
-            Date.now(),
-            learningUI.profile().normal
-          );
+      const view = example ? current.view : projectUsage(current.view, plan.reserve);
       const failed = example && +scenario.value === 6;
       if (example) current.intent = { failed };
       const projection = continuityUI.forecast(
@@ -29279,6 +31094,13 @@ const directorUI = (() => {
     coach: ['턴 개입 설정', '#lensPolicy'],
     tasks: ['할 일 확인', '#workTasks .workTask'],
   };
+  // A new step may be possible even though the last delegation handed back
+  // control. Show the handback first, leaving the host's policy unchanged.
+  const handedBack = (d) =>
+    !d.armed && !d.busy && d.needsReview && ['continue', 'investigate'].includes(d.decision.action);
+  const destination = () =>
+    destinations[snapshot.decision.target] ||
+    ((handedBack(snapshot) || (example && api.trial)) && state.active && destinations.terminal);
   const put = (id, value) => putText($(id), value ?? '');
   const editing = () => $('dialog').open && !!$('directorPanel');
   const fields = ['Goal', 'Direction', 'Level'];
@@ -29289,7 +31111,7 @@ const directorUI = (() => {
     minute: '2-digit',
     hour12: false,
   });
-  let owner, scope, snapshot, original, dirty, pending, error, historyStamp;
+  let owner, scope, snapshot, original, dirty, pending, error, historyStamp, consent;
   const saved = () => [state.goal || '', snapshot.direction, String(snapshot.level)];
   const changed = (values) => fields.some((field, i) => $(`director${field}`).value !== values[i]);
   function reset() {
@@ -29302,20 +31124,23 @@ const directorUI = (() => {
   function status(d) {
     if (d.busy) return '판단 중';
     if (d.armed) return (d.level <= 2 ? 'AI 관찰' : '자동 개입') + ' · ' + d.left + '회 남음';
+    if (d.needsReview || (d.decision.consensus && d.direction)) return '확인 필요';
     return d.enabled ? '로컬 관찰' : '로컬 전용';
   }
   function renderLauncher() {
     const d = snapshot;
     show($('director'), !!d);
+    show($('tryDirector'), !!(example && !api.secondary && d && !d.direction && !d.armed && !d.busy));
     show($('directorQuickStop'), !!(d?.armed || d?.busy));
     if (!d) return;
-    const badge = !d.armed && !d.busy && d.decision.consensus && d.direction ? '확인 필요' : status(d);
-    const summary = d.direction ? d.decision.reason : '목표와 작업 방향 설정';
+    const badge = status(d);
+    const summary =
+      handedBack(d) && d.note ? d.note : d.direction ? d.decision.reason : '목표와 작업 방향 설정';
     put('directorState', badge);
     put('directorSummary', summary);
     const mode = d.busy || d.armed ? 'active' : badge === '확인 필요' ? 'ask' : 'local';
     if ($('director').dataset.mode !== mode) $('director').dataset.mode = mode;
-    const title = ['프로젝트 오토파일럿', status(d), summary].join(' · ');
+    const title = ['프로젝트 오토파일럿', badge, summary].join(' · ');
     if ($('director').title !== title) $('director').title = title;
     $('directorQuickStop').disabled = pending?.op === 'stop';
   }
@@ -29376,7 +31201,15 @@ const directorUI = (() => {
 
   function renderDecision() {
     const d = snapshot;
-    const decision = d.decision;
+    const decision = handedBack(d)
+      ? {
+          ...d.decision,
+          label: '결과 확인',
+          reason: d.note || '자동 개입이 종료됐습니다.',
+          next: '터미널 출력과 개입 기록을 확인한 뒤 다음 작업을 결정하세요.',
+          auto: false,
+        }
+      : d.decision;
     put('directorStatus', status(d) + (d.armed && d.until ? ' · ' + time(d.until) + '까지' : ''));
     put('directorProject', state.name);
     put(
@@ -29406,11 +31239,53 @@ const directorUI = (() => {
     put('directorProposedGoal', proposed);
     put('directorGoalNote', example ? '' : '반영하면 목표를 평문으로 저장하고 이전 위임을 해제합니다.');
     put('directorNote', [decision.next, decision.reason].includes(d.note) ? '' : d.note);
-    const link = destinations[decision.target];
+    const link = destination();
     show($('directorFollow'), !!link);
     if (link) put('directorFollow', link[0]);
     renderHistory(d.history);
     controls();
+  }
+
+  function previewHint(preview) {
+    if (state.phase === 'approval' && state.provider === 'claude')
+      return preview.last ? '' : '터미널에 /deny 를 입력하면 예시 권한 요청을 거절합니다.';
+    if (preview.running)
+      return preview.last ? '' : '예시 턴 진행 중 · 다음 이벤트가 자동으로 표시됩니다.';
+    if (preview.waiting && ['cold', 'limited'].includes(preview.scenario))
+      return '예시 상황을 ‘정상 진행’으로 바꾸면 한도를 다시 확인합니다.';
+    if (!api.trial || !snapshot.enabled || snapshot.busy) return '';
+    if ((snapshot.armed || !preview.last) && state.phase === 'ready')
+      return '터미널에 요청을 입력하면 예시 턴이 시작됩니다.';
+    if (state.active && state.phase === 'ready')
+      return '다른 상황을 선택하고 터미널에 요청을 입력하세요. 세션을 종료하면 시작 단계부터 다시 체험할 수 있습니다.';
+    return '';
+  }
+
+  function previewControls(locked) {
+    const preview = state.preview;
+    show($('directorPreview'), example && !!preview);
+    if (!example || !preview) return;
+    const scenario = $('directorScenario');
+    if (scenario.value !== preview.scenario) scenario.value = preview.scenario;
+    scenario.disabled =
+      locked || preview.running || (snapshot.armed && !preview.waiting) || !snapshot.enabled;
+    show($('directorTry'), !api.trial);
+    $('directorTry').disabled = locked || dirty;
+    show($('directorStep'), !!preview.running);
+    $('directorStep').disabled = locked;
+    const budget = WeaveChecks.budget(state);
+    const usage = (state.flight?.view?.rows || []).map(
+      (r) => r.label + ' ' + (r.status === 'fresh' ? Math.floor(r.left * 10) / 10 + '%' : '미확인')
+    );
+    put(
+      'directorUsage',
+      ['호출 잔여 ' + budget.left + '/' + budget.limit + '회', ...usage].join(' · ')
+    );
+    put('directorLast', preview.last ? '최근 출력 · ' + preview.last : '');
+    show($('directorLast'), !!preview.last);
+    const hint = previewHint(preview);
+    put('directorPreviewHint', hint);
+    show($('directorPreviewHint'), !!hint);
   }
 
   function controls() {
@@ -29430,10 +31305,10 @@ const directorUI = (() => {
       (coach && WeaveLens.abstain(coach));
     const blocked = locked || dirty || !editable || !d.enabled || waiting || watch || !d.direction;
     const meter = state.flight?.view?.level;
-    const connect = !example && !state.active && d.enabled && level > 0 && meter !== 'normal';
+    const connect = !state.active && d.enabled && level > 0 && meter !== 'normal';
     const noBudget =
-      !example &&
-      (meter !== 'normal' || state.flight?.view?.unverified || !WeaveChecks.budget(state).left);
+      meter !== 'normal' || state.flight?.view?.unverified || !WeaveChecks.budget(state).left;
+    previewControls(locked);
     put('directorLevelName', WeaveDirector.levels[level]);
     $('directorLevel').setAttribute('aria-valuetext', WeaveDirector.levels[level]);
     put('directorLevelHint', levelHints[level]);
@@ -29507,6 +31382,34 @@ const directorUI = (() => {
     put('directorTerms', terms);
   }
 
+  // Only the in-memory example asks here. A desktop request always goes through the native dialog.
+  function confirm(title, detail, label) {
+    if (!example || !editing() || owner !== api || consent) return Promise.resolve(false);
+    const panel = $('directorPanel');
+    const source = owner;
+    const key = () =>
+      [state.session, state.phase, state.seq, state.preview?.scenario, snapshot?.revision].join('/');
+    const before = key();
+    const current = () =>
+      example && source === api && editing() && panel.isConnected && key() === before;
+    const box = $('directorConsentTemplate').content.firstElementChild.cloneNode(true);
+    document.body.append(box);
+    put('directorConsentTitle', title);
+    put('directorConsentDetail', detail);
+    put('directorConfirm', label);
+    on('directorDecline', () => box.close());
+    on('directorConfirm', () => box.close('accept'));
+    consent = { current, cancel: () => box.close() };
+    box.showModal();
+    return new Promise((resolve) => {
+      box.onclose = () => {
+        consent = null;
+        box.remove();
+        resolve(box.returnValue === 'accept' && current());
+      };
+    });
+  }
+
   function sync() {
     const current = JSON.stringify([
       state.cwd,
@@ -29522,6 +31425,7 @@ const directorUI = (() => {
       pending = null;
     }
     snapshot = state.director?.decision ? state.director : null;
+    if (consent && !consent.current()) consent.cancel();
     renderLauncher();
     if (!editing()) return;
     if (!dirty && changed(saved())) reset();
@@ -29585,14 +31489,38 @@ const directorUI = (() => {
       reset();
       controls();
     });
+    if (example) {
+      on('directorTry', async () => {
+        const button = $('directorTry');
+        button.disabled = true;
+        try {
+          if ((await api.tryDirector()) !== false) open();
+        } catch (e) {
+          if (!button.isConnected) throw e;
+          error = e.message || String(e);
+        } finally {
+          if (button.isConnected) controls();
+        }
+      });
+      $('directorScenario').onchange = safe((e) => {
+        try {
+          error = '';
+          api.previewScenario(e.currentTarget.value);
+        } catch (e) {
+          error = e.message || String(e);
+          controls();
+        }
+      });
+      on('directorStep', () => api.previewStep());
+    }
     on('directorFlight', flightUI.open);
     on('directorCoach', () => $('lensPolicy').click());
     on('directorFollow', () => {
-      const link = destinations[snapshot.decision.target];
-      const destination = link && document.querySelector(link[1]);
-      if (!destination) return;
+      const link = destination();
+      const target = link && document.querySelector(link[1]);
+      if (!target) return;
       $('dialog').close();
-      destination.click();
+      target.click();
     });
     renderDecision();
     $('body').scrollTop = 0;
@@ -29600,13 +31528,14 @@ const directorUI = (() => {
 
   on('director', open);
   $('dialog').addEventListener('close', () => {
+    if (consent && !consent.current()) consent.cancel();
     if ($('dialog').open || !$('directorPanel')) return;
     $('body').replaceChildren();
     $('actions').replaceChildren();
     original = null;
   });
   on('directorQuickStop', () => command('stop'));
-  return { sync, open };
+  return { sync, open, confirm };
 })();
 
 </script>
@@ -30079,18 +32008,58 @@ const workUI = (() => {
   }
   function mock() {
     if (!demos) {
-      demos = [
-        window.attachScenario(window.makeExample()),
-        window.makeExample(1),
-        window.makeExample(2),
-      ];
+      // One page models one desktop. Refresh the visible project when a hidden
+      // project spends from the same subscription, without copying its journal.
+      const meters = new Map();
+      let queued = false;
+      const pool = {
+        meters,
+        changed() {
+          if (queued) return;
+          queued = true;
+          queueMicrotask(() => {
+            queued = false;
+            const visible = activeDemo;
+            if (api !== visible || !visible?.cb) return;
+            const fresh = visible.inspect();
+            const usage = (s) => JSON.stringify([s?.flight?.view?.rows, s?.otherQuota?.rows]);
+            if (usage(state) !== usage(fresh)) visible.cb(fresh);
+          });
+        },
+      };
+      const project = (index, fork) => window.makeExample(index, fork, pool);
+      demos = [window.attachScenario(project(0)), project(1), project(2)];
       activeDemo = demos[0];
+      let trial;
       function connect(a, i) {
+        a.isCurrent = () => activeDemo === a;
+        a.tryDirector = async () => {
+          if (a !== activeDemo) return false;
+          // Never replace an existing demo project, unsent input or approval.
+          if (!trial) {
+            if (demos.length >= W.limit)
+              throw Error('프로젝트가 5개 열려 있습니다. 기존 Claude 프로젝트에서 방향을 설정하세요.');
+            const index = demos.length;
+            const child = project(index, { label: 'guide-links', provider: 'claude' });
+            child.trial = true;
+            connect(child, index);
+            const goal = '사용 안내의 링크를 확인한다.';
+            await child.seedDirector(
+              goal,
+              goal +
+                '\n내부 링크와 대상 파일을 한 단계씩 확인해 줘. 외부 주소는 직접 열지 말고 목록으로 남겨 줘.'
+            );
+            demos.push(child);
+            trial = child;
+          }
+          if (a !== trial) await a.switchWork({ id: trial.id });
+          return true;
+        };
         a.id = 'demo-' + i;
         a.forkWork = async ({ label, provider }) => {
           if (a !== activeDemo || demos.length >= W.limit) throw Error('열린 세션을 확인하세요.');
           const index = demos.length;
-          const child = window.makeExample(index, { label, provider, routing: a.inspect().routing });
+          const child = project(index, { label, provider, routing: a.inspect().routing });
           connect(child, index);
           demos.push(child);
           await a.switchWork({ id: child.id });

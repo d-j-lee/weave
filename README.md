@@ -1,6 +1,6 @@
-# Weave · 0.23.0 offline preview
+# Weave · 0.23.1 offline preview
 
-[한국어 안내](https://github.com/d-j-lee/weave/blob/5949155658aab61a8abb636377cea75e72a79608/README.ko.md) · [Desktop app and source](https://github.com/d-j-lee/weave/tree/5949155658aab61a8abb636377cea75e72a79608) · [Download this demo](https://github.com/d-j-lee/weave/archive/refs/heads/preview.zip)
+[한국어 안내](https://github.com/d-j-lee/weave/blob/38437b90751cc92e62f729126ac3bbc98d160183/README.ko.md) · [Desktop app and source](https://github.com/d-j-lee/weave/tree/38437b90751cc92e62f729126ac3bbc98d160183) · [Download this demo](https://github.com/d-j-lee/weave/archive/refs/heads/preview.zip)
 
 Extract the ZIP and open **Weave-Preview.html** in a desktop browser. Choose **예시 · Tour → English** for a guided walkthrough. The controls remain in Korean. In a narrow window, use **Ctrl+Shift+P** and search for **Tour**.
 
@@ -8,11 +8,17 @@ Trace a failed payment test, find a permission request in another project with *
 
 ## Try the project autopilot
 
-Press **Alt+8** and create an example Claude session. Open **오토파일럿** by the project goal before starting a terminal. Put “Check all guide links” in the direction field and save. Select **AI 브리핑 1회** to see the proposed goal and choose **목표에 반영**. At level 4, delegate five calls with **자동 개입 켜기**. One assessment and the first session request leave three calls. Open the history to inspect the choices and reasons. The demo runs entirely in memory.
+Choose **▶ 체험** next to **오토파일럿** on the first screen, or **예시 · Tour → English → Try autopilot**. This opens a separate project with a goal and direction. The original payment example stays open. No keyboard or sign-in is needed for the default run.
+
+1. Keep the default five calls and click **자동 개입 켜기 → 위임 시작**. The consent dialog explains the goal, access and spending cap. Canceling here spends nothing.
+2. Watch the latest output. Use **다음 이벤트** to advance immediately. One assessment, one launch and two follow-ups use four calls. The fifth stays unused. Check **선택과 개입 기록** for the reasoning and **터미널 확인** for the four internal links checked and one external link left open.
+3. Reload to reset. Set **예시 상황** before approving. Try **한도 대기** (no new calls), then **정상 진행** (check capacity again). Also try **사용률 미수신** (connect without prompting), **권한 요청** (manual permission), **도구 실패** (one diagnostic) or **진행 근거 없음** (stop).
+
+The desktop and browser share project decisions, consent wording, usage estimation and the workspace UI. Simulated projects using the same profile share pending usage within one page. Each project has its own grant, scenario and history. The HTML uses scripted responses, synthetic readings and terminal events. Reloading removes all edits, usage and grants.
 
 ## Review exactly what the two personal accounts receive
 
-Open **위임 검토 → 새 작업 → 계정·업무 설정**. Choose **회사 업무**, save, and return to the delegation. The simulated Gmail login can only coordinate a separately approved public task. Enter **Claude · Codex 공통 공개 지시**, review the paths and full files, and confirm external sharing. Start the simulation. Claude plans from the public brief. Check that no Codex worker receives the task until you approve the assignment. The accounts and code are fictional.
+Reload the demo and stop the payment project’s example terminal with **종료**. Open **위임 검토 → 새 작업 → 계정·업무 설정**. Choose **회사 업무**, save, and return to the delegation. The simulated Gmail login can only coordinate a separately approved public task. Enter **Claude · Codex 공통 공개 지시**, review the paths and full files, and confirm external sharing. Start the simulation. Claude plans from the public brief. Check that no Codex worker receives the task until you approve the assignment. The accounts and code are fictional.
 
 To see how one project's reviews affect another project's capacity, choose **세션 오토파일럿 → 오프라인 상황 실험 → 다른 협업의 검토 여유 확보**. Compare held capacity with sent calls awaiting a usage update.
 
@@ -28,9 +34,15 @@ Open **세션 오토파일럿** and select the last scenario under **오프라�
 
 압축을 풀고 데스크톱 브라우저에서 **Weave-Preview.html**을 여세요. **예시 · Tour**에서 결제 테스트 실패의 원인, 다른 프로젝트의 권한 요청, 변경 적용을 막은 검토 의견, 팀 공유용 요약을 차례로 살펴볼 수 있습니다.
 
-**Alt+8**로 새 Claude 예시 프로젝트를 만든다. 세션을 시작하기 전에 **오토파일럿**을 열고 방향에 ‘사용 안내의 링크를 확인한다.’를 쓴다. **방향 저장 → AI 브리핑 1회 → 목표에 반영**으로 제안을 채택한다. 완전 자율에서 5회를 맡겨 3회가 남는지 확인한다. **선택과 개입 기록**을 펼치면 사용자와 오토파일럿이 무엇을 왜 결정했는지 볼 수 있다.
+첫 화면 목표 아래 **오토파일럿** 옆 **▶ 체험**을 누르세요. 안내서의 링크를 확인하는 별도 프로젝트가 열립니다. 처음에는 입력도 승인도 필요 없습니다.
 
-**위임 검토 → 새 작업 → 계정·업무 설정**에서 **회사 업무**를 저장하고 위임 화면으로 돌아오세요. 개인 Gmail 예시에서는 **Claude · Codex 공통 공개 지시**와 공유할 파일만 지정합니다. 내부 목표와 제약을 입력하지 않습니다. 공유 조건을 확인하고 파일을 미리 본 뒤 **시뮬레이션 시작**을 누르세요. Claude의 배정을 승인하기 전과 후에 표시되는 Codex 호출 수를 비교할 수 있습니다. 모든 계정과 코드는 예시입니다.
+1. 요청 상한 5회로 **자동 개입 켜기 → 위임 시작**을 누르세요. 브리핑, 첫 세션, 두 번의 후속 요청으로 총 4회를 쓰고 멈춥니다. **다음 이벤트**로 시간을 앞당길 수 있습니다.
+2. **선택과 개입 기록**에서 근거와 결과를 읽고 **터미널 확인**에서 내부 링크 4개를 확인한 과정과 외부 링크 1개를 보류한 이유를 살펴보세요.
+3. 파일을 새로고침하고 다시 체험을 여세요. 위임 전에 **한도 대기**를 선택해 차감 없이 대기하는지 보고 **정상 진행**으로 바꿔 보세요. **사용률 미수신**, **권한 요청**, **도구 실패**, **진행 근거 없음**도 비교할 수 있습니다.
+
+화면 구성, 프로젝트 판단과 잔량 계산에는 앱과 같은 코드를 사용합니다. 같은 페이지에서 동일한 예시 계정으로 위임한 프로젝트들은 잔량을 공유합니다. 각 프로젝트의 승인과 기록은 분리됩니다. 모델 답변, 계정, 터미널 출력과 사용량 측정값은 예시입니다. 새로고침하면 초기화됩니다.
+
+계정 전환을 체험하려면 처음 화면으로 새로고침하고 결제 예시 터미널에서 **종료**를 누르세요. **위임 검토 → 새 작업 → 계정·업무 설정**에서 **회사 업무**를 저장하고 위임 화면으로 돌아오세요. 개인 Gmail 예시에서는 **Claude · Codex 공통 공개 지시**와 공유할 파일만 지정합니다. 내부 목표와 제약을 입력하지 않습니다. 공유 조건을 확인하고 파일을 미리 본 뒤 **시뮬레이션 시작**을 누르세요. Claude의 배정을 승인하기 전과 후에 표시되는 Codex 호출 수를 비교할 수 있습니다. 모든 계정과 코드는 예시입니다.
 
 **Alt+8**로 **병렬 세션**을 여세요. 기본 프로젝트 세 개에 두 개를 더 열 수 있습니다. **예시 세션 만들기 → 새 세션 시작**으로 Codex와 Claude Code를 번갈아 쓰면서 각 초안이 남아 있는지 확인하세요. 비교 수치는 가상입니다. 계정 연결, 실제 파일 변경, 터미널 명령 실행은 데스크톱 앱에서만 가능합니다.
 
@@ -44,4 +56,4 @@ Compare the result with SHA256SUMS.txt in this folder. 아래 명령의 결과�
 Get-FileHash -Algorithm SHA256 .\Weave-Preview.html
 ```
 
-This branch contains a snapshot of the preview for [source commit 1c1726c3](https://github.com/d-j-lee/weave/commit/5949155658aab61a8abb636377cea75e72a79608). The HTML includes the license notices for xterm.js and its fit addon.
+This branch contains a snapshot of the preview for [source commit 38437b90](https://github.com/d-j-lee/weave/commit/38437b90751cc92e62f729126ac3bbc98d160183). The HTML includes the license notices for xterm.js and its fit addon.

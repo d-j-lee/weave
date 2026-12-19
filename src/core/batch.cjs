@@ -375,7 +375,7 @@ class Batch {
             ws.bin.claude,
             args(schema, cap),
             input,
-            signal,
+            team.coordinator.signal,
             (exe, params, options) => {
               const env = { ...process.env };
               for (const k of Object.keys(env)) {
@@ -388,8 +388,7 @@ class Batch {
               }
               return ws.childFactory(exe, params, { ...options, cwd: team.cwd, env });
             }
-          );
-          team.live();
+          ).finally(() => team.live());
           if (key === 'plan')
             check(
               result.data?.assignments?.length <= team.maxBuilders,
@@ -430,6 +429,13 @@ class Batch {
         return { patch, ok, stale, syntax, rehearsal };
       },
       notify: (run) => {
+        // A server may close after the plan's last event but before Flow
+        // installs its approval callback. Never publish that stale gate.
+        if (run.awaiting && run.id === this.run?.id) {
+          const team = this.teams.get(this.run.controller.signal);
+          if (team?.closed)
+            return this.engine.continuePlan?.(team.error || '협업 연결이 종료되었습니다.');
+        }
         if (!ws.disposed) ws.send('flow', run);
       },
     });

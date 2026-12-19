@@ -21,6 +21,7 @@ jobs:
       - run: npm run test:startup
       - run: npm run test:recent
       - run: npm run test:ui
+      - run: npm run test:sessions
       - run: npm run smoke:windows
       - run: npm run pack:win
       - run: npm run verify:win

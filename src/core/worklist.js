@@ -10,6 +10,8 @@
 })(globalThis, function (lens, C, O) {
   'use strict';
   const limit = 5;
+  // Before provider switching existed the journal stored only Claude events.
+  const belongs = (e, s) => !e.nested && (e.provider ?? 'claude') === (s.provider ?? 'claude');
   // The sidebar needs one primary status. The cross-project inbox can show
   // several independent decisions. Derive their shared facts once per entry.
   function facts(s) {
@@ -21,11 +23,13 @@
       failed: !!s.problem || s.phase === 'failed',
       wake: f?.armed && ['cooldown', 'parking', 'parked', 'waking'].includes(f.status),
       quota: f?.enabled && ['limited', 'wait'].includes(f.view?.level),
-      tool: s.active && lens.signal(events.filter((e) => e.seq >= since)).failures,
+      tool: s.active && lens.signal(events.filter((e) => e.seq >= since && belongs(e, s))).failures,
       issue: O.attention(s),
       checking: s.checks?.[0]?.status === 'running',
       gap: C.summary(s),
-      review: events.findLast((e) => e.kind === 'ReviewDone' || e.kind === 'ReviewFailed'),
+      review: events.findLast(
+        (e) => (e.kind === 'ReviewDone' || e.kind === 'ReviewFailed') && belongs(e, s)
+      ),
     };
   }
   function attention(s, run, f = facts(s)) {
@@ -161,13 +165,7 @@
       else if (['error', 'incomplete', 'interrupted'].includes(status)) hits.add('testError');
     }
     const { review, gap } = f;
-    if (
-      review?.kind === 'ReviewFailed' &&
-      !review.nested &&
-      review.seq > s.read &&
-      (review.provider || 'claude') === (s.provider || 'claude')
-    )
-      hits.add('reviewFailed');
+    if (review?.kind === 'ReviewFailed' && review.seq > s.read) hits.add('reviewFailed');
     if (gap.blocked) hits.add('criteria');
     else if (gap.stale) hits.add('criteriaStale');
     if (s.coach?.result?.decision === 'human') hits.add('human');
@@ -217,27 +215,87 @@
       ...(s.provider === 'codex' ? { provider: 'codex' } : {}),
       ...attention(s, run, f),
       ...(ids.length ? { signals: ids } : {}),
+      pulse: pulse(s, run, away),
       count: s.tasks?.length || 0,
       active: !!s.active,
       briefing: s.coach?.status === 'working',
       delta: Number.isSafeInteger(away) ? Math.max(0, s.seq - away) : 0,
       reserved:
-        (s.remaining || 0) +
-        (s.coach?.remaining || 0) +
+        count(s.remaining, 5) +
+        count(s.coach?.remaining, 3) +
         Number(!!s.coach?.investigation) +
-        (s.flight?.remaining || 0) +
-        (s.flight?.wakesLeft || 0),
+        count(s.flight?.remaining, 12) +
+        count(s.flight?.wakesLeft, 3),
     };
   }
   const editTools = ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'];
+  const phases = ['idle', 'started', 'checking', 'ready', 'busy', 'approval', 'failed', 'ending'];
+  const runningFlight = ['armed', 'active', 'cooldown', 'parking', 'parked', 'waking'];
+  const inactiveFlight = ['hold', 'saved', 'error'];
+  const count = (n, max) => (Number.isSafeInteger(n) && n >= 0 && n <= max ? n : 0);
+  function delegation(run) {
+    if (run?.status !== 'running' || run.archived || run.applied || run.reference)
+      return { team: 'none', workers: 0 };
+    if (run.team && run.awaiting) return { team: 'assignment', workers: 0 };
+    let workers = 0;
+    for (const key of ['plan', 'build', 'audit', 'verify', 'decide']) {
+      const task = run.nodes?.[key];
+      if (task?.state !== 'running') continue;
+      // During fan-out, build is a container for workers, not another invocation.
+      if (key === 'build' && run.team && Array.isArray(task.sessions))
+        workers += task.sessions.filter((x) => x.state === 'running').length;
+      else workers++;
+    }
+    return { team: run.team ? 'team' : 'solo', workers };
+  }
+  // Peers receive counters and fixed enums only. Check the journal's coverage
+  // before filtering nested and other-provider events, which also consume seqs.
+  function pulse(s, run, away) {
+    const through = count(s.seq, Number.MAX_SAFE_INTEGER);
+    const since = Math.max(count(s.read, through), count(away, through));
+    const seen = new Set();
+    const stats = { turns: 0, edits: 0, failures: 0, reviews: 0 };
+    let last = 0,
+      lastAt = null,
+      retained = 0;
+    for (const e of s.events || []) {
+      const seq = count(e?.seq, through);
+      if (!seq || seen.has(seq)) continue;
+      seen.add(seq);
+      if (seq > since) retained++;
+      if (!belongs(e, s)) continue;
+      if (seq > last) {
+        last = seq;
+        lastAt = count(e.time, 8640000000000000) || null;
+      }
+      if (seq > since) contribute(stats, e);
+    }
+    const f = s.flight;
+    const armed = f?.armed === true && runningFlight.includes(f.status);
+    return {
+      phase: phases.includes(s.phase) && (s.active || s.phase !== 'approval') ? s.phase : 'unknown',
+      lastAt,
+      ...stats,
+      partial: retained < through - since,
+      helpers: (s.helpers || []).filter((h) => h.status === 'running').length,
+      ...delegation(run),
+      flight: armed || inactiveFlight.includes(f?.status) ? f.status : 'off',
+      remaining: armed ? count(f.remaining, 12) : 0,
+      wakesLeft: armed ? count(f.wakesLeft, 3) : 0,
+      checking: s.checks?.[0]?.status === 'running',
+    };
+  }
+  function contribute(types, e) {
+    if (e.kind === 'PostToolUse' && editTools.includes(e.tool)) types.edits++;
+    if (['PostToolUseFailure', 'StopFailure', 'ReviewFailed'].includes(e.kind)) types.failures++;
+    if (e.kind === 'Stop') types.turns++;
+    if (e.kind === 'ReviewDone') types.reviews++;
+  }
   function summarize(rows, count) {
     const types = { edits: 0, failures: 0, turns: 0, reviews: 0 };
     for (const e of rows) {
       if (e.nested) continue;
-      if (e.kind === 'PostToolUse' && editTools.includes(e.tool)) types.edits++;
-      if (['PostToolUseFailure', 'StopFailure', 'ReviewFailed'].includes(e.kind)) types.failures++;
-      if (e.kind === 'Stop') types.turns++;
-      if (e.kind === 'ReviewDone') types.reviews++;
+      contribute(types, e);
     }
     return { count, partial: rows.length < count, ...types };
   }
@@ -404,5 +462,5 @@
     }
     return { tasks };
   }
-  return { attention, signals, queue, entry, limit, changes, digest, modify, restore };
+  return { attention, signals, queue, entry, pulse, limit, changes, digest, modify, restore };
 });

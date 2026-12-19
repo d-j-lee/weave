@@ -122,6 +122,14 @@ class Team {
     this.remainingCodex = 0;
     this.ids = new Set();
     this.active = new Map();
+    // Stop Claude without marking the whole Flow as user-cancelled. The Flow
+    // still needs to record a failed run with the actual disconnect reason.
+    this.coordinator = new AbortController();
+    this.checkSharedLimit = () => {
+      const { claude, codex } = this.ws.meters;
+      if (codex.limited) this.fail('Codex 구독 사용 제한으로 협업을 중지했습니다.');
+      else if (claude.limited) this.fail('Claude Code 구독 사용 제한으로 협업을 중지했습니다.');
+    };
     this.cancel = () => this.close();
     signal.addEventListener('abort', this.cancel, { once: true });
   }
@@ -201,6 +209,12 @@ class Team {
   }
   async plan(maxBuilders = 2) {
     await this.start();
+    this.live();
+    // Ordinary reservation changes are rechecked at dispatch. Explicit stops
+    // also apply to other projects currently using these same subscriptions.
+    for (const meter of [this.ws.meters.claude, this.ws.meters.codex])
+      meter.listeners.add(this.checkSharedLimit);
+    this.checkSharedLimit();
     await this.verify();
     const fits = capacity(this.ws, 'codex', 3);
     capacity(this.ws, 'claude', 2);
@@ -243,6 +257,7 @@ class Team {
     await this.verify();
     this.reserve('codex');
     dispatched();
+    this.live();
     const t = {};
     const answer = new Promise((resolve, reject) => {
       t.resolve = resolve;
@@ -301,8 +316,10 @@ class Team {
     if (!t) return;
     if (method === 'turn/started') return this.bind(t, p.turn?.id);
     if (!t.id || t.id !== (p.turnId || p.turn?.id)) return;
-    if (method === 'error' && !p.willRetry) {
+    if (method === 'error') {
+      // The server can schedule retries even after reporting a subscription stop.
       this.checkLimit(p.error);
+      if (p.willRetry) return;
       return this.fail('Codex 협업 단계에서 오류가 발생했습니다.');
     }
     if (method === 'item/started' || method === 'item/completed') {
@@ -351,11 +368,12 @@ class Team {
       this.ws.meters.codex.rateLimit(this.ws.flight.clock());
   }
   fail(reason) {
-    this.error = reason;
+    this.error ||= reason;
     this.close();
   }
   disconnected(reason) {
     this.error ||= reason || '협업 연결이 종료되었습니다.';
+    this.close();
     for (const t of this.active.values()) {
       clearTimeout(t.timer);
       t.reject(Error(this.error));
@@ -367,6 +385,9 @@ class Team {
     if (this.closed) return;
     this.closed = true;
     this.signal.removeEventListener('abort', this.cancel);
+    this.ws.meters.claude?.listeners.delete(this.checkSharedLimit);
+    this.ws.meters.codex.listeners.delete(this.checkSharedLimit);
+    this.coordinator.abort();
     if (this.rpc && !this.rpc.closed) {
       for (const [threadId, t] of this.active)
         if (t.id)

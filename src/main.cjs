@@ -3,6 +3,7 @@ const {
   safeStorage,
   app,
   BrowserWindow,
+  BaseWindow,
   WebContentsView,
   dialog,
   ipcMain,
@@ -17,6 +18,7 @@ const { Reader } = require('./core/browser.cjs');
 const { Recents } = require('./core/recents.cjs');
 const { binaries, capabilities, text, check, uuid } = require('./core/policy.cjs');
 const git = require('./core/git.cjs');
+const parallel = require('./core/parallel.cjs');
 const recall = require('./core/recall.cjs');
 const { catalog } = require('./core/batch.cjs');
 const { selfTest } = require('./core/selftest.cjs');
@@ -57,6 +59,8 @@ const assets = {
   '/story.js': ['core/story.js', 'text/javascript'],
   '/desk.css': ['ui/desk.css', 'text/css'],
   '/work.css': ['ui/work.css', 'text/css'],
+  '/sessions.css': ['ui/sessions.css', 'text/css'],
+  '/sessions.js': ['ui/sessions.js', 'text/javascript'],
   '/work.js': ['ui/work.js', 'text/javascript'],
   '/worklist.js': ['core/worklist.js', 'text/javascript'],
   '/': ['ui/index.html', 'text/html'],
@@ -82,6 +86,7 @@ if (!app.requestSingleInstanceLock()) app.quit();
 let win,
   info,
   front,
+  companion,
   root,
   rosterTimer,
   quitting = false;
@@ -108,14 +113,21 @@ function entries() {
   return projects().map((s) => s.ws.entry(s.id, s.away));
 }
 function roster(slot, items = entries()) {
-  return { self: slot.id, items };
+  // A lineage is only a navigation hint, never proof of repository identity.
+  // Compare and create both re-read Git. No path or stable repo identifier leaves main.
+  const related = slot.lineage
+    ? projects()
+        .filter((s) => s !== slot && s.lineage === slot.lineage)
+        .map((s) => s.id)
+    : [];
+  return { self: slot.id, items, related, root: root.id, detached: companion?.id || null };
 }
 function broadcast() {
   clearTimeout(rosterTimer);
   rosterTimer = null;
   if (quitting) return;
   const items = entries();
-  const key = JSON.stringify(items);
+  const key = JSON.stringify([items, root.id, companion?.id]);
   for (const s of projects()) {
     if (s.lastRoster === key) continue;
     s.lastRoster = key;
@@ -136,16 +148,103 @@ function local(e) {
     ? s
     : null;
 }
+// The primary slot stays inside BrowserWindow. Other slots can move, with the
+// same webContents, terminal and preload, into one independently focused OS window.
+function owner(s) {
+  return s?.window || win;
+}
+function foreground(s) {
+  if (!s || s.closed || quitting || (s !== front && s !== companion)) return false;
+  return !companion || owner(s).isFocused();
+}
 function fitFront() {
   if (front?.view) {
     const [width, height] = win.getContentSize();
     front.view.setBounds({ x: 0, y: 0, width, height });
   }
 }
+function refreshChecks(s) {
+  const ws = s?.ws;
+  if (ws && !s.closed && !quitting && !ws.batch.locked) {
+    void ws.checkCriteria();
+    void ws.validation.refresh();
+  }
+}
+function present(s) {
+  const target = owner(s);
+  if (target.isMinimized()) target.restore();
+  if (!target.isFocused()) target.focus();
+  s.wc.focus();
+}
+function dock(s, focus = true) {
+  if (s !== companion) return;
+  const side = s.window;
+  s.reader.hide();
+  side.contentView.removeChildView(s.view);
+  companion = null;
+  s.window = null;
+  s.reader.win = win;
+  if (focus && !s.closed && !quitting) activate(s);
+  broadcast();
+}
+function separate(s) {
+  check(
+    !companion && s && s.view && !s.closed && !s.wc.isDestroyed() && projects().length > 1,
+    '기본 창에 남길 세션과 분리할 추가 세션이 필요합니다.'
+  );
+  const left = projects().find((o) => o !== s);
+  const side = new BaseWindow({
+    title: 'Weave · ' + path.basename(s.ws.cwd),
+    backgroundColor: '#101317',
+    show: false,
+    width: 1200,
+    height: 840,
+    minWidth: 1030,
+    minHeight: 700,
+    autoHideMenuBar: true,
+  });
+  side.removeMenu?.();
+  const fit = () => {
+    if (s !== companion || side.isDestroyed()) return;
+    const [width, height] = side.getContentSize();
+    s.view.setBounds({ x: 0, y: 0, width, height });
+  };
+  try {
+    if (front === s) activate(left);
+    s.reader.hide();
+    s.window = side;
+    s.reader.win = side;
+    companion = s;
+    side.contentView.addChildView(s.view);
+    side.on('resize', fit);
+    side.on('close', (e) => {
+      if (s !== companion) return;
+      if (opening && !quitting) {
+        e.preventDefault();
+        send(s, 'fault', '세션 준비가 끝나면 다시 합치세요.');
+        return;
+      }
+      dock(s, !quitting);
+    });
+    side.on('focus', () => {
+      if (companion === s && !s.closed && !quitting && !s.wc.isDestroyed()) {
+        s.wc.focus();
+        refreshChecks(s);
+      }
+    });
+    fit();
+    side.show();
+    activate(s);
+  } catch (error) {
+    if (companion === s) dock(s);
+    if (!side.isDestroyed()) side.destroy();
+    throw error;
+  }
+}
 function activate(s, target) {
   check(s && !s.closed && !s.wc.isDestroyed(), '프로젝트가 닫혔습니다.');
   const prev = front;
-  if (prev !== s) {
+  if (prev !== s && s !== companion) {
     if (prev) {
       const data = prev.ws?.journal.data;
       if (data) prev.away = Math.max(prev.unseen ?? data.seq, data.read);
@@ -156,7 +255,7 @@ function activate(s, target) {
     if (s.view) win.contentView.addChildView(s.view);
     fitFront();
   }
-  s.wc.focus();
+  present(s);
   const since = s.away;
   if (s.ws && since < s.ws.journal.data.seq) s.unseen = since;
   s.away = undefined;
@@ -164,7 +263,12 @@ function activate(s, target) {
   send(s, 'arrival', { since, target });
 }
 function detach(s, crashed = false) {
-  const other = projects().find((o) => o !== s);
+  if (companion && (companion === s || (front === s && projects().length === 2))) {
+    const side = companion.window;
+    dock(companion, false);
+    if (!side.isDestroyed()) side.destroy();
+  }
+  const other = projects().find((o) => o !== s && o !== companion);
   if (front === s && other) activate(other);
   s.closed = true;
   s.channel.close();
@@ -221,9 +325,9 @@ function register(wc, view = null) {
   return slot;
 }
 
-function confirm(message, detail, action) {
+function confirm(message, detail, action, parent = win) {
   return (
-    dialog.showMessageBoxSync(win, {
+    dialog.showMessageBoxSync(parent, {
       type: 'question',
       buttons: ['취소', action],
       defaultId: 0,
@@ -241,15 +345,17 @@ async function recentById(arg) {
   check(entry, '최근 목록에서 제거된 프로젝트입니다.');
   return entry;
 }
-async function open(slot, pilot, saved) {
+async function open(slot, pilot, saved, fork) {
   const { ws } = slot;
   const trust = '이 폴더의 코드와 설정을 신뢰하나요?';
   const warning =
     '\n\nClaude Code, Codex와 Git이 이 저장소의 설정을 사용할 수 있습니다. 세션은 직접 시작할 때만 연결됩니다.';
   let cwd,
     remember = false;
-  if (saved) {
-    if (!confirm(trust, saved.cwd + warning, '다시 열기')) return null;
+  if (fork) {
+    cwd = fork.cwd;
+  } else if (saved) {
+    if (!confirm(trust, saved.cwd + warning, '다시 열기', owner(slot))) return null;
     try {
       cwd = fs.realpathSync(saved.cwd);
       if (path.relative(saved.cwd, cwd) || !fs.statSync(cwd).isDirectory()) throw Error();
@@ -258,7 +364,7 @@ async function open(slot, pilot, saved) {
     }
     remember = true;
   } else {
-    const result = dialog.showOpenDialogSync(win, {
+    const result = dialog.showOpenDialogSync(owner(slot), {
       title: pilot ? '새 실습 폴더를 만들 로컬 위치 선택' : '신뢰하는 로컬 프로젝트 폴더 선택',
       properties: ['openDirectory'],
     });
@@ -284,8 +390,8 @@ async function open(slot, pilot, saved) {
     )
       return null;
     cwd = await require('./core/pilot.cjs').createPilot(cwd, bin.git);
-  } else if (!saved) {
-    const choice = dialog.showMessageBoxSync(win, {
+  } else if (!saved && !fork) {
+    const choice = dialog.showMessageBoxSync(owner(slot), {
       type: 'question',
       title: 'Weave',
       message: trust,
@@ -301,7 +407,7 @@ async function open(slot, pilot, saved) {
     if (choice !== 1 && choice !== 2) return null;
     remember = choice === 1;
   }
-  check(slot === front && !slot.closed && !quitting);
+  check(foreground(slot), '현재 세션에서 다시 열어 주세요.');
   if (pilot) locate(cwd, projects());
   let dest = slot;
   if (ws) {
@@ -318,14 +424,13 @@ async function open(slot, pilot, saved) {
       cipher: safeStorage,
       meter,
       codexMeter,
+      isCurrent: () => foreground(dest),
+      isForeground: () => foreground(dest) && owner(dest).isFocused(),
       codexConfirm: (title, detail, action) =>
-        front === dest &&
-        !quitting &&
-        !dest.closed &&
-        win.isFocused() &&
-        confirm(title, cwd + '\n\n' + detail, action) &&
-        front === dest &&
-        !dest.closed,
+        foreground(dest) &&
+        owner(dest).isFocused() &&
+        confirm(title, cwd + '\n\n' + detail, action, owner(dest)) &&
+        foreground(dest),
       bin,
       cap: info,
       coachStore: require('./core/coach.cjs').preferences(
@@ -335,6 +440,10 @@ async function open(slot, pilot, saved) {
       send: dest.emit,
       ptyFactory: (...args) => require('node-pty').spawn(...args),
     });
+    if (fork) {
+      dest.ws.selectProvider(fork.provider);
+      dest.lineage = slot.lineage ??= Symbol();
+    }
     const data = dest.ws.journal.data;
     if (data.read < data.seq) dest.unseen = data.read;
     if (pilot) dest.ws.pilot = require('./core/pilot.cjs').seed;
@@ -365,12 +474,87 @@ const cost =
   'Claude Code가 프로젝트 파일을 읽고 모델에 전송할 수 있습니다. 조직 정책과 요금제가 적용됩니다. 요청별 CLI 예산 옵션은 USD 1, 실행 제한은 180초입니다. 시스템 전체 비용 한도는 아닙니다.';
 async function handle(slot, key, arg) {
   const { ws, reader } = slot;
-  const isFront = () => front === slot && !slot.closed && !quitting;
+  const isFront = () => foreground(slot);
+  const ask = (message, detail, action) => isFront() && confirm(message, detail, action, owner(slot));
   check(
     isFront() || ['init', 'worklist', 'git', 'diff', 'recheck', 'recall', 'hide'].includes(key),
     '현재 프로젝트에서 다시 요청하세요.'
   );
   if (key === 'worklist') return roster(slot);
+  if (key === 'floatWork' || key === 'compareWork') {
+    check(ws && uuid(arg?.id) && Object.keys(arg).length === 1 && !opening, '세션을 다시 선택하세요.');
+    const dest = projects().find((s) => s.id === arg.id);
+    check(dest && !dest.closed, '세션이 닫혔습니다.');
+    if (key === 'floatWork') {
+      if (dest === companion) dest.window.close();
+      else separate(dest);
+      return true;
+    }
+    check(slot !== dest && !slot.comparing, '다른 세션을 선택하거나 비교가 끝날 때까지 기다리세요.');
+    slot.comparing = true;
+    try {
+      const result = await parallel.compare(bin.git, ws.cwd, dest.ws.cwd);
+      check(
+        isFront() && !dest.closed && dest.ws && slots.get(dest.wc) === dest,
+        '대상 세션이 바뀌었습니다.'
+      );
+      return result;
+    } finally {
+      slot.comparing = false;
+    }
+  }
+  if (key === 'forkWork') {
+    check(
+      ws && !opening && !ws.batch.locked && projects().length < work.limit,
+      '기존 작업 준비를 마치고 열린 세션 수를 확인하세요.'
+    );
+    check(
+      typeof arg?.label === 'string' &&
+        ['claude', 'codex'].includes(arg?.provider) &&
+        Object.keys(arg).length === 2,
+      '세션 이름과 서비스를 확인하세요.'
+    );
+    opening = true;
+    try {
+      const plan = await parallel.prepare(bin.git, ws.cwd, arg.label);
+      check(
+        isFront() && !ws.batch.locked && !locate(plan.dir, projects()),
+        '현재 프로젝트에서 다시 확인하세요.'
+      );
+      const service = arg.provider === 'codex' ? 'Codex' : 'Claude Code';
+      if (
+        !ask(
+          '같은 저장소에서 병렬 세션을 열까요?',
+          [
+            '원본 · ' + plan.root,
+            '기준 · ' + plan.sourceBranch + '  ' + plan.head.slice(0, 12),
+            '새 폴더 · ' + plan.dir,
+            '새 브랜치 · ' + plan.branch,
+            '서비스 · ' + service,
+            plan.dirty
+              ? '원본에 커밋하지 않은 변경이 있습니다. 새 폴더에는 포함되지 않습니다.'
+              : '마지막 커밋의 파일로 시작합니다.',
+            'Git 이력과 설정은 공유합니다. 폴더와 브랜치는 창을 닫아도 유지됩니다. 신뢰하는 저장소에서만 사용하세요. 모델은 직접 시작합니다.',
+          ].join('\n\n'),
+          '병렬 세션 만들기'
+        )
+      )
+        return false;
+      check(isFront() && !ws.batch.locked, '현재 세션을 다시 확인하세요.');
+      const made = await parallel.create(bin.git, plan);
+      try {
+        check(isFront() && !locate(made.cwd, projects()));
+        await open(slot, false, null, { cwd: made.cwd, provider: arg.provider });
+        return true;
+      } catch {
+        throw Error(
+          '작업 폴더와 브랜치는 만들었습니다. 프로젝트 열기에서 이 폴더를 열어 주세요. ' + made.cwd
+        );
+      }
+    } finally {
+      opening = false;
+    }
+  }
   if (key === 'switchWork') {
     check(!opening, '프로젝트를 여는 중입니다.');
     const dest = projects().find((s) => s.id === arg?.id);
@@ -393,7 +577,7 @@ async function handle(slot, key, arg) {
       '프로젝트 열기 또는 패치 적용이 끝날 때까지 기다리세요.'
     );
     if (
-      !confirm(
+      !ask(
         '현재 프로젝트를 닫을까요?',
         ws.cwd +
           '\n\n' +
@@ -431,7 +615,7 @@ async function handle(slot, key, arg) {
     const item = key === 'removeRecent' ? await recentById(arg) : null;
     check(isFront() && !opening);
     if (
-      !confirm(
+      !ask(
         item ? '이 프로젝트를 최근 목록에서 지울까요?' : '최근 프로젝트 목록 전체를 지울까요?',
         (item ? item.cwd + '\n\n' : '') + '폴더와 작업 기록, 열린 세션에는 영향이 없습니다.',
         '목록에서 지우기'
@@ -470,11 +654,17 @@ async function handle(slot, key, arg) {
     case 'provider':
       return ws.selectProvider(arg);
     case 'refreshAccount':
-      check(
-        process.platform === 'win32' && process.arch === 'x64',
-        'Windows x64 환경이 필요합니다.'
-      );
+      check(process.platform === 'win32' && process.arch === 'x64', 'Windows x64 환경이 필요합니다.');
       return ws.refreshAccount();
+    case 'reviewPermission':
+      check(
+        ws.provider === 'codex' &&
+          uuid(arg?.id) &&
+          Object.keys(arg).length === 1 &&
+          ws.pty?.reviewPending?.(arg.id),
+        '이 권한 요청은 종료되었거나 대상이 바뀌었습니다.'
+      );
+      return true;
     case 'codexSend':
       check(
         ws.provider === 'codex' && ws.pty && ws.journal.data.session === arg?.session,
@@ -484,7 +674,7 @@ async function handle(slot, key, arg) {
     case 'learn': {
       if (
         arg?.op === 'reset' &&
-        !confirm(
+        !ask(
           '프로젝트 학습 기록을 지울까요?',
           ws.cwd +
             '\n\n학습에 쓰인 관측과 평가를 삭제하고 자동 진행을 해제합니다. 작업 기록, 검증 결과와 프로젝트 한도는 유지합니다.',
@@ -507,7 +697,7 @@ async function handle(slot, key, arg) {
       );
       ws.drain();
       return ws.flight.arm(arg, (plan, view, goal) =>
-        confirm(
+        ask(
           '이 세션에서 자동 진행을 허용할까요?',
           [
             ws.cwd,
@@ -538,7 +728,7 @@ async function handle(slot, key, arg) {
     case 'configureCoach':
       if (
         ['global', 'reset'].includes(arg.scope) &&
-        !confirm(
+        !ask(
           '전역 개입 설정을 변경할까요?',
           arg.scope === 'reset'
             ? '저장한 전역 방향과 현재 세션 설정을 지웁니다. 전역 방향을 따르는 AI 예약도 해제됩니다.'
@@ -560,7 +750,7 @@ async function handle(slot, key, arg) {
       return ws.coach.reserve(
         arg.n,
         (settings, n) =>
-          confirm(
+          ask(
             '30분 동안 조건을 만족하는 턴에 AI 브리핑을 요청할까요?',
             '브리핑 최대 ' +
               n +
@@ -584,7 +774,7 @@ async function handle(slot, key, arg) {
       );
       ws.drain();
       return ws.coach.run(arg, (input) =>
-        confirm(
+        ask(
           'AI 브리핑을 한 번 요청할까요?',
           '아래 정보를 Claude Code에 전송합니다. 도구 없이 1회 호출하며 CLI 예산 옵션은 USD 1입니다. 실제 청구 한도는 다를 수 있습니다.\n\n' +
             JSON.stringify(input),
@@ -598,7 +788,7 @@ async function handle(slot, key, arg) {
     case 'limits':
       check(Number.isInteger(arg?.limit) && typeof arg?.strict === 'boolean');
       if (
-        !confirm(
+        !ask(
           '이 프로젝트의 자동화 설정을 변경할까요?',
           '최근 24시간 자동 호출 한도 ' +
             arg.limit +
@@ -615,7 +805,7 @@ async function handle(slot, key, arg) {
         ws,
         () =>
           isFront() &&
-          confirm(
+          ask(
             '참조 변경안을 준비할까요?',
             '실습용 고정 응답을 사용합니다. 모델 호출과 프로젝트 파일 변경은 없습니다. 기존 위임 검토는 교체됩니다.',
             '준비'
@@ -625,7 +815,7 @@ async function handle(slot, key, arg) {
       return ws.validation.execute(
         arg,
         (scope) =>
-          confirm(
+          ask(
             scope.runId
               ? '원본과 변경안의 코드를 각각 실행할까요?'
               : '현재 코드를 복사해 테스트할까요?',
@@ -660,7 +850,7 @@ async function handle(slot, key, arg) {
         (snap, limit, plan) =>
           isFront() &&
           (plan.team
-            ? confirm(
+            ? ask(
                 'Claude Code 지휘로 Codex 협업을 시작할까요?',
                 [
                   '목표 · ' + plan.goal,
@@ -682,7 +872,7 @@ async function handle(slot, key, arg) {
                 ].join('\n\n'),
                 '협업 시작'
               )
-            : confirm(
+            : ask(
                 '선택한 코드와 목표를 Claude Code에 전송할까요?',
                 snap.files.map((f) => f.name).join('\n') +
                   '\n\n' +
@@ -703,7 +893,7 @@ async function handle(slot, key, arg) {
         (a) => '구현 ' + a.slot + ' · ' + a.files.join(', ') + '\n' + a.task
       );
       if (
-        !confirm(
+        !ask(
           '확인한 배정으로 Codex 세션을 시작할까요?',
           list.join('\n\n') +
             '\n\n독립 검토 세션은 전체 변경안을 봅니다. 파일과 구독 한도를 다시 확인하고 전송합니다.',
@@ -723,7 +913,7 @@ async function handle(slot, key, arg) {
     case 'recover':
       return ws.recovery.restore(
         (names) =>
-          confirm(
+          ask(
             '암호화된 적용 전 원본으로 복원할까요?',
             names.join('\n') + '\n\n현재 변경안을 되돌리고 해시 일치 확인 후 복구본을 삭제합니다.',
             '복원'
@@ -733,7 +923,7 @@ async function handle(slot, key, arg) {
     case 'dropRecovery':
       check(!ws.batch.locked);
       if (
-        !confirm(
+        !ask(
           '적용 전 복구본만 삭제할까요?',
           '현재 프로젝트 파일은 유지됩니다. 이 복구본으로는 더 이상 복원할 수 없습니다.',
           '삭제'
@@ -749,7 +939,7 @@ async function handle(slot, key, arg) {
         arg.reverse === true,
         (run) =>
           isFront() &&
-          confirm(
+          ask(
             arg.reverse ? '적용을 되돌릴까요?' : '검토한 변경안을 파일에 적용할까요?',
             run.diffs.map((f) => f.name).join('\n') +
               '\n\n작업 트리만 바꿉니다. 커밋과 스테이징은 수행하지 않습니다.' +
@@ -763,7 +953,7 @@ async function handle(slot, key, arg) {
     case 'saveRun': {
       const r = ws.batch.match(arg);
       if (
-        !confirm(
+        !ask(
           '검토 기록을 이 PC에 암호화해 보관할까요?',
           '코드 조각과 이전 검토 의견이 포함됩니다. 이 프로젝트의 이전 보관본은 교체됩니다.',
           '저장'
@@ -781,7 +971,7 @@ async function handle(slot, key, arg) {
       const draft = text(arg, 800).replace(/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, ' ');
       check(ws.pty && ws.phase === 'ready' && draft, '핵심 세션에서 입력 대기 상태를 확인하세요.');
       if (
-        !confirm(
+        !ask(
           '핵심 터미널에 초안을 입력할까요?',
           draft + '\n\n대화 입력란이 비어 있는지 확인하세요. Enter는 보내지 않습니다.',
           '입력'
@@ -820,7 +1010,7 @@ async function handle(slot, key, arg) {
     case 'stop':
       if (
         ws.pty &&
-        confirm(
+        ask(
           '핵심 세션을 종료할까요?',
           '진행 중인 작업이 중단됩니다. 파일 변경은 자동 복구되지 않습니다.',
           '종료'
@@ -835,7 +1025,7 @@ async function handle(slot, key, arg) {
       }
       check([1, 3, 5].includes(arg));
       if (
-        confirm(
+        ask(
           '30분 동안 최대 ' + arg + '번 편집 결과를 검토할까요?',
           cost +
             '\n편집 도구 성공과 Stop이 함께 관찰된 턴마다 한 번 호출합니다. 최대 예산 옵션 합계는 USD ' +
@@ -848,11 +1038,8 @@ async function handle(slot, key, arg) {
       break;
     }
     case 'review':
-      check(
-        process.platform === 'win32' && process.arch === 'x64',
-        'Windows x64 환경이 필요합니다.'
-      );
-      if (confirm('독립적인 읽기 전용 검토를 시작할까요?', cost, '실행'))
+      check(process.platform === 'win32' && process.arch === 'x64', 'Windows x64 환경이 필요합니다.');
+      if (ask('독립적인 읽기 전용 검토를 시작할까요?', cost, '실행'))
         return ws.review(text(arg.role, 12), text(arg.request, 1000));
       break;
     case 'cancel':
@@ -860,7 +1047,7 @@ async function handle(slot, key, arg) {
       break;
     case 'pauseAll': {
       if (
-        !confirm(
+        !ask(
           '모든 프로젝트의 예약을 해제할까요?',
           '오토파일럿과 자동 복귀, 편집 후 검토 예약과 AI 브리핑 예약을 모두 해제하고 진행 중인 AI 브리핑도 중단합니다. 이미 실행한 독립 조사, 위임 작업과 터미널은 계속됩니다. 발생한 비용은 취소되지 않습니다.',
           '전체 해제'
@@ -906,7 +1093,7 @@ async function handle(slot, key, arg) {
     case 'forget':
       check(!ws.active, '실행 중인 작업을 종료한 후 기록을 지울 수 있습니다.');
       if (
-        confirm(
+        ask(
           '이 프로젝트의 Weave 기록을 삭제할까요?',
           '목표, 완료 기준과 근거, 검증 및 학습 기록, 진행 지점, 한도, 복구본, 할 일, 암호화한 변경안, 메모, 최근 세션 연결과 최근 목록의 경로가 사라집니다. Claude Code와 Codex 자체 기록과 코드는 유지됩니다.',
           '삭제'
@@ -1000,13 +1187,7 @@ app
     win.removeMenu();
     root = front = register(win.webContents);
     win.on('resize', fitFront);
-    win.on('focus', () => {
-      const ws = front?.ws;
-      if (ws && !quitting && !ws.batch.locked) {
-        void ws.checkCriteria();
-        void ws.validation.refresh();
-      }
-    });
+    win.on('focus', () => refreshChecks(front));
     ipcMain.handle('weave', async (e, key, arg) => {
       try {
         const slot = local(e);
@@ -1024,7 +1205,8 @@ app
     });
     ipcMain.on('direct', (e, key, arg) => {
       const slot = local(e);
-      if (!slot || slot !== front) return;
+      if (!slot || (slot !== front && slot !== companion)) return;
+      if (key === 'input' && !foreground(slot)) return;
       const { ws, reader } = slot;
       try {
         if (key === 'input') ws?.input(arg);
@@ -1036,6 +1218,11 @@ app
     });
     win.on('close', (e) => {
       if (quitting) return;
+      if (opening && projects().length) {
+        e.preventDefault();
+        send(front, 'fault', '세션 준비가 끝난 뒤 닫으세요.');
+        return;
+      }
       if (projects().some((s) => s.ws.batch.locked)) {
         e.preventDefault();
         send(front, 'fault', '패치 적용 중입니다.');
@@ -1055,6 +1242,11 @@ app
       }
       quitting = true;
       clearTimeout(rosterTimer);
+      if (companion) {
+        const side = companion.window;
+        dock(companion, false);
+        if (!side.isDestroyed()) side.destroy();
+      }
       for (const s of slots.values()) {
         s.closed = true;
         s.channel.close();

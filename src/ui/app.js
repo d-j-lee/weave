@@ -462,11 +462,7 @@ function eventRow(e, long = false) {
   line.append(node('b', '', (e.provider === 'codex' ? 'Codex · ' : '') + title));
   const msg =
     e.message ||
-    [
-      e.nested ? '하위 에이전트' : '',
-      e.tool,
-      e.recheck ? '완료 기준 ' + e.recheck + '건 재확인' : '',
-    ]
+    [e.nested ? '하위 에이전트' : '', e.tool, e.recheck ? '완료 기준 ' + e.recheck + '건 재확인' : '']
       .filter(Boolean)
       .join(' · ');
   if (msg) line.append(node('small', '', long || msg.length < 60 ? msg : msg.slice(0, 58) + '…'));
@@ -746,6 +742,7 @@ function sync(s) {
   const last = state;
   const restore = anchorPage();
   state = s;
+  sessionUI.permission(s);
   if (!$('handbook').hidden) handbook.sync();
   if (!last || last.provider !== s.provider || last.seq > s.seq || s.active)
     $('term').classList.toggle('ended', false);
@@ -1571,11 +1568,18 @@ on('reload', () => api.refresh?.());
 on('demoSubmit', async () => {
   const input = $('demoInput'),
     message = input.value,
+    session = state.session,
+    provider = state.provider,
     owner = api;
   if (!message.trim()) return;
   if (isCodex()) await api.codexSend({ session: state.session, message });
   else if (example) api.input(message);
-  if (owner === api && message === input.value) {
+  if (
+    owner === api &&
+    session === state.session &&
+    provider === state.provider &&
+    message === input.value
+  ) {
     input.value = '';
     input.focus();
   }

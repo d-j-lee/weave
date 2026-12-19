@@ -32,6 +32,7 @@ function verifyThread(r, cwd, id) {
   return t.id;
 }
 const authFailure = 'ChatGPT 계정이 변경되었습니다. 세션을 다시 연결하세요.';
+const permissionTimeout = 120000;
 const supported = ['item/commandExecution/requestApproval', 'item/fileChange/requestApproval'];
 function decision(method, p, item) {
   if (!supported.includes(method) || !p.itemId || !item || item.id !== p.itemId) return;
@@ -53,12 +54,8 @@ function decision(method, p, item) {
     item.changes?.length &&
     item.changes.every((x) => x.path && x.diff)
   )
-    body = [
-      '파일 변경',
-      ...item.changes.flatMap((x) => [JSON.stringify([x.path, x.kind]), x.diff]),
-    ];
-  if (!body || body.some((x) => typeof x !== 'string' || clean(x).replace(/\r\n/g, '\n') !== x))
-    return;
+    body = ['파일 변경', ...item.changes.flatMap((x) => [JSON.stringify([x.path, x.kind]), x.diff])];
+  if (!body || body.some((x) => typeof x !== 'string' || clean(x).replace(/\r\n/g, '\n') !== x)) return;
   const detail = body.join('\n\n');
   if (detail.length <= 2400) return detail;
 }
@@ -165,8 +162,10 @@ class CodexSession {
     const w = this.w,
       f = w.flight;
     const prompt = text(message, 32000);
+    const current = () =>
+      this.live && !w.closing && this.id === w.journal.data.session && (waking || w.isCurrent());
     check(
-      this.live && this.id && prompt && !this.busy && w.phase === 'ready',
+      this.id && current() && prompt && !this.busy && w.phase === 'ready',
       '연결 상태와 입력 내용을 확인하세요.'
     );
     if (!waking && f.armed && f.status !== 'armed') f.cancel('직접 요청 · 기존 자동 진행 해제');
@@ -175,7 +174,7 @@ class CodexSession {
     w.update();
     try {
       const u = await this.measure();
-      check(this.live && !this.interrupted, '요청을 중단했습니다.');
+      check(current() && !this.interrupted, '세션 전환 또는 중단으로 요청을 보내지 않았습니다.');
       check(
         !f.meter.limited && !u.limited,
         'Codex 사용 한도에 도달했습니다. 초기화 후 다시 확인하세요.'
@@ -193,7 +192,7 @@ class CodexSession {
           '구독 사용 가능 여부를 확인하세요.'
         );
       }
-      check(this.live && !this.interrupted, '요청을 중단했습니다.');
+      check(current() && !this.interrupted, '세션 전환 또는 중단으로 요청을 보내지 않았습니다.');
       if (waking) {
         check(
           f.status === 'waking' &&
@@ -257,6 +256,7 @@ class CodexSession {
       f = w.flight;
     if (!t || t.finished) return;
     t.finished = true;
+    this.finishPermission(this.permission);
     try {
       const err = turn.error?.codexErrorInfo;
       const limited =
@@ -314,43 +314,128 @@ class CodexSession {
       if (this.live) this.rpc.close(err.message);
     }
   }
+  // The workspace can surface a one-use ticket, never a command or diff.
+  get pendingPermissionId() {
+    return this.permission?.deferred ? this.permission.nonce : null;
+  }
+  get pendingPermissionUntil() {
+    return this.pendingPermissionId ? this.permission.at + permissionTimeout : null;
+  }
+  answer({ id, method }, allow = false) {
+    if (!this.live) return;
+    try {
+      this.rpc.write(
+        supported.includes(method)
+          ? { id, result: { decision: allow ? 'accept' : 'decline' } }
+          : { id, error: { code: -32601, message: 'Unsupported request' } }
+      );
+      this.out(allow ? '\n이번 요청만 허용했습니다.\n' : '\n권한 요청을 거절했습니다.\n');
+    } catch {
+      this.rpc.close('권한 응답을 보낼 수 없어 연결을 종료했습니다.');
+    }
+  }
+  clearPermission(request) {
+    if (!request || this.permission !== request) return;
+    clearTimeout(request.timer);
+    this.permission = null;
+    if (!this.live) return;
+    if (this.w.phase === 'approval' && this.turn === request.turn) {
+      this.w.phase = 'busy';
+      this.w.update();
+    }
+    return true;
+  }
+  finishPermission(request, allow = false) {
+    if (this.clearPermission(request)) this.answer(request, allow);
+  }
+  reviewPending(nonce) {
+    const req = this.permission,
+      w = this.w;
+    if (!req || req.nonce !== nonce || req.reviewing || !this.live || !w.isForeground()) return false;
+    const { turn, p, item, method, detail } = req;
+    const valid = () => {
+      const age = w.flight.clock() - req.at;
+      return (
+        this.live &&
+        this.permission === req &&
+        !w.closing &&
+        w.phase === 'approval' &&
+        w.isForeground() &&
+        age >= 0 &&
+        age < permissionTimeout &&
+        this.turn === turn &&
+        !turn.interrupt &&
+        !turn.finished &&
+        turn.id === p.turnId &&
+        this.id === p.threadId &&
+        this.id === w.journal.data.session &&
+        turn.items.get(p.itemId) === item &&
+        decision(method, p, item) === detail
+      );
+    };
+    if (!valid()) {
+      this.finishPermission(req);
+      return false;
+    }
+    req.reviewing = true;
+    let allow = false;
+    try {
+      allow = w.codexConfirm?.('Codex에 이번 작업을 허용할까요?', detail, '한 번 허용') === true;
+    } finally {
+      // The native dialog may outlive the item, foreground slot, or deadline.
+      this.finishPermission(req, allow && valid());
+    }
+    return true;
+  }
+  requestPermission(method, p, id) {
+    const t = this.turn,
+      w = this.w;
+    if (!this.probe && this.id) w.flight.cancel('추가 권한 또는 사용자 응답 요청 · 직접 확인하세요.');
+    if (this.permission?.id === id) return;
+    if (
+      !t?.id ||
+      t.finished ||
+      t.interrupt ||
+      w.closing ||
+      this.permission ||
+      p.threadId !== this.id ||
+      p.turnId !== t.id
+    )
+      return this.answer({ method, id });
+    const item = t.items.get(p.itemId);
+    const detail = decision(method, p, item);
+    if (!detail) {
+      this.event('PermissionRequest');
+      return this.answer({ method, id });
+    }
+    const req = (this.permission = {
+      method,
+      id,
+      turn: t,
+      p,
+      item,
+      detail,
+      at: w.flight.clock(),
+      nonce: randomUUID(),
+      deferred: !w.isForeground(),
+    });
+    req.timer = setTimeout(() => this.finishPermission(req), permissionTimeout);
+    req.timer.unref();
+    w.phase = 'approval';
+    this.event('PermissionRequest');
+    if (!req.deferred) {
+      if (this.reviewPending(req.nonce) || this.permission !== req) return;
+      req.deferred = true;
+      w.update();
+    }
+    this.out('\n권한 확인 대기 · 이 세션에서 2분 안에 직접 검토하세요.\n');
+  }
   notify({ method, params: p = {}, id }) {
     if (!this.live) return;
     const t = this.turn,
       w = this.w,
       f = w.flight;
-    if (id != null) {
-      let allow = false;
-      if (!this.probe && this.id) {
-        f.cancel('추가 권한 또는 사용자 응답 요청 · 직접 확인하세요.');
-        if (t && !t.finished && p.threadId === this.id && p.turnId === t.id) {
-          w.phase = 'approval';
-          this.event('PermissionRequest');
-          const detail = decision(method, p, t.items.get(p.itemId));
-          allow = !!(
-            detail &&
-            !t.interrupt &&
-            w.codexConfirm?.('Codex에 이번 작업을 허용할까요?', detail, '한 번 허용')
-          );
-          w.phase = 'busy';
-          w.update();
-        }
-      }
-      if (this.live)
-        this.rpc.write(
-          supported.includes(method)
-            ? { id, result: { decision: allow ? 'accept' : 'decline' } }
-            : { id, error: { code: -32601, message: 'Unsupported request' } }
-        );
-      this.out(
-        '\n' +
-          (allow
-            ? '이번 요청만 허용했습니다.'
-            : '요청을 거절했습니다. 현재 프로젝트에서 지원하는 권한 요청만 확인할 수 있습니다.') +
-          '\n'
-      );
-      return;
-    }
+    if (id != null) return this.requestPermission(method, p, id);
     if (
       method === 'account/updated' &&
       this.id &&
@@ -367,13 +452,21 @@ class CodexSession {
       return;
     }
     if (!t || !this.id || p.threadId !== this.id || t.finished) return;
+    if (method === 'serverRequest/resolved') {
+      if (this.permission?.id === p.requestId && (!p.turnId || p.turnId === t.id))
+        this.clearPermission(this.permission);
+      return;
+    }
     if (method === 'turn/started') {
       check(p.turn?.id && (!t.id || p.turn.id === t.id));
       t.id = p.turn.id;
       return;
     }
     if (!t.id || t.id !== (p.turnId || p.turn?.id)) return;
-    if (method === 'turn/completed') return void this.complete(p.turn);
+    if (method === 'turn/completed') {
+      if (p.turn?.id === t.id) return void this.complete(p.turn);
+      return;
+    }
     if (method === 'error') {
       if (!p.willRetry) f.cancel('Codex 작업 오류');
       if (['usageLimitExceeded', 'rateLimitExceeded'].includes(p.error?.codexErrorInfo))
@@ -381,7 +474,14 @@ class CodexSession {
       return;
     }
     const x = p.item;
+    if (
+      this.permission &&
+      x?.id === this.permission.item.id &&
+      (method === 'item/started' || method === 'item/completed')
+    )
+      this.finishPermission(this.permission);
     if (method === 'item/started' && x?.id) {
+      if (t.done.has(x.id)) return;
       t.items.set(x.id, x);
       if (x.type === 'commandExecution') this.out('\n$ ' + x.command + '\n');
       if (x.type === 'collabAgentToolCall' || x.type === 'subAgentActivity') {
@@ -436,16 +536,19 @@ class CodexSession {
     this.event(fail ? 'PostToolUseFailure' : 'PostToolUse', { tool });
   }
   interrupt() {
+    if (!this.live) return;
     const t = this.turn;
     this.w.flight.cancel('사용자 중단');
     if (this.sending) this.interrupted = true;
     if (!t) return;
     t.interrupt = true;
+    this.finishPermission(this.permission);
     if (t.id && !t.finished && !t.sent) {
       t.sent = true;
-      this.rpc
-        .request('turn/interrupt', { threadId: this.id, turnId: t.id })
-        .catch(() => this.rpc.close('작업 중단을 확인할 수 없어 연결을 종료했습니다.'));
+      this.rpc.request('turn/interrupt', { threadId: this.id, turnId: t.id }).catch(() => {
+        if (this.live && this.turn === t && !t.finished)
+          this.rpc.close('작업 중단을 확인할 수 없어 연결을 종료했습니다.');
+      });
     }
   }
   resize() {}
@@ -456,6 +559,7 @@ class CodexSession {
     this.rpc.close();
   }
   exit(reason) {
+    this.clearPermission(this.permission);
     const w = this.w;
     if (this.probe) {
       if (w.probe === this) {

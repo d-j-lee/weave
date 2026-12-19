@@ -78,7 +78,8 @@ const workUI = (() => {
       returnStatus();
     }
     if (target) go(target);
-    else if (!workspace.hidden && !main.hidden && tab === 'web') api.reveal?.(bounds());
+    else if (!$('dialog').open && !workspace.hidden && !main.hidden && tab === 'web')
+      safe(() => api.reveal?.(bounds()))();
     if (!example && latestRun?.status === 'ready') safe(() => api.recheck(latestRun.id))();
     safe(refreshGit)();
     requestFit();
@@ -91,8 +92,17 @@ const workUI = (() => {
         window.makeExample(2),
       ];
       activeDemo = demos[0];
-      for (const [i, a] of demos.entries()) {
+      function connect(a, i) {
         a.id = 'demo-' + i;
+        a.forkWork = async ({ label, provider }) => {
+          if (a !== activeDemo || demos.length >= W.limit) throw Error('열린 세션을 확인하세요.');
+          const index = demos.length;
+          const child = window.makeExample(index, { label, provider });
+          connect(child, index);
+          demos.push(child);
+          await a.switchWork({ id: child.id });
+          return true;
+        };
         a.pauseAll = async () => {
           for (const o of demos) {
             const s = o.inspect();
@@ -161,6 +171,7 @@ const workUI = (() => {
           arrival({ since, target });
         };
       }
+      demos.forEach(connect);
     }
     return activeDemo;
   }
@@ -200,7 +211,13 @@ const workUI = (() => {
     return b;
   }
   function status(p) {
-    const t = node('span', 'workStatus', (p.provider === 'codex' ? 'Codex · ' : '') + p.label);
+    const t = node(
+      'span',
+      'workStatus',
+      (p.id === snapshot.detached ? '별도 창 · ' : '') +
+        (p.provider === 'codex' ? 'Codex · ' : '') +
+        p.label
+    );
     t.dataset.rank = p.rank;
     t.prepend(node('b'));
     return t;
@@ -210,7 +227,8 @@ const workUI = (() => {
   function render(list) {
     snapshot = list;
     if (!state || !list.items.length) return;
-    const hash = JSON.stringify(list);
+    sessionUI.sync(list, displayName);
+    const hash = JSON.stringify(list, (key, value) => (key === 'pulse' ? undefined : value));
     if (lastHash === hash) return;
     lastHash = hash;
     $('projectName').textContent = headerLabel();
@@ -789,6 +807,7 @@ const workUI = (() => {
         ['copy', '작업 인계문 작성', handoff],
         ['lock', '팀 공유용 요약', () => handoff('', true)],
         ['stack', '전체 프로젝트 확인할 일', () => deskUI.inbox(true), 'Alt 7'],
+        ['stack', '병렬 세션 관리', sessionUI.open, 'Alt 8'],
         ['pulse', '작업 요약', () => go('monitor'), 'Alt 5'],
         ...(!api.secondary ? [['route', '위임 검토', () => go('board'), 'Alt 0']] : []),
         ['cycle', '구독과 사용량', subscriptions.open],
@@ -905,7 +924,7 @@ const workUI = (() => {
     (e) => {
       if (!state || e.isComposing || e.keyCode === 229 || $('dialog').open) return;
       if (
-        e.code === 'Digit7' &&
+        ['Digit7', 'Digit8'].includes(e.code) &&
         e.altKey &&
         !e.ctrlKey &&
         !e.shiftKey &&
@@ -913,7 +932,7 @@ const workUI = (() => {
       ) {
         e.preventDefault();
         e.stopPropagation();
-        if (!e.repeat) deskUI.inbox(true);
+        if (!e.repeat) e.code === 'Digit7' ? deskUI.inbox(true) : sessionUI.open();
         return;
       }
       if (!e.ctrlKey || e.altKey) return;

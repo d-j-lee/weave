@@ -34,6 +34,8 @@ const map = {
   'story.js': 'src/core/story.js',
   'desk.css': 'src/ui/desk.css',
   'work.css': 'src/ui/work.css',
+  'sessions.css': 'src/ui/sessions.css',
+  'sessions.js': 'src/ui/sessions.js',
   'work.js': 'src/ui/work.js',
   'worklist.js': 'src/core/worklist.js',
   'terminal.js': 'node_modules/@xterm/xterm/lib/xterm.js',

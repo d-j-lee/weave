@@ -4,7 +4,7 @@
 
 [![Windows 검증](https://github.com/d-j-lee/weave/actions/workflows/windows.yml/badge.svg?branch=main)](https://github.com/d-j-lee/weave/actions/workflows/windows.yml?query=branch%3Amain)
 
-**Windows 네이티브 Claude Code · Codex 작업 환경 · 0.19.0 alpha · 2026-12-19**
+**Windows 네이티브 Claude Code · Codex 작업 환경 · 0.20.0 alpha · 2026-12-19**
 
 **작업실**에서 Claude Code 또는 Codex와 대화하면서 요청별 진행 상황을 읽고, **위임 검토**에서 여러 에이전트가 만든 변경안을 비교하고 적용 여부를 결정한다. 각 프로젝트는 별도의 터미널과 브라우저, 할 일과 검토 상태를 유지한다.
 
@@ -28,6 +28,18 @@
 **Windows 빌드 받기** · GitHub에 로그인하고 [main의 Windows 검증](https://github.com/d-j-lee/weave/actions/workflows/windows.yml?query=branch%3Amain)에서 원하는 커밋의 성공한 실행 기록을 연다. 하단 **Artifacts**에서 **Weave-unsigned-windows-x64**를 내려받는다. 7일 동안 보관되는 서명 전 시험판이다. 바깥 ZIP을 풀고 `SHA256SUMS.txt`와 안쪽 ZIP의 `Get-FileHash` 결과를 대조한다. 안쪽 ZIP도 모두 풀고 `Weave\Weave.exe`를 실행한다. 실행 파일 없이 살펴보려면 함께 든 `Weave-Preview.html`을 연다.
 
 ![수정안을 적용하기 전 검토 의견과 변경 줄의 대조](docs/media/review.png)
+
+## 같은 저장소에서 수정과 테스트 나누기
+
+0.20에서는 Claude Code가 결제 오류를 고치는 동안 Codex와 별도 폴더에서 재현 테스트를 작성할 수 있다. 사이드바의 **병렬 세션** 또는 **Ctrl+Shift+P → 병렬 세션 관리**로 연다. 터미널과 입력란 밖에서는 **Alt+8**도 쓸 수 있다. 오프라인에서는 연습용 세션 두 개를 더 열고 비교 예시를 볼 수 있다.
+
+![같은 저장소에서 작업하는 두 세션의 변경 경로 비교](docs/media/sessions.png)
+
+1. Windows 앱에서 신뢰하는 로컬 Git 저장소의 최상위 폴더를 연다. 이름과 서비스를 정해 **병렬 세션 만들기**를 누른 뒤 Windows 확인 창에서 기준 커밋, 새 폴더와 브랜치를 확인한다. 새 작업 폴더는 현재 커밋(`HEAD`)에서 시작하며 미커밋 변경은 복사되지 않는다. 모델은 직접 시작한다.
+2. 프로젝트는 최대 다섯 개까지 열 수 있다. 추가로 연 프로젝트 하나에서 **별도 창**을 누르면 두 터미널을 나란히 볼 수 있다. **창 합치기**나 별도 창의 **×**를 누르면 세션이 기본 창으로 돌아온다.
+3. 다른 작업 폴더의 **변경 비교**에서 양쪽의 커밋 차이를 본다. 미커밋 변경까지 포함해 몇 개의 경로가 겹치는지 확인한다. 병합 전에는 양쪽 변경을 직접 검토한다. 프로젝트를 닫아도 작업 폴더와 브랜치는 남는다.
+
+다른 프로젝트의 Codex가 권한을 요청하면 해당 창을 앞으로 가져와 **권한 검토**를 누른다. 요청 시점부터 120초 안에 직접 결정한다. 팀 위임은 같은 구독을 쓰는 다른 프로젝트에서 한도 초과가 확인되거나 팀의 Codex 서버 연결이 끊기면 중단된다.
 
 ## 자리 비우기 전에 확인할 수 있는 것
 

@@ -1,0 +1,275 @@
+#monitor .workLabel #openSessions {
+  width: auto;
+  height: 28px;
+  margin: 0;
+  padding: 0 5px;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 650;
+  background: transparent;
+  color: var(--rail-fg);
+  border: 1px solid transparent;
+}
+#monitor .workLabel #openSessions:hover {
+  background: #ffffff10;
+  border-color: #ffffff22;
+}
+#openSessions :is(i:last-child, #workTotal) {
+  color: var(--rail-signal);
+}
+#openSessions i:last-child {
+  width: 13px;
+}
+#monitor #reviewPermission {
+  background: var(--warn-surface);
+  color: var(--ochre);
+  font-weight: 700;
+}
+#dialog[open]:has(#sessionDesk) {
+  display: grid;
+  width: min(920px, 96vw);
+  max-height: min(92dvh, 942px);
+  grid-template-rows: auto minmax(0, 1fr);
+  padding-bottom: 20px;
+}
+#dialog:has(#sessionDesk) > #body {
+  overflow: auto;
+  min-width: 0;
+}
+#dialog:has(#sessionDesk) > #actions {
+  display: none;
+}
+#sessionDesk {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  font-size: 14px;
+  color: var(--ink);
+  line-height: 1.5;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+.sessionTotals {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  padding: 17px 0;
+  background: var(--rail-bg);
+  color: #bed1df;
+  border-radius: 12px;
+  font-size: 12px;
+  font-weight: 500;
+}
+.sessionTotals > div {
+  padding: 0 20px;
+}
+.sessionTotals > div + div {
+  border-left: 1px solid #ffffff24;
+}
+.sessionTotals b {
+  display: block;
+  color: var(--rail-fg);
+  font-weight: 640;
+  font-size: 22px;
+  margin-top: 3px;
+  line-height: 1.35;
+}
+.sessionTotals :first-child b {
+  color: var(--rail-signal);
+}
+.sessionHint,
+.sessionMeta {
+  font-size: 12px;
+  color: var(--sub);
+  line-height: 1.65;
+}
+.sessionHint {
+  padding: 1px 2px 0;
+}
+.sessionRows {
+  display: grid;
+  gap: 7px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.sessionRow {
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr) minmax(215px, 1.08fr) minmax(220px, 1.15fr);
+  gap: 14px;
+  padding: 15px 16px;
+  border: 1px solid var(--rule-color);
+  border-radius: 10px;
+  background: var(--panel-bg);
+}
+.sessionRow.current {
+  border-color: color-mix(in srgb, var(--brand) 60%, var(--rule-color));
+  box-shadow: inset 3px 0 var(--brand);
+}
+.sessionTitle,
+.sessionPhase,
+.sessionStats,
+.sessionActions,
+.sessionCompareHead,
+.sessionCounts {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.sessionTitle strong {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 15px;
+}
+.sessionTitle span {
+  color: var(--brand-strong);
+  background: var(--brand-surface);
+  font-size: 11px;
+  padding: 2px 6px;
+  border-radius: 5px;
+  white-space: nowrap;
+  font-weight: 650;
+}
+.sessionPhase {
+  font-size: 12px;
+  color: var(--sub);
+  margin-top: 4px;
+}
+.sessionPhase::before {
+  content: '';
+  height: 7px;
+  width: 7px;
+  border-radius: 50%;
+  background: var(--sub);
+}
+:is([data-phase='ready'], [data-phase='busy']) .sessionPhase::before {
+  background: var(--brand);
+}
+[data-phase='approval'] .sessionPhase::before {
+  background: var(--ochre);
+}
+[data-phase='failed'] .sessionPhase::before {
+  background: var(--danger);
+}
+.sessionStats {
+  font-size: 12px;
+  gap: 13px;
+  color: var(--sub);
+  flex-wrap: wrap;
+  row-gap: 0;
+  margin-bottom: 4px;
+}
+.sessionStats b {
+  font-size: 14px;
+  color: var(--ink);
+}
+.sessionStats .hasError,
+.sessionStats .hasError b {
+  color: var(--danger);
+}
+.sessionActions {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+#sessionDesk button.tiny {
+  height: auto;
+  min-height: 29px;
+  padding: 4px 9px;
+  font-size: 12px;
+  white-space: normal;
+  text-align: left;
+}
+#sessionDesk .sessionSignal {
+  color: var(--ochre);
+  background: var(--warn-surface);
+  border-color: transparent;
+}
+#sessionDesk .sessionSwitch {
+  background: var(--brand-surface);
+  color: var(--brand-strong);
+  border-color: transparent;
+}
+#sessionDesk button.tiny:hover {
+  border-color: var(--brand);
+}
+.sessionCompare,
+.sessionCreate {
+  border-radius: 10px;
+  padding: 14px 16px;
+  background: var(--raised);
+}
+.sessionCompareHead {
+  justify-content: space-between;
+}
+.sessionCounts {
+  flex-wrap: wrap;
+  gap: 18px;
+  margin: 4px 0;
+  font-size: 13px;
+}
+.sessionCompare[data-tone='warn'] {
+  background: var(--warn-surface);
+  color: var(--ochre);
+}
+.sessionCompare[data-tone='clean'] {
+  background: var(--brand-surface);
+  color: var(--brand-strong);
+}
+.sessionCreate strong {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 13px;
+}
+.sessionForm {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 8px;
+  margin: 9px 0;
+}
+#sessionDesk .sessionForm > * {
+  min-width: 0;
+  width: auto;
+  font-size: 13px;
+  height: 36px;
+  border-radius: 7px;
+  padding: 0 12px;
+}
+@media (max-width: 835px) {
+  .sessionRow {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .sessionActions {
+    grid-column: 1/-1;
+    justify-content: flex-start;
+  }
+  .sessionActions:empty {
+    display: none;
+  }
+  .sessionTotals > div {
+    padding: 0 11px;
+  }
+}
+@media (max-width: 590px) {
+  #dialog[open]:has(#sessionDesk) {
+    padding: 12px;
+  }
+  .sessionRow,
+  .sessionForm {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .sessionRow {
+    padding: 12px;
+  }
+  .sessionTotals {
+    grid-template-columns: repeat(2, 1fr);
+    row-gap: 11px;
+    padding: 13px 0;
+  }
+  .sessionTotals > div:nth-child(3) {
+    border: 0;
+  }
+  .sessionTotals b {
+    font-size: 19px;
+  }
+}

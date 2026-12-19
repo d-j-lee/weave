@@ -1,5 +1,5 @@
 // In-memory example only. No IPC, network calls, disk access or CLI commands.
-window.makeExample = (index = 0) => {
+window.makeExample = (index = 0, fork) => {
   const start = Date.now(),
     stamp = (n) => start - n * 60000;
   const inputs = [
@@ -127,7 +127,15 @@ window.makeExample = (index = 0) => {
         cancel();
       }
     }
-    state.events.push({ kind, message, tool, action, time: Date.now(), seq: ++state.seq });
+    state.events.push({
+      provider: state.provider,
+      kind,
+      message,
+      tool,
+      action,
+      time: Date.now(),
+      seq: ++state.seq,
+    });
     emit();
   }
   const api = {
@@ -452,8 +460,14 @@ window.makeExample = (index = 0) => {
     if (!play) {
       state.events.splice(-1, 1);
       state.events.push(
-        { kind: 'PostToolUseFailure', tool: 'Bash', time: stamp(3), seq: ++state.seq },
-        { kind: 'Stop', tool: '', time: stamp(2), seq: ++state.seq }
+        {
+          provider: state.provider,
+          kind: 'PostToolUseFailure',
+          tool: 'Bash',
+          time: stamp(3),
+          seq: ++state.seq,
+        },
+        { provider: state.provider, kind: 'Stop', tool: '', time: stamp(2), seq: ++state.seq }
       );
       emit();
     }
@@ -493,7 +507,13 @@ window.makeExample = (index = 0) => {
     ['identity-api', '접근 범위 다시 확인', '읽기 요청의 대상과 운영 파일 포함 여부 확인'],
     ['storefront-web', '키보드 탐색 결과 공유', '디자인팀의 포커스 이동 규칙 확인 대기'],
   ];
-  const [name, title, reason] = profiles[index];
+  const [name, title, reason] = fork
+    ? [
+        'weave-' + (fork.label.replace(/ +/g, '-') || 'session') + '-demo' + index,
+        '병렬 세션 연습',
+        '예시와 실제 작업 폴더의 차이를 확인하세요.',
+      ]
+    : profiles[index];
   const secondary = index !== 0;
   state.tasks = [
     { id: 'seed-' + index, title, reason, at: stamp(3), seq: state.seq, waiting: index === 2 },
@@ -527,6 +547,20 @@ window.makeExample = (index = 0) => {
         'src/Filter.tsx',
         '@@ -7 +7 @@\n-  return null;\n+  trigger.current?.focus();',
       ]);
+  }
+  if (fork) {
+    Object.assign(state, {
+      provider: fork.provider,
+      session: null,
+      active: false,
+      seen: false,
+      phase: 'idle',
+      goal: '',
+      tasks: [],
+      events: [],
+      read: 0,
+      seq: 0,
+    });
   }
   state.criteria = secondary
     ? []
@@ -650,7 +684,7 @@ window.makeExample = (index = 0) => {
   };
   if (secondary) {
     api.git = async () => ({
-      branch: index === 1 ? 'fix/token-refresh' : 'a11y/filter',
+      branch: fork ? 'weave/' + name.slice(6) : index === 1 ? 'fix/token-refresh' : 'a11y/filter',
       files: changes.map(([status, name]) => ({ name, status })),
     });
     api.prepare = async () => null;
@@ -737,6 +771,10 @@ window.makeExample = (index = 0) => {
   };
   const trace = api.trace;
   api.trace = async (play, repair) => {
+    if (fork)
+      return api.write(
+        state.active ? '병렬 작업 · 오프라인 예시입니다. 실제 요청이나 파일 변경은 없습니다.\r\n' : ''
+      );
     if (state.provider === 'codex')
       return api.write(
         'Codex · ChatGPT Plus · 오프라인 예시\r\n❯ 지금 남은 검증은?\r\n● PowerShell(npm test)\r\n  PASS  8건 통과\r\n● 병렬 요청의 중복 승인을 확인했습니다. 운영 환경 검증은 남아 있습니다.\r\n'

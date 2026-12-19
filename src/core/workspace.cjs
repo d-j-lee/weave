@@ -28,6 +28,8 @@ class Workspace {
     meter,
     codexMeter,
     codexConfirm,
+    isForeground = () => true,
+    isCurrent = () => true,
     clock,
   }) {
     this.cwd = cwd;
@@ -58,6 +60,8 @@ class Workspace {
     const { Meter } = require('./meter.cjs');
     this.meters = { claude: meter || new Meter(), codex: codexMeter || new Meter('codex') };
     this.codexConfirm = codexConfirm;
+    this.isForeground = isForeground;
+    this.isCurrent = isCurrent;
     this.seal = cipher;
     this.clock = clock;
     this.bindProvider();
@@ -141,6 +145,7 @@ class Workspace {
     this.update();
     try {
       await driver.measure();
+      check(driver === this.pty && !this.disposed, 'Codex 연결이 바뀌었습니다.');
       this.problem = '';
     } finally {
       if (driver === this.pty) {
@@ -186,8 +191,13 @@ class Workspace {
   }
   snapshot() {
     const { alternate, ...current } = this.journal.data;
+    const pendingPermissionId =
+      this.provider === 'codex' ? (this.pty?.pendingPermissionId ?? null) : null;
     return {
       checking: !!this.probe,
+      pendingPermission: !!pendingPermissionId,
+      pendingPermissionId,
+      pendingPermissionUntil: pendingPermissionId ? (this.pty.pendingPermissionUntil ?? null) : null,
       account: this.account,
       otherSession: !!alternate.session,
       otherQuota: this.meters[this.provider === 'claude' ? 'codex' : 'claude'].view(
@@ -421,11 +431,25 @@ class Workspace {
           continue;
         }
         if (!e || !EVENTS.includes(e.kind)) continue;
-        if (!e.nested && e.kind === 'SessionStart' && uuid(e.session))
-          this.journal.set({ session: e.session });
-        else if (!this.seen && this.pending) this.journal.set({ session: this.pending });
-        this.seen = true;
-        if (!e.nested)
+        if (!e.nested) {
+          const session = this.seen ? this.journal.data.session : this.pending;
+          if (e.kind !== 'SessionStart' && e.session && e.session !== session) {
+            // An old hook can finish after /clear. Release its relay without
+            // recording its contents or treating it as the new session's turn.
+            this.flight.cancel('다른 작업 세션이 감지됐습니다.', 'session');
+            if (uuid(e.ticket)) require('./flight.cjs').reply(this.inbox, f, e);
+            continue;
+          }
+          if (
+            e.kind === 'SessionEnd' ||
+            (e.kind === 'SessionStart' && this.seen && uuid(e.session) && e.session !== session)
+          ) {
+            this.generation++;
+            this.auto.set(false);
+          }
+          if (e.kind === 'SessionStart' && uuid(e.session)) this.journal.set({ session: e.session });
+          else if (!this.seen && this.pending) this.journal.set({ session: this.pending });
+          this.seen = true;
           this.phase =
             {
               SessionStart: 'ready',
@@ -437,6 +461,7 @@ class Workspace {
               PostToolUseFailure: 'busy',
               SessionEnd: 'ending',
             }[e.kind] || this.phase;
+        }
         const trigger = this.auto.observe(e);
         // Persist and evaluate every hook. Consecutive tool completions need
         // only the latest UI snapshot. Permission and lifecycle events are immediate.
@@ -484,6 +509,7 @@ class Workspace {
     { resume = false, powershell = false, observer = true, protect = false, cols, rows },
     wakePrompt
   ) {
+    check(!this.disposed, '닫힌 프로젝트입니다.');
     check(!this.batch.locked, '패치 적용 중입니다.');
     check(!this.pty, '이미 핵심 세션이 실행 중입니다.');
     if (this.provider === 'codex') return require('./codex.cjs').start(this, resume, wakePrompt);
@@ -519,16 +545,19 @@ class Workspace {
         useConpty: true,
         name: 'xterm-256color',
       });
-      this.pty.onData((data) => {
-        if (!this.disposed) this.send('data', data);
+      const proc = this.pty;
+      proc.onData((data) => {
+        if (this.pty === proc && !this.disposed) this.send('data', data);
       });
-      this.pty.onExit(({ exitCode }) => {
-        if (this.disposed) return;
+      proc.onExit(({ exitCode }) => {
+        if (this.pty !== proc || this.disposed) return;
         this.closing = true;
         this.generation++;
         this.drain();
         this.cleanup();
         this.pty = null;
+        this.seen = false;
+        this.pending = null;
         this.auto.set(false);
         this.coach.end();
         this.phase = 'idle';
@@ -578,11 +607,11 @@ class Workspace {
       !/^(?:\x1b\[[IO]|\x1b\[[?>]?[\d;]+[Rc]|\x1b\][^\x07]*?(?:\x07|\x1b\\))+$/.test(str)
     )
       this.flight.cancel('직접 입력 · 자동 진행과 복귀 취소');
-    this.pty?.write(str);
+    if (!this.closing && !this.disposed) this.pty?.write(str);
   }
   resize(dims) {
     const { cols, rows } = size(dims);
-    this.pty?.resize(cols, rows);
+    if (!this.closing && !this.disposed) this.pty?.resize(cols, rows);
   }
   arm(enabled, count = 1) {
     check(
@@ -591,7 +620,12 @@ class Workspace {
     );
     if (enabled) {
       check(!this.flight.armed, '오토파일럿을 먼저 해제하세요.');
+      const session = this.journal.data.session;
       this.drain();
+      check(
+        !this.closing && this.phase !== 'ending' && this.journal.data.session === session,
+        '세션이 바뀌었습니다. 자동 검토할 대상을 다시 확인하세요.'
+      );
       check(O.budget(this.journal.data).left, '프로젝트의 자동 호출 한도를 확인하세요.');
     } else this.generation++;
     this.auto.set(enabled, count);
@@ -646,7 +680,7 @@ class Workspace {
           done('cancelled', '세션 상태가 바뀌어 후속 조사를 취소했습니다.');
           return id;
         }
-      }
+      } else if (automatic) this.drain();
       if (
         automatic &&
         (generation !== this.generation ||

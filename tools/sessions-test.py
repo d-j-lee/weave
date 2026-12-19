@@ -1,0 +1,87 @@
+"""Exercise offline session creation and switching. Run after npm run preview."""
+from pathlib import Path
+import os
+from playwright.sync_api import expect, sync_playwright
+
+
+with sync_playwright() as pw:
+    browser = pw.chromium.launch(executable_path=os.environ.get("WEAVE_TEST_CHROMIUM"))
+    page = browser.new_page(viewport={"width": 1440, "height": 920}, offline=True)
+    page.set_default_timeout(6000)
+    errors, requests = [], []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.on("console", lambda msg: errors.append(msg.text) if msg.type == "error" else None)
+    page.on("request", lambda req: requests.append(req.url))
+    url = (Path(__file__).resolve().parents[1] / "dist" / "Weave-Preview.html").as_uri()
+    page.goto(url)
+    loc, js, click = page.locator, page.evaluate, page.click
+    loc("#lensStream .has-fail").first.wait_for()
+    dialog, rows, field = loc("#dialog"), loc(".sessionRow"), loc(".sessionForm input")
+    provider, add = loc(".sessionForm select"), loc(".sessionForm button")
+    prompt = loc("#demoInput")
+
+    def fits():
+        for selector in ["#dialog", "#body", "#sessionDesk", ".sessionRow", ".sessionForm"]:
+            assert loc(selector).evaluate_all("xs => xs.every(x=> x.scrollWidth<=x.clientWidth+2)"), selector
+
+    original = "원본에서 작성 중인 한글"
+    prompt.fill(original)
+    prompt.press("Alt+8")
+    expect(dialog).not_to_be_visible()
+    click("#openSessions")
+    expect(rows).to_have_count(3)
+    expect(loc(".sessionTotals b").first).to_have_text("3 / 3")
+    assert original not in dialog.inner_text()
+    assert not loc(".sessionFloat").count()
+    loc(".sessionDiff").first.click()
+    expect(loc(".sessionCounts b").last).to_have_text("1개")
+    fits()
+    field.fill("../다른 폴더")
+    add.click()
+    expect(rows).to_have_count(3)
+    expect(loc(".sessionCreate")).to_contain_text("이름은")
+    field.fill("회귀 점검")
+    provider.select_option("codex")
+    field.dispatch_event("keydown", {"key":"Enter", "isComposing":True})
+    expect(rows).to_have_count(3)
+    add.click()
+    expect(dialog).not_to_be_visible()
+    expect(loc("#terminalProvider")).to_have_text("Codex")
+    expect(loc("#projectName")).to_contain_text("회귀-점검")
+    assert not js("state.active || state.seq || state.tasks.length || state.events.length || state.goal")
+    click("#start")
+    prompt.fill("독립 회귀 확인")
+    prompt.press("Enter")
+    expect(prompt).to_have_value("")
+    child = "새 세션의 초안"
+    prompt.fill(child)
+    click("#openSessions")
+    expect(rows).to_have_count(4)
+    expect(loc(".sessionRow.current .sessionStats")).to_contain_text("완료 1")
+    assert child not in dialog.inner_text()
+    rows.first.locator(".sessionSwitch").click()
+    expect(prompt).to_have_value(original)
+    assert "독립 회귀 확인" not in js("api.screen")
+    click("#theme")
+    page.set_viewport_size({"width":390,"height":810})
+    js("document.activeElement.blur()")
+    page.keyboard.press("Alt+8")
+    expect(loc("html")).to_have_attribute("data-theme", "dark")
+    expect(dialog).to_be_visible()
+    fits()
+    rows.last.locator(".sessionSwitch").click()
+    expect(prompt).to_have_value(child)
+    assert "독립 회귀 확인" in js("api.screen")
+    page.set_viewport_size({"width":1440,"height":920})
+    page.keyboard.press("Control+Shift+p")
+    loc(".jumpChoice").filter(has_text="병렬 세션 관리").click()
+    provider.select_option("claude")
+    add.click()
+    expect(loc("#terminalProvider")).to_have_text("Claude Code")
+    click("#openSessions")
+    expect(rows).to_have_count(5)
+    expect(add).to_be_disabled()
+    fits()
+    assert requests == [url] and not errors, (requests,errors)
+    print("PASS five simulated sessions, drafts, provider isolation, shortcut, palette and both themes")
+    browser.close()

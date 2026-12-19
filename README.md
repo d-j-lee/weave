@@ -1,9 +1,9 @@
 # Weave
 
 [![Windows verification](https://github.com/d-j-lee/weave/actions/workflows/windows.yml/badge.svg?branch=main)](https://github.com/d-j-lee/weave/actions/workflows/windows.yml?query=branch%3Amain)
-**Windows x64 · 0.19.0 alpha** · [한국어 안내](README.ko.md) · [Try the offline demo](https://github.com/d-j-lee/weave/archive/refs/heads/preview.zip) · [Contribute](CONTRIBUTING.md)
+**Windows x64 · 0.20.0 alpha** · [한국어 안내](README.ko.md) · [Try the offline demo](https://github.com/d-j-lee/weave/archive/refs/heads/preview.zip) · [Contribute](CONTRIBUTING.md)
 
-**A Windows workspace for Claude Code and Codex.** See which project needs your attention, follow a failed test back to its output, and review a proposed patch before it reaches your working tree.
+**A Windows workspace for Claude Code and Codex.** Run two sessions side by side, follow a failed test back to its output, and review a proposed patch before it reaches your working tree.
 
 여러 프로젝트의 권한 요청과 실패를 한곳에서 확인하고, 터미널 원문과 검증 근거를 따라 변경 여부를 결정하세요.
 
@@ -30,6 +30,18 @@
 ![Review graph and diff in the simulated blocked payment change](docs/media/review.png)
 
 </details>
+
+## Work on one repository in parallel
+
+In 0.20, Claude Code can work on a fix while you use Codex to write a regression test in a separate Git worktree. Open **병렬 세션** in the sidebar, press **Alt+8** outside the terminal and text fields, or choose **Ctrl+Shift+P → 병렬 세션 관리**. The offline demo lets you add two simulated sessions and try a sample comparison without touching Git.
+
+![Parallel sessions with a comparison of changed paths between two worktrees](docs/media/sessions.png)
+
+1. In the Windows app, open a trusted local Git root. Enter a label, choose a provider and click **병렬 세션 만들기**. Check the commit, sibling folder and new branch in the Windows confirmation dialog. The worktree starts at `HEAD` without uncommitted edits. Start the model yourself.
+2. Keep up to five projects open. Choose **별도 창** on one additional project to see both terminals. **창 합치기** or the second window’s **×** brings the session back to the main window.
+3. Click **변경 비교** on the other worktree to see commits ahead and behind, plus how many changed paths overlap. Counts include local edits and untracked files. Check both diffs before merging. Weave keeps the worktree and branch when you close the project.
+
+For a background Codex permission request, bring that project forward and choose **권한 검토**. You have 120 seconds from the request to decide. Team runs stop if either shared subscription reports a limit or the team's Codex server disconnects.
 
 ## How far can the next session go?
 

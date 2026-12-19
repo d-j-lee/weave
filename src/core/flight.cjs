@@ -8,6 +8,7 @@ const O = require('./oversight.js'),
   C = require('./criteria.js'),
   R = require('./runway.js');
 const { Meter } = require('./meter.cjs');
+const History = require('./flight-history.cjs');
 const hour = 3600000;
 const probeTimeout = 120000;
 const wakePrompt =
@@ -51,6 +52,7 @@ class Flight {
     this.note = '';
     this.enabled = false;
     this.wakeAt = 0;
+    this.history = [];
     this.changed = () => {
       if (!ws.disposed) {
         this.signal();
@@ -69,7 +71,9 @@ class Flight {
             typeof p.goal === 'string'
         );
         this.config = R.options(p.config);
-        this.point = p;
+        const { history, ...point } = p;
+        this.history = History.restore(history);
+        this.point = point;
         this.note = '저장한 진행 지점 · 재시작 후 자동 실행은 해제됩니다.';
         this.status = 'saved';
       }
@@ -117,7 +121,10 @@ class Flight {
     };
   }
   snapshot() {
-    const x = this.point;
+    const x = this.point,
+      g = this.grant;
+    const same =
+      x && x.session === this.ws.journal.data.session && x.goal === this.ws.journal.data.goal;
     return {
       ...this.activity(),
       note: this.note,
@@ -125,16 +132,20 @@ class Flight {
       until: this.grant?.until || 0,
       wakeAt: this.wakeAt,
       view: this.view(),
-      point: x
+      intent: g
         ? {
-            ...x,
-            same:
-              x.session === this.ws.journal.data.session && x.goal === this.ws.journal.data.goal,
+            failed: !!g.failed,
+            handled: !!g.handled,
+            progress: !g.started || !!g.progress,
+            reduced: !!g.reduced,
+            finish: !!g.finish,
           }
         : null,
+      history: same ? this.history : [],
+      point: x ? { ...x, same } : null,
     };
   }
-  save(status, note) {
+  save(status, note, kind, view, reason) {
     const w = this.ws,
       g = this.grant;
     this.status = status;
@@ -161,10 +172,15 @@ class Flight {
     };
     try {
       check(this.cipher?.isEncryptionAvailable());
-      const bytes = this.cipher.encryptString(JSON.stringify(point));
+      // Only transitions append evidence. Frequent tool saves reuse these records.
+      const history = kind
+        ? History.append(kind === 'arm' ? [] : this.history, point, kind, view || this.view(), reason)
+        : this.history;
+      const bytes = this.cipher.encryptString(JSON.stringify({ ...point, history }));
       fs.writeFileSync(this.file + '.tmp', bytes, { mode: 0o600 });
       fs.renameSync(this.file + '.tmp', this.file);
       this.point = point;
+      this.history = history;
     } catch {
       this.grant = null;
       this.signal();
@@ -178,16 +194,17 @@ class Flight {
     this.cancel('기록 삭제');
     for (const p of [this.file, this.file + '.tmp']) fs.rmSync(p, { force: true });
     this.point = null;
+    this.history = [];
     this.status = 'off';
     this.note = '';
     this.config = R.defaults();
     this.enabled = false;
   }
-  cancel(note) {
+  cancel(note, reason = 'external', view) {
     if (!this.grant) return;
     this.wakeAt = 0;
     try {
-      this.save('hold', note);
+      this.save('hold', note, 'hold', view, reason);
     } catch {}
     this.grant = null;
     this.wakeAt = 0;
@@ -199,8 +216,7 @@ class Flight {
     this.cancel('프로젝트 닫힘 · 마지막 지점부터 다시 확인하세요.');
   }
   willFit(kind) {
-    if (!this.enabled && !Object.keys(this.meter.windows).length && !this.meter.limited)
-      return true;
+    if (!this.enabled && !Object.keys(this.meter.windows).length && !this.meter.limited) return true;
     const view = this.view();
     return !!view.actions.find((a) => a.kind === kind)?.ok;
   }
@@ -223,9 +239,7 @@ class Flight {
       d = w.journal.data;
     if (
       this.grant &&
-      (this.grant.id !== d.session ||
-        this.grant.goal !== d.goal ||
-        this.grant.until <= this.clock())
+      (this.grant.id !== d.session || this.grant.goal !== d.goal || this.grant.until <= this.clock())
     )
       return '세션이나 목표가 바뀌었거나 예약 시간이 끝났습니다.';
     // After suspend, RPC completions can run before the first scheduler tick.
@@ -274,6 +288,12 @@ class Flight {
         return false;
       }
       check(w.journal.data === d && w.pty && !w.disposed && !w.closing, '세션이 바뀌었습니다.');
+      // A modal may remain open through sleep or a window reset. Never activate
+      // a plan on the strength of the pre-dialog measurement alone.
+      const current = this.view();
+      check(['short', 'normal'].includes(current.level), current.why);
+      const changed = this.eligibility();
+      check(!changed, changed);
       this.wakeAt = 0;
       this.grant = {
         id: d.session,
@@ -289,7 +309,7 @@ class Flight {
         wakes: 0,
         progress: false,
       };
-      this.save('armed', '다음 직접 요청부터 진행합니다.');
+      this.save('armed', '다음 직접 요청부터 진행합니다.', 'arm', current);
       this.signal();
       check(this.armed, this.note);
       w.update();
@@ -304,33 +324,36 @@ class Flight {
       g = this.grant;
     if (e.nested) return;
     if (g && e.kind === 'SessionStart' && g.started && this.status !== 'waking')
-      return this.cancel('세션 재연결 · 자동 진행을 해제했습니다.');
+      return this.cancel('세션 재연결 · 자동 진행을 해제했습니다.', 'session');
     if (e.kind === 'StopFailure' && e.limited) this.meter.rateLimit(this.clock());
     if (!g) return;
-    if (e.session && e.session !== g.id) return this.cancel('다른 작업 세션이 감지됐습니다.');
+    if (e.session && e.session !== g.id)
+      return this.cancel('다른 작업 세션이 감지됐습니다.', 'session');
     if (e.kind === 'SessionEnd' && this.status === 'parking') return;
     if (['PermissionRequest', 'SessionEnd', 'StopFailure', 'Interrupt'].includes(e.kind)) {
       return this.cancel(
         e.limited
           ? '한도 초과로 중단 · 초기화 후 미완료 항목을 다시 확인하세요.'
-          : '권한, 중단 또는 세션 종료 · 직접 확인하세요.'
+          : '권한, 중단 또는 세션 종료 · 직접 확인하세요.',
+        e.limited ? 'limit' : e.kind === 'PermissionRequest' ? 'permission' : 'session'
       );
     }
     if (['parking', 'cooldown'].includes(this.status))
-      return this.cancel('대기 중 새 이벤트가 도착했습니다.');
+      return this.cancel('대기 중 새 이벤트가 도착했습니다.', 'activity');
     if (e.kind === 'UserPromptSubmit') {
       if (this.status === 'waking') {
-        if (!this.valid(e) || g.probe) return this.cancel('자동 복귀 대상이 달라졌습니다.');
+        if (!this.valid(e) || g.probe) return this.cancel('자동 복귀 대상이 달라졌습니다.', 'session');
         g.probe = true;
         g.started = true;
         g.progress = true;
         g.chain = false;
         return;
       }
-      if (g.started) return this.cancel('새 요청을 감지하여 이전 자동 진행을 취소했습니다.');
-      if (!this.valid(e)) return this.cancel('요청을 현재 세션과 연결할 수 없습니다.');
+      if (g.started)
+        return this.cancel('새 요청을 감지하여 이전 자동 진행을 취소했습니다.', 'activity');
+      if (!this.valid(e)) return this.cancel('요청을 현재 세션과 연결할 수 없습니다.', 'session');
       const reason = this.eligibility();
-      if (reason) return this.cancel(reason);
+      if (reason) return this.cancel(reason, 'eligibility');
       g.started = true;
       g.turnAt = this.clock();
       g.progress = true;
@@ -338,7 +361,9 @@ class Flight {
       const short = v.level !== 'normal';
       this.save(
         'active',
-        short ? '작업 확대 보류 · 인계 우선' : '방향과 중단 조건을 요청에 연결했습니다.'
+        short ? '작업 확대 보류 · 인계 우선' : '방향과 중단 조건을 요청에 연결했습니다.',
+        'start',
+        v
       );
       return {
         hookSpecificOutput: {
@@ -363,9 +388,9 @@ class Flight {
       ((!g.probe && e.kind === 'Stop') ||
         ['PostToolUse', 'PostToolUseFailure', 'SubagentStart'].includes(e.kind))
     )
-      return this.cancel('복귀 확인 범위가 달라졌습니다. 직접 확인하세요.');
+      return this.cancel('복귀 확인 범위가 달라졌습니다. 직접 확인하세요.', 'signal');
     if (e.kind === 'Stop' && g.finish)
-      return this.cancel('마지막 승인 단계를 마쳤습니다. 결과를 확인하세요.');
+      return this.cancel('마지막 승인 단계를 마쳤습니다. 결과를 확인하세요.', 'exhausted');
     if (['PostToolUse', 'PostToolUseFailure'].includes(e.kind)) {
       g.steps++;
       g.lastTool = require('./hook.cjs').TOOLS.includes(e.tool) ? e.tool : '기타';
@@ -375,10 +400,11 @@ class Flight {
         g.failed = true;
       }
       if (['Write', 'Edit', 'MultiEdit', 'NotebookEdit'].includes(e.tool)) g.edits++;
-      const level = this.view().level;
+      const view = this.view(),
+        level = view.level;
       if (e.kind === 'PostToolUse' && this.valid(e) && level !== 'normal' && g.warned !== level) {
         g.warned = level;
-        this.save('active', '여유 감소 · 현재 근거와 다음 단계 정리 요청');
+        this.save('active', '여유 감소 · 현재 근거와 다음 단계 정리 요청', 'warning', view);
         return {
           hookSpecificOutput: {
             hookEventName: 'PostToolUse',
@@ -387,18 +413,18 @@ class Flight {
           },
         };
       }
-      if (g.failed || g.edits || level !== 'normal')
-        this.save('active', '작업 중 · 진행 근거 저장');
+      if (g.failed || g.edits || level !== 'normal') this.save('active', '작업 중 · 진행 근거 저장');
     }
     if (e.kind !== 'Stop') return;
     if (!this.valid(e) || e.chain !== g.chain || e.halt || w.closing || !w.pty || e.background)
       return this.cancel(
         e.halt
           ? '완료 또는 판단 요청 신호 · 근거를 확인하세요.'
-          : '중복 또는 예상과 다른 종료 신호입니다.'
+          : '중복 또는 예상과 다른 종료 신호입니다.',
+        'signal'
       );
     const reason = this.eligibility();
-    if (reason) return this.cancel(reason);
+    if (reason) return this.cancel(reason, 'eligibility');
     const v = this.view();
     const decision = R.decision(v, this.config, {
       failed: g.failed,
@@ -406,9 +432,14 @@ class Flight {
       remaining: g.left,
       progress: g.progress,
     });
-    if (decision.kind === 'hold') return this.cancel(decision.text);
+    if (decision.kind === 'hold')
+      return this.cancel(
+        decision.text,
+        !g.left ? 'exhausted' : !g.progress ? 'noProgress' : 'failure',
+        v
+      );
     if (g.reduced && (!['short', 'wait'].includes(v.level) || g.failed))
-      return this.cancel('짧은 검증 완료 · 직접 확인하세요.');
+      return this.cancel('짧은 검증 완료 · 직접 확인하세요.', 'exhausted');
     if (
       decision.kind === 'wait' ||
       g.reduced ||
@@ -425,18 +456,40 @@ class Flight {
         wake > this.clock() &&
         wake < g.until &&
         (v.level === 'wait' || (g.reduced && v.level === 'short')) &&
+        !v.unverified &&
         v.rows.every((r) => r.status === 'fresh') &&
         !w.auto.armed &&
         !w.coach.arm
       ) {
         this.wakeAt = wake;
         g.parkAt = this.clock() + 8000;
-        this.save('cooldown', '8초 후 대화 세션을 대기 상태로 전환합니다. 입력하면 취소됩니다.');
-      } else this.cancel('진행 지점 저장 · ' + (g.probe ? '새 사용률 확인이 필요합니다.' : v.why));
+        this.save(
+          'cooldown',
+          '8초 후 대화 세션을 대기 상태로 전환합니다. 입력하면 취소됩니다.',
+          'cooldown',
+          v
+        );
+      } else {
+        this.cancel(
+          '진행 지점 저장 · ' + (g.probe ? '새 사용률 확인이 필요합니다.' : v.why),
+          g.probe || v.level === 'unknown' ? 'freshness' : 'quota',
+          v
+        );
+      }
       return;
     }
     // All gates run synchronously in the host immediately before emitting the Stop response.
-    if (!this.reserveTurn(decision.kind)) return this.cancel('한도 소진 또는 저장 실패');
+    if (!this.reserveTurn(decision.kind)) return this.cancel('한도 소진 또는 저장 실패', 'eligibility');
+    // Distinguish initiating the wake check from choosing a real follow-up.
+    const kind = g.probe
+      ? g.failed
+        ? 'resumeFallback'
+        : decision.kind === 'short'
+          ? 'resumeShort'
+          : 'resume'
+      : g.failed
+        ? 'fallback'
+        : decision.kind;
     g.left--;
     g.handled ||= !!g.failed;
     g.failed = false;
@@ -447,13 +500,12 @@ class Flight {
       'active',
       decision.kind === 'short'
         ? '한 가지 검증과 인계로 범위를 줄였습니다.'
-        : '다음 한 단위를 요청했습니다.'
+        : '다음 한 단위를 요청했습니다.',
+      kind,
+      v
     );
     g.reduced = decision.kind === 'short' && !g.handled;
-    if (
-      decision.kind === 'short' &&
-      (!this.config.wake || g.wakes >= this.config.cycles || g.handled)
-    )
+    if (decision.kind === 'short' && (!this.config.wake || g.wakes >= this.config.cycles || g.handled))
       g.finish = true;
     if (g.finish || !g.left) {
       g.finish = true;
@@ -477,15 +529,15 @@ class Flight {
     if (!g) return;
     this.signal();
     if (!this.armed) return;
-    if (now >= g.until || w.disposed) return this.cancel('승인 기간이 끝났습니다.');
-    if (this.meter.limited) return this.cancel('한도 초과 신호 · 자동 진행 해제');
+    if (now >= g.until || w.disposed) return this.cancel('승인 기간이 끝났습니다.', 'timing');
+    if (this.meter.limited) return this.cancel('한도 초과 신호 · 자동 진행 해제', 'limit');
     if (this.status === 'cooldown' && now >= g.parkAt) {
       if (
         now - g.parkAt > 15000 ||
         (w.provider !== 'codex' &&
           (!w.inbox || fs.readdirSync(w.inbox).some((n) => n.endsWith('.json'))))
       )
-        return this.cancel('입력 또는 대기 상태가 바뀌었습니다.');
+        return this.cancel('입력 또는 대기 상태가 바뀌었습니다.', 'activity');
       const reason = this.eligibility();
       if (
         reason ||
@@ -494,29 +546,34 @@ class Flight {
         w.closing ||
         w.coach.arm ||
         w.auto.armed ||
+        this.view().unverified ||
         (g.reduced ? this.view().normalAt : this.view().wake) !== this.wakeAt ||
         this.view().rows.some((x) => x.status !== 'fresh')
       )
-        return this.cancel(reason || '대기 조건이 달라졌습니다.');
-      this.save('parking', '세션 연결 정리 중');
+        return this.cancel(reason || '대기 조건이 달라졌습니다.', 'eligibility');
+      this.save('parking', '세션 연결 정리 중', 'parking');
       w.pty.kill();
     } else if (this.status === 'parked' && now >= this.wakeAt) {
       const reason = this.eligibility();
       if (reason || w.pty || g.wakes >= this.config.cycles || this.meter.limited)
-        return this.cancel(reason || '자동 복귀 조건이 바뀌었습니다.');
+        return this.cancel(reason || '자동 복귀 조건이 바뀌었습니다.', 'eligibility');
       if (this.meter.waking > now) return;
-      if (now - this.wakeAt > 5 * 60000) return this.cancel('예약 시각 경과 · 직접 복귀하세요.');
+      if (now - this.wakeAt > 5 * 60000)
+        return this.cancel('예약 시각 경과 · 직접 복귀하세요.', 'timing');
       const v = this.view();
-      if (v.wake > now) return this.cancel('다른 한도의 안전 여유가 부족합니다.');
-      if (
-        v.rows.some(
-          (x) => x.status === 'unknown' || (x.reset > now && x.left <= this.config.reserve + 1)
-        )
-      )
-        return this.cancel('다른 한도 확인이 필요합니다.');
+      // wake already applies the short estimate and peak to every non-expired window.
+      if (v.wake > now) return this.cancel('다른 한도의 안전 여유가 부족합니다.', 'quota');
+      if (v.rows.some((x) => x.status === 'unknown'))
+        return this.cancel('다른 한도 확인이 필요합니다.', 'freshness');
       // Claude starts with the prompt. Codex validates the resumed thread and
       // account asynchronously and charges only when ready to send the probe.
-      if (w.provider !== 'codex' && !w.consume('turn')) return this.cancel('프로젝트 한도 소진');
+      if (w.provider !== 'codex') {
+        if (!w.consume('turn')) return this.cancel('프로젝트 한도 소진', 'exhausted');
+        // Reserve before launching Claude. An elapsed period still needs fresh
+        // usage before any follow-up, even when the CLI fails to report it.
+        this.meter.reserveProbe(now);
+        if (this.grant !== g) return;
+      }
       // One explicitly approved reconciliation prompt, never an assumed full allowance.
       g.wakes++;
       g.reduced = false;
@@ -526,18 +583,18 @@ class Flight {
       g.probeAt = now;
       this.wakeAt = 0;
       this.meter.waking = now + 60000;
-      this.save('waking', '기존 세션에서 재개 확인 · 새 사용률 대기');
+      this.save('waking', '기존 세션에서 재개 확인 · 새 사용률 대기', 'probe', v);
       w.start({ ...this.startOptions, resume: true }, wakePrompt);
       this.signal();
     } else if (this.status === 'waking' && now - g.probeAt > probeTimeout)
-      this.cancel('복귀 응답 시간 초과 · 직접 확인하세요.');
+      this.cancel('복귀 응답 시간 초과 · 직접 확인하세요.', 'timing');
   }
   exited() {
     if (this.status === 'parking' && this.grant) {
-      this.save('parked', '진행 지점 저장 · 초기화 시 기존 세션으로 복귀 예정');
+      this.save('parked', '진행 지점 저장 · 초기화 시 기존 세션으로 복귀 예정', 'parked');
       return true;
     }
-    this.cancel('세션 종료 · 자동 진행 해제');
+    this.cancel('세션 종료 · 자동 진행 해제', 'session');
     return false;
   }
 }

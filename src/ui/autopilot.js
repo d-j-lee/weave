@@ -61,6 +61,7 @@ const flightUI = (() => {
       [39, 94, 80],
       [40, 51, 95],
       [74, 51, 95],
+      [5, 48, 299],
     ][step];
     const view = R.project(
       {
@@ -97,7 +98,17 @@ const flightUI = (() => {
     show(el, !!f);
     if (!f) return;
     const v = f.view;
-    const key = JSON.stringify([f.status, f.armed, f.remaining, f.wakeAt, f.note, f.enabled, v]);
+    const summary = f.enabled || f.point ? continuityUI.mini(f) : '';
+    const key = JSON.stringify([
+      f.status,
+      f.armed,
+      f.remaining,
+      f.wakeAt,
+      f.note,
+      f.enabled,
+      v,
+      summary,
+    ]);
     if (key !== stamp) {
       stamp = key;
       const stateText = f.armed
@@ -141,8 +152,8 @@ const flightUI = (() => {
         }
         el.append(info);
       }
-      if (f.armed || f.status === 'error' || ['wait', 'limited'].includes(v.level))
-        el.append(node('small', '', f.note || v.why));
+      if (summary || f.armed || f.status === 'error' || ['wait', 'limited'].includes(v.level))
+        el.append(node('small', 'flightNext', summary || f.note || v.why));
     }
     if ($('dialog').open && $('flightPanel')) refresh?.();
   }
@@ -189,6 +200,7 @@ const flightUI = (() => {
     reserve.value = cfg.reserve;
     reserve.id = 'flightReserve';
     const max = select(Array.from({ length: 12 }, (_, i) => [i + 1, i + 1 + '회']));
+    max.id = 'flightMax';
     max.value = cfg.max;
     const wake = node('input');
     wake.type = 'checkbox';
@@ -200,11 +212,7 @@ const flightUI = (() => {
     days.id = 'flightDays';
     cycles.value = cfg.cycles;
     days.value = cfg.days;
-    const schedule = row(
-      'flightNumbers',
-      field('최대 복귀 횟수', cycles),
-      field('승인 기간', days)
-    );
+    const schedule = row('flightNumbers', field('최대 복귀 횟수', cycles), field('승인 기간', days));
     schedule.hidden = !wake.checked;
     wake.onchange = () => {
       schedule.hidden = !wake.checked;
@@ -217,6 +225,13 @@ const flightUI = (() => {
       choices = node('div', 'flightChoices'),
       status = node('small', 'flightStatus');
     const point = node('div', 'flightPoint');
+    const horizon = node('section'),
+      history = node('section');
+    horizon.id = 'flightHorizon';
+    horizon.setAttribute('aria-live', 'polite');
+    history.id = 'flightHistory';
+    history.hidden = true;
+    panel.append(horizon);
     const scenario = select(
       [
         '여유 있음',
@@ -227,6 +242,7 @@ const flightUI = (() => {
         '7일 한도 임박',
         '도구 실패',
         '학습 전후 비교 · 잔여 26%',
+        '한도 대기부터 복귀까지 · 판단 기록',
       ].map((v, i) => [i, v])
     );
     scenario.id = 'flightScenario';
@@ -235,9 +251,7 @@ const flightUI = (() => {
       field('작업 방향', direction),
       ...(!f.armed && learningUI.profile().guide ? [learningUI.insert(direction)] : []),
       field('도구 실패 시 대처 · 1회', fallback),
-      ...(!f.armed && learningUI.profile().fallback
-        ? [learningUI.insert(fallback, 'fallback')]
-        : []),
+      ...(!f.armed && learningUI.profile().fallback ? [learningUI.insert(fallback, 'fallback')] : []),
       row('flightNumbers', field('안전 여유 (%)', reserve), field('자동 진행 상한', max)),
       wakeRow,
       schedule,
@@ -247,31 +261,30 @@ const flightUI = (() => {
         '선택 시 한도 대기에 들어가면 턴 종료 8초 뒤 해당 터미널을 닫습니다. 앱을 열어 두면 복귀할 때마다 확인 요청 1건을 추가로 보냅니다. 새 사용률이 없으면 보류합니다.'
       )
     );
-    if (example) leftSide.append(field('오프라인 상황 실험', scenario));
+    if (example) leftSide.insertBefore(field('오프라인 상황 실험', scenario), leftSide.children[1]);
+    const estimates = node('details', 'flightEstimates');
+    estimates.open = matchMedia('(min-width:711px)').matches;
+    estimates.append(node('summary', '', '호출별 예상 소모량'), choices);
     const notice = node('small', 'learningNote');
     right.append(
       row(
         'flightTitle',
         node('h3', '', '구독 한도'),
         flex(),
-        node(
-          'small',
-          '',
-          example ? '시뮬레이션' : isCodex() ? 'Codex 구독 조회' : '상태 표시줄 기준'
-        )
+        node('small', '', example ? '시뮬레이션' : isCodex() ? 'Codex 구독 조회' : '상태 표시줄 기준')
       ),
       meters,
       cue,
-      choices,
+      estimates,
       notice,
       node(
         'p',
         'flightFoot',
-        '표시한 구간에서 쓸 것으로 예상한 비율입니다. 미반영 요청은 잔여량에서 미리 뺍니다. 실제 소모량과 다를 수 있습니다.'
+        '미반영 요청은 미리 차감합니다. 추가 소모와 초기화를 가정하지 않은 추정치이며 실행 전에 다시 확인합니다.'
       ),
       status
     );
-    panel.append(leftSide, right);
+    panel.append(history, leftSide, right);
     const read = () =>
       R.options({
         direction: direction.value,
@@ -336,14 +349,23 @@ const flightUI = (() => {
       const liveState = live();
       if (owner !== api || !liveState) return close();
       if (liveState.armed !== f.armed) return open();
-      const plan = { reserve: Math.max(5, Math.min(50, Number(reserve.value) || 15)) };
+      const plan = {
+        reserve: Math.max(5, Math.min(50, Number(reserve.value) || 15)),
+        max: Number(max.value),
+        fallback: fallback.value,
+        wake: wake.checked,
+        days: Number(days.value),
+      };
       const current = example ? sample(+scenario.value, plan) : liveState;
       const view = example
         ? current.view
         : R.project(
             {
               windows: Object.fromEntries(
-                current.view.rows.map((x, i) => [R.keys[i], x.at ? x : undefined])
+                current.view.rows.map(({ at, used, reset, minutes }, i) => [
+                  R.keys[i],
+                  at ? { at, used, reset, minutes } : undefined,
+                ])
               ),
               limited: current.view.level === 'limited',
               provider: state.provider,
@@ -358,20 +380,37 @@ const flightUI = (() => {
             Date.now(),
             learningUI.profile().normal
           );
+      const failed = example && +scenario.value === 6;
+      if (example) current.intent = { failed };
+      const projection = continuityUI.forecast(
+        horizon,
+        view,
+        current,
+        plan,
+        example ? demoNow : Date.now()
+      );
+      const demoTrace = example && +scenario.value === 8;
+      continuityUI.history(
+        history,
+        demoTrace ? continuityUI.exampleHistory(demoNow) : current.history,
+        demoTrace
+      );
       const adjusted = learningUI.profile();
       notice.hidden = !adjusted.applied.cost;
       notice.textContent = notice.hidden
         ? ''
-        : '프로젝트 학습 반영 · 일반 진행 예상량의 하한 ' + adjusted.normal.join(' / ') + '%p';
+        : '프로젝트 학습 반영 · 일반 진행 예상량의 하한 ' +
+          adjusted.normal.slice(0, view.rows.length).join(' / ') +
+          '%p';
       meters.replaceChildren();
-      for (const r of view.rows) {
+      for (const [i, r] of view.rows.entries()) {
         const line = node('div', 'flightLine');
         const bar = node('div', 'flightBar'),
           value = node('b');
         value.style.width = (r.status === 'fresh' ? r.left : 0) + '%';
         bar.style.setProperty('--safety', plan.reserve + '%');
         bar.append(value, node('i'));
-        if (r.left <= plan.reserve + 3) line.classList.add('warning');
+        if (r.left <= plan.reserve + view.actions[1].estimate[i]) line.classList.add('warning');
         line.append(
           row('flightTitle', node('strong', '', r.label + ' 잔여'), flex(), node('b', '', left(r))),
           bar,
@@ -381,6 +420,7 @@ const flightUI = (() => {
             r.at
               ? '사용 ' +
                   round(r.used) +
+                  (r.pending ? ' · 미반영 ' + Number(r.pending.toFixed(2)) + '%p' : '') +
                   ' · ' +
                   time(r.at) +
                   ' 관측 · ' +
@@ -391,16 +431,27 @@ const flightUI = (() => {
         );
         meters.append(line);
       }
-      const failed = example && +scenario.value === 6;
       const next = R.decision(
         view,
-        { direction: direction.value, fallback: fallback.value },
-        { remaining: 1, failed }
+        { direction: direction.value, fallback: fallback.value.trim() },
+        { remaining: current.armed ? current.remaining : plan.max, ...current.intent }
       );
-      cue.dataset.level = next.kind;
+      const stop = current.armed && !projection.total;
+      const action = stop && next.kind !== 'wait' ? 'hold' : next.kind;
+      cue.dataset.level = action;
       cue.replaceChildren(
-        node('b', '', names[next.kind] || '보류'),
-        node('p', '', failed ? (next.kind === 'hold' ? next.text : fallback.value) : view.why)
+        node('b', '', stop ? labels[current.status] : names[action] || '보류'),
+        node(
+          'p',
+          '',
+          stop
+            ? current.note
+            : next.kind === 'hold'
+              ? next.text
+              : current.intent?.failed && action === 'short'
+                ? fallback.value
+                : view.why
+        )
       );
       choices.replaceChildren();
       for (const a of view.actions) {
@@ -409,7 +460,7 @@ const flightUI = (() => {
           row(
             'flightChoice',
             node('span', '', costs[a.kind]),
-            node('span', 'mono', a.estimate.join(' / ') + '%'),
+            node('span', 'mono', a.estimate.join(' / ') + '%p'),
             node('strong', a.ok ? 'open' : '', a.ok ? '여유 있음' : '보류')
           )
         );
@@ -438,7 +489,14 @@ const flightUI = (() => {
                           : !['normal', 'short'].includes(view.level)
                             ? view.why
                             : '');
-      submit.disabled = !example && (!!why || liveState.armed || !direction.value.trim());
+      const invalid = !reserve.value || !reserve.validity.valid;
+      submit.disabled = invalid || !direction.value.trim() || (!example && (!!why || liveState.armed));
+      if (invalid) {
+        horizon.hidden = true;
+        status.textContent = '안전 여유는 5~50 사이의 정수로 입력하세요.';
+        return;
+      }
+      horizon.hidden = false;
       status.textContent = example
         ? '예시에서는 실제 권한과 완료 기준을 제외하고 한도 판단만 실험합니다.'
         : liveState.armed

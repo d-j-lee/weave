@@ -4,7 +4,7 @@
 
 [![Windows 검증](https://github.com/d-j-lee/weave/actions/workflows/windows.yml/badge.svg?branch=main)](https://github.com/d-j-lee/weave/actions/workflows/windows.yml?query=branch%3Amain)
 
-**Windows 네이티브 Claude Code · Codex 작업 환경 · 0.18.0 alpha · 2026-12-19**
+**Windows 네이티브 Claude Code · Codex 작업 환경 · 0.19.0 alpha · 2026-12-19**
 
 **작업실**에서 Claude Code 또는 Codex와 대화하면서 요청별 진행 상황을 읽고, **위임 검토**에서 여러 에이전트가 만든 변경안을 비교하고 적용 여부를 결정한다. 각 프로젝트는 별도의 터미널과 브라우저, 할 일과 검토 상태를 유지한다.
 
@@ -28,6 +28,12 @@
 **Windows 빌드 받기** · GitHub에 로그인하고 [main의 Windows 검증](https://github.com/d-j-lee/weave/actions/workflows/windows.yml?query=branch%3Amain)에서 원하는 커밋의 성공한 실행 기록을 연다. 하단 **Artifacts**에서 **Weave-unsigned-windows-x64**를 내려받는다. 7일 동안 보관되는 서명 전 시험판이다. 바깥 ZIP을 풀고 `SHA256SUMS.txt`와 안쪽 ZIP의 `Get-FileHash` 결과를 대조한다. 안쪽 ZIP도 모두 풀고 `Weave\Weave.exe`를 실행한다. 실행 파일 없이 살펴보려면 함께 든 `Weave-Preview.html`을 연다.
 
 ![수정안을 적용하기 전 검토 의견과 변경 줄의 대조](docs/media/review.png)
+
+## 자리 비우기 전에 확인할 수 있는 것
+
+오토파일럿을 열면 후속 턴을 예상하고, 실제로 대기하거나 복귀한 이유를 시점별로 확인할 수 있다. 오프라인 상황 실험에서 **한도 대기부터 복귀까지**를 골라 **대기 전환 → 복귀 확인 → 진행 재개**를 눌러 본다. 판단 기록은 고정 예시이고 상단 예측은 설정과 함께 바뀐다.
+
+[화면 예시](docs/media/autopilot.png)에서 상한을 12회로 설정하면 일반 진행 5회와 짧은 검증 1회로 예상한다. 5시간 구간에 95%가 남아 있고 일반 턴은 14%p씩 쓴다고 가정했다. 5회 뒤 25%가 남아 다음 일반 턴의 기준 29%를 넘지 못한다. 짧은 검증에는 18% 초과가 필요하므로 한 번 더 확인할 수 있다. 이 값은 예측이고 실제 실행 시점마다 조건을 다시 확인한다.
 
 ## 중단한 업무로 돌아가기
 

@@ -94,6 +94,12 @@
     cycles: 1,
     days: 1,
   });
+  function quotaLevel(limited, held, incomplete, fullFits) {
+    if (limited) return 'limited';
+    if (held) return 'wait';
+    if (incomplete) return 'unknown';
+    return fullFits ? 'normal' : 'short';
+  }
   function project(data = {}, reserve = 15, now = Date.now(), learned) {
     const active = data.single ? keys.slice(0, 1) : keys;
     const rows = active.map((k, i) => {
@@ -114,15 +120,13 @@
       const pending = data.pending?.[i] || 0;
       return { label, status, ...x, pending, left: Math.max(0, 100 - x.used - pending) };
     });
-    const cost = (kind, i) =>
+    const cost = (kind, i, forecast = learned) =>
       Math.max(
         costs[kind][i],
-        kind === 'normal' && valid(learned?.[i]) ? learned[i] : 0,
+        kind === 'normal' && valid(forecast?.[i]) ? forecast[i] : 0,
         kind === 'normal' || kind === 'short' ? data.peak?.[i] || 0 : 0
       );
-    const press = rows.filter(
-      (x, i) => x.left !== undefined && x.left <= reserve + cost('short', i)
-    );
+    const press = rows.filter((x, i) => x.left !== undefined && x.left <= reserve + cost('short', i));
     const held = press.filter((x) => x.reset > now);
     const wake = held.length ? Math.max(...held.map((x) => x.reset)) : 0;
     const normalAt = Math.max(
@@ -139,17 +143,15 @@
         !data.limited &&
         !incomplete &&
         rows.every((x, i) => x.left > reserve + estimate[i]);
-      return { kind: k, ok, estimate };
+      const action = { kind: k, ok, estimate };
+      if (k === 'normal' && learned) {
+        // Only the historical adjustment is removed. Current peak and reservations stand.
+        const baseline = active.map((_, i) => cost(k, i, null));
+        if (estimate.some((x, i) => x !== baseline[i])) action.baseline = baseline;
+      }
+      return action;
     });
-    const level = data.limited
-      ? 'limited'
-      : held.length
-        ? 'wait'
-        : incomplete
-          ? 'unknown'
-          : actions[0].ok
-            ? 'normal'
-            : 'short';
+    const level = quotaLevel(data.limited, held.length, incomplete, actions[0].ok);
     const why = {
       limited: (data.provider === 'codex' ? 'Codex' : 'Claude Code') + ' 한도에 도달했습니다.',
       wait: held.map((x) => x.label).join(' · ') + ' 한도가 부족해 자동 호출을 보류합니다.',
@@ -174,24 +176,26 @@
       ...(data.unverified ? { unverified: true } : {}),
     };
   }
-  function decision(
-    view,
-    config,
-    { failed = false, handled = false, blocked = false, remaining, progress = true } = {}
-  ) {
-    if (blocked || !remaining || !progress)
-      return {
-        kind: 'hold',
-        text: blocked
-          ? '사람의 판단이 필요합니다.'
-          : !remaining
-            ? '위임한 횟수를 모두 사용했습니다.'
-            : '새 작업 근거가 없어 반복을 중지했습니다.',
-      };
-    if (failed && (!config.fallback || handled))
-      return { kind: 'hold', text: '도구 실패 · 대처 지시가 없거나 이미 한 번 사용했습니다.' };
-    if (!['normal', 'short'].includes(view.level)) return { kind: 'wait', text: view.why };
-    const kind = failed ? 'short' : view.level;
+  const holds = {
+    blocked: '사람의 판단이 필요합니다.',
+    approval: '위임한 횟수를 모두 사용했습니다.',
+    progress: '새 작업 근거가 없어 반복을 중지했습니다.',
+    failed: '도구 실패 · 대처 지시가 없거나 이미 한 번 사용했습니다.',
+  };
+  // The native reply and the read-only preview share all one-turn policy gates.
+  function choose(level, fallback, { failed, handled, blocked, remaining, progress = true }) {
+    if (blocked) return 'blocked';
+    if (!remaining) return 'approval';
+    if (!progress) return 'progress';
+    if (failed && (!fallback || handled)) return 'failed';
+    if (level !== 'normal' && level !== 'short') return 'wait';
+    return failed ? 'short' : level;
+  }
+  function decision(view, config, flags = {}) {
+    const kind = choose(view.level, config.fallback, flags);
+    if (holds[kind]) return { kind: 'hold', text: holds[kind] };
+    if (kind === 'wait') return { kind, text: view.why };
+    const { failed } = flags;
     return {
       kind,
       text: [
@@ -208,6 +212,109 @@
         .join(' '),
     };
   }
+  // A fixed snapshot, not a reservation. Assume future turns make progress, but
+  // never credit a reset, a new measurement or the expiry of a project charge.
+  function horizon(view, flags = {}) {
+    const { remaining = 12, budget = 12, fallback = '', baseline = false } = flags;
+    const cap = (n) => (Number.isSafeInteger(n) && n > 0 ? n : 0);
+    const approved = Math.min(12, cap(remaining));
+    const available = cap(budget);
+    const hasFallback = typeof fallback === 'string' && !!fallback.trim();
+    const source = view?.rows || [];
+    const regular = view?.actions?.find((a) => a.kind === 'normal');
+    const full = (baseline && regular?.baseline) || regular?.estimate;
+    const check = view?.actions?.find((a) => a.kind === 'short')?.estimate;
+    const reserve = view?.reserve;
+    const validCosts = (list) =>
+      Array.isArray(list) &&
+      list.length === source.length &&
+      source.every((_, i) => valid(list[i]) && list[i] > 0);
+    const priced =
+      valid(reserve) &&
+      reserve >= 5 &&
+      reserve <= 50 &&
+      source.length > 0 &&
+      source.length <= keys.length &&
+      validCosts(full) &&
+      validCosts(check);
+    const rows = source.map((r, i) => {
+      const fresh =
+        priced &&
+        !view.unverified &&
+        r.status === 'fresh' &&
+        valid(r.used) &&
+        r.used >= 0 &&
+        r.used <= 100 &&
+        valid(r.pending) &&
+        r.pending >= 0 &&
+        r.left === Math.max(0, 100 - r.used - r.pending);
+      const left = fresh ? r.left : null;
+      return {
+        label: r.label,
+        status: r.status,
+        left,
+        after: left,
+        normalMargin: fresh ? left - (reserve + full[i]) : null,
+        shortMargin: fresh ? left - (reserve + check[i]) : null,
+        normalBeforeShortMargin: null,
+      };
+    });
+    const known =
+      priced && ['normal', 'short', 'wait'].includes(view.level) && rows.every((r) => r.left !== null);
+    let normal = 0,
+      short = 0,
+      stop;
+    // Add debits in exactly the same order as Meter.take() for fractional windows.
+    const pending = source.map((r) => r.pending || 0);
+    function debit(cost) {
+      rows.forEach((r, i) => {
+        pending[i] += cost[i];
+        r.after = 100 - source[i].used - pending[i];
+        r.normalMargin = r.after - (reserve + full[i]);
+        r.shortMargin = r.after - (reserve + check[i]);
+      });
+    }
+    while (true) {
+      for (const r of rows) r.normalBeforeShortMargin = r.normalMargin;
+      if (flags.finish || normal >= approved) {
+        stop = 'approval';
+        break;
+      }
+      if (flags.reduced) {
+        stop = 'short';
+        break;
+      }
+      if (normal >= available) {
+        stop = 'budget';
+        break;
+      }
+      const level = quotaLevel(
+        view?.level === 'limited',
+        known && rows.some((r) => r.shortMargin <= 0),
+        !known,
+        rows.every((r) => r.normalMargin > 0)
+      );
+      const kind = choose(level, hasFallback, {
+        ...flags,
+        remaining: approved - normal,
+      });
+      if (kind !== 'normal') {
+        if (kind === 'short') {
+          debit(check);
+          short = 1;
+        }
+        stop = kind === 'wait' ? level : kind;
+        break;
+      }
+      debit(full);
+      normal++;
+    }
+    const limiting = [];
+    rows.forEach((r, i) => {
+      if (r.normalBeforeShortMargin !== null && r.normalBeforeShortMargin <= 0) limiting.push(i);
+    });
+    return { normal, short, total: normal + short, stop, rows, limiting };
+  }
   // Native reservations and the estimates in the launch sheet use the same strict margin.
   function fitsDelegation(view, count) {
     const a = view?.actions?.find((x) => x.kind === 'delegate');
@@ -217,10 +324,8 @@
       a?.ok &&
       view.rows.length > 0 &&
       view.rows.length === a.estimate.length &&
-      view.rows.every(
-        (r, i) => r.status === 'fresh' && r.left > view.reserve + a.estimate[i] * count
-      )
+      view.rows.every((r, i) => r.status === 'fresh' && r.left > view.reserve + a.estimate[i] * count)
     );
   }
-  return { keys, costs, normalize, project, decision, defaults, options, fitsDelegation };
+  return { keys, costs, normalize, project, decision, horizon, defaults, options, fitsDelegation };
 });

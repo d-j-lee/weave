@@ -19,6 +19,7 @@ const map = {
   'learning.js': 'src/ui/learning.js',
   'learning.css': 'src/ui/learning.css',
   'runway.js': 'src/core/runway.js',
+  'continuity.js': 'src/ui/continuity.js',
   'autopilot.js': 'src/ui/autopilot.js',
   'autopilot.css': 'src/ui/autopilot.css',
   'focus.js': 'src/core/focus.js',

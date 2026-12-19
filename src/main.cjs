@@ -42,6 +42,7 @@ const assets = {
   '/learning.js': ['ui/learning.js', 'text/javascript'],
   '/learning.css': ['ui/learning.css', 'text/css'],
   '/runway.js': ['core/runway.js', 'text/javascript'],
+  '/continuity.js': ['ui/continuity.js', 'text/javascript'],
   '/autopilot.js': ['ui/autopilot.js', 'text/javascript'],
   '/autopilot.css': ['ui/autopilot.css', 'text/css'],
   '/focus.js': ['core/focus.js', 'text/javascript'],

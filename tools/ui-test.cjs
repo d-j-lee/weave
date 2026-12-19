@@ -626,18 +626,56 @@ app.once('browser-window-created', (_, win) => {
           seven_day: { used_percentage: 30, resets_at: Math.floor(now / 1000) + 86400 },
         });
       signal(20);
+      const flight = hostB.flight;
+      const session = require('node:crypto').randomUUID();
+      hostB.journal.set({ session, goal: 'private-forecast' });
+      if (process.platform === 'linux')
+        flight.cipher = {
+          isEncryptionAvailable: () => true,
+          encryptString: (value) => Buffer.from(value, 'utf8'),
+        };
+      const arm = () =>
+        flight.arm(
+          {
+            max: 3,
+            reserve: 15,
+            wake: false,
+            direction: 'private-direction',
+            fallback: '',
+          },
+          () => true
+        );
+      assert(arm());
+      flight.observe({ kind: 'PermissionRequest', session });
+      hostB.update();
       await childJS("document.querySelector('#autopilot').click()");
+      const attr = (key) => childJS("document.querySelector('#flightHorizon').dataset." + key);
+      assert.equal(await attr('normal'), '3');
+      assert.equal(await attr('stop'), 'approval');
+      assert.equal(await childJS("document.querySelectorAll('#flightHistory button').length"), 2);
+      assert.match(await childJS("document.querySelector('#flightEvidence').textContent"), /권한 확인/);
+      await childJS("document.querySelector('#flightHistory button[data-kind=arm]').click()");
       assert.equal(
-        await childJS("document.querySelector('.flightAdvice').dataset.level"),
-        'normal'
+        await childJS("document.querySelector('#flightHistory [aria-pressed=true]').dataset.kind"),
+        'arm'
       );
+      assert(!/private-|history|intent/.test(JSON.stringify(await childJS('desk.worklist()'))));
+      assert(!/private-/.test(await childJS("document.querySelector('#flightHistory').textContent")));
+      assert.deepEqual(bufferB, ['only B']);
+      console.log(
+        'PASS checkpoint decisions and projected turns through IPC without terminal input or peer disclosure'
+      );
+      assert.equal(await childJS("document.querySelector('.flightAdvice').dataset.level"), 'normal');
       await childJS("document.querySelector('#flightDirection').value='비공개 방향'");
       signal(93);
-      assert.equal(await childJS("document.querySelector('.flightAdvice').dataset.level"), 'wait');
+      assert.equal(await attr('normal'), '0');
+      assert.equal(await attr('stop'), 'wait');
       assert.equal(
-        await childJS("document.querySelector('#flightDirection').value"),
-        '비공개 방향'
+        await childJS("document.querySelector('#flightHistory [aria-pressed=true]').dataset.kind"),
+        'arm'
       );
+      assert.equal(await childJS("document.querySelector('.flightAdvice').dataset.level"), 'wait');
+      assert.equal(await childJS("document.querySelector('#flightDirection').value"), '비공개 방향');
       assert(await childJS("document.querySelector('#flightSubmit').disabled"));
       assert(!JSON.stringify(await childJS('desk.worklist()')).includes('비공개 방향'));
       assert.equal(hostA.flight.view().level, 'wait');

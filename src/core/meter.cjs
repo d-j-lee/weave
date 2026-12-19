@@ -1,6 +1,8 @@
 'use strict';
 const R = require('./runway.js');
 const { check } = require('./policy.cjs');
+// Even the cheapest such calls together cover 100% of the newly observed period.
+const deferredLimit = Math.ceil(100 / Math.min(...Object.values(R.costs).flat()));
 // One conservative pool per app instance. No account credentials or private billing endpoints.
 class Meter {
   constructor(provider = 'claude') {
@@ -9,6 +11,8 @@ class Meter {
     this.peak = [0, 0];
     this.pending = [0, 0];
     this.covered = [0, 0];
+    this.deferred = [[], []];
+    this.lastProbeAt = 0;
     this.limited = false;
     this.listeners = new Set();
     this.waking = null;
@@ -20,43 +24,88 @@ class Meter {
   notify() {
     for (const fn of this.listeners) fn();
   }
+  defer(i, at, amount) {
+    const records = this.deferred[i];
+    records.push({ at, amount });
+    if (records.length > deferredLimit) {
+      records.sort((a, b) => a.at - b.at);
+      records.shift();
+    }
+  }
+  // Claude must start the approved prompt to get a fresh status line. Booking
+  // it never fabricates a reading. Codex can measure first and uses take().
+  reserveProbe(now = Date.now()) {
+    check(this.provider === 'claude' && Number.isSafeInteger(now) && now >= this.lastProbeAt);
+    this.spent++;
+    this.lastProbeAt = now;
+    for (const [i, k] of R.keys.entries()) {
+      const estimate = R.costs.short[i];
+      if (this.windows[k]?.reset > now) this.pending[i] += Math.max(estimate, this.peak[i]);
+      else this.defer(i, now, estimate);
+    }
+    this.notify();
+  }
   sample(raw, now = Date.now(), { partial = false } = {}) {
     const clean = R.normalize(raw, now, this.provider);
+    const beforeProbe = now < this.lastProbeAt;
+    const rejected = (item, old) =>
+      !item ||
+      (old &&
+        (now < old.at ||
+          (old.reset > now && (old.minutes !== item.minutes || item.used < old.used))));
+    // Check the complete read before notifying peers or reconciling either period.
+    // A duration change alone is not evidence of a reset in the active period.
+    if (
+      this.provider === 'codex' &&
+      !partial &&
+      this.keys.some((k) => rejected(clean[k], this.windows[k]))
+    )
+      this.unverified = true;
     let changed = false;
     for (const [i, k] of R.keys.entries()) {
       const item = clean[k],
         old = this.windows[k];
-      if (!item || (old && now < old.at)) continue;
-      // Sparse notifications can tighten a known period, never refresh or replace it.
-      if (partial) {
+      if (rejected(item, old)) continue;
+      // Sparse or pre-probe notifications can tighten a known period, never replace it.
+      if (partial || beforeProbe) {
         if (!old || item.minutes !== old.minutes || item.reset !== old.reset || item.used <= old.used)
           continue;
         item.at = old.at;
       }
       // Do not let an out-of-order status redraw replenish the same period.
-      if (old && old.reset > now && old.minutes === item.minutes) {
-        if (item.used < old.used) continue;
+      if (old && old.reset > now) {
         item.reset = Math.max(old.reset, item.reset);
         const delta = item.used - old.used;
         this.peak[i] = Math.max(this.peak[i], Math.ceil(delta * 10) / 10);
         // Only reconcile reservations on a verified read. Never credit a later
         // reservation with a usage increase that preceded it.
-        if (partial || this.unverified)
-          this.covered[i] = Math.min(this.pending[i], this.covered[i] + delta);
-        else {
-          this.pending[i] = Math.max(0, this.pending[i] - this.covered[i] - delta);
-          this.covered[i] = 0;
+        if (!beforeProbe) {
+          if (partial || this.unverified)
+            this.covered[i] = Math.min(this.pending[i], this.covered[i] + delta);
+          else {
+            this.pending[i] = Math.max(0, this.pending[i] - this.covered[i] - delta);
+            this.covered[i] = 0;
+          }
         }
       } else {
         this.pending[i] = 0;
         this.covered[i] = 0;
         this.peak[i] = 0;
       }
+      if (this.deferred[i].length && !beforeProbe && !partial && !this.unverified) {
+        // The first reading gives a baseline, not proof of payment for a probe
+        // or a reservation made before the secondary window was reported.
+        const minutes = item.minutes ?? [300, 10080][i];
+        const since = item.reset - (minutes + 5) * 60000; // Same tolerance as normalize.
+        for (const call of this.deferred[i]) if (call.at >= since) this.pending[i] += call.amount;
+        this.deferred[i].length = 0;
+      }
       this.windows[k] = item;
       changed = true;
     }
     if (
       !partial &&
+      !beforeProbe &&
       this.limited &&
       !this.unverified &&
       this.keys.every((k) => this.windows[k]?.at === now && this.windows[k].used < 100) &&
@@ -86,6 +135,10 @@ class Meter {
     );
     this.spent++;
     choice.estimate.forEach((x, i) => (this.pending[i] += x));
+    if (this.provider === 'codex' && this.single) {
+      const prediction = kind === 'normal' && Number.isFinite(learned?.[1]) ? learned[1] : 0;
+      this.defer(1, now, Math.max(R.costs[kind][1], prediction));
+    }
     this.notify();
   }
 }

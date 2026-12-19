@@ -1,7 +1,7 @@
 # Weave
 
 [![Windows verification](https://github.com/d-j-lee/weave/actions/workflows/windows.yml/badge.svg?branch=main)](https://github.com/d-j-lee/weave/actions/workflows/windows.yml?query=branch%3Amain)
-**Windows x64 · 0.18.0 alpha** · [한국어 안내](README.ko.md) · [Try the offline demo](https://github.com/d-j-lee/weave/archive/refs/heads/preview.zip) · [Contribute](CONTRIBUTING.md)
+**Windows x64 · 0.19.0 alpha** · [한국어 안내](README.ko.md) · [Try the offline demo](https://github.com/d-j-lee/weave/archive/refs/heads/preview.zip) · [Contribute](CONTRIBUTING.md)
 
 **A Windows workspace for Claude Code and Codex.** See which project needs your attention, follow a failed test back to its output, and review a proposed patch before it reaches your working tree.
 
@@ -28,6 +28,19 @@
 ![Pending permission in one project and three independent concerns in a second project](docs/media/attention.png)
 
 ![Review graph and diff in the simulated blocked payment change](docs/media/review.png)
+
+</details>
+
+## How far can the next session go?
+
+Open **오토파일럿** in the offline demo. In **오프라인 상황 실험**, choose the last example. Click **대기 전환** to inspect why the session paused, then **복귀 확인** and **진행 재개** to compare the check with the decision to continue. Change **자동 진행 상한** to 12 to compare the default estimate with the project's learned estimate.
+
+The preview estimates follow-up turns from the current readings. It holds back unreported calls and a safety margin. A future reset adds no capacity until the service reports new usage. The numbers below come from a simulated project.
+
+<details>
+<summary>Inspect the forecast and the decision history</summary>
+
+![Weave estimating five ordinary turns and one short check with a previous pause selected](docs/media/autopilot.png)
 
 </details>
 

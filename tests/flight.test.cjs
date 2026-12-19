@@ -501,3 +501,56 @@ test('explicit longer approvals cover a weekly boundary but never survive expiry
   y.advance(3 * 86400000);
   assert(!y.fl.armed);
 });
+
+test('a long confirmation cannot arm on stale usage or a newly blocked session', (t) => {
+  for (const reason of ['sleep', 'permission']) {
+    const x = setup(t);
+    assert.throws(() =>
+      x.fl.arm(plan, () => {
+        if (reason === 'sleep') x.advance(600001);
+        else x.desk.phase = 'approval';
+        return true;
+      })
+    );
+    assert(!x.fl.armed);
+    assert.equal(x.fl.snapshot().history.length, 0);
+    assert.equal(x.desk.journal.data.policy.charges.length, 0);
+  }
+});
+
+test('Claude probe holds its own share across reset before the next short turn', (t) => {
+  for (const peer of [false, true]) {
+    const x = low(t);
+    x.advance(8100);
+    const until = x.fl.wakeAt - x.clock() + 100;
+    if (peer) x.meter.sample(sample(x.clock() + until, 81, 51), x.clock() + until);
+    x.advance(until);
+    assert.equal(x.fl.status, 'waking');
+    x.post('SessionStart');
+    x.fire('UserPromptSubmit');
+    x.post('Meter', { rates: sample(x.clock(), 81, 51) });
+    assert.equal(x.fl.view().rows[0].left, 16);
+    assert.equal(x.fl.view().level, 'wait');
+    assert.equal(x.fire('Stop'), undefined);
+    assert(!x.fl.armed);
+    assert.equal(x.desk.journal.data.policy.charges.length, 1);
+    assert.equal(x.fl.snapshot().history.at(-1).kind, 'hold');
+    assert.equal(x.fl.snapshot().history.filter((x) => x.kind === 'probe').length, 1);
+    assert.equal(x.children.length, 2);
+  }
+});
+
+test('an unverified reading cannot close the terminal for a scheduled reset', (t) => {
+  for (const after of [false, true]) {
+    const x = setup(t);
+    x.begin();
+    x.post('Meter', { rates: sample(x.clock(), 94) });
+    x.meter.unverified = !after;
+    x.fire('Stop');
+    if (after) assert.equal(x.fl.status, 'cooldown');
+    x.meter.unverified = true;
+    x.advance(8100);
+    assert(!x.fl.armed);
+    assert(!x.children[0].killed);
+  }
+});

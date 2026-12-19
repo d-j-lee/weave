@@ -193,7 +193,7 @@ const workUI = (() => {
         const label = node('span', 'workName');
         label.append(node('strong', '', displayName(p)), status(p));
         b.append(badge(p, i), label);
-        if (p.delta) b.append(node('span', 'delta mono', '+' + p.delta));
+        if (p.delta) b.append(node('span', 'workDelta mono', '+' + p.delta));
         else if (here) b.append(icon('chevron'));
         return b;
       })

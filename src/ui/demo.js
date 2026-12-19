@@ -25,7 +25,7 @@ window.makeExample = (index = 0) => {
     active: true,
     phase: 'ready',
     seen: true,
-    goal: '결제 재시도 시 중복 승인을 막고 회귀 테스트를 추가한다.',
+    goal: '결제 재시도 시 중복 승인 방지 및 회귀 테스트',
     helpers: [
       {
         id: 'rev',
@@ -354,7 +354,7 @@ window.makeExample = (index = 0) => {
     [
       'PostToolUse',
       'Read',
-      '● Read(src/payments/authorize.ts)\n  └  승인 경로와 저장 순서 확인\n● Read(src/payments/keys.ts)\n  └  키 보관 기간 24시간',
+      '● Read(src/payments/authorize.ts)\n  └  결제 처리 경로와 저장 순서 확인\n● Read(src/payments/keys.ts)\n  └  키 보관 기간 24시간',
     ],
     [
       'PostToolUse',

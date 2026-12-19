@@ -67,6 +67,7 @@ async function boardOpenProject() {
     if (ticket !== boardTicket) return;
     const change = run?.id !== latestRun?.id || run?.round !== latestRun?.round;
     latestRun = boardRun = run;
+    if (!$('monitor').hidden) monitor.refresh();
     verification.update();
     if (change) {
       boardPage = 'diff';
@@ -79,16 +80,22 @@ async function boardOpenProject() {
     else if (run?.status === 'ready') chosenRole = 'decide';
     drawBoard();
   });
-  if (example) latestRun = boardRun = await api.prepare();
-  else {
+  if (example) {
+    const prepared = await api.prepare();
+    if (ticket !== boardTicket) return;
+    latestRun = boardRun = prepared;
+  } else {
     try {
-      boardRun = await api.recall();
+      const saved = await api.recall();
+      if (ticket !== boardTicket || latestRun) return;
+      boardRun = saved;
     } catch (err) {
       tell(err.message);
     }
   }
   if (ticket !== boardTicket) return;
   verification.update();
+  if (!$('monitor').hidden) monitor.refresh();
   renderVerification();
   // Loading a saved review must not take the user away from their current page.
   if (!$('board').hidden) drawBoard();

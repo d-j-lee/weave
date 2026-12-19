@@ -12,6 +12,7 @@ const monitor = (() => {
     human: '사람의 판단 필요',
   };
   const idle = () => ({ groups: [], lines: [], type: 'normal', truncated: false });
+  let essential = false;
   let quote = null,
     history = [],
     capturedSeq = -1,
@@ -148,7 +149,8 @@ const monitor = (() => {
     return b;
   };
   const setTone = (item, kind) => {
-    item.style.setProperty('--tone', L.types[kind][2]);
+    item.dataset.kind = kind;
+    item.style.setProperty('--tone', 'var(--tone-' + kind + ', ' + L.types[kind][2] + ')');
     return item;
   };
   const assess = () =>
@@ -166,6 +168,8 @@ const monitor = (() => {
       second: '2-digit',
     });
   function reset() {
+    studio.reset();
+    resetList();
     wipe();
     quote = null;
     version++;
@@ -241,8 +245,7 @@ const monitor = (() => {
       paused = false;
       term?.reset();
       actionView = 'local';
-      query = filter = '';
-      $('findText').value = '';
+      resetList();
     }
     if (last && state.seq !== last.seq && state.events.at(-1)?.kind === 'Stop' && !paused && term) {
       const ticket = version;
@@ -275,6 +278,8 @@ const monitor = (() => {
     switchTab(t);
   }
   function resetList() {
+    essential = false;
+    $('essential').setAttribute('aria-pressed', 'false');
     filter = query = '';
     $('findText').value = '';
     page = 50;
@@ -297,6 +302,8 @@ const monitor = (() => {
     setTimeout(() => target.classList.remove('hit'), 1550);
   }
   function select(key) {
+    essential = false;
+    $('essential').setAttribute('aria-pressed', 'false');
     filter = key;
     opened.clear();
     page = 50;
@@ -345,7 +352,7 @@ const monitor = (() => {
         : state.seen
           ? 'Hooks 연결'
           : '출력 기반';
-    $('lensGoal').textContent = state.goal || '목표와 지킬 조건을 입력하세요';
+    $('lensGoal').textContent = state.goal || state.pilot?.goal || '작업 목표와 제약을 입력하세요';
     $('lensGoal').title = $('lensGoal').textContent;
     root.dataset.active = state.active ? 'yes' : 'no';
     const list = $('lensList');
@@ -497,7 +504,11 @@ const monitor = (() => {
     }
     const head = $('storyHead');
     const count = model.turns.filter((t) => t.no).length;
-    $('groupTotal').textContent = (count ? count + '턴 · ' : '') + groups.length + '개 구간';
+    $('groupTotal').textContent =
+      (count ? count + '턴 · ' : '') +
+      groups.length +
+      (essential && !query && !filter ? ' / ' + d.groups.length : '') +
+      '개 구간';
     show(
       head,
       !!(query || filter || (latest?.delta && latest.items.some((x) => x.before !== null)))
@@ -609,8 +620,18 @@ const monitor = (() => {
     }
     return container;
   }
+  on('essential', () => {
+    const next = !essential;
+    resetList();
+    essential = next;
+    opened.clear();
+    $('essential').setAttribute('aria-pressed', String(essential));
+    refresh(true);
+  });
   function matches() {
-    return data().groups.filter(
+    const all = data().groups;
+    const groups = essential && !query && !filter ? WeaveFocus.keyEvents(all, story(data())) : all;
+    return groups.filter(
       (g) => match(g, filter) && (!query || g.lines.some((l) => l.toLowerCase().includes(query)))
     );
   }
@@ -652,12 +673,14 @@ const monitor = (() => {
           '',
           query || filter
             ? '해당하는 출력이 없습니다'
-            : paused
-              ? '화면 수집을 멈췄습니다'
-              : '터미널 출력을 기다립니다'
+            : essential && d.groups.length
+              ? '현재 출력에는 단순 조회만 있습니다'
+              : paused
+                ? '화면 수집을 멈췄습니다'
+                : '터미널 출력을 기다립니다'
         )
       );
-      if (query || filter)
+      if (query || filter || (essential && d.groups.length))
         empty.append(
           action(
             '전체 보기',
@@ -703,33 +726,68 @@ const monitor = (() => {
     $('tailLine').textContent = lines.at(-1)?.[0].trim() || '출력 대기';
     $('tailRows').replaceChildren(...lines.map(([l, i]) => lineNode(l, i)));
   }
-  function localText(a) {
+  function revealSource(id) {
+    fixed = null;
+    collapseDock();
+    if (id != null) locate(id);
+    else terminal();
+  }
+  function localText(a, focus) {
     const box = node('div', 'local-read');
+    const intro =
+      workspace.classList.contains('before-session') &&
+      !focus.notice &&
+      focus.reason === '세션 대기';
+    const lab = intro && state.pilot && !latestRun;
+    const n =
+      focus.notice ||
+      (intro
+        ? {
+            title: lab
+              ? '동시 요청 8건을 한 번만 처리하기'
+              : state.goal
+                ? '완료 기준을 먼저 확인하세요'
+                : '이번 작업의 목표를 정하세요',
+            detail: lab
+              ? '같은 키로 동시에 요청하면 승인 함수가 몇 번 호출될까요? 모델 호출 없이 실패한 테스트부터 변경안 비교와 복원까지 연습할 수 있습니다.'
+              : state.goal
+                ? '세션을 시작하기 전에 성공 조건과 지켜야 할 범위를 정리해 두세요.'
+                : '상단에 목표와 제약을 입력하세요. 지켜야 할 조건은 따로 기록하고 검증 결과를 연결할 수 있습니다.',
+            level: 'quiet',
+          }
+        : null);
+    const code = n?.level || a.code;
     const note = el(
       'div',
-      'lens-report ' + (a.code === 'check' ? 'verify' : a.code),
+      'lens-report ' + (code === 'check' ? 'verify' : code),
       label(
-        a.code === 'hold'
+        code === 'hold'
           ? '직접 확인'
-          : a.code === 'risk'
+          : code === 'risk'
             ? '주의'
-            : a.code === 'check'
+            : code === 'check'
               ? '검토 권장'
               : '진행 상태',
         'assessment'
       ),
-      node('h2', '', a.title),
-      node('p', '', a.detail)
+      node('h2', '', n?.title || a.title),
+      node('p', '', n?.detail || a.detail.replace(/^출력 단서 · (?:FAIL\s*)?/, ''))
     );
-    if (a.values) {
+    if (n && ['check', 'risk'].includes(a.code))
+      note.append(node('small', 'secondaryCue', '터미널 단서 · ' + a.title));
+    if (!n && a.values && !focus.waiting) {
       const max = Math.max(a.values.expected, a.values.received, 1);
       const chart = node('div', 'value-chart');
+      chart.style.setProperty('--steps', max);
       for (const [name, num] of [
         ['기대', a.values.expected],
         ['실제', a.values.received],
       ]) {
         const meter = node('b');
-        meter.style.width = String((num * 100) / max) + '%';
+        meter.style.width = String(Math.max(0, num * 100) / max) + '%';
+        if (max <= 12 && Number.isInteger(max) && Number.isInteger(num)) {
+          chart.dataset.units = max;
+        }
         chart.append(
           el(
             'div',
@@ -742,42 +800,126 @@ const monitor = (() => {
       }
       note.append(chart);
     }
-    if (a.target)
-      note.append(
+    const next = el('div', 'traceLinks');
+    if (a.target != null && !focus.waiting && !n && state.active)
+      next.append(action('근거 줄 보기', () => revealSource(a.target), 'source-link', 'search'));
+    if (lab) next.append(action('무료 참조 실습', verification.reference, 'source-link', 'test'));
+    else if (intro)
+      next.append(
         action(
-          '근거 줄 보기',
-          () => {
-            fixed = null;
-            collapseDock();
-            locate(a.target);
-          },
+          state.goal ? '완료 기준 열기' : '목표 입력',
+          () => studio.go('goal'),
           'source-link',
-          'search'
+          'target'
         )
       );
+    else if (focus.target !== 'evidence')
+      next.append(
+        action(focus.cta, () => studio.go(focus.target, a.target), 'source-link', 'right')
+      );
+    note.append(next);
     box.append(note);
-    if (!a.hold || a.code === 'hold')
+    if ((!a.hold && !state.problem) || a.code === 'hold')
       box.append(
         el(
           'div',
           'lens-advice',
           node('strong', '', a.focus + ' · 다음 행동'),
-          node('p', '', a.action),
+          node('p', '', n?.action || a.action),
           node('strong', '', '대안'),
           node('p', '', a.alt)
         )
       );
-    if (a.hold && a.code !== 'hold')
+    if (!intro && a.hold && a.code !== 'hold')
       box.append(node('p', 'lens-stop', '개입을 보류합니다. 진행 상태와 근거를 계속 관찰합니다.'));
     return box;
   }
-  function renderBrief(a, force) {
+  function explainAutomation() {
+    const pol = p(),
+      a = assess(),
+      c = state.coach || {};
+    const cap = example ? { batch: !api.secondary, review: !api.secondary } : info;
+    const { preparation, coach, review, reserved, reviewOn, remaining, limit } =
+      WeaveFocus.automation(state, a, pol.mode, cap);
+    const sheet = node('div', 'automationSheet');
+    const row = (title, status, detail) =>
+      sheet.append(
+        el(
+          'section',
+          'automationRow',
+          node('strong', '', title),
+          node('b', '', status),
+          node('p', '', detail)
+        )
+      );
+    const scope = c.override ? '이번 세션' : '전역';
+    sheet.append(
+      node(
+        'small',
+        '',
+        state.name + ' · ' + scope + ' · ' + modeLabel[pol.mode] + (example ? ' · 예시' : '')
+      )
+    );
+    if (pol.direction) sheet.append(node('p', 'decisionContext', pol.direction));
+    row(
+      '로컬 초안',
+      preparation,
+      '준비 조건은 ' +
+        triggers[pol.trigger] +
+        '입니다. 터미널과 Hooks를 대조합니다. 입력과 전송은 직접 결정합니다.'
+    );
+    row(
+      'AI 브리핑',
+      coach,
+      (reserved
+        ? '예약 ' +
+          c.remaining +
+          '회 · ' +
+          time(c.until) +
+          '까지' +
+          (c.investigation ? ' · 후속 조사 1회 포함' : '') +
+          '\n'
+        : '') +
+        '예약 후 새 요청의 턴이 끝나면 Hooks로 조건을 확인합니다. 화면의 실패 문구만으로는 호출하지 않습니다.'
+    );
+    row(
+      '편집 후 검토',
+      review,
+      (reviewOn ? '예약 ' + state.remaining + '회 · ' + time(state.expires) + '까지\n' : '') +
+        '브리핑과 별도로 예약합니다. 핵심 세션이 파일을 편집한 턴을 마치면 읽기 전용 검토를 요청합니다.'
+    );
+    row(
+      '프로젝트 자동 호출',
+      remaining + ' / ' + limit + '회 남음',
+      '최근 24시간 기준입니다. 예약 브리핑, 후속 조사, 편집 후 검토가 한도를 공유합니다. 수동 요청은 별도입니다.'
+    );
+    if (c.note) sheet.append(node('small', '', c.note));
+    const controls = [action('호출 한도', verification.limits)];
+    if (reserved)
+      controls.push(
+        action('브리핑 해제', async () => {
+          await api.reserveCoach(0);
+          $('dialog').close();
+        })
+      );
+    if (reviewOn)
+      controls.push(
+        action('검토 해제', async () => {
+          await api.arm(false);
+          $('dialog').close();
+        })
+      );
+    controls.push(action('개입 설정', settingsDialog, 'primary'));
+    modal('개입 상태 · ' + time(Date.now()) + ' 기준', [sheet], controls);
+  }
+  function renderBrief(a, force, focus) {
     const c = state.coach || {},
       r = c.result,
       pol = p();
     const follow = state.helpers.find((h) => h.id === r?.helper);
     const hash = JSON.stringify([
       a,
+      focus,
       c,
       follow?.status,
       state.criteria,
@@ -795,9 +937,10 @@ const monitor = (() => {
     lastNotice = hash;
     const body = $('lensBrief'),
       actions = $('lensActions');
+    const prevAlternative = body.querySelector('.alternative[open] p')?.textContent;
     body.replaceChildren();
     actions.replaceChildren();
-    const ai = actionView === 'ai' && r;
+    const ai = actionView === 'ai' && r && !focus.locked;
     const caption = el(
       'div',
       'coach-tags',
@@ -810,7 +953,7 @@ const monitor = (() => {
         ai ? '' : 'chosen'
       )
     );
-    if (r)
+    if (r && !focus.locked)
       caption.append(
         action(
           example ? '예시 AI' : 'AI 결과',
@@ -821,11 +964,13 @@ const monitor = (() => {
           ai ? 'chosen' : ''
         )
       );
-    caption.append(
-      label((c.override ? '세션' : '전역') + ' · ' + modeLabel[pol.mode], 'setting-label')
-    );
-    body.append(caption);
-    if (state.checks?.length && a.code !== 'hold') body.append(verification.signal());
+    const source =
+      r && !focus.locked
+        ? caption
+        : node('div', 'briefOrigin', focus.origin + (example ? ' · 예시' : ''));
+    source.append(action('개입 상태', explainAutomation, 'explainAutomation', 'sliders'));
+    body.append(source);
+    if (state.checks?.length && !focus.locked) body.append(verification.signal());
     if (fixed)
       body.append(
         node('small', 'notice', '출력은 고정되어 있습니다. 브리핑은 현재 상태를 따릅니다.')
@@ -858,15 +1003,13 @@ const monitor = (() => {
           )
         )
       );
-    } else body.append(localText(a));
+    } else body.append(localText(a, focus));
     const gap = WeaveCriteria.summary(state);
     if (gap.total) {
       const panel = criteriaUI.brief();
-      const advice = body.querySelector('.lens-advice');
-      if (advice) advice.before(panel);
-      else body.append(panel);
+      body.append(panel);
     }
-    const next = ai ? r.action : a.action;
+    const next = ai ? r.action : focus.notice?.action || a.action;
     const advice = body.querySelector('.lens-advice strong');
     if (
       next &&
@@ -883,10 +1026,33 @@ const monitor = (() => {
       );
       advice.append(keep);
     }
+    const adviceBox = body.querySelector('.lens-advice');
+    if (adviceBox) {
+      const alternative = node('details', 'alternative');
+      const summary = node('summary', '', '대안 보기');
+      const last = adviceBox.querySelectorAll('p')[1];
+      const title = adviceBox.querySelectorAll('strong')[1];
+      if (last && title) {
+        title.replaceWith(alternative);
+        alternative.append(summary, last);
+        alternative.open = prevAlternative === last.textContent;
+      }
+      if (!focus.waiting)
+        adviceBox.append(
+          action('다음 행동 선택', () => studio.options(!!ai), 'choiceAction', 'right')
+        );
+    }
+    if (state.active || focus.overview.some((v) => Number(v.amount) > 0))
+      body.append(studio.intervention(focus));
     const current = el(
       'div',
       'coach-policy',
-      action('개입 방향', settingsDialog, 'tiny', 'settings'),
+      action(
+        (c.override ? '세션' : '전역') + ' · ' + modeLabel[pol.mode],
+        settingsDialog,
+        'tiny',
+        'sliders'
+      ),
       node('p', '', pol.direction || '특정 지시 없음 · 목표와 최근 턴 기준')
     );
     current.append(
@@ -941,6 +1107,16 @@ const monitor = (() => {
         )
       );
     if (c.note) body.append(node('small', 'coach-note', c.note));
+    if (
+      workspace.classList.contains('before-session') &&
+      !state.active &&
+      !c.remaining &&
+      !info.batch &&
+      !focus.locked
+    ) {
+      actions.append(action('실행 환경 점검', settings, 'wide', 'settings'));
+      return;
+    }
     if (c.remaining)
       actions.append(
         action(
@@ -967,8 +1143,15 @@ const monitor = (() => {
       main.disabled = !example && !info.batch;
       actions.append(main);
     }
-    if (a.code === 'hold' || !state.active)
-      actions.append(action('터미널에서 확인', () => terminal(), 'wide', 'terminal'));
+    if (focus.locked || !state.active)
+      actions.append(
+        action(
+          focus.locked ? focus.cta : '터미널에서 확인',
+          () => (focus.locked ? studio.go(focus.target, a.target) : terminal()),
+          'wide',
+          'terminal'
+        )
+      );
     else if (
       c.status !== 'working' &&
       !a.hold &&
@@ -1000,7 +1183,8 @@ const monitor = (() => {
       renderGroups();
       tail();
     }
-    renderBrief(a, force);
+    const priority = studio.sync(a, story(live).turns.at(-1), revealSource, modeLabel[p().mode]);
+    renderBrief(a, force, priority);
   }
   function draft(initial) {
     const input = node('textarea');
@@ -1208,6 +1392,7 @@ const monitor = (() => {
       );
       const gap = WeaveCriteria.summary(state);
       const eligible =
+        !WeaveChecks.hold(state) &&
         WeaveChecks.budget(state).left &&
         !gap.hold &&
         mode.value === 'prepare' &&
@@ -1238,11 +1423,13 @@ const monitor = (() => {
         node('strong', '', '현재 조건 미리보기'),
         node('p', '', a.hold ? '개입 보류' : (a.auto ? '초안 준비 · ' : '추천 · ') + a.action)
       );
-      armNote.textContent = gap.hold
-        ? gap.hold + ' 예약 브리핑과 자동 초안 준비를 보류합니다. 직접 요청은 가능합니다.'
-        : example
-          ? '예약 체험은 흐름 재생에서 동작하며 모델 호출이 없습니다.'
-          : '예약은 자동 준비와 Hooks 연결이 필요합니다. 실패 조건은 도구 실패 이벤트 기준입니다. 다음 요청부터 목표·방향·이벤트만 전송하며 원문은 제외합니다. 저장하면 이전 예약이 해제됩니다.';
+      armNote.textContent = WeaveChecks.hold(state)
+        ? '테스트 검증에서 결과를 확인한 뒤 예약하세요.'
+        : gap.hold
+          ? gap.hold + ' 예약 브리핑과 자동 초안 준비를 보류합니다. 직접 요청은 가능합니다.'
+          : example
+            ? '예약 체험은 흐름 재생에서 동작하며 모델 호출이 없습니다.'
+            : '예약은 자동 준비와 Hooks 연결이 필요합니다. 실패 조건은 도구 실패 이벤트 기준입니다. 다음 요청부터 목표·방향·이벤트만 전송하며 원문은 제외합니다. 저장하면 이전 예약이 해제됩니다.';
     }
     function load() {
       const value = scope.value === 'session' ? p() : c.global;
@@ -1377,6 +1564,8 @@ const monitor = (() => {
   });
   $('findText').oninput = () => {
     opened.clear();
+    essential = false;
+    $('essential').setAttribute('aria-pressed', 'false');
     query = $('findText').value.trim().toLowerCase();
     page = 50;
     renderGroups();

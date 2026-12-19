@@ -1,5 +1,16 @@
 'use strict';
 const glyph = {
+  compass: 'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM16.6 7.4l-2.8 6.4-6.4 2.8 2.8-6.4z',
+  sliders:
+    'M4 7h8m5 0h3M4 17h3m5 0h8M17 7a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0M12 17a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0',
+  desk: 'M3 4h18v16H3zM3 9h18M15 9v11',
+  rail: 'M3 4h18v16H3zM10 4v16',
+  filter: 'M3 6h18M6 12h12M9 18h6',
+  sun: 'M16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0M12 1v3m0 16v3M1 12h3m16 0h3M4 4l2 2m12 12 2 2M4 20l2-2M18 6l2-2',
+  moon: 'M20.6 14.1A9 9 0 0 1 9.8 3.3 9.05 9.05 0 1 0 20.6 14.1Z',
+  right: 'M5 12h14m-6-6 6 6-6 6',
+  bars: 'M4 20v-6m5 6V4m6 16V9m5 11V6',
+  chat: 'M4 4h16v13H9l-5 4z M8 9h8M8 13h5',
   route:
     'M2 10h5v5H2zM17 3h5v5h-5zM17 16h5v5h-5zM7 12h3q2 0 2-2V7q0-2 2-2h3M7 12h3q2 0 2 2v3q0 2 2 2h3',
   play: 'M6 3l14 9-14 9z',
@@ -107,7 +118,7 @@ function edit(type) {
   a.placeholder = isGoal
     ? '지금 지켜야 하는 목표와 제약'
     : '결정, 이유, 미해결 사항을 짧게 남기세요.';
-  a.value = isGoal ? state.goal : '';
+  a.value = isGoal ? state.goal || state.pilot?.goal || '' : '';
   modal(
     isGoal ? '작업 목표' : '판단 기록 남기기',
     [
@@ -218,7 +229,7 @@ function settings() {
     actions
   );
 }
-function newHelper() {
+function newHelper(seed) {
   if (!info.review) return settings();
   const select = node('select'),
     a = node('textarea');
@@ -230,6 +241,10 @@ function newHelper() {
     select.add(new Option(label, id));
   a.rows = 4;
   a.maxLength = 1000;
+  if (seed?.role === 'test' && typeof seed.request === 'string') {
+    select.value = seed.role;
+    a.value = seed.request;
+  }
   a.placeholder = '조사할 파일이나 검증할 가설을 입력하세요.';
   modal(
     '새 보조 작업',
@@ -505,13 +520,19 @@ function showAgents() {
   $('armHint').textContent = state.armed
     ? '남은 검토 ' + state.remaining + '회 · ' + time(state.expires) + '까지'
     : '편집 턴마다 검토 · 읽기 전용';
-  $('arm').disabled = !!api.secondary || !state.active || !state.seen || !info.review;
+  const capped = !WeaveChecks.budget(state).left;
+  $('arm').disabled =
+    !state.armed && (capped || !!api.secondary || !state.active || !state.seen || !info.review);
+  if (capped) $('armHint').textContent = '자동 호출 한도 소진';
 }
 function sync(s) {
   if (!s) return;
   const last = state;
   const restore = anchorPage();
   state = s;
+  if (!last || last.seq > s.seq || s.active) $('term').classList.remove('ended');
+  else if (last.active) $('term').classList.add('ended');
+  workspace.classList.toggle('before-session', !s.active && !$('term').classList.contains('ended'));
   criteriaUI.header();
   verification.update(last);
   monitor.update(last);
@@ -521,9 +542,9 @@ function sync(s) {
   $('logCount').textContent = s.seq > s.read ? String(s.seq - s.read) : '';
   $('problem').textContent = s.problem || '';
   show($('problem'), !!s.problem);
-  if (!last || last.seq > s.seq || s.active) $('term').classList.remove('ended');
-  else if (last.active) $('term').classList.add('ended');
+
   if (term) term.options.disableStdin = example || !s.active;
+
   show($('launch'), !s.active);
   show($('stop'), s.active);
   show($('interrupt'), s.active);
@@ -533,6 +554,7 @@ function sync(s) {
   $('observer').disabled = !info.hooks;
   if (!info.hooks) $('observer').checked = false;
   show($('resume'), !!s.session && info.claude);
+  $('runTitle').textContent = info.claude ? 'Claude Code' : 'Claude Code 연결 필요';
   $('runText').textContent = info.claude
     ? '기본 권한으로 시작합니다. Claude Code의 요청은 터미널에서 확인하세요.'
     : 'Windows 네이티브 claude.exe를 설치한 뒤 앱을 다시 여세요.';
@@ -846,7 +868,11 @@ function setupDock() {
   const grip = $('dockGrip');
   const height = () => Number(grip.getAttribute('aria-valuenow'));
   // Reserve enough space for a typical six-step turn above the input on a desktop.
-  const baseline = () => Math.max(26, Math.min(42, Math.floor((1 - 670 / innerHeight) * 100)));
+  const baseline = () =>
+    Math.max(
+      24,
+      Math.min(42, Math.floor((1 - (innerHeight <= 830 ? 566 : 675) / innerHeight) * 100))
+    );
   let custom = false;
   function change(v, manual = true) {
     custom = manual;
@@ -854,7 +880,7 @@ function setupDock() {
     grip.setAttribute('aria-valuenow', n);
     grip.setAttribute(
       'aria-valuetext',
-      Math.max(232, Math.round((innerHeight * n) / 100)) + '픽셀'
+      Math.max(innerHeight <= 830 ? 180 : 206, Math.round((innerHeight * n) / 100)) + '픽셀'
     );
     column.style.setProperty('--terminal-height', n + 'dvh');
   }
@@ -917,7 +943,7 @@ function openTerm() {
     cursorBlink: !example,
     cursorInactiveStyle: 'none',
     theme: {
-      background: '#0f1216',
+      background: '#171c2b',
       foreground: '#dbe2e7',
       cursor: '#89e8c2',
       selectionBackground: '#37574f',
@@ -952,6 +978,7 @@ async function copy(s) {
   tell('복사했습니다.');
 }
 function project(s) {
+  latestRun = boardRun = null;
   monitor.reset();
   $('jumpTerminal').disabled = $('goalLine').disabled = false;
   show($('welcome'), false);
@@ -980,6 +1007,7 @@ function project(s) {
   state = null;
   sync(s);
   monitor.open();
+  show($('toggleRail'));
   openTerm();
   refreshGit();
   boardOpenProject();
@@ -1022,6 +1050,7 @@ async function boot(simulated) {
   example = simulated;
   api = example ? workUI.mock() : window.desk;
   workUI.bind();
+  studio.init();
   api.ondata((chunk) => term?.write(chunk));
   api.onstate(sync);
   api.onreference?.(monitor.reference);

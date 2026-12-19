@@ -22,6 +22,9 @@ let diagnosing = false,
   opening = false;
 const origin = 'weave://desk/';
 const assets = {
+  '/focus.js': ['core/focus.js', 'text/javascript'],
+  '/workspace.js': ['ui/workspace.js', 'text/javascript'],
+  '/workspace.css': ['ui/workspace.css', 'text/css'],
   '/oversight.js': ['core/oversight.js', 'text/javascript'],
   '/verify.js': ['ui/verify.js', 'text/javascript'],
   '/verify.css': ['ui/verify.css', 'text/css'],

@@ -33,6 +33,55 @@ with sync_playwright() as pw:
     assert p.locator('.reviewRow .gist').count()==2
     contains('#decisions','24시간')
     p.evaluate('window.originalTerm=term')
+    assert p.locator('#journey button').count()==5
+    assert p.locator('#journey [aria-current="step"]').inner_text()=='검증'
+    assert p.locator('#activityBox .minuteBars b').count()==30
+    click('.explainAutomation')
+    assert p.locator('.automationRow').count()==4
+    contains('.automationSheet','막힌 기준')
+    contains('.automationSheet','10 / 10회 남음')
+    press('#dialog','개입 설정')
+    contains('#dialog','현재 조건 미리보기')
+    click('#close')
+    assert p.locator('#demoInput').evaluate("e=>e.getBoundingClientRect().bottom<=document.querySelector('footer').getBoundingClientRect().top")
+    click('#theme')
+    assert p.locator('html').get_attribute('data-theme')=='dark'
+    click('#toggleRail')
+    assert p.locator('.lens-index').is_hidden()
+    click('#toggleRail')
+    click('#theme')
+    click('#essential')
+    assert p.locator('.output-block').count()==5
+    assert p.locator('.has-fail').count()==1
+    p.fill('#findText','keys.ts')
+    contains('#lensStream','keys.ts')
+    assert p.locator('#essential').get_attribute('aria-pressed')=='false'
+    p.fill('#findText','')
+    click('.choiceAction')
+    assert p.locator('#dialog .decisionRowLink').count()==5
+    assert 'gateway' not in p.locator('.decisionContext').inner_text()
+    press('#dialog', '핵심 세션에 이어서 요청')
+    assert '실패 단서 1건' in p.locator('#dialog textarea').input_value()
+    click('#close')
+    assert not p.locator('#demoInput').input_value()
+    click('.choiceAction')
+    press('#dialog','별도 에이전트로 교차 검토')
+    assert p.locator('#dialog select').input_value()=='test'
+    helper=p.locator('#dialog textarea').input_value()
+    assert '독립 검토' in helper and 'authorize.ts' not in helper
+    click('#close')
+    assert p.locator('#helpers .agent').count()==2
+    click('#dispatchLink')
+    contains('#board','적용 차단')
+    rows=p.locator('#inspect .code-row').evaluate_all('els=>els.map(e=>e.getBoundingClientRect().y)')
+    assert len(rows)>5 and all(x<y for x,y in zip(rows,rows[1:]))
+    click('#openMonitor')
+    click('#journey [data-stage=read]')
+    contains('.output-block.expanded','keys.ts')
+    click('.output-block.expanded .block-head')
+    click('#openMonitor')
+    assert p.evaluate('window.originalTerm===term')
+    print('passed first-page stages, priority, theme, filter, review options, draft and diff rows')
     click('#growStory')
     assert p.locator('#growStory').get_attribute('aria-pressed')=='true'
     click('#growStory')
@@ -250,6 +299,8 @@ with sync_playwright() as pw:
     p.wait_for_timeout(120)
     press('#workList','identity-api')
     contains('#lensBrief','권한 요청을 직접')
+    assert p.locator('.choiceAction').count()==0
+    assert '초안' not in p.locator('#lensActions').inner_text()
     assert '두 노드' not in p.locator('#workTasks').inner_text()
     assert '검증 <img' not in p.locator('body').inner_text()
     click('#openTerm')
@@ -364,6 +415,8 @@ with sync_playwright() as pw:
     click('.compareRun')
     click('#actions .primary')
     contains('#validation','실패 · 3/5 → 3/5')
+    contains('#lensBrief','실행한 테스트가 실패했습니다')
+    assert '초안' not in p.locator('#lensActions').inner_text()
     click('.fullResult')
     assert p.locator('#dialog .vCase').count()==5
     click('#dialog .vCase summary')

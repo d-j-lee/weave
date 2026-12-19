@@ -101,17 +101,20 @@ const monitor = (() => {
   }
   function wipe() {
     history = [];
+    expandedRanges.clear();
+    turnChoices.clear();
+    delete $('lensList').dataset.key;
     capturedSeq = -1;
     lastCapture = 0;
     for (const id of [
       'lensStream',
       'tailRows',
-      'lensPath',
+      'storyHead',
       'lensList',
       'lensBrief',
       'lensActions',
       'lensOther',
-      'lensRibbon',
+      'tailLine',
     ])
       $(id).replaceChildren();
   }
@@ -166,6 +169,8 @@ const monitor = (() => {
     wipe();
     quote = null;
     version++;
+    $('moreTail').setAttribute('aria-expanded', 'false');
+    show($('tailRows'), false);
     clearTimeout(timer);
     timer = null;
     busy = false;
@@ -206,17 +211,20 @@ const monitor = (() => {
   }
   function capture(t) {
     const snap = L.screen(t.buffer.active);
-    const old = live.groups;
+
+    // A redraw or a buffer rollover can reuse line numbers for unrelated commands.
+    if (
+      !fixed &&
+      (snap.type !== live.type || (live.lines.length && snap.lines[0] !== live.lines[0]))
+    ) {
+      opened.clear();
+      expandedRanges.clear();
+    }
     live = { ...snap, groups: L.digest(snap.lines, snap.type), at: clock() };
     remember();
-    if (!fixed && live.groups.length) {
-      const g = live.groups.findLast((g) => g.hits);
-      if (g && !old.some((x) => x.id === g.id && x.fail === g.fail) && !query && !filter)
-        opened.add(g.id);
-      if (pendingJump) {
-        pendingJump = false;
-        scrollEnd();
-      }
+    if (!fixed && live.groups.length && pendingJump) {
+      pendingJump = false;
+      scrollEnd();
     }
     refresh();
   }
@@ -249,16 +257,14 @@ const monitor = (() => {
   }
   function hide() {
     show(root, false);
+    show(main, false);
     $('openMonitor').classList.remove('picked');
   }
   function open() {
     if (!state) return;
-    if (tab === 'web') api.hide();
-    show(main, false);
+    collapseDock();
     show($('board'), false);
-    show($('focus'), false);
     show(root);
-    $('openTerm').classList.remove('picked');
     $('openBoard').classList.remove('picked');
     $('openMonitor').classList.add('picked');
     show($('playTrace'), example && !api.secondary);
@@ -266,7 +272,6 @@ const monitor = (() => {
     refresh(true);
   }
   function terminal(t = 'term') {
-    boardMode(false);
     switchTab(t);
   }
   function resetList() {
@@ -292,7 +297,8 @@ const monitor = (() => {
     setTimeout(() => target.classList.remove('hit'), 1550);
   }
   function select(key) {
-    filter = key === filter ? '' : key;
+    filter = key;
+    opened.clear();
     page = 50;
     query = '';
     $('findText').value = '';
@@ -339,64 +345,28 @@ const monitor = (() => {
         : state.seen
           ? 'Hooks 연결'
           : '출력 기반';
-    $('lensGoal').textContent = state.goal || state.name + ' 작업 흐름';
+    $('lensGoal').textContent = state.goal || '목표와 지킬 조건을 입력하세요';
     $('lensGoal').title = $('lensGoal').textContent;
     root.dataset.active = state.active ? 'yes' : 'no';
-    const path = $('lensPath');
-    path.replaceChildren();
-    const stageKey = (g) =>
-      ({ ask: 0, read: 1, edit: 2, test: 3, fail: 3, run: 3, reply: 4, screen: 4 })[g.kind];
-    const turn = groups.slice(
-      Math.max(
-        0,
-        groups.findLastIndex((g) => g.kind === 'ask')
-      )
-    );
-    const steps = [
-      ['작업 요청', 'ask'],
-      ['코드 탐색', 'read'],
-      ['코드 변경', 'edit'],
-      ['실행과 검증', 'test'],
-      ['응답', 'reply'],
-    ];
-    for (const [i, [name, key]] of steps.entries()) {
-      const found = turn.filter((g) => stageKey(g) === i),
-        has = found.length,
-        issues = found.some((g) => g.hits);
-      const b = action(
-        '',
-        () => locate(found.at(-1).id),
-        'path-link' +
-          (has ? ' seen' : '') +
-          (issues ? ' trouble' : '') +
-          (has && turn.at(-1) === found.at(-1) ? ' here' : '')
-      );
-      b.disabled = !has;
-      b.append(
-        el('b', 'pin', has ? icon(issues ? 'alert' : L.types[key][1]) : label('·')),
-        label(name),
-        label(
-          !has ? '—' : issues ? '오류 단서' : turn.at(-1) === found.at(-1) ? '현재' : '',
-          'trail'
-        )
-      );
-      path.append(b);
-    }
     const list = $('lensList');
-    list.replaceChildren();
-    for (const key of ['', 'ask', 'read', 'edit', 'test', 'fail', 'run', 'reply', 'screen']) {
-      const n = key ? groups.filter((g) => match(g, key)).length : groups.length;
-      if (!n && key && key !== 'fail') continue;
-      const title = key === 'fail' ? '오류 단서' : key ? L.types[key][0] : '전체 출력';
-      const b = action(
-        title,
-        () => select(key),
-        'lens-category' + (filter === key ? ' selected' : ''),
-        key ? L.types[key][1] : 'list'
-      );
-      b.append(label(n, 'mono'));
-      list.append(setTone(b, key || 'read'));
+    const counts = new Map();
+    for (const g of groups) {
+      counts.set(g.kind, (counts.get(g.kind) || 0) + 1);
+      if (g.hits && g.kind !== 'fail') counts.set('fail', (counts.get('fail') || 0) + 1);
     }
+    const options = [];
+    for (const key of ['', 'ask', 'read', 'edit', 'test', 'fail', 'run', 'reply', 'screen']) {
+      const n = key ? counts.get(key) || 0 : groups.length;
+      if (key && !n && key !== filter && key !== 'fail') continue;
+      const title = key === 'fail' ? '오류 단서' : key ? L.types[key][0] : '전체';
+      options.push([title + ' ' + n, key]);
+    }
+    const optionKey = JSON.stringify(options);
+    if (list.dataset.key !== optionKey) {
+      list.replaceChildren(...options.map(([t, k]) => new Option(t, k)));
+      list.dataset.key = optionKey;
+    }
+    list.value = filter;
     const other = $('lensOther');
     other.replaceChildren();
     if (previousAlt)
@@ -412,16 +382,8 @@ const monitor = (() => {
           'stack'
         )
       );
-    other.append(
-      action(
-        'Git 변경 ' + (repo.files.length ? repo.files.length + '개' : ''),
-        () => terminal('git'),
-        'tiny',
-        'branch'
-      )
-    );
-    other.append(action('인계 기록 보기', () => terminal('log'), 'tiny', 'book'));
   }
+  $('lensList').onchange = (e) => select(e.target.value);
   function match(g, k) {
     return !k || (k === 'fail' ? g.hits > 0 : g.kind === k);
   }
@@ -439,7 +401,135 @@ const monitor = (() => {
     x.append(text);
     return x;
   }
-  function card(g) {
+  // Only render the requested window. A collapsed turn still carries failures and can be reopened.
+  const turnChoices = new Map(),
+    expandedRanges = new Set();
+  const storyCache = new WeakMap();
+  function story(d) {
+    if (!storyCache.has(d)) storyCache.set(d, WeaveStory.build(d.groups));
+    return storyCache.get(d);
+  }
+  function episodes(d, groups) {
+    const model = story(d),
+      latest = model.turns.at(-1);
+    const timeline = [],
+      visible = new Map(groups.map((g) => [g.id, g]));
+    const current = new Set(model.turns.map((t) => t.key));
+    for (const k of turnChoices.keys()) if (!current.has(k)) turnChoices.delete(k);
+    for (const t of model.turns) {
+      const local = t.items.filter((i) => visible.has(i.id));
+      if (!local.length) continue;
+      const full =
+        !!(query || filter || local.some((i) => opened.has(i.id))) ||
+        (turnChoices.get(t.key) ?? t === latest);
+      const section = node('section', 'turn' + (full ? '' : ' compressed'));
+      const summary = action(
+        '',
+        () => {
+          const active = !full;
+          if (!active) for (const i of t.items) opened.delete(i.id);
+          turnChoices.set(t.key, active);
+          const y = summary.getBoundingClientRect().top;
+          renderGroups(false);
+          const next = $('turn-' + t.first);
+          if (next) {
+            stream.scrollTop += next.getBoundingClientRect().top - y;
+            next.focus({ preventScroll: true });
+          }
+        },
+        'turnSummary'
+      );
+      summary.id = 'turn-' + t.first;
+      summary.setAttribute('aria-expanded', String(full));
+      summary.disabled = !!(query || filter);
+      const name = t.no
+        ? '턴 ' + String(t.no).padStart(2, '0')
+        : d.type === 'alternate'
+          ? '대화형 화면'
+          : '이전 출력';
+      summary.append(icon('chevron'), label(name, 'turnNo'));
+      if (!full) summary.append(label(t.subject, 'turnSubject'));
+      else if (t === latest) summary.append(label(fixed ? '고정' : '최근', 'now'));
+      summary.append(
+        label(t.summary || t.items.length + '개 구간', 'turnStats' + (t.failed ? ' warning' : ''))
+      );
+      if (!full) summary.title = t.subject;
+      section.append(summary);
+      if (full) {
+        const entries = query || filter ? local : WeaveStory.collapse(local, opened);
+        for (const entry of entries) {
+          if (!entry.bundle) {
+            section.append(card(visible.get(entry.id), entry));
+            continue;
+          }
+          const rows = entry.bundle,
+            key = t.first + '-' + rows[0].id,
+            expanded = expandedRanges.has(key);
+          const wrapper = node('div', 'range');
+          const fold = action(
+            '',
+            () => {
+              if (expanded) expandedRanges.delete(key);
+              else expandedRanges.add(key);
+              const y = fold.getBoundingClientRect().top;
+              renderGroups(false);
+              const b = $('range-' + key);
+              if (b) {
+                stream.scrollTop += b.getBoundingClientRect().top - y;
+                b.focus({ preventScroll: true });
+              }
+            },
+            'rangeToggle'
+          );
+          fold.id = 'range-' + key;
+          fold.setAttribute('aria-expanded', String(expanded));
+          fold.append(
+            icon('chevron'),
+            label('탐색·실행 ' + rows.length + '건'),
+            label(rows[0].main + '  →  ' + rows.at(-1).main, 'rangeEnds')
+          );
+          wrapper.append(fold);
+          if (expanded) for (const row of rows) wrapper.append(card(visible.get(row.id), row));
+          section.append(wrapper);
+        }
+      }
+      timeline.push(section);
+    }
+    const head = $('storyHead');
+    const count = model.turns.filter((t) => t.no).length;
+    $('groupTotal').textContent = (count ? count + '턴 · ' : '') + groups.length + '개 구간';
+    show(
+      head,
+      !!(query || filter || (latest?.delta && latest.items.some((x) => x.before !== null)))
+    );
+    head.replaceChildren();
+    if (query || filter)
+      head.append(
+        label('검색·분류 결과 ' + matches().length + '건'),
+        action(
+          '전체 보기',
+          () => {
+            resetList();
+            refresh(true);
+          },
+          'tiny',
+          'x'
+        )
+      );
+    else if (!head.hidden) {
+      const delta = latest.items.findLast((i) => i.before !== null);
+      head.append(
+        icon('cycle'),
+        label(delta.change, 'deltaKind'),
+        label(delta.cmd, 'commandName mono'),
+        action('이전 근거', () => locate(delta.before), 'tiny'),
+        action('최근 근거', () => locate(delta.id), 'tiny')
+      );
+    }
+    return timeline;
+  }
+
+  function card(g, item) {
     const kind = g.kind,
       open = opened.has(g.id);
     const container = setTone(
@@ -452,23 +542,28 @@ const monitor = (() => {
       () => {
         if (opened.has(g.id)) opened.delete(g.id);
         else opened.add(g.id);
-        container.replaceWith(card(g));
+        const next = card(g, item);
+        container.replaceWith(next);
+        next.querySelector('button').focus({ preventScroll: true });
         foldLabel();
       },
       'block-head'
     );
     b.setAttribute('aria-expanded', String(open));
-    b.append(icon('chevron'), el('span', 'kind', icon(L.types[kind][1]), label(L.types[kind][0])));
-    const body = el('span', 'group-text', label(g.title));
-    if (!open && g.hint) body.append(label(g.hint, 'group-sub'));
+    const badge = el('span', 'kind', icon(L.types[g.hits ? 'fail' : kind][1]), label(item.label));
+    b.append(badge);
+    const body = el('span', 'group-text', label(item.main, 'stepTitle'));
+    if (item.sub) body.append(label(item.sub, 'group-sub'));
     b.append(body);
-    if (g.add || g.del)
-      b.append(
-        el('span', 'amount mono', label('+' + g.add, 'mint'), label('−' + g.del, 'negative'))
-      );
-    if (g.hits || g.pass)
-      b.append(label(g.hits ? 'FAIL' : 'PASS', 'result ' + (g.hits ? 'bad' : 'good')));
-    b.append(label(g.lines.length + '줄', 'lines-n'));
+    const aside = el('span', 'stepMeta');
+    if (item.mark)
+      aside.append(label(item.mark === 'bad' ? '실패 단서' : '통과 표시', 'result ' + item.mark));
+    if (item.measure) aside.append(label(item.measure, 'stepMeasure mono'));
+    if (!item.mark && !item.measure) aside.append(label(g.lines.length + '줄', 'lines-n'));
+    b.append(aside, icon('chevron'));
+    b.title = [item.main, item.sub, ...item.paths, g.lines.length + '줄 펼치기']
+      .filter(Boolean)
+      .join('\n');
     container.append(b);
     if (g.progress !== undefined) {
       const meter = node('progress', 'output-progress');
@@ -510,17 +605,7 @@ const monitor = (() => {
       groups = list.slice(-page),
       atEnd = stream.scrollHeight - stream.scrollTop - stream.clientHeight < 22;
     const oldScroll = stream.scrollTop;
-    $('groupTotal').textContent = list.length + '개';
-    const ribbon = $('lensRibbon');
-    ribbon.replaceChildren();
-    for (const g of d.groups.slice(-90)) {
-      const b = action('', () => locate(g.id), 'seg');
-      b.title = L.types[g.kind][0] + ' · ' + g.title;
-      b.setAttribute('aria-label', b.title);
-      b.style.flexGrow = String(Math.min(20, g.lines.length));
-      setTone(b, g.hits ? 'fail' : g.kind);
-      ribbon.append(b);
-    }
+
     const pieces = [];
     if (d.truncated)
       pieces.push(node('small', 'limit-tip', '화면 용량에 맞춰 최근 출력만 표시합니다.'));
@@ -572,7 +657,7 @@ const monitor = (() => {
       pieces.push(empty);
     }
     if (query && expandMatches) for (const g of groups) opened.add(g.id);
-    stream.replaceChildren(...pieces, ...groups.map(card));
+    stream.replaceChildren(...pieces, ...episodes(d, groups));
     foldLabel();
     if ((atEnd || pendingJump) && !query && !filter && !fixed)
       stream.scrollTop = stream.scrollHeight;
@@ -584,6 +669,7 @@ const monitor = (() => {
         .map((v, i) => [v, i + 1])
         .filter(([v]) => v.trim())
         .slice(-4);
+    $('monitor').classList.toggle('held', !!(paused || fixed));
     $('tailLight').className = paused || fixed || !state.active ? 'off' : '';
     $('liveNote').textContent = paused
       ? '수집 중지'
@@ -591,6 +677,7 @@ const monitor = (() => {
         ? '고정됨 · ' + (fixed.at || '')
         : (d.type === 'alternate' ? '대화형' : '일반') + ' · ' + (d.at || '대기');
     $('freezeTail').textContent = paused ? '다시 관찰' : fixed ? '실시간 복귀' : '화면 고정';
+    $('tailLine').textContent = lines.at(-1)?.[0].trim() || '출력 대기';
     $('tailRows').replaceChildren(...lines.map(([l, i]) => lineNode(l, i)));
   }
   function localText(a) {
@@ -638,6 +725,8 @@ const monitor = (() => {
           '근거 줄 보기',
           () => {
             fixed = null;
+            workspace.classList.remove('full-tool');
+            dockControls();
             locate(a.target);
           },
           'source-link',
@@ -867,11 +956,6 @@ const monitor = (() => {
     if (!state) return;
     const a = assess();
     $('monFlag').hidden = !['hold', 'risk'].includes(a.code) && !state.coach?.result;
-    $('briefJump').hidden = !state.active;
-    $('briefJump').className = a.code === 'risk' || a.code === 'hold' ? 'attention' : '';
-    const short = state.coach?.result?.summary || a.title;
-    if ($('briefLabel').textContent !== short) $('briefLabel').textContent = short;
-    $('briefJump').title = '세션 흐름 · ' + short;
     if (root.hidden) return;
     nav(a);
     if (force || data() !== lastView) {
@@ -1155,9 +1239,9 @@ const monitor = (() => {
     if (!paused && term) capture(term);
     refresh(true);
   }
-  on('briefJump', open);
+
   on('openMonitor', open);
-  on('lensTerminal', () => terminal());
+
   on('lensPolicy', settingsDialog);
   on('lensRefresh', () => {
     actionView = 'local';
@@ -1165,9 +1249,19 @@ const monitor = (() => {
     refresh(true);
     tell('현재 상태를 로컬에서 다시 분석했습니다.');
   });
+  on('moreTail', () => {
+    const rows = $('tailRows');
+    show(rows, rows.hidden);
+    $('moreTail').setAttribute('aria-expanded', String(!rows.hidden));
+  });
   on('frames', historyDialog);
   on('freezeTail', () => {
     if (paused) return pause();
+    if (fixed) {
+      opened.clear();
+      turnChoices.clear();
+      expandedRanges.clear();
+    }
     fixed = fixed ? null : live;
     refresh(true);
   });
@@ -1195,6 +1289,7 @@ const monitor = (() => {
     );
   });
   $('findText').oninput = () => {
+    opened.clear();
     query = $('findText').value.trim().toLowerCase();
     page = 50;
     renderGroups();
@@ -1202,6 +1297,8 @@ const monitor = (() => {
   on('foldGroups', () => {
     const list = matches().slice(-page);
     const fold = list.every((g) => opened.has(g.id));
+    turnChoices.clear();
+    expandedRanges.clear();
     for (const g of list)
       if (fold) opened.delete(g.id);
       else opened.add(g.id);
@@ -1220,7 +1317,10 @@ const monitor = (() => {
     $('fixTrace').disabled = true;
     if (!repair) {
       term.reset();
-      if (!fixed) opened.clear();
+      if (!fixed) {
+        opened.clear();
+        turnChoices.clear();
+      }
       live = idle();
     }
     try {

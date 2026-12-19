@@ -189,59 +189,6 @@
   font-size: 12px;
   color: #90a2ba;
 }
-#lensPath {
-  display: flex;
-  gap: 2px;
-  margin: 0 var(--pad) 12px;
-  flex: none;
-}
-#lensPath .path-link {
-  flex: 1;
-  padding: 0 4px;
-  gap: 6px;
-  background: #191f28;
-  border: 0;
-  font-size: 12px;
-  border-radius: 3px;
-  color: #bdccdc;
-  height: 32px;
-}
-#lensPath .path-link:first-child {
-  border-radius: 6px 3px 3px 6px;
-}
-#lensPath .path-link:last-child {
-  border-radius: 3px 6px 6px 3px;
-}
-#lensPath .path-link::after,
-#lensPath .trail {
-  display: none;
-}
-#lensPath .pin {
-  border: 0;
-  background: none;
-  width: 16px;
-  height: 16px;
-}
-#lensPath .pin svg {
-  width: 14px;
-  height: 14px;
-}
-#lensPath .path-link.trouble {
-  color: #ffafa1;
-  background: #332325;
-}
-#lensPath .path-link.here {
-  color: #8be3c4;
-  background: #1e3432;
-}
-#lensPath .path-link:enabled:hover {
-  box-shadow: inset 0 0 0 1px currentColor;
-}
-#lensRibbon {
-  height: 3px;
-  margin-bottom: 11px;
-  opacity: 0.75;
-}
 #monitor .lens-separator {
   margin-block: 15px;
 }
@@ -424,10 +371,6 @@
     height: 26px;
     font-size: 11px;
   }
-  #lensPath .path-link {
-    font-size: 11px;
-    gap: 4px;
-  }
 }
 @media (max-height: 820px) {
   #monitor .lens-separator {
@@ -444,19 +387,10 @@
   #workList .workRow {
     height: 49px;
   }
-  #lensPath {
-    margin-bottom: 7px;
-  }
-  #lensPath .path-link {
-    height: 28px;
-  }
 }
 @media (max-width: 1100px) {
   #workMenu kbd,
   #workMenu > span {
-    display: none;
-  }
-  #lensPath .pin {
     display: none;
   }
 }
@@ -475,13 +409,6 @@
   }
   #project {
     max-width: 32vw;
-  }
-  #lensPath {
-    margin-block: 6px;
-  }
-  #lensPath .path-link {
-    font-size: 10px;
-    padding: 0 1px;
   }
   #workMenu i {
     display: flex;
@@ -507,9 +434,6 @@ nav#workList {
 }
 #workList .workRow {
   min-width: 0;
-}
-#lensRibbon .seg {
-  height: 3px;
 }
 @media (min-height: 880px) and (max-height: 970px) and (min-width: 1200px) {
   #monitor .block-head {
@@ -606,8 +530,5 @@ nav#workList {
   }
   #monitor #lensStream .output-block:last-child {
     margin-bottom: 1px;
-  }
-  #monitor .lens-center #lensPath {
-    margin-bottom: 8px;
   }
 }

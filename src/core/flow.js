@@ -267,6 +267,7 @@
                 verdict: prior.verdict,
                 diffs: prior.diffs,
                 syntax: prior.syntax,
+                rehearsal: prior.rehearsal,
                 revision: prior.revision,
               },
             ].slice(-3)
@@ -360,6 +361,7 @@
           r.patch = result.patch;
           r.patchOK = !!result.ok;
           r.syntax = result.syntax;
+          r.rehearsal = result.rehearsal;
           if (r.syntax?.errors.length) r.verdict = 'block';
           const previous = r.history.at(-1);
           if (
@@ -377,6 +379,7 @@
                 verdict: r.verdict,
                 diffs: r.diffs,
                 syntax: r.syntax,
+                rehearsal: r.rehearsal,
                 revision: r.revision,
                 round: r.round,
               },
@@ -388,6 +391,7 @@
               .join('\n')
               .slice(0, 3000);
             r.syntax = null;
+            r.rehearsal = null;
             r.unchanged = false;
             r.nodes = { ...nodes(), plan: r.nodes.plan };
             r.round++;

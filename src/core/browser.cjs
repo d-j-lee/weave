@@ -56,7 +56,7 @@ class Reader {
         { role: 'copy' },
         { type: 'separator' },
         {
-          label: '세션 흐름에 선택문 가져오기',
+          label: '작업 브리핑에 선택문 가져오기',
           click: () => {
             if (
               !this.visible ||

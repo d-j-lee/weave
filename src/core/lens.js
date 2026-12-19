@@ -65,6 +65,10 @@
   const clean = (s) => s.replace(mutedHeading, '').trim();
   function failed(s) {
     const q = clean(s);
+    if (
+      /^(?:tests?:\s*)?(?:\d+\s+passed[ ,·]+\s*[1-9]\d*\s+failed|(?:[1-9]\d*\s+failed)\b)/i.test(q)
+    )
+      return true;
     return (
       !/^(?:0\s+(?:failed|errors?)\b|(?:fail(?:ed)?|errors?)\s*[:=]?\s*0\b)/i.test(q) &&
       /^(?:❌|✖|×\s|FAIL(?:ED|URE)?\b|(?:[a-z]+)?Error\b|Traceback\b|Exception\b|panic:|fatal:|오류(?:\s|$)|실패(?:\s|$)|[1-9]\d* (?:failed|errors?)\b|not ok\b|exit (?:code|status) [1-9])/i.test(
@@ -160,6 +164,8 @@
         continue;
       }
       let k = classify(l);
+      // npm script echoes start with > inside the command output.
+      if (k === 'ask' && /^>\s+/.test(l.trim()) && ['test', 'run'].includes(g?.kind)) k = '';
       if (k === 'ask') turn++;
       if (k === 'fail' && ['test', 'run', 'fail'].includes(g?.kind)) k = '';
       if (k === 'test' && passed(l) && g?.kind === 'test') k = '';
@@ -261,7 +267,7 @@
     if (!active) {
       title = '핵심 세션이 열려 있지 않습니다';
       detail = '세션을 시작하면 이 화면에서 최근 출력과 도구 흐름을 함께 볼 수 있습니다.';
-      action = '작업 공간에서 새 세션을 시작하세요.';
+      action = '아래 터미널을 열어 새 세션을 시작하세요.';
       alt = '이전 기록과 Git 변경부터 확인해도 됩니다.';
     } else if (approval) {
       code = 'hold';

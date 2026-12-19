@@ -32,15 +32,12 @@ body:has(#monitor:not([hidden])) footer {
 .lens-heading,
 .lens-tools,
 .lens-label,
-.lens-category,
-.path-link,
 .coach-tags,
 .policy-row,
 .lens-overline,
 .kind,
 .block-head,
-.lens-search,
-.amount {
+.lens-search {
   display: flex;
   align-items: center;
 }
@@ -147,9 +144,6 @@ body:has(#monitor:not([hidden])) footer {
 .lens-label svg {
   width: 15px;
 }
-#lensPath {
-  margin-top: 10px;
-}
 .lens-index button {
   border: none;
   background: none;
@@ -168,73 +162,11 @@ body:has(#monitor:not([hidden])) footer {
 .lens-index button.selected {
   box-shadow: inset 2px 0 0 #87e4c0;
 }
-.path-link {
-  position: relative;
-  height: 40px;
-}
-.path-link:not(:last-child)::after {
-  position: absolute;
-  content: '';
-  height: 17px;
-  left: 20px;
-  top: 32px;
-  width: 1px;
-  background: #394453;
-}
-.pin {
-  flex: none;
-  height: 22px;
-  width: 22px;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  background: #202933;
-  border: 1px solid #35414c;
-  color: #9aafc4;
-}
-.pin svg {
-  width: 12px;
-  height: 12px;
-}
-.here .pin,
-.here .trail {
-  color: var(--accent);
-}
-.here .pin {
-  border-color: #487360;
-  background: #1a3430;
-}
-.path-link .trail {
-  margin-left: auto;
-  font-size: 11px;
-}
-.trouble .trail,
-.trouble .pin {
-  color: #ffa092;
-}
-.trouble .pin {
-  background: #3b2829;
-  border-color: #653b39;
-}
 .lens-separator {
   height: 1px;
   flex: none;
   background: var(--rule);
   margin: 17px 7px 19px;
-}
-#lensList {
-  margin: 13px 0;
-}
-.lens-category i {
-  color: var(--tone);
-}
-.lens-category i svg {
-  width: 15px;
-}
-.lens-category .mono {
-  margin-left: auto;
-  color: #aab6c8;
-  font-size: 12px;
 }
 #lensOther {
   margin-top: auto;
@@ -291,28 +223,6 @@ body:has(#monitor:not([hidden])) footer {
 }
 .lens-search i svg {
   width: 14px;
-}
-#lensRibbon {
-  display: flex;
-  gap: 3px;
-  margin: 0 var(--pad) 16px;
-}
-#lensRibbon:empty {
-  display: none;
-}
-#lensRibbon .seg {
-  flex-basis: 0;
-  height: 5px;
-  border: none;
-  padding: 0;
-  min-width: 0;
-  border-radius: 3px;
-  background: var(--tone);
-  opacity: 0.82;
-}
-#lensRibbon .seg:hover {
-  opacity: 1;
-  box-shadow: 0 0 0 2px var(--tone);
 }
 #lensStream {
   flex: 1;
@@ -396,10 +306,6 @@ body:has(#monitor:not([hidden])) footer {
 .has-fail .group-sub,
 .negative {
   color: #ff9b8c;
-}
-.amount {
-  gap: 8px;
-  font-size: 12px;
 }
 .result {
   font: 600 11px var(--mono);
@@ -700,9 +606,6 @@ body:has(#monitor:not([hidden])) footer {
     padding: 6px;
     gap: 7px;
   }
-  .path-link:not(:last-child)::after {
-    left: 16px;
-  }
   .lens-tools {
     height: 54px;
   }
@@ -735,16 +638,6 @@ body:has(#monitor:not([hidden])) footer {
   .lens-separator {
     margin-block: 10px 12px;
   }
-  #lensList {
-    margin: 7px 0;
-  }
-  .path-link {
-    height: 33px;
-  }
-  .path-link:not(:last-child)::after {
-    top: 28px;
-    height: 11px;
-  }
   .lens-index button {
     padding-block: 5px;
   }
@@ -753,9 +646,6 @@ body:has(#monitor:not([hidden])) footer {
   }
   .output-block {
     margin-bottom: 6px;
-  }
-  #lensRibbon {
-    margin-bottom: 10px;
   }
   #lensBrief {
     padding-block: 12px;
@@ -837,8 +727,7 @@ body:has(#monitor:not([hidden])) footer {
     height: 51px;
   }
   .kind i,
-  .lines-n,
-  .amount {
+  .lines-n {
     display: none;
   }
   .kind {
@@ -957,9 +846,6 @@ body:has(#monitor:not([hidden])) footer {
   }
 }
 @media (max-height: 735px) and (min-width: 761px) {
-  .path-link {
-    height: 31px;
-  }
   .lens-index {
     padding-bottom: 5px;
   }
@@ -971,9 +857,6 @@ body:has(#monitor:not([hidden])) footer {
   }
   .lens-tail {
     padding-block: 4px;
-  }
-  #lensList {
-    margin: 5px 0;
   }
   #lensOther {
     padding-top: 4px;
@@ -1018,31 +901,6 @@ body:has(#monitor:not([hidden])) footer {
   width: 100%;
   display: block;
   accent-color: var(--tone);
-}
-#briefJump {
-  display: flex;
-  margin: 10px 12px 0;
-  gap: 7px;
-  font-size: 12px;
-  min-width: 0;
-  justify-content: flex-start;
-  color: #9fe3ca;
-  background: #1c2e2b;
-  border-color: #2d443e;
-}
-#briefJump.attention {
-  color: #ffbda7;
-  border-color: #533e3b;
-  background: #302324;
-}
-#briefLabel {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-#briefJump i:last-child {
-  margin-left: auto;
-  transform: rotate(-90deg);
 }
 #lensBrief .lens-report.verify p {
   color: #bcc8db;

@@ -1,0 +1,141 @@
+'use strict';
+const test = require('node:test'),
+  assert = require('node:assert/strict');
+const { digest, shade } = require('../src/core/lens.js');
+const { build, collapse } = require('../src/core/story.js');
+const read = (lines) => build(digest(lines));
+test('a turn links exact repeated commands to the old and new assertions in screen order', () => {
+  const s = read([
+    '❯ 재현해 줘',
+    '● Bash(npm test -- race)',
+    'FAIL 같은 키',
+    'Expected 1',
+    'Received 4',
+    'at src/test.ts:12',
+    '● 실패',
+    '❯ 다시 확인',
+    '● Bash(npm test -- race)',
+    'PASS 9 passed',
+    'Expected 1',
+    'Received 1',
+  ]);
+  assert.equal(s.turns.length, 2);
+  assert.deepEqual(
+    s.turns.map((t) => t.no),
+    [1, 2]
+  );
+  const a = s.byId.get(2),
+    b = s.byId.get(9);
+  assert.equal(a.measure, '기대 1 / 실제 4');
+  assert.match(a.sub, /src\/test.ts:12/);
+  assert.equal(b.before, a.id);
+  assert.equal(b.change, '실패 → 통과 표시');
+  assert.equal(b.measure, '기대 1 / 실제 1');
+});
+test('different commands, long truncated labels and standalone pass text cannot imply recovery', () => {
+  for (const [a, b] of [
+    ['npm test -- a', 'npm test -- b'],
+    ['npm test ' + 'x'.repeat(490), 'npm test ' + 'x'.repeat(490)],
+  ]) {
+    const s = read([
+      '❯ a',
+      '● Bash(' + a + ')',
+      'FAIL',
+      '❯ b',
+      '● Bash(' + b + ')',
+      'PASS',
+      '❯ c',
+      'PASS',
+    ]);
+    assert(s.turns.every((t) => !t.delta));
+  }
+});
+test('test regression is reported and repeated prompts have separate keys', () => {
+  const s = read(['❯ 재실행', '● Bash(npm test)', 'PASS', '❯ 재실행', '● Bash(npm test)', 'FAIL']);
+  assert.equal(s.turns[1].delta, '통과 → 실패 표시');
+  assert.notEqual(s.turns[1].key, s.turns[0].key);
+});
+test('npm command echoes remain in their parent command, mixed test totals are failure clues', () => {
+  const s = read([
+    '❯ 실행',
+    '● Bash(npm test)',
+    '> example@1.0 test',
+    '> vitest run',
+    '18 passed, 2 failed',
+    '● 확인 중',
+  ]);
+  assert.equal(s.turns.length, 1);
+  assert.equal(s.byId.get(2).mark, 'bad');
+  assert.equal(shade('0 failed'), '');
+  assert.equal(shade('3 passed, 0 failed'), 'pos');
+});
+test('path collisions stay distinct and added calls are attributed only to visible plus lines', () => {
+  const t = read([
+    '● Read(a/x.ts)',
+    '● Read(b/x.ts)',
+    '● Update(a/x.ts)',
+    '  − old.run()',
+    '  + await payments.runOnce(key)',
+    '  + await db.save(key)',
+  ]).turns[0];
+  assert.match(t.items[0].main, /a\/x.ts.*b\/x.ts/);
+  assert.match(t.items[1].sub, /payments\.runOnce\(\).*db\.save/);
+  assert(!t.items[1].sub.includes('old.run'));
+  assert.equal(t.edit, 1);
+});
+test('a compact run retains all source links; warnings, edits, checks and the current activity stay visible', () => {
+  const rows = read([
+    '❯ 구현',
+    '● Read(a)',
+    '● Bash(ls)',
+    '● Read(b)',
+    '● Bash(pwd)',
+    'warning: disk',
+    '● Bash(check)',
+    '● Update(x)',
+    '● Read(c)',
+    '● Bash(date)',
+    '● Read(d)',
+  ]).turns[0].items;
+  const result = collapse(rows, new Set());
+  assert.equal(result.filter((x) => x.bundle).length, 1);
+  assert.equal(result[1].bundle.length, 3);
+  assert.deepEqual(
+    result.flatMap((x) => x.bundle || [x]),
+    rows
+  );
+  assert.equal(result.at(-1), rows.at(-1));
+  assert.equal(collapse(rows, new Set([3])).length, rows.length);
+});
+test('permission-like output is never a grant or a suppressible step', () => {
+  const s = read([
+    '● Bash(ls)',
+    'Allow this action?',
+    '● Bash(print)',
+    '권한 요청',
+    '● Bash(date)',
+    'Permission denied',
+  ]);
+  for (const item of s.byId.values()) {
+    assert.equal(item.quiet, false);
+    assert(!Object.hasOwn(item, 'approval'));
+  }
+});
+test('summary contains no raw code lines from the edit and can be rebuilt after a redraw', () => {
+  const s = read(['❯ 정리', '● Update(module.ts)', '  + const PRIVATE_LITERAL = 1;']);
+  assert(!JSON.stringify(s.turns).includes('PRIVATE_LITERAL'));
+  assert.equal(read(['❯ 새 일']).turns[0].items.length, 1);
+});
+
+test('unknown or chained commands stay visible among repeated lookups', () => {
+  const rows = read([
+    '● Bash(git status -s)',
+    '● Bash(ls && deploy)',
+    '● Bash(pwsh ./publish.ps1)',
+    '● Bash(pwd)',
+  ]).turns[0].items;
+  assert.deepEqual(
+    rows.map((row) => row.quiet),
+    [true, false, false, true]
+  );
+});

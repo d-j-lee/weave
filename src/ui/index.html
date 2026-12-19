@@ -13,6 +13,7 @@
     <link rel="stylesheet" href="board.css" />
     <link rel="stylesheet" href="monitor.css" />
     <link rel="stylesheet" href="work.css" />
+    <link rel="stylesheet" href="desk.css" />
   </head>
   <body>
     <header>
@@ -45,17 +46,16 @@
       </button>
       <div class="space workSpacer"></div>
       <div id="modes" hidden>
-        <button id="openMonitor" title="세션 흐름 (Alt + 5)">
-          <i data-i="pulse"></i>세션 흐름<span id="monFlag" hidden></span>
+        <button id="openMonitor" title="작업 요약 (Alt + 5)">
+          <i data-i="pulse"></i>작업<span id="monFlag" hidden></span>
         </button>
-        <button id="openBoard"><i data-i="route"></i>에이전트 <span id="alertDot"></span></button>
-        <button id="openTerm"><i data-i="terminal"></i>작업 공간</button>
+        <button id="openBoard">
+          <i data-i="route"></i>위임 검토 <span id="decisionLabel"></span
+          ><span id="alertDot"></span>
+        </button>
       </div>
       <button id="guide" hidden>실습 안내</button>
       <button class="badge demo" id="demoLabel" hidden>예시 모드</button>
-      <button id="focus" class="icon" title="터미널 집중 모드 (Alt + F)">
-        <i data-i="expand"></i>
-      </button>
       <button id="health" class="icon" title="환경 및 기록 설정"><i data-i="settings"></i></button>
     </header>
     <section id="welcome" hidden>
@@ -90,12 +90,16 @@
             <span class="signal-live"></span><span id="lensStatus"></span
             ><span id="lensSource"></span>
           </div>
-          <h1 id="lensGoal"></h1>
+          <h1>
+            <button class="plain" id="goalLine" title="작업 목표 수정">
+              <span id="lensGoal"></span><i data-i="pen"></i>
+            </button>
+          </h1>
         </div>
         <div class="row lens-controls">
           <button id="playTrace"><i data-i="play"></i>흐름 재생</button>
           <button id="fixTrace"><i data-i="cycle"></i>수정 턴 재생</button>
-          <button id="lensTerminal"><i data-i="terminal"></i>원본 터미널</button>
+
           <button id="lensPolicy"><i data-i="settings"></i>개입 설정</button>
         </div>
       </div>
@@ -117,13 +121,33 @@
           </div>
           <div id="workTasks"></div>
           <div class="lens-separator"></div>
-          <div class="lens-label"><i data-i="list"></i>출력 분류</div>
-          <div id="lensList"></div>
+          <div class="lens-label workLabel">
+            <i data-i="review"></i>독립 검토<span id="helperCount"></span
+            ><button class="icon" id="newHelper" title="독립 검토 요청" aria-label="독립 검토 요청">
+              <i data-i="plus"></i>
+            </button>
+          </div>
+          <div id="helpers"></div>
+
+          <div class="auto">
+            <div class="row">
+              <i data-i="bolt"></i><strong>편집 후 검토</strong>
+              <div class="space"></div>
+              <button id="arm" role="switch" aria-label="편집 후 검토 예약"><b></b></button>
+            </div>
+            <select id="armCount" aria-label="30분간 검토 횟수">
+              <option value="1">최대 1회 · 30분</option>
+              <option value="3">최대 3회 · 30분</option>
+              <option value="5">최대 5회 · 30분</option>
+            </select>
+            <small id="armHint"></small>
+          </div>
+
           <div id="lensOther"></div>
         </aside>
         <section class="lens-center">
           <div class="lens-tools">
-            <strong>구조화 출력</strong><span id="groupTotal"></span>
+            <strong>작업 경과</strong><span id="groupTotal"></span>
             <div class="space"></div>
             <div class="lens-search">
               <i data-i="search"></i
@@ -134,15 +158,16 @@
                 aria-label="출력에서 검색"
               />
             </div>
+            <select id="lensList" aria-label="출력 분류" title="출력 분류"></select>
             <button id="foldGroups" class="tiny">모두 펼치기</button>
           </div>
-          <div id="lensPath" aria-label="현재 턴 진행 위치"></div>
-          <div id="lensRibbon"></div>
+          <div id="storyHead" hidden></div>
           <div id="lensStream" tabindex="0" aria-label="터미널 출력 그룹"></div>
           <div class="lens-tail">
             <div class="row">
-              <b id="tailLight"></b><strong>최근 출력</strong><span id="liveNote"></span>
-              <div class="space"></div>
+              <button id="moreTail" class="tiny" aria-expanded="false" title="최근 출력 펼치기">
+                <b id="tailLight"></b>최근 출력<i data-i="chevron"></i></button
+              ><span id="tailLine" class="mono"></span><span id="liveNote"></span>
               <button id="frames" class="tiny" title="메모리에 남은 최근 화면">
                 <i data-i="clock"></i>이전 화면
               </button>
@@ -156,8 +181,127 @@
                 <i data-i="x"></i>
               </button>
             </div>
-            <div id="tailRows" class="mono"></div>
+            <div id="tailRows" class="mono" hidden></div>
           </div>
+          <div
+            id="dockGrip"
+            role="separator"
+            tabindex="0"
+            aria-orientation="horizontal"
+            aria-label="도구 높이 조정"
+            aria-valuemin="25"
+            aria-valuemax="75"
+            aria-valuenow="46"
+            hidden
+          ></div>
+          <nav id="dockBar" aria-label="작업 도구">
+            <button id="openTerm" data-tab="term" title="원본 터미널 (Alt + 1)">
+              <i data-i="terminal"></i>터미널
+            </button>
+            <button data-tab="git">
+              <i data-i="code"></i>변경<span id="count" class="num"></span>
+            </button>
+            <button data-tab="web"><i data-i="globe"></i>브라우저</button>
+            <button data-tab="log">
+              <i data-i="book"></i>기록<span id="logCount" class="num"></span>
+            </button>
+            <div class="space"></div>
+            <button
+              id="focus"
+              class="icon"
+              title="도구 최대화 / 분할 (Alt + F)"
+              aria-label="도구 최대화"
+            >
+              <i data-i="expand"></i>
+            </button>
+            <button id="closeDock" class="icon" aria-label="도구 접기" title="도구 접기 (Alt + 5)">
+              <i data-i="x"></i>
+            </button>
+          </nav>
+          <main hidden>
+            <section id="center">
+              <div id="problem" hidden></div>
+              <article id="term" class="panel">
+                <div class="tools">
+                  <span class="dot" id="ptyDot"></span><strong>Claude Code</strong
+                  ><span class="muted mono" id="via"></span>
+                  <div class="space"></div>
+                  <button class="tiny" id="copy" title="선택한 터미널 텍스트 복사">
+                    <i data-i="copy"></i>
+                  </button>
+                  <button id="interrupt" class="tiny" title="Esc 전송">Esc</button>
+                  <button id="stop" class="tiny" title="세션 종료">
+                    <i data-i="stop"></i>종료
+                  </button>
+                </div>
+                <div id="console"></div>
+                <div class="run" id="launch">
+                  <h2 id="runTitle">핵심 세션</h2>
+                  <p id="runText"></p>
+                  <div class="row">
+                    <button class="primary" id="start">새 세션 시작</button
+                    ><button id="resume">최근 세션 이어가기</button>
+                  </div>
+                  <div class="row">
+                    <label><input id="ps" type="checkbox" /> PowerShell 7에서 시작</label
+                    ><label><input id="observer" type="checkbox" checked /> Hooks 기록</label>
+                  </div>
+                </div>
+                <div id="prompt" hidden>
+                  <span>❯</span
+                  ><input
+                    id="demoInput"
+                    placeholder="예시 명령 입력  ·  /help"
+                    autocomplete="off"
+                  /><button id="demoSubmit" class="icon" title="예시 명령 실행">
+                    <i data-i="arrow"></i>
+                  </button>
+                </div>
+              </article>
+              <article id="git" class="panel" hidden>
+                <div class="tools">
+                  <strong>Git 작업 트리</strong>
+                  <div class="space"></div>
+                  <button id="gitRefresh" class="tiny"><i data-i="refresh"></i>새로고침</button>
+                </div>
+                <div id="files"></div>
+                <pre id="patch"></pre>
+              </article>
+              <article id="web" class="panel" hidden>
+                <div class="tools address">
+                  <button id="back" class="icon" title="뒤로"><i data-i="back"></i></button
+                  ><button id="reload" class="icon" title="새로고침">
+                    <i data-i="refresh"></i></button
+                  ><input
+                    id="url"
+                    value="https://code.claude.com/docs/en/overview"
+                    aria-label="HTTPS 주소"
+                  /><button id="go" class="tiny">열기</button>
+                </div>
+                <div id="surface">
+                  <div class="empty">
+                    <i data-i="globe"></i>
+                    <h2>독립 브라우저</h2>
+                    <p id="browserHint">
+                      HTTPS 주소를 입력하고 열기를 누르세요.<br />터미널과 분리된 임시 세션이며 파일
+                      다운로드와 팝업은 차단됩니다. 문서의 텍스트를 선택하고 우클릭하면 작업
+                      브리핑으로 가져올 수 있습니다.
+                    </p>
+                  </div>
+                </div>
+              </article>
+              <article id="log" class="panel scroll" hidden>
+                <div class="row logControls">
+                  <strong id="brief"></strong>
+                  <div class="space"></div>
+                  <button id="note" class="tiny"><i data-i="pen"></i>판단 기록</button
+                  ><button id="mark" class="tiny">현재까지 확인</button>
+                </div>
+                <div id="timeline"></div>
+              </article>
+              <article id="worker" class="panel scroll" hidden></article>
+            </section>
+          </main>
         </section>
         <aside class="lens-insight">
           <div class="lens-tools">
@@ -205,142 +349,12 @@
         <section id="judgment"></section>
       </section>
     </section>
-    <main hidden>
-      <aside id="left">
-        <div class="sidehead">핵심 세션</div>
-        <button id="core" class="agent"></button>
-        <div class="sidehead">
-          <span>보조 작업</span
-          ><button class="icon" id="add" title="보조 작업 추가"><i data-i="plus"></i></button>
-        </div>
-        <div id="helpers"></div>
-        <button id="newHelper" class="dashed"><i data-i="plus"></i>새 보조 작업</button>
-        <div class="space"></div>
-        <div class="auto">
-          <div class="row">
-            <i data-i="bolt"></i><strong>편집 후 검토</strong>
-            <div class="space"></div>
-            <button id="arm" role="switch" aria-label="편집 후 검토 예약"><b></b></button>
-          </div>
-          <select id="armCount" aria-label="30분간 검토 횟수">
-            <option value="1">최대 1회 · 30분</option>
-            <option value="3">최대 3회 · 30분</option>
-            <option value="5">최대 5회 · 30분</option>
-          </select>
-          <small id="armHint"></small>
-        </div>
-        <button id="mark" class="plain"><i data-i="bookmark"></i>현재까지 확인</button>
-      </aside>
-      <section id="center">
-        <nav>
-          <button data-tab="term"><i data-i="terminal"></i>터미널</button>
-          <button data-tab="git">
-            <i data-i="code"></i>변경 파일<span id="count" class="num"></span>
-          </button>
-          <button data-tab="web"><i data-i="globe"></i>브라우저</button>
-          <button data-tab="log"><i data-i="book"></i>인계 기록</button>
-          <div class="space"></div>
-          <button id="toggle" class="icon" title="작업 흐름 열기 / 닫기">
-            <i data-i="sidebar"></i>
-          </button>
-        </nav>
-        <div id="goalLine">
-          <span class="mint"><i data-i="target"></i>목표</span
-          ><button class="plain" id="editGoal"></button><i data-i="pen"></i>
-        </div>
-        <div id="problem" hidden></div>
-        <article id="term" class="panel">
-          <div class="tools">
-            <span class="dot" id="ptyDot"></span><strong>Claude Code</strong
-            ><span class="muted mono" id="via"></span>
-            <div class="space"></div>
-            <button class="tiny" id="copy" title="선택한 터미널 텍스트 복사">
-              <i data-i="copy"></i>
-            </button>
-            <button id="interrupt" class="tiny" title="Esc 전송">Esc</button>
-            <button id="stop" class="tiny" title="세션 종료"><i data-i="stop"></i>종료</button>
-          </div>
-          <div id="console"></div>
-          <div class="run" id="launch">
-            <h2 id="runTitle">핵심 세션</h2>
-            <p id="runText"></p>
-            <div class="row">
-              <button class="primary" id="start">새 세션 시작</button
-              ><button id="resume">최근 세션 이어가기</button>
-            </div>
-            <div class="row">
-              <label><input id="ps" type="checkbox" /> PowerShell 7에서 시작</label
-              ><label><input id="observer" type="checkbox" checked /> Hooks 기록</label>
-            </div>
-          </div>
-          <div id="prompt" hidden>
-            <span>❯</span
-            ><input
-              id="demoInput"
-              placeholder="예시 명령 입력  ·  /help"
-              autocomplete="off"
-            /><button id="demoSubmit" class="icon" title="예시 명령 실행">
-              <i data-i="arrow"></i>
-            </button>
-          </div>
-        </article>
-        <article id="git" class="panel" hidden>
-          <div class="tools">
-            <strong>Git 작업 트리</strong>
-            <div class="space"></div>
-            <button id="gitRefresh" class="tiny"><i data-i="refresh"></i>새로고침</button>
-          </div>
-          <div id="files"></div>
-          <pre id="patch"></pre>
-        </article>
-        <article id="web" class="panel" hidden>
-          <div class="tools address">
-            <button id="back" class="icon" title="뒤로"><i data-i="back"></i></button
-            ><button id="reload" class="icon" title="새로고침"><i data-i="refresh"></i></button
-            ><input
-              id="url"
-              value="https://code.claude.com/docs/en/overview"
-              aria-label="HTTPS 주소"
-            /><button id="go" class="tiny">열기</button>
-          </div>
-          <div id="surface">
-            <div class="empty">
-              <i data-i="globe"></i>
-              <h2>독립 브라우저</h2>
-              <p id="browserHint">
-                HTTPS 주소를 입력하고 열기를 누르세요.<br />터미널과 분리된 임시 세션이며 파일
-                다운로드와 팝업은 차단됩니다. 문서의 텍스트를 선택하고 우클릭하면 세션 흐름으로
-                가져올 수 있습니다.
-              </p>
-            </div>
-          </div>
-        </article>
-        <article id="log" class="panel scroll" hidden></article>
-        <article id="worker" class="panel scroll" hidden></article>
-      </section>
-      <aside id="right">
-        <div class="rhead">
-          <i data-i="pulse"></i><strong>작업 흐름</strong>
-          <div class="space"></div>
-          <span id="live"></span>
-        </div>
-        <section id="brief"></section>
-        <button id="briefJump" hidden>
-          <i data-i="pulse"></i><span id="briefLabel"></span><i data-i="chevron"></i>
-        </button>
-        <div class="sidehead">
-          <span>최근 이벤트</span><button class="text" id="all">전체 보기</button>
-        </div>
-        <div id="timeline"></div>
-        <button id="note" class="bottomBtn"><i data-i="pen"></i>판단 기록 남기기</button>
-      </aside>
-    </main>
     <footer>
       <button id="workQuota" title="전체 예약과 브리핑 확인" hidden></button
       ><button id="returnInfo" hidden></button><span id="signal"><b class="dot"></b> 로컬</span
       ><span id="signalText"></span>
       <div class="space"></div>
-      <span id="cli"></span><span class="mono">Weave 0.4.0</span>
+      <span id="cli"></span><span class="mono">Weave 0.5.0</span>
     </footer>
     <dialog id="dialog">
       <div class="dialog-title">
@@ -358,6 +372,7 @@
     <script src="flow.js"></script>
     <script src="scenario.js"></script>
     <script src="lens.js"></script>
+    <script src="story.js"></script>
     <script src="worklist.js"></script>
     <script src="app.js"></script>
     <script src="monitor.js"></script>

@@ -22,6 +22,8 @@ let diagnosing = false,
   opening = false;
 const origin = 'weave://desk/';
 const assets = {
+  '/story.js': ['core/story.js', 'text/javascript'],
+  '/desk.css': ['ui/desk.css', 'text/css'],
   '/work.css': ['ui/work.css', 'text/css'],
   '/work.js': ['ui/work.js', 'text/javascript'],
   '/worklist.js': ['core/worklist.js', 'text/javascript'],

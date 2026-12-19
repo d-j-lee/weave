@@ -21,6 +21,11 @@ with sync_playwright() as pw:
 
     def press(s, t):
         p.locator(s).get_by_text(t, exact=False).first.click()
+    contains('#lensStream', '기대 1 / 실제 4')
+    assert p.locator('#modes button').count()==2
+    assert p.locator('#tailRows').is_hidden()
+    assert p.locator('.output-block.expanded').count()==0
+    click('.has-fail .block-head')
     contains('#lensStream', 'Received')
     assert p.locator('.value-chart').count() == 1
     click('.excerpt-group')
@@ -33,7 +38,7 @@ with sync_playwright() as pw:
     p.fill('#findText', 'authorize')
     assert p.locator('mark').count() >= 3
     p.fill('#findText', '')
-    press('#lensList', '오류 단서')
+    p.select_option('#lensList', 'fail')
     assert p.locator('.output-block').count() == 1
     press('#lensBrief', '근거 줄 보기')
     contains('#lensStream', 'Received')
@@ -48,6 +53,7 @@ with sync_playwright() as pw:
     p.locator('#dialog input[type=checkbox]').check()
     click('#actions .primary')
     contains('#lensActions', '예약 해제')
+    click('#moreTail')
     click('#freezeTail')
     old = p.locator('#tailRows').inner_text()
     click('#playTrace')
@@ -62,7 +68,27 @@ with sync_playwright() as pw:
     click('#fixTrace')
     contains('#lensBrief', '성공 표시')
     contains('#tailRows', '인스턴스')
-    assert p.locator('.output-block').count() == 10
+    contains('#storyHead','실패 → 통과 표시')
+    assert p.locator('.turn.compressed').count()==1
+    assert p.locator('.output-block').count()==4
+    press('#storyHead','이전 근거')
+    contains('.has-fail','Received')
+    press('#storyHead','최근 근거')
+    contains('.turn:last-child','9 passed')
+    assert p.locator('.output-block').count()==10
+    click('#openTerm')
+    assert p.locator('#lensStream').is_visible() and p.locator('#console').is_visible()
+    p.focus('#dockGrip')
+    p.keyboard.press('ArrowUp')
+    assert p.locator('#dockGrip').get_attribute('aria-valuenow')=='51'
+    click('#focus')
+    assert p.locator('#lensStream').is_hidden() and p.locator('#console').is_visible()
+    click('#focus')
+    click('[data-tab=git]')
+    contains('#patch','gateway.charge')
+    click('#closeDock')
+    assert p.locator('#lensStream').is_visible() and p.locator('#patch').is_hidden()
+    print('passed chronological summaries, backward/forward evidence links, dock, resize, maximize')
     press('#lensActions', '초안')
     click('#actions .primary')
     assert '동시성' in p.locator('#demoInput').input_value()
@@ -71,8 +97,12 @@ with sync_playwright() as pw:
     click('#clearScreen')
     click('#actions .primary')
     contains('#lensStream', '멈췄습니다')
+    click('#openTerm')
+    assert p.locator('#freezeTail').is_visible() and p.locator('#tailRows').is_hidden()
     click('#freezeTail')
     contains('#lensStream', '다시 실행')
+    assert p.locator('#freezeTail').is_hidden()
+    click('#closeDock')
     p.wait_for_timeout(300)
     click('#frames')
     assert 1 <= p.locator('.frame-pick').count() <= 12
@@ -119,7 +149,7 @@ with sync_playwright() as pw:
     contains('#lensBrief','권한 요청을 직접')
     assert '두 노드' not in p.locator('#workTasks').inner_text()
     assert '검증 <img' not in p.locator('body').inner_text()
-    click('#lensTerminal')
+    click('#openTerm')
     p.fill('#demoInput','/deny')
     click('#demoSubmit')
     p.keyboard.press('Control+Shift+p')
@@ -127,7 +157,7 @@ with sync_playwright() as pw:
     p.keyboard.press('Enter')
     contains('.taskSheet','키보드')
     click('#close')
-    contains('#tailRows','스크린 리더')
+    contains('#tailLine','스크린 리더')
     p.wait_for_timeout(3800)
     p.keyboard.press('Control+k')
     p.fill('.jumpSearch','ledger')
@@ -154,12 +184,39 @@ with sync_playwright() as pw:
     assert not errors, errors
     print('passed project search, keyboard, task lifecycle, stale view isolation, background return, global disarm')
 
+    p.evaluate(r"() => term.write('\r\n❯ 조사해 줘\r\n● Read(a.ts)\r\n● Bash(ls)\r\n● Read(b.ts)\r\n● Bash(deploy)\r\n● Update(c.ts)\r\n● 결과 확인')")
+    contains('.rangeToggle', '3건')
+    contains('.turn:last-child', 'deploy')
+    assert p.locator('.range .output-block').count() == 0
+    click('.rangeToggle')
+    assert p.locator('.range .output-block').count() == 3
+    click('.rangeToggle')
+    p.fill('#findText', 'b.ts')
+    contains('.output-block', 'b.ts')
+    assert p.locator('.rangeToggle').count() == 0
+    p.fill('#findText', '')
+    print('passed compact lookups, visible nonlisting command and search within a fold')
+
     for w, h in [(1030, 700), (1280, 800), (1920, 1080), (390, 844)]:
         p.set_viewport_size({'width': w, 'height': h})
         p.wait_for_timeout(150)
         dims = p.evaluate("['body','#monitor','header'].map(s=>[document.querySelector(s).clientWidth,document.querySelector(s).scrollWidth])")
         print('viewport', w, dims)
         assert all((s[0] >= s[1] - 1 for s in dims))
+    p.set_viewport_size({'width': 1280, 'height': 800})
+    p.evaluate(r"""async () => {
+      const big = Array.from({length:6500}, (_,i) => i%12 === 0
+        ? '● Read(path/to/example.ts)' : 'line-'+i+' · 한글 예시').join('\r\n')
+      await new Promise(done => term.write('\r\n' + big, done))
+    }""")
+    contains('#lensStream', '이전 그룹 더 보기')
+    click('.rangeToggle')
+    assert p.locator('.output-block').count() == 50
+    click('.more-rows')
+    if p.locator('.rangeToggle[aria-expanded=false]').count():
+        click('.rangeToggle[aria-expanded=false]')
+    assert p.locator('.output-block').count() > 50
+    print('passed 6500 physical rows, first 50 groups and older history')
     assert not errors and len(requests) == 1, (errors, requests)
     print('no external requests, no browser errors')
     b.close()

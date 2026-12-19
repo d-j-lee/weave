@@ -42,19 +42,17 @@ const fmtDuration = (ms) =>
 const money = (cost) => (Number.isFinite(cost) ? '$' + cost.toFixed(2) : '—');
 function boardMode(yes) {
   if (yes && api.secondary) return tell('위임 실습은 ledger-api에서 진행하세요.');
-  monitor.hide();
   if (!state) return;
-  if (yes && tab === 'web') api.hide();
-  if (yes && latestRun?.status === 'ready' && !example) safe(() => api.recheck(latestRun.id))();
-  show($('board'), yes);
-  show(main, !yes);
-  show($('focus'), !yes);
-  $('openBoard').classList.toggle('picked', yes);
-  $('openTerm').classList.toggle('picked', !yes);
   if (!yes) {
-    if (tab === 'web') switchTab('term');
-    requestAnimationFrame(resize);
-  } else drawBoard();
+    if ($('monitor').hidden) monitor.open();
+    return;
+  }
+  if (tab === 'web') api.hide();
+  monitor.hide();
+  if (latestRun?.status === 'ready' && !example) safe(() => api.recheck(latestRun.id))();
+  show($('board'));
+  $('openBoard').classList.add('picked');
+  drawBoard();
 }
 async function boardOpenProject() {
   const ticket = ++boardTicket;
@@ -89,9 +87,13 @@ async function boardOpenProject() {
     }
   }
   if (ticket !== boardTicket) return;
+  renderVerification();
   if (example || (!boardRun && !state.pilot && state.tasks?.length)) monitor.open();
-  else if (boardRun || state.pilot) boardMode(true);
-  else boardMode(false);
+  else if (state.pilot) boardMode(true);
+  else {
+    monitor.open();
+    switchTab('term');
+  }
 }
 function tabDetails(key) {
   chosenRole = key;
@@ -592,7 +594,22 @@ function judge(r) {
     node('p', '', critical?.action || '재검토하세요.')
   );
   content.append(action);
-  content.append(node('strong', 'review-title', '독립 검토'));
+  content.append(node('strong', 'review-title', '검증 근거'));
+  const proof = button('', () => proofSheet(r), 'review-row');
+  proof.id = 'openProof';
+  const ok = r.rehearsal?.forward && r.rehearsal?.reverse;
+  proof.append(
+    icon('cycle'),
+    node('span', '', '패치 적용 · 복원'),
+    flex(),
+    node(
+      'span',
+      'verdict ' + (ok ? 'clear' : 'check'),
+      example ? '예시' : ok ? '해시 일치' : r.rehearsal ? '검사 실패' : '기록 없음'
+    ),
+    icon('chevron')
+  );
+  content.append(proof);
   if (r.syntax) {
     const n = r.syntax.checked.length,
       m = r.syntax.skipped.length;
@@ -616,6 +633,7 @@ function judge(r) {
     );
     content.append(details);
   }
+  content.append(node('strong', 'review-title', '독립 검토'));
   for (const key of ['audit', 'verify']) {
     const d = r.nodes[key].data;
     if (!d) continue;
@@ -868,7 +886,84 @@ async function startForm(seed) {
     [submit]
   );
 }
+function renderVerification() {
+  const b = $('openBoard'),
+    r = latestRun || boardRun;
+  const stage = $('decisionLabel');
+  stage.textContent = '';
+  if (!r || api.secondary) {
+    b.title = '위임 검토';
+    return;
+  }
+  const text =
+    r.status === 'running'
+      ? '진행 중'
+      : r.status === 'ready'
+        ? r.stale
+          ? '기준 변경'
+          : r.applied
+            ? '적용됨'
+            : r.verdict === 'block' || !r.patchOK
+              ? '적용 차단'
+              : '판단 대기'
+        : '중단됨';
+  stage.textContent = r.archived ? '보관' : text;
+  stage.className = text === '적용 차단' ? 'negative' : 'mint';
+  b.title = r.goal + ' · ' + stage.textContent;
+}
+function proofSheet(r) {
+  const trial = r.rehearsal;
+  const box = node('div', 'proof');
+  const line = (title, out, cls = '') => {
+    box.append(elem('div', 'row', node('span', '', title), flex(), node('strong', cls, out)));
+  };
+  if (example)
+    box.append(node('p', 'amber', '오프라인 예시입니다. 파일 검사는 실행하지 않습니다.'));
+  line('검토 기준', r.revision?.slice(0, 12) || '예시', 'mono');
+  line('변경 파일', String(r.diffs.length) + '개');
+  if (trial) {
+    line('선택한 원문', trial.files + '개');
+    line(
+      '변경안 해시 대조',
+      trial.forward ? '일치' : '검사 실패',
+      trial.forward ? 'mint' : 'negative'
+    );
+    line(
+      '복원 후 원본 해시 대조',
+      !trial.forward ? '미실행' : trial.reverse ? '일치' : '검사 실패',
+      trial.reverse ? 'mint' : 'negative'
+    );
+    box.append(
+      node(
+        'p',
+        'muted',
+        '검토 당시 선택한 파일의 사본에서 Git 패치를 적용하고 되돌렸습니다. 각 단계에서 선택한 모든 파일의 SHA-256을 대조합니다.'
+      )
+    );
+  } else line('복사본 적용과 복원', '실행 기록 없음');
+  if (r.syntax)
+    line(
+      '구문 검사',
+      r.syntax.checked.length +
+        '개 검사 · 오류 ' +
+        r.syntax.errors.length +
+        '건 · 제외 ' +
+        r.syntax.skipped.length +
+        '개'
+    );
+  line('애플리케이션 테스트', '미실행', 'amber');
+  box.append(
+    node(
+      'p',
+      '',
+      '동작 검증에는 프로젝트의 테스트 실행 결과가 필요합니다. 에이전트의 검토 의견과 터미널의 통과 표시는 별도로 확인하세요.'
+    )
+  );
+  modal('변경안 검증 근거', [box], [button('확인', () => $('dialog').close(), 'primary')]);
+}
+
 function drawBoard() {
+  renderVerification();
   const b = boardRun;
   $('alertDot').className = b?.status === 'running' ? 'live' : b?.verdict === 'block' ? 'warn' : '';
   if ($('board').hidden) return;
@@ -916,7 +1011,7 @@ function drawBoard() {
         node('h2', '', '작업 환경'),
         ...checks(),
         node('p', '', '보관한 검토가 있으면 위의 보관본 버튼으로 확인하세요.'),
-        button('핵심 터미널 열기', () => boardMode(false), 'wide')
+        button('핵심 터미널 열기', () => switchTab('term'), 'wide')
       )
     );
     return;
@@ -951,7 +1046,7 @@ function drawBoard() {
   judge(r);
 }
 on('openBoard', () => boardMode(true));
-on('openTerm', () => boardMode(false));
+
 on('newRun', () => startForm());
 on('archive', async () => {
   if (boardRun?.archived) {

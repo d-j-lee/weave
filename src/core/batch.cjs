@@ -19,7 +19,7 @@ const allowed = (name) =>
   /\.(ts|tsx|jsx|js|mjs|cjs|py|go|rb|kt|java|cs|fs|php|cpp|cc|h|hpp|c|rs|vue|svelte|css|scss|md|sql|html|xml|dart|swift|scala|sh|ps1)$/i.test(
     name
   );
-function command(exe, cwd, args, { codes = [0], input } = {}) {
+function command(exe, cwd, args, { codes = [0], input, env } = {}) {
   check(exe, 'Git 실행 파일이 필요합니다.');
   check(
     !Object.keys(process.env).some((k) =>
@@ -41,7 +41,7 @@ function command(exe, cwd, args, { codes = [0], input } = {}) {
         'color.ui=false',
         ...args,
       ],
-      { cwd, windowsHide: true, timeout: 12000, maxBuffer: 8 * 1024 * 1024, encoding: 'utf8' },
+      { cwd, env, windowsHide: true, timeout: 12000, maxBuffer: 8 * 1024 * 1024, encoding: 'utf8' },
       (err, out) =>
         err && !codes.includes(err.code)
           ? reject(Error('Git 검증에 실패했습니다. 프로젝트 루트, 파일 상태와 패치를 확인하세요.'))
@@ -162,7 +162,7 @@ async function createPatch(exe, files, output) {
     await fs.rm(dir, { recursive: true, force: true });
   }
 }
-function apply(exe, cwd, patch, reverse = false, dry = true) {
+function apply(exe, cwd, patch, reverse = false, dry = true, env) {
   return command(
     exe,
     cwd,
@@ -175,9 +175,65 @@ function apply(exe, cwd, patch, reverse = false, dry = true) {
       ...(reverse ? ['--reverse'] : []),
       '-',
     ],
-    { input: patch }
+    { input: patch, env }
   );
 }
+// Execute only Git against copies of the selected text files. No checkout, repository
+// hooks, scripts or proposed code is executed. Both directions must be byte-exact.
+async function rehearse(exe, files, patch, expected) {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'weave-trial-'));
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(([key]) => !/^GIT_/i.test(key))
+  );
+  env.GIT_CONFIG_NOSYSTEM = '1';
+  env.GIT_CONFIG_GLOBAL = path.join(dir, '.git', 'no-global');
+  env.GIT_ATTR_NOSYSTEM = '1';
+  const base = files.map((f) => f.hash);
+  const result = {
+    files: files.length,
+    changed: base.filter((h, i) => h !== expected[i]).length,
+    forward: false,
+    reverse: false,
+  };
+  try {
+    check(
+      files.length > 0 && expected.length === files.length && files.every((f) => allowed(f.name))
+    );
+    await command(exe, dir, ['init', '--template=', '-b', 'main'], { env });
+    for (const f of files) {
+      const p = path.join(dir, f.name);
+      await fs.mkdir(path.dirname(p), { recursive: true });
+      await fs.writeFile(p, ending(f, f.content), { flag: 'wx', mode: 0o600 });
+    }
+    const matches = async (hashes) => {
+      for (const [i, f] of files.entries()) {
+        const p = path.join(dir, f.name);
+        const stat = await fs.lstat(p);
+        if (
+          !stat.isFile() ||
+          stat.nlink !== 1 ||
+          stat.size > 65536 ||
+          sum(await fs.readFile(p)) !== hashes[i]
+        )
+          return false;
+      }
+      return true;
+    };
+    check(await matches(base));
+    await apply(exe, dir, patch, false, false, env);
+    result.forward = await matches(expected);
+    if (result.forward) {
+      await apply(exe, dir, patch, true, false, env);
+      result.reverse = await matches(base);
+    }
+    return result;
+  } catch {
+    return result;
+  } finally {
+    await fs.rm(dir, { force: true, recursive: true, maxRetries: 3, retryDelay: 120 });
+  }
+}
+
 function args(schema, cap) {
   check([0.5, 1, 2].includes(cap));
   return [
@@ -274,14 +330,15 @@ class Batch {
         ]);
         const expected = run.files.map((f, i) => sum(ending(f, output[i].content)));
         run.expected = expected;
+        const rehearsal = await rehearse(ws.bin.git, run.files, patch, expected);
         const stale = (await this.snapshot(run.names)).revision !== run.revision;
         let ok = false;
-        if (!stale)
+        if (!stale && rehearsal.forward && rehearsal.reverse)
           try {
             await apply(ws.bin.git, ws.cwd, patch);
             ok = true;
           } catch {}
-        return { patch, ok, stale, syntax };
+        return { patch, ok, stale, syntax, rehearsal };
       },
       notify: (run) => {
         if (!ws.disposed) ws.send('flow', run);
@@ -354,7 +411,12 @@ class Batch {
   async integrate(id, reverse, ask) {
     const r = this.match(id);
     check(
-      !this.active && r.status === 'ready' && !!r.patch && r.patchOK,
+      !this.active &&
+        r.status === 'ready' &&
+        !!r.patch &&
+        r.patchOK &&
+        r.rehearsal?.forward &&
+        r.rehearsal?.reverse,
       '변경안을 먼저 검증하세요.'
     );
     check(r.verdict === 'clear' && r.applied === reverse, '검토 중인 변경안은 적용할 수 없습니다.');
@@ -412,4 +474,4 @@ class Batch {
     this.engine.stop();
   }
 }
-module.exports = { Batch, capture, catalog, createPatch, apply, allowed, execute, args };
+module.exports = { Batch, rehearse, capture, catalog, createPatch, apply, allowed, execute, args };

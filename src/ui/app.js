@@ -290,34 +290,20 @@ function worker() {
   );
 }
 const labels = { running: '진행 중', done: '완료', failed: '오류', cancelled: '중단됨' };
-const phases = {
-  idle: '실행 전',
-  started: '터미널 연결됨',
-  ready: '입력 대기',
-  busy: '작업 중',
-  failed: '턴 오류',
-  ending: '종료 중',
-  approval: '권한 요청 확인',
-};
 function agent(h) {
-  const active = h ? selected === h.id && tab === 'worker' : tab === 'term';
   const b = button(
     '',
     () => {
-      if (h) selected = h.id;
-      switchTab(h ? 'worker' : 'term');
+      selected = h.id;
+      switchTab('worker');
     },
-    'agent' + (active ? ' selected' : '')
+    'agent' + (!main.hidden && selected === h.id && tab === 'worker' ? ' selected' : '')
   );
-  b.dataset.role = h?.role || 'core';
+  b.dataset.role = h.role;
   const wrap = node('span');
-  wrap.append(
-    node('b', '', h?.name || 'Claude Code'),
-    node('small', '', h ? labels[h.status] + ' · ' + time(h.time) : phases[state.phase])
-  );
-  b.append(icon(h ? (h.role === 'map' ? 'search' : h.role) : 'terminal'), wrap);
-  if (h?.status === 'running' || (!h && state.active))
-    b.append(node('div', 'space'), node('b', 'dot on'));
+  wrap.append(node('b', '', h.name), node('small', '', labels[h.status] + ' · ' + time(h.time)));
+  b.append(icon(h.role === 'map' ? 'search' : h.role), wrap);
+  if (h.status === 'running') b.append(node('div', 'space'), node('b', 'dot on'));
   return b;
 }
 function describe(e) {
@@ -397,49 +383,10 @@ function summary() {
         (errors ? ', 실패 ' + errors + '건 기록.' : '.'),
   };
 }
-function brief() {
-  const { unseen, txt } = summary();
-  const title = node(
-    'h3',
-    '',
-    state.phase === 'approval'
-      ? '권한 요청 확인'
-      : unseen.length
-        ? '마지막 확인 이후'
-        : '최신 기록 확인됨'
-  );
-  const p = node(
-    'p',
-    '',
-    state.phase === 'approval' ? '터미널에서 요청이 여전히 대기 중인지 확인하세요.' : txt
-  );
-  const stats = node('div', 'stats');
-  for (const [title, value, t] of [
-    ['새 이벤트', unseen.length, 'log'],
-    ['변경 파일', repo.info ? '—' : repo.files.length, 'git'],
-  ]) {
-    const b = button('', () => switchTab(t));
-    b.append(node('b', '', String(value)), node('span', '', title));
-    stats.append(b);
-  }
-  $('brief').replaceChildren(title, p, stats);
-  $('timeline').replaceChildren(
-    ...state.events
-      .slice(-18)
-      .reverse()
-      .map((e) => eventRow(e))
-  );
-  if (!state.events.length)
-    $('timeline').append(node('small', '', '세션을 실행하면 이벤트가 여기에 쌓입니다.'));
-}
 function log() {
   const { unseen, txt } = summary();
-  const row = node('div', 'row');
-  row.append(
-    button('판단 기록 남기기', () => edit('note')),
-    button('현재까지 확인', mark, 'primary')
-  );
-  const items = [node('h2', '', '마지막 확인 이후'), node('p', '', txt), row];
+  $('brief').textContent = unseen.length ? '마지막 확인 이후' : '최신 기록 확인됨';
+  const items = [node('p', '', txt)];
   for (const group of [unseen, state.events.filter((e) => e.seq <= state.read)]) {
     if (group.length && group !== unseen) items.push(node('h3', 'muted', '확인한 기록'));
     let day = '';
@@ -452,19 +399,17 @@ function log() {
       items.push(eventRow(e, true));
     }
   }
-  $('log').replaceChildren(...items);
+  $('timeline').replaceChildren(...items);
 }
 function showAgents() {
-  const core = agent();
-  core.id = 'core';
-  $('core').replaceWith(core);
+  $('helperCount').textContent = state.helpers.length;
   $('helpers').replaceChildren(...[...state.helpers].sort((a, b) => b.time - a.time).map(agent));
   $('arm').setAttribute('aria-checked', String(state.armed));
   $('armCount').disabled = state.armed;
   $('armHint').textContent = state.armed
     ? '남은 검토 ' + state.remaining + '회 · ' + time(state.expires) + '까지'
     : '편집 턴마다 검토 · 읽기 전용';
-  $('arm').disabled = !state.active || !state.seen || !info.review;
+  $('arm').disabled = !!api.secondary || !state.active || !state.seen || !info.review;
 }
 function sync(s) {
   if (!s) return;
@@ -474,7 +419,7 @@ function sync(s) {
   workUI.update(last);
   $('projectName').textContent = workUI.headerLabel();
   $('project').title = s.cwd;
-  $('editGoal').textContent = s.goal || '이 작업에서 지켜야 할 목표를 적어 두세요.';
+  $('logCount').textContent = s.seq > s.read ? String(s.seq - s.read) : '';
   $('problem').textContent = s.problem || '';
   show($('problem'), !!s.problem);
   show($('launch'), !s.active);
@@ -490,15 +435,6 @@ function sync(s) {
     ? '기본 권한으로 시작합니다. Claude Code의 요청은 터미널에서 확인하세요.'
     : 'Windows 네이티브 claude.exe를 설치한 뒤 앱을 다시 여세요.';
   $('ptyDot').className = 'dot' + (s.active ? ' on' : '');
-  $('live').textContent = example
-    ? '예시 데이터'
-    : s.active
-      ? s.seen
-        ? 'Hooks 연결'
-        : s.observerMuted
-          ? '기록 꺼짐'
-          : '연결 대기'
-      : '로컬 기록';
   $('signalText').textContent = example
     ? '로컬 시뮬레이션 · 실제 실행 없음'
     : !s.active
@@ -519,9 +455,10 @@ function sync(s) {
       ? 'pwsh · ConPTY'
       : 'ConPTY';
   showAgents();
-  brief();
-  if (tab === 'worker') worker();
+
+  if (!main.hidden && tab === 'worker') worker();
   if (tab === 'log') log();
+  else if (last && last.seq > s.seq) $('timeline').replaceChildren();
   if (
     last &&
     last.seq !== s.seq &&
@@ -540,7 +477,7 @@ async function refreshGit() {
     $('branch').replaceChildren();
     if (res.branch) $('branch').append(icon('branch'), document.createTextNode(res.branch));
     $('count').textContent = res.files.length || '';
-    brief();
+
     if (tab === 'git') files();
   } catch (err) {
     tell(err.message);
@@ -580,23 +517,89 @@ function resize() {
     fit.fit();
     if (state?.active) api.size({ cols: term.cols, rows: term.rows });
   }
-  if (tab === 'web') api.bounds(bounds());
+  if (tab === 'web' && !workspace.hidden && !main.hidden) api.bounds(bounds());
+}
+// Tools share the same xterm and foreground workspace as the chronological view.
+const workspace = $('monitor');
+function dockControls() {
+  const large = workspace.classList.contains('full-tool');
+  show($('dockGrip'), !main.hidden && !large);
+  show($('closeDock'), !main.hidden);
+  show($('focus'), !main.hidden);
+  $('focus').setAttribute('aria-pressed', String(large));
+  $('focus').title = large ? '분할 화면으로 복귀 (Alt + F)' : '도구 최대화 (Alt + F)';
+  $('focus').setAttribute('aria-label', $('focus').title);
+  all('[data-tab]').forEach((b) => {
+    const visible = !main.hidden && b.dataset.tab === tab;
+    b.classList.toggle('active', visible);
+    b.setAttribute('aria-pressed', String(visible));
+  });
+  showAgents();
+}
+function collapseDock() {
+  if (tab === 'web') api.hide();
+  workspace.classList.remove('full-tool');
+  show(main, false);
+  dockControls();
 }
 function switchTab(t) {
+  if (!state) return;
+  if (workspace.hidden) monitor.open();
   if (tab === 'web' && t !== 'web') api.hide();
   tab = t;
+  show(main);
   all('.panel').forEach((el) => show(el, el.id === t));
-  all('[data-tab]').forEach((b) => b.classList.toggle('active', b.dataset.tab === t));
-  if (innerWidth <= 740) main.classList.remove('slim');
-  showAgents();
+  dockControls();
   if (t === 'git') refreshGit();
   if (t === 'log') log();
   if (t === 'worker') worker();
   requestAnimationFrame(() => {
+    if (main.hidden || workspace.hidden || tab !== t) return;
     resize();
-    if (t === 'term' && !example && state.active) term.focus();
+    if (t === 'web' && !$('dialog').open) safe(() => api.reveal?.(bounds()))();
+    if (t === 'term' && !example && state.active) term?.focus();
   });
 }
+function setupDock() {
+  const grip = $('dockGrip'),
+    center = document.querySelector('.lens-center');
+  const height = () => Number(grip.getAttribute('aria-valuenow'));
+  function change(v) {
+    const n = Math.max(25, Math.min(75, Math.round(v)));
+    grip.setAttribute('aria-valuenow', n);
+    center.style.setProperty('--dock-size', n + '%');
+  }
+  grip.onpointerdown = (e) => {
+    if (e.button !== 0) return;
+    grip.setPointerCapture(e.pointerId);
+    grip.dataset.y = e.clientY;
+    grip.dataset.start = height();
+  };
+  grip.onpointermove = (e) => {
+    if (!grip.hasPointerCapture(e.pointerId)) return;
+    change(
+      Number(grip.dataset.start) +
+        ((Number(grip.dataset.y) - e.clientY) * 100) / Math.max(1, center.clientHeight)
+    );
+  };
+  grip.onkeydown = (e) => {
+    if (['ArrowUp', 'ArrowDown'].includes(e.key)) {
+      e.preventDefault();
+      change(height() + (e.key === 'ArrowUp' ? 5 : -5));
+    }
+  };
+  grip.ondblclick = () => change(46);
+  on('closeDock', collapseDock);
+  on('focus', () => {
+    if (!state) return;
+    if (main.hidden || workspace.hidden) switchTab('term');
+    workspace.classList.toggle('full-tool');
+    dockControls();
+    requestAnimationFrame(resize);
+  });
+}
+setupDock();
+
 function openTerm() {
   term?.dispose();
   $('console').replaceChildren();
@@ -648,6 +651,8 @@ function project(s) {
   monitor.reset();
   show($('welcome'), false);
   show($('guide'), !!s.pilot);
+  workspace.classList.remove('full-tool');
+  show(workspace);
   show(main);
   repo = { files: [] };
   state = null;
@@ -669,6 +674,8 @@ async function begin(resume) {
   if (loading) return;
   loading = true;
   try {
+    show($('launch'), false);
+    resize();
     const saved = term.buffer.active.length;
     if (saved > term.rows || term.buffer.active.cursorY) term.writeln('\r\n── 새 연결 ──\r\n');
     await api.start({
@@ -681,13 +688,13 @@ async function begin(resume) {
     if (example) api.trace(false);
     term.focus();
   } finally {
+    show($('launch'), !state.active);
     loading = false;
   }
 }
 async function mark() {
   await api.read();
   tell('이 시점까지 확인했습니다.');
-  if (innerWidth <= 740) main.classList.remove('slim');
 }
 async function boot(simulated) {
   example = simulated;
@@ -767,25 +774,13 @@ on('interrupt', () => {
 });
 on('arm', () => api.arm(state.armed ? false : Number($('armCount').value)));
 on('newHelper', newHelper);
-on('add', newHelper);
+
 on('close', () => $('dialog').close());
 on('note', () => edit('note'));
 on('goalLine', () => edit('goal'));
 on('mark', mark);
-on('all', () => switchTab('log'));
+
 on('gitRefresh', refreshGit);
-on('toggle', () => {
-  main.classList.remove('focus');
-  main.classList.toggle('slim');
-});
-on('focus', () => {
-  if (state) {
-    boardMode(false);
-    main.classList.remove('slim');
-    main.classList.toggle('focus');
-    switchTab('term');
-  }
-});
 on('go', () =>
   example
     ? tell('예시 모드에서는 웹에 연결하지 않습니다.')

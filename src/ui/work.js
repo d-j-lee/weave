@@ -34,7 +34,7 @@ const workUI = (() => {
       }
     }
     if (target) go(target);
-    else if (!main.hidden && tab === 'web') api.reveal?.(bounds());
+    else if (!workspace.hidden && !main.hidden && tab === 'web') api.reveal?.(bounds());
     if (!example && latestRun?.status === 'ready') safe(() => api.recheck(latestRun.id))();
     safe(refreshGit)();
     requestAnimationFrame(resize);
@@ -97,7 +97,8 @@ const workUI = (() => {
             a.unsent = $('demoInput').value;
             $('demoInput').value = dest.unsent || '';
             $('worker').replaceChildren();
-            $('log').replaceChildren();
+            $('timeline').replaceChildren();
+            $('brief').replaceChildren();
             $('patch').replaceChildren();
             $('files').replaceChildren();
             selected = '';
@@ -523,9 +524,9 @@ const workUI = (() => {
         ['terminal', '원본 터미널', () => go('term'), 'Alt 1'],
         ['branch', 'Git 변경 파일', () => go('git'), 'Alt 2'],
         ['globe', '웹 브라우저', () => go('web'), 'Alt 3'],
-        ['book', '인계 기록', () => go('log'), 'Alt 4'],
-        ['pulse', '세션 흐름', () => go('monitor'), 'Alt 5'],
-        ...(!api.secondary ? [['route', '에이전트 위임', () => go('board'), 'Alt 0']] : []),
+        ['book', '기록 보기', () => go('log'), 'Alt 4'],
+        ['pulse', '작업 요약', () => go('monitor'), 'Alt 5'],
+        ...(!api.secondary ? [['route', '위임 검토', () => go('board'), 'Alt 0']] : []),
         ['review', '독립 검토 요청', newHelper],
         ['bolt', 'AI 브리핑 요청', () => monitor.briefDialog(false)],
         ['settings', '개입 설정', monitor.settingsDialog],
@@ -592,7 +593,7 @@ const workUI = (() => {
   on('workQuota', palette);
   on('returnInfo', recap);
   $('dialog').addEventListener('close', () => {
-    if (!$('dialog').open && state && !main.hidden && tab === 'web')
+    if (!$('dialog').open && state && !workspace.hidden && !main.hidden && tab === 'web')
       safe(() => api.reveal?.(bounds()))();
   });
   document.addEventListener(

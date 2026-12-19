@@ -383,3 +383,38 @@ test('pilot starts at 3/5, a reviewed reference patch reaches 5/5, reverse resto
   run(3);
   assert.equal(cp.execFileSync(git, ['status', '--porcelain'], { cwd, encoding: 'utf8' }), '');
 });
+
+test('temporary rehearsal checks all selected files including unchanged files, with no project writes or script execution', async (t) => {
+  const { make, cwd, target, run, content } = setup(t, '\r\n');
+  const name = 'another.cjs';
+  fs.writeFileSync(path.join(cwd, name), "throw Error('must never be executed');\r\n");
+  run('add', name);
+  const b = make();
+  await b.launch({ ...req, names: [file, name] }, () => true);
+  const r = await waitFor(b);
+  assert.deepEqual(r.rehearsal, { files: 2, changed: 1, forward: true, reverse: true });
+  assert.deepEqual(view(r).rehearsal, r.rehearsal);
+  assert.equal(fs.readFileSync(target, 'utf8'), content);
+  assert.equal(run('diff'), '');
+  r.rehearsal.reverse = false;
+  let asked = false;
+  await assert.rejects(() =>
+    b.integrate(r.id, false, () => {
+      asked = true;
+      return true;
+    })
+  );
+  assert(!asked);
+});
+test('an incorrect candidate hash fails before reverse or approval and leaves live source unchanged', async (t) => {
+  const { make, target, content } = setup(t);
+  const b = make();
+  await b.launch(req, () => true);
+  const r = await waitFor(b);
+  const check = await require('../src/core/batch.cjs').rehearse(git, r.files, r.patch, [
+    '0'.repeat(64),
+  ]);
+  assert.equal(check.forward, false);
+  assert.equal(check.reverse, false);
+  assert.equal(fs.readFileSync(target, 'utf8'), content);
+});

@@ -40,13 +40,17 @@ app.once('browser-window-created', (_, win) => {
       assert.equal(await js('typeof window.desk.init'), 'function');
       await click('#examples');
       await until("!!document.querySelector('.xterm')");
-      await until("!!document.querySelector('#lensStream .has-fail.expanded')");
+      await until("!!document.querySelector('#lensStream .has-fail:not(.expanded)')");
       assert.equal(await js("document.querySelectorAll('.output-block').length"), 6);
       await click('#freezeTail');
       await click('#fixTrace');
       await until("document.querySelector('#lensBrief').textContent.includes('성공 표시')");
       assert.equal(await js("document.querySelectorAll('.output-block').length"), 6);
       await click('#freezeTail');
+      await until(
+        "document.querySelectorAll('.turn').length===2 && document.querySelectorAll('.output-block').length===4"
+      );
+      await click('.compressed .turnSummary');
       await until("document.querySelectorAll('.output-block').length===10");
       await click('#lensActions .primary');
       await click('#actions .primary');
@@ -56,6 +60,9 @@ app.once('browser-window-created', (_, win) => {
       );
       await click('#openBoard');
       await until("!!document.querySelector('.flow-node.block')");
+      await click('#openProof');
+      await until("document.querySelector('.proof')?.innerText.includes('미실행')");
+      await click('#close');
       await click('#lab');
       await until(
         "document.querySelector('.before .trial-count strong')?.textContent==='4' && document.querySelector('.after .trial-count strong')?.textContent==='1'"
@@ -70,6 +77,7 @@ app.once('browser-window-created', (_, win) => {
       await click('.judge-actions .primary');
       await click('#actions .primary');
       await until("document.querySelector('#judgment').innerText.includes('적용 되돌리기')");
+      await click('#openMonitor');
       await click('#openTerm');
       console.log(
         'PASS DAG, contention lab, review veto, evidence, repair and approved demo apply'
@@ -86,6 +94,7 @@ app.once('browser-window-created', (_, win) => {
       );
       await click('#helpers button');
       await until("document.querySelector('#worker').innerText.includes('예약된 검토')");
+      await click('[data-tab=log]');
       await click('#mark');
       await until("document.querySelector('#brief').innerText.includes('최신 기록')");
       console.log('PASS example, Git, one-shot, result isolation and read cursor');
@@ -246,7 +255,9 @@ app.once('browser-window-created', (_, win) => {
         "document.querySelector('#dialog').open && !!document.querySelector('.scope-picker label')"
       );
       await click('#close');
+      await click('#openMonitor');
       await click('#openTerm');
+      await click('[data-tab=log]');
       await click('#note');
       await js("document.querySelector('#dialog textarea').value='한글 판단 기록 <img src=x>'");
       await click('#actions button');
@@ -307,6 +318,7 @@ app.once('browser-window-created', (_, win) => {
       } finally {
         Menu.buildFromTemplate = originalMenu;
       }
+      await click('#openMonitor');
       await click('#openTerm');
       await click('[data-tab=term]');
       for (let n = 0; n < 75 && win.contentView.children.length !== 0; n++) await wait(40);

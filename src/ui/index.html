@@ -58,36 +58,13 @@
       <button class="badge demo" id="demoLabel" hidden>예시 모드</button>
       <button id="health" class="icon" title="환경 및 기록 설정"><i data-i="settings"></i></button>
     </header>
-    <section id="welcome" hidden>
-      <div class="intro">
-        <div class="eyebrow">WEAVE &nbsp; / &nbsp; WINDOWS</div>
-        <h1>프로젝트를 열고<br />Claude Code로 시작하세요.</h1>
-        <p>
-          여러 프로젝트를 동시에 열고, 먼저 확인할 일부터 찾아보세요.<br />터미널의 근거를 살피고
-          에이전트가 제안한 변경안을 검토할 수 있습니다.
-        </p>
-        <div class="row">
-          <button id="choose" class="primary"><i data-i="folder"></i>프로젝트 열기</button
-          ><button id="examples">예시 둘러보기</button>
-        </div>
-        <button id="pilot" class="plain" style="margin-top: 16px">
-          <i data-i="test"></i>실습 저장소 만들기
-        </button>
-      </div>
-      <div class="system">
-        <h3>실행 환경</h3>
-        <div id="checks"></div>
-        <small
-          >신뢰하는 로컬 폴더를 선택하세요. 오른쪽 위 설정에서 자체 진단을 실행할 수
-          있습니다.</small
-        >
-      </div>
-    </section>
     <section id="monitor" hidden>
       <div class="lens-heading">
         <div class="lens-title">
           <div class="lens-overline">
-            <span class="signal-live"></span><span id="lensStatus"></span
+            <button class="plain" id="jumpTerminal" title="핵심 터미널로 이동 (Alt + 1)">
+              <span class="signal-live"></span><span id="lensStatus"></span
+              ><i data-i="terminal"></i></button
             ><span id="lensSource"></span>
           </div>
           <h1>
@@ -146,7 +123,7 @@
           <div id="lensOther"></div>
         </aside>
         <section class="lens-center">
-          <div class="lens-tools">
+          <div class="lens-tools" id="progressTools">
             <strong>작업 경과</strong><span id="groupTotal"></span>
             <div class="space"></div>
             <div class="lens-search">
@@ -160,9 +137,23 @@
             </div>
             <select id="lensList" aria-label="출력 분류" title="출력 분류"></select>
             <button id="foldGroups" class="tiny">모두 펼치기</button>
+            <button
+              id="growStory"
+              class="icon"
+              aria-label="경과 전체 높이로 보기"
+              title="경과 전체 높이로 보기"
+              aria-pressed="false"
+            >
+              <i data-i="chevron"></i>
+            </button>
           </div>
           <div id="storyHead" hidden></div>
-          <div id="lensStream" tabindex="0" aria-label="터미널 출력 그룹"></div>
+          <div id="lensStream" tabindex="0" aria-label="터미널 출력 그룹">
+            <div class="lens-blank">
+              <i data-i="pulse"></i>
+              <h3>세션을 시작하면 요청부터 검증까지 여기에 표시됩니다</h3>
+            </div>
+          </div>
           <div class="lens-tail">
             <div class="row">
               <button id="moreTail" class="tiny" aria-expanded="false" title="최근 출력 펼치기">
@@ -183,45 +174,58 @@
             </div>
             <div id="tailRows" class="mono" hidden></div>
           </div>
-          <div
-            id="dockGrip"
-            role="separator"
-            tabindex="0"
-            aria-orientation="horizontal"
-            aria-label="도구 높이 조정"
-            aria-valuemin="25"
-            aria-valuemax="75"
-            aria-valuenow="46"
-            hidden
-          ></div>
-          <nav id="dockBar" aria-label="작업 도구">
-            <button id="openTerm" data-tab="term" title="원본 터미널 (Alt + 1)">
+          <nav id="dockBar" aria-label="작업 위치로 이동">
+            <button id="openTerm" data-tab="term" title="터미널 입력으로 이동 (Alt + 1)">
               <i data-i="terminal"></i>터미널
             </button>
             <button data-tab="git">
               <i data-i="code"></i>변경<span id="count" class="num"></span>
             </button>
-            <button data-tab="web"><i data-i="globe"></i>브라우저</button>
+
             <button data-tab="log">
               <i data-i="book"></i>기록<span id="logCount" class="num"></span>
             </button>
             <div class="space"></div>
+            <button data-tab="web"><i data-i="globe"></i>브라우저</button>
             <button
               id="focus"
               class="icon"
-              title="도구 최대화 / 분할 (Alt + F)"
-              aria-label="도구 최대화"
+              title="현재 구간 확대 (Alt + F)"
+              aria-label="현재 구간 확대"
             >
               <i data-i="expand"></i>
             </button>
-            <button id="closeDock" class="icon" aria-label="도구 접기" title="도구 접기 (Alt + 5)">
-              <i data-i="x"></i>
+            <button
+              id="closeDock"
+              class="icon"
+              aria-label="작업 경과로 이동"
+              title="작업 경과로 이동 (Alt + 5)"
+            >
+              <i data-i="arrow"></i>
             </button>
           </nav>
           <main hidden>
             <section id="center">
               <div id="problem" hidden></div>
-              <article id="term" class="panel">
+              <article id="term" class="panel" aria-label="Claude Code 터미널" tabindex="-1">
+                <section id="welcome" hidden>
+                  <div class="intro">
+                    <div class="eyebrow">CLAUDE CODE &nbsp; / &nbsp; CONPTY</div>
+                    <h1>터미널을 연결할 프로젝트를 선택하세요</h1>
+                    <p>
+                      선택한 폴더에서 직접 세션을 시작할 수 있습니다. 예시에서는 비용과 파일 변경
+                      없이 작업 흐름을 살펴볼 수 있습니다.
+                    </p>
+                    <div class="row">
+                      <button id="choose" class="primary">
+                        <i data-i="folder"></i>프로젝트 열기</button
+                      ><button id="examples">예시 둘러보기</button>
+                    </div>
+                    <button id="pilot" class="plain" style="margin-top: 16px">
+                      <i data-i="test"></i>실습 저장소 만들기
+                    </button>
+                  </div>
+                </section>
                 <div class="tools">
                   <span class="dot" id="ptyDot"></span><strong>Claude Code</strong
                   ><span class="muted mono" id="via"></span>
@@ -258,14 +262,26 @@
                   </button>
                 </div>
               </article>
-              <article id="git" class="panel" hidden>
+              <div
+                id="dockGrip"
+                role="separator"
+                tabindex="0"
+                aria-orientation="horizontal"
+                aria-label="터미널 높이 조정"
+                aria-valuemin="24"
+                aria-valuemax="85"
+                aria-valuenow="30"
+                hidden
+              ></div>
+              <article id="git" class="panel" tabindex="-1" aria-label="작업 트리 변경">
                 <div class="tools">
-                  <strong>Git 작업 트리</strong>
+                  <i data-i="branch"></i><strong>Git 변경</strong
+                  ><span id="fileSummary" class="muted"></span>
                   <div class="space"></div>
                   <button id="gitRefresh" class="tiny"><i data-i="refresh"></i>새로고침</button>
                 </div>
                 <div id="files"></div>
-                <pre id="patch"></pre>
+                <pre id="patch" hidden></pre>
               </article>
               <article id="web" class="panel" hidden>
                 <div class="tools address">
@@ -290,16 +306,29 @@
                   </div>
                 </div>
               </article>
-              <article id="log" class="panel scroll" hidden>
+              <article
+                id="worker"
+                class="panel scroll"
+                tabindex="-1"
+                aria-label="독립 검토 결과"
+                hidden
+              ></article>
+              <article id="log" class="panel scroll" tabindex="-1" aria-label="작업 기록과 인계">
+                <div class="row logControls">
+                  <i data-i="book"></i><strong>판단과 인계</strong>
+                  <div class="space"></div>
+                  <button id="note" class="tiny"><i data-i="pen"></i>판단 기록</button>
+                  <button id="handoff" class="tiny"><i data-i="copy"></i>인계문 작성</button>
+                </div>
+                <div id="decisions"></div>
                 <div class="row logControls">
                   <strong id="brief"></strong>
                   <div class="space"></div>
-                  <button id="note" class="tiny"><i data-i="pen"></i>판단 기록</button
-                  ><button id="mark" class="tiny">현재까지 확인</button>
+                  <button id="mark" class="tiny">현재까지 확인</button>
                 </div>
                 <div id="timeline"></div>
+                <button id="olderLog" class="tiny" hidden></button>
               </article>
-              <article id="worker" class="panel scroll" hidden></article>
             </section>
           </main>
         </section>
@@ -315,6 +344,14 @@
             >
               <i data-i="refresh"></i>
             </button>
+          </div>
+          <div class="system" id="environment">
+            <h3>실행 환경</h3>
+            <div id="checks"></div>
+            <small
+              >신뢰하는 로컬 폴더를 선택하세요. 오른쪽 위 설정에서 자체 진단을 실행할 수
+              있습니다.</small
+            >
           </div>
           <div id="lensBrief"></div>
           <div id="lensActions"></div>
@@ -354,7 +391,7 @@
       ><button id="returnInfo" hidden></button><span id="signal"><b class="dot"></b> 로컬</span
       ><span id="signalText"></span>
       <div class="space"></div>
-      <span id="cli"></span><span class="mono">Weave 0.5.0</span>
+      <span id="cli"></span><span class="mono">Weave 0.6.0</span>
     </footer>
     <dialog id="dialog">
       <div class="dialog-title">
@@ -374,6 +411,7 @@
     <script src="lens.js"></script>
     <script src="story.js"></script>
     <script src="worklist.js"></script>
+    <script src="handoff.js"></script>
     <script src="app.js"></script>
     <script src="monitor.js"></script>
     <script src="work.js"></script>

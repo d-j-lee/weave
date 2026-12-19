@@ -88,12 +88,8 @@ async function boardOpenProject() {
   }
   if (ticket !== boardTicket) return;
   renderVerification();
-  if (example || (!boardRun && !state.pilot && state.tasks?.length)) monitor.open();
-  else if (state.pilot) boardMode(true);
-  else {
-    monitor.open();
-    switchTab('term');
-  }
+  // Loading a saved review must not take the user away from their current page.
+  if (!$('board').hidden) drawBoard();
 }
 function tabDetails(key) {
   chosenRole = key;

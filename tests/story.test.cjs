@@ -139,3 +139,17 @@ test('unknown or chained commands stay visible among repeated lookups', () => {
     [true, false, false, true]
   );
 });
+
+test('only exact tracked paths in the current Git list are linked, never a basename guess', () => {
+  const { relatedFiles } = require('../src/core/story.js');
+  const files = ['src/a.ts', 'test/a.ts', 'src/b.js'].map((name) => ({ name, status: ' M' }));
+  files.push({ name: 'secrets.txt', status: '??' });
+  const links = (lines) => {
+    const groups = digest(lines);
+    return relatedFiles(groups[0], build(groups).turns[0].items[0], files);
+  };
+  assert.deepEqual(links(['● Bash(npm test)', 'FAIL', 'at test/a.ts:42:16']), ['test/a.ts']);
+  assert.deepEqual(links(['● Update(.\\src\\a.ts)']), ['src/a.ts']);
+  assert.deepEqual(links(['● Update(a.ts)', '● Update(../src/b.js)', '● Update(secrets.txt)']), []);
+  assert.deepEqual(links(['● Bash(npm test)', 'at D:\\src\\a.ts:16', 'at a.ts:42']), []);
+});

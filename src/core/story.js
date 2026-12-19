@@ -222,5 +222,26 @@
     return out;
   }
 
-  return { build, collapse };
+  // Never resolve terminal input as a filesystem path. Only reference a current Git entry.
+  function relatedFiles(group, item, files) {
+    const candidates = [...item.paths];
+    if (['test', 'run', 'fail'].includes(group.kind)) {
+      for (const row of group.lines) {
+        if (row.length > 480) continue;
+        const at = clean(row).match(/^(?:at\s+)?([^:()]+\.[a-z0-9]+):\d+(?::\d+)?$/i);
+        if (at) candidates.push(at[1]);
+      }
+    }
+    const paths = new Set(candidates.map((v) => v.replaceAll('\\', '/').replace(/^\.\//, '')));
+    return files
+      .filter(
+        (f) =>
+          f.status !== '??' &&
+          !/^(?:[a-z]:|\/)/i.test(f.name) &&
+          !f.name.split('/').includes('..') &&
+          paths.has(f.name)
+      )
+      .map((f) => f.name);
+  }
+  return { build, collapse, relatedFiles };
 });

@@ -262,9 +262,9 @@ const monitor = (() => {
   }
   function open() {
     if (!state) return;
-    collapseDock();
     show($('board'), false);
     show(root);
+    collapseDock();
     $('openBoard').classList.remove('picked');
     $('openMonitor').classList.add('picked');
     show($('playTrace'), example && !api.secondary);
@@ -545,6 +545,13 @@ const monitor = (() => {
         const next = card(g, item);
         container.replaceWith(next);
         next.querySelector('button').focus({ preventScroll: true });
+        // A disclosure at the lower edge should reveal its new evidence immediately.
+        // Scroll only the summary, leaving both the work page and xterm untouched.
+        const view = stream.getBoundingClientRect(),
+          row = next.getBoundingClientRect();
+        if (row.bottom > view.bottom)
+          stream.scrollTop += Math.min(row.bottom - view.bottom, Math.max(0, row.top - view.top));
+        if (row.top < view.top) stream.scrollTop += row.top - view.top;
         foldLabel();
       },
       'block-head'
@@ -575,8 +582,19 @@ const monitor = (() => {
     if (open) {
       const rows = node('div', 'group-lines mono');
       for (let i = 0; i < g.lines.length; i++) rows.append(lineNode(g.lines[i], g.id + i, query));
+      const links = node('div', 'evidenceLinks');
+      for (const name of WeaveStory.relatedFiles(g, item, repo.files).slice(0, 3)) {
+        const link = action(
+          'Git 변경 · ' + name.split('/').at(-1),
+          () => switchTab('git', name),
+          'tiny gitEvidence',
+          'branch'
+        );
+        link.title = name + ' · 현재 변경과 대조';
+        links.append(link);
+      }
       if (state.active)
-        rows.append(
+        links.append(
           action(
             '이 구간으로 브리핑 요청',
             () => briefDialog(g.lines.join('\n').slice(0, 1600)),
@@ -584,6 +602,7 @@ const monitor = (() => {
             'pulse'
           )
         );
+      if (links.childElementCount) rows.append(links);
       container.append(rows);
     }
     return container;
@@ -600,6 +619,7 @@ const monitor = (() => {
     $('foldGroups').disabled = !list.length;
   }
   function renderGroups(expandMatches = true) {
+    const restore = anchorPage();
     const d = data(),
       list = matches(),
       groups = list.slice(-page),
@@ -649,7 +669,7 @@ const monitor = (() => {
       else
         empty.append(
           action(
-            paused ? '다시 관찰' : '핵심 터미널 열기',
+            paused ? '다시 관찰' : '터미널로 이동',
             () => (paused ? pause() : terminal()),
             'tiny'
           )
@@ -662,6 +682,7 @@ const monitor = (() => {
     if ((atEnd || pendingJump) && !query && !filter && !fixed)
       stream.scrollTop = stream.scrollHeight;
     else stream.scrollTop = oldScroll;
+    restore();
   }
   function tail() {
     const d = data(),
@@ -725,8 +746,7 @@ const monitor = (() => {
           '근거 줄 보기',
           () => {
             fixed = null;
-            workspace.classList.remove('full-tool');
-            dockControls();
+            collapseDock();
             locate(a.target);
           },
           'source-link',
@@ -1336,6 +1356,11 @@ const monitor = (() => {
   on('playTrace', () => playback(false));
   on('fixTrace', () => playback(true));
   return {
+    lastTurn: () => {
+      if (paused || live.type === 'alternate') return null;
+      const t = story(live).turns.at(-1);
+      return t ? { checks: t.checks, failed: t.failed, passed: t.passed } : null;
+    },
     reset,
     open,
     hide,

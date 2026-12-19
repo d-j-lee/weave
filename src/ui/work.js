@@ -525,6 +525,7 @@ const workUI = (() => {
         ['branch', 'Git 변경 파일', () => go('git'), 'Alt 2'],
         ['globe', '웹 브라우저', () => go('web'), 'Alt 3'],
         ['book', '기록 보기', () => go('log'), 'Alt 4'],
+        ['copy', '작업 인계문 작성', handoff],
         ['pulse', '작업 요약', () => go('monitor'), 'Alt 5'],
         ...(!api.secondary ? [['route', '위임 검토', () => go('board'), 'Alt 0']] : []),
         ['review', '독립 검토 요청', newHelper],

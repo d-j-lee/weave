@@ -22,6 +22,7 @@ let diagnosing = false,
   opening = false;
 const origin = 'weave://desk/';
 const assets = {
+  '/handoff.js': ['core/handoff.js', 'text/javascript'],
   '/story.js': ['core/story.js', 'text/javascript'],
   '/desk.css': ['ui/desk.css', 'text/css'],
   '/work.css': ['ui/work.css', 'text/css'],

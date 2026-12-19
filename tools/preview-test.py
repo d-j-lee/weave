@@ -23,11 +23,48 @@ with sync_playwright() as pw:
         p.locator(s).get_by_text(t, exact=False).first.click()
     contains('#lensStream', '기대 1 / 실제 4')
     assert p.locator('#modes button').count()==2
+    # The first page has a single live terminal and sequential sections, without any click.
+    order=['#lensStream','#term','#git','#worker','#log']
+    assert all(p.locator(k).is_visible() for k in order)
+    offsets=[p.locator(k).bounding_box()['y'] for k in order]
+    assert offsets == sorted(offsets)
+    assert p.locator('#console .xterm').count()==1
+    assert p.locator('#demoInput').bounding_box()['y'] < p.locator('footer').bounding_box()['y']
+    assert p.locator('.reviewRow .gist').count()==2
+    contains('#decisions','24시간')
+    p.evaluate('window.originalTerm=term')
+    click('#growStory')
+    assert p.locator('#growStory').get_attribute('aria-pressed')=='true'
+    click('#growStory')
+    click('#jumpTerminal')
+    p.locator("#demoInput:focus").wait_for()
+    assert p.locator('.lens-center').evaluate('e=>e.scrollTop')>0
+    p.keyboard.press('Alt+5')
+    assert p.locator('.lens-center').evaluate('e=>e.scrollTop')==0
+    assert p.evaluate('document.activeElement.id')!='demoInput'
+    click('[data-tab=log]')
+    click('#handoff')
+    draft=p.locator('#dialog textarea').input_value()
+    assert all(s in draft for s in ['ledger-api','24시간','4개 파일','실패 단서 1','이어 할 일'])
+    assert not any(s in draft for s in ['gateway.charge','authorize.ts','Received','별도 세션','D:'])
+    p.fill('#dialog textarea','임시 인계문')
+    click('#close')
+    assert '임시 인계문' not in p.locator('#timeline').inner_text()
+    click('#olderLog')
+    assert p.locator('#timeline .event').count()>12
+    click('#openMonitor')
+    print('passed first-page layout, direct focus, single terminal, handoff exclusions and history')
     assert p.locator('#tailRows').is_hidden()
     assert p.locator('.output-block.expanded').count()==0
     click('.has-fail .block-head')
     contains('#lensStream', 'Received')
     assert p.locator('.value-chart').count() == 1
+    assert p.locator('.has-fail .gitEvidence').evaluate('e=>e.getBoundingClientRect().bottom<=e.closest("#lensStream").getBoundingClientRect().bottom+1')
+    click('.has-fail .gitEvidence')
+    contains('#patch','reuses an approval')
+    assert p.locator('#files .active').get_attribute('data-name')=='tests/authorize.spec.ts'
+    assert p.locator('#console').is_visible()
+    click('#closeDock')
     click('.excerpt-group')
     assert 'Expected' in p.locator('#dialog textarea').input_value()
     click('#close')
@@ -63,7 +100,7 @@ with sync_playwright() as pw:
     contains('#lensBrief', '완료')
     click('#freezeTail')
     press('#lensBrief', '후속 조사')
-    contains('#worker', '상주 AI')
+    contains('#worker details[open] pre', '상주 AI')
     click('#openMonitor')
     click('#fixTrace')
     contains('#lensBrief', '성공 표시')
@@ -79,29 +116,39 @@ with sync_playwright() as pw:
     click('#openTerm')
     assert p.locator('#lensStream').is_visible() and p.locator('#console').is_visible()
     p.focus('#dockGrip')
-    p.keyboard.press('ArrowUp')
-    assert p.locator('#dockGrip').get_attribute('aria-valuenow')=='51'
-    click('#focus')
+    height=int(p.locator('#dockGrip').get_attribute('aria-valuenow'))
+    p.keyboard.press('ArrowDown')
+    assert int(p.locator('#dockGrip').get_attribute('aria-valuenow'))==height+5
+    click('#jumpTerminal')
+    p.wait_for_timeout(180)
+    old_y=p.locator('#term').bounding_box()['y']
+    p.keyboard.press('Alt+f')
     assert p.locator('#lensStream').is_hidden() and p.locator('#console').is_visible()
-    click('#focus')
+    p.keyboard.press('Alt+f')
+    p.wait_for_timeout(250)
+    assert abs(p.locator('#term').bounding_box()['y']-old_y)<2
     click('[data-tab=git]')
+    contains('#patch','reuses an approval')
+    click('#files button')
     contains('#patch','gateway.charge')
     click('#closeDock')
-    assert p.locator('#lensStream').is_visible() and p.locator('#patch').is_hidden()
+    assert p.locator('#lensStream').is_visible() and p.locator('#patch').is_visible()
+    assert p.locator('.lens-center').evaluate('e=>e.scrollTop')==0
+    assert p.evaluate('term===window.originalTerm')
     print('passed chronological summaries, backward/forward evidence links, dock, resize, maximize')
     press('#lensActions', '초안')
     click('#actions .primary')
     assert '동시성' in p.locator('#demoInput').input_value()
     p.keyboard.press('Alt+5')
-    p.wait_for_function("document.getElementById('lensStream').innerText.includes('다시 실행')")
+    contains("#lensStream","다시 실행")
     click('#clearScreen')
     click('#actions .primary')
     contains('#lensStream', '멈췄습니다')
     click('#openTerm')
-    assert p.locator('#freezeTail').is_visible() and p.locator('#tailRows').is_hidden()
+    contains('.lens-tail','다시 관찰')
     click('#freezeTail')
     contains('#lensStream', '다시 실행')
-    assert p.locator('#freezeTail').is_hidden()
+    contains('.lens-tail','화면 고정')
     click('#closeDock')
     p.wait_for_timeout(300)
     click('#frames')
@@ -196,6 +243,24 @@ with sync_playwright() as pw:
     assert p.locator('.rangeToggle').count() == 0
     p.fill('#findText', '')
     print('passed compact lookups, visible nonlisting command and search within a fold')
+    click('#growStory')
+    click('#jumpTerminal')
+    p.wait_for_timeout(200)
+    before=p.locator('#term').bounding_box()['y']
+    p.fill('#demoInput','진행 중인 입력')
+    p.evaluate(r'''() => term.write('\r\n❯ 추가 점검\r\n● Bash(npm test)\r\nFAIL mismatch\r\n● 결과 확인')''')
+    contains("#lensStream","mismatch")
+    assert abs(p.locator('#term').bounding_box()['y']-before)<2
+    assert p.locator('#demoInput').input_value()=='진행 중인 입력'
+    p.keyboard.press('Alt+4')
+    last=p.locator('#log').bounding_box()['y']
+    p.keyboard.press('Alt+3')
+    assert p.locator('#web').is_visible()
+    click('#closeDock')
+    assert abs(p.locator('#log').bounding_box()['y']-last)<2
+    click('#openMonitor')
+    click('#growStory')
+    print('passed scroll anchor during live output, retained draft and browser return')
 
     for w, h in [(1030, 700), (1280, 800), (1920, 1080), (390, 844)]:
         p.set_viewport_size({'width': w, 'height': h})
@@ -217,6 +282,16 @@ with sync_playwright() as pw:
         click('.rangeToggle[aria-expanded=false]')
     assert p.locator('.output-block').count() > 50
     print('passed 6500 physical rows, first 50 groups and older history')
+    click('#jumpTerminal')
+    click('#stop')
+    assert p.locator('#launch').is_visible() and p.locator('#console').is_visible()
+    assert p.locator('#term.ended').count()==1
+    assert p.evaluate('term.options.disableStdin')
+    click('#start')
+    contains('#lensStream','기대 1 / 실제 4')
+    assert p.locator('#term.ended').count()==0
+    assert p.locator('#console .xterm').count()==1
+    print('passed ended session output, restart and single terminal')
     assert not errors and len(requests) == 1, (errors, requests)
     print('no external requests, no browser errors')
     b.close()

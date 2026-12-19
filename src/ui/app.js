@@ -264,31 +264,59 @@ function newHelper() {
   );
 }
 function worker() {
-  const h = state.helpers.find((h) => h.id === selected);
-  if (!h) {
-    switchTab('term');
-    return;
+  const list = $('worker');
+  const expanded = new Set([...list.querySelectorAll('details[open]')].map((d) => d.dataset.id));
+  show(list, state.helpers.length > 0);
+  const head = node('div', 'row logControls');
+  head.append(
+    icon('review'),
+    node('strong', '', '독립 검토 결과'),
+    node('span', 'muted', state.helpers.length + '건')
+  );
+  list.replaceChildren(head);
+  for (const h of [...state.helpers].sort((a, b) => b.time - a.time)) {
+    const item = node('details', 'reviewRow'),
+      title = node('summary');
+    item.dataset.id = h.id;
+    item.tabIndex = -1;
+    item.open = expanded.has(h.id);
+    const lines = (h.result || '')
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const gist =
+      lines.find((l) => l.length > 15 && !/^#/.test(l)) ||
+      lines[0] ||
+      (h.status === 'running' ? '확인 중…' : '');
+    title.append(
+      icon('chevron'),
+      node('b', '', h.name),
+      node('span', 'reviewState ' + h.status, labels[h.status]),
+      node('time', '', time(h.time)),
+      node('span', 'gist', gist.slice(0, 280))
+    );
+    const actions = node('div', 'row');
+    actions.append(
+      node('small', '', h.automatic ? '편집 후 자동 검토' : '읽기 전용 검토'),
+      node('div', 'space')
+    );
+    if (h.status === 'running') actions.append(button('중단', () => api.cancel(h.id), 'tiny'));
+    else if (h.status === 'done') actions.append(button('결과 복사', () => copy(h.result), 'tiny'));
+    actions.append(button('터미널로', () => switchTab('term'), 'tiny'));
+    item.append(
+      title,
+      actions,
+      node(
+        'pre',
+        '',
+        h.result || (h.status === 'running' ? '현재 파일을 살펴보고 있습니다…' : '결과가 없습니다.')
+      )
+    );
+    list.append(item);
   }
-  const row = node('div', 'row');
-  row.append(
-    node('strong', 'mint', labels[h.status]),
-    node('time', '', time(h.time)),
-    node('div', 'space')
-  );
-  if (h.status === 'running') row.append(button('중단', () => api.cancel(h.id)));
-  else if (h.status === 'done') row.append(button('결과 복사', () => copy(h.result)));
-  row.append(button('터미널로', () => switchTab('term')));
-  $('worker').replaceChildren(
-    row,
-    node('h2', '', h.name),
-    node(
-      'p',
-      '',
-      h.automatic ? '편집 후 자동 검토 · 1회' : '독립된 읽기 전용 작업 · 핵심 세션과 대화 분리'
-    ),
-    node('pre', '', h.result || '현재 파일을 살펴보고 있습니다…')
-  );
+  if (!state.helpers.length && tab === 'worker') collapseDock(true);
 }
+
 const labels = { running: '진행 중', done: '완료', failed: '오류', cancelled: '중단됨' };
 function agent(h) {
   const b = button(
@@ -360,15 +388,8 @@ function eventRow(e, long = false) {
   return row;
 }
 function summary() {
-  const unseen = state.events.filter((e) => e.seq > state.read),
-    writes = unseen.filter(
-      (e) =>
-        e.kind === 'PostToolUse' && ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'].includes(e.tool)
-    ).length;
-  const reviews = unseen.filter((e) => e.kind === 'ReviewDone').length,
-    errors = unseen.filter((e) =>
-      ['ReviewFailed', 'StopFailure', 'PostToolUseFailure'].includes(e.kind)
-    ).length;
+  const unseen = state.events.filter((e) => e.seq > state.read);
+  const { edits: writes, reviews, failures: errors } = WeaveWork.changes(state, state.read);
   const missing = state.seq - state.read - unseen.length;
   return {
     unseen,
@@ -383,12 +404,23 @@ function summary() {
         (errors ? ', 실패 ' + errors + '건 기록.' : '.'),
   };
 }
+let logLimit = 12;
 function log() {
   const { unseen, txt } = summary();
   $('brief').textContent = unseen.length ? '마지막 확인 이후' : '최신 기록 확인됨';
+  const rows = WeaveHandoff.plan(state);
+  $('decisions').replaceChildren(
+    ...rows.map(([name, v]) => {
+      const item = node('div', 'decisionRow');
+      item.append(node('b', '', name), node('span', '', v));
+      return item;
+    })
+  );
   const items = [node('p', '', txt)];
-  for (const group of [unseen, state.events.filter((e) => e.seq <= state.read)]) {
-    if (group.length && group !== unseen) items.push(node('h3', 'muted', '확인한 기록'));
+  const events = state.events.slice(-logLimit);
+  for (const read of [false, true]) {
+    const group = events.filter((e) => e.seq <= state.read === read);
+    if (group.length && read) items.push(node('h3', 'muted', '확인한 기록'));
     let day = '';
     for (const e of [...group].reverse()) {
       const d = new Date(e.time).toLocaleDateString('ko-KR');
@@ -396,11 +428,60 @@ function log() {
         day = d;
         items.push(node('h3', '', d));
       }
-      items.push(eventRow(e, true));
+      const el = eventRow(e, true);
+      el.dataset.seq = e.seq;
+      items.push(el);
     }
   }
   $('timeline').replaceChildren(...items);
+  const older = state.events.length - events.length;
+  show($('olderLog'), older > 0);
+  $('olderLog').textContent = '이전 기록 더 보기 · ' + older + '건';
 }
+on('olderLog', () => {
+  logLimit += 40;
+  log();
+});
+function handoff() {
+  const input = node('textarea');
+  input.rows = 14;
+  input.setAttribute('aria-label', '인계문 초안');
+  input.value = WeaveHandoff.draft(
+    state,
+    repo,
+    monitor.lastTurn(),
+    $('decisionLabel').textContent,
+    example
+  );
+  modal(
+    '작업 인계문',
+    [
+      node(
+        'p',
+        '',
+        time(Date.now()) +
+          ' 기준 · 목표, 변경 건수, 판단과 다음 행동을 정리했습니다. 입력한 메모에 기밀이 있는지 확인하세요.'
+      ),
+      input,
+      node(
+        'small',
+        '',
+        '최근 관찰 기준입니다. 터미널 원문, 파일 내용, 검토 응답은 자동 첨부하지 않습니다. 편집한 내용은 이 창에서만 유지됩니다.'
+      ),
+    ],
+    [
+      button(
+        '복사',
+        async () => {
+          if (input.value.trim()) await copy(input.value);
+        },
+        'primary'
+      ),
+    ]
+  );
+}
+on('handoff', handoff);
+
 function showAgents() {
   $('helperCount').textContent = state.helpers.length;
   $('helpers').replaceChildren(...[...state.helpers].sort((a, b) => b.time - a.time).map(agent));
@@ -414,6 +495,7 @@ function showAgents() {
 function sync(s) {
   if (!s) return;
   const last = state;
+  const restore = anchorPage();
   state = s;
   monitor.update(last);
   workUI.update(last);
@@ -422,6 +504,9 @@ function sync(s) {
   $('logCount').textContent = s.seq > s.read ? String(s.seq - s.read) : '';
   $('problem').textContent = s.problem || '';
   show($('problem'), !!s.problem);
+  if (!last || last.seq > s.seq || s.active) $('term').classList.remove('ended');
+  else if (last.active) $('term').classList.add('ended');
+  if (term) term.options.disableStdin = example || !s.active;
   show($('launch'), !s.active);
   show($('stop'), s.active);
   show($('interrupt'), s.active);
@@ -454,11 +539,27 @@ function sync(s) {
     : $('ps').checked
       ? 'pwsh · ConPTY'
       : 'ConPTY';
+  if ($('term').classList.contains('ended')) $('via').textContent = '종료한 세션 · 읽기 전용';
   showAgents();
 
-  if (!main.hidden && tab === 'worker') worker();
-  if (tab === 'log') log();
-  else if (last && last.seq > s.seq) $('timeline').replaceChildren();
+  if (!last || last.seq > s.seq) logLimit = 12;
+  if (
+    !last ||
+    last.helpers.length !== s.helpers.length ||
+    s.helpers.some((h, i) => {
+      const old = last.helpers[i];
+      return h.id !== old.id || h.status !== old.status || h.result !== old.result;
+    })
+  )
+    worker();
+  if (
+    !last ||
+    last.seq !== s.seq ||
+    last.read !== s.read ||
+    JSON.stringify(last.tasks) !== JSON.stringify(s.tasks)
+  )
+    log();
+  restore();
   if (
     last &&
     last.seq !== s.seq &&
@@ -467,107 +568,278 @@ function sync(s) {
     refreshGit();
   requestAnimationFrame(resize);
 }
-async function refreshGit() {
+async function refreshGit(requested) {
   const ticket = ++gen;
   try {
     const res = await api.git();
     if (gen !== ticket) return;
+    const changed =
+      repo.files.length !== res.files.length ||
+      repo.files.some((f, i) => f.name !== res.files[i].name || f.status !== res.files[i].status);
     repo = res;
-    monitor.refresh();
+    monitor.refresh(changed && !!document.querySelector('.output-block.expanded'));
     $('branch').replaceChildren();
     if (res.branch) $('branch').append(icon('branch'), document.createTextNode(res.branch));
     $('count').textContent = res.files.length || '';
 
-    if (tab === 'git') files();
+    files(typeof requested === 'string' ? requested : '');
   } catch (err) {
-    tell(err.message);
+    if (ticket === gen) tell(err.message);
   }
 }
-function files() {
-  $('patch').replaceChildren();
-  $('files').replaceChildren();
-  if (!repo.files.length)
-    $('files').append(node('p', '', repo.info || '현재 변경 사항이 없습니다.'));
+let chosenPath = '',
+  diffSeq = 0;
+function files(requested) {
+  const patch = $('patch'),
+    list = $('files');
+  const release = anchorPage();
   const current = gen;
+  const position = list.scrollTop;
+  const last = requested || chosenPath;
+  const previousScroll = requested ? 0 : patch.scrollTop;
+  chosenPath = '';
+  ++diffSeq;
+  show(patch, false);
+  patch.replaceChildren();
+  list.replaceChildren();
+  $('fileSummary').textContent = repo.info ? '' : repo.files.length + '개 파일';
+  if (!repo.files.length) list.append(node('p', '', repo.info || '현재 변경 사항이 없습니다.'));
   for (const f of repo.files) {
     const b = button('', async () => {
-      all('#files button').forEach((el) => el.classList.toggle('active', el === b));
-      $('patch').textContent = '변경 내용을 읽는 중…';
-      const str = await api.diff(f.name);
-      if (current !== gen || !b.classList.contains('active')) return;
-      const lines = str.split('\n');
-      $('patch').replaceChildren(
-        ...lines
-          .slice(0, 2200)
-          .map((line) => node('div', line[0] === '+' ? 'ins' : line[0] === '-' ? 'del' : '', line))
-      );
-      if (lines.length > 2200) $('patch').append('… 표시 제한');
+      if (current !== gen) return;
+      const seq = ++diffSeq;
+      const fromBefore = chosenPath;
+      chosenPath = chosenPath === f.name ? '' : f.name;
+      for (const el of list.querySelectorAll('button')) {
+        el.classList.toggle('active', el === b && !!chosenPath);
+        el.setAttribute('aria-expanded', String(el.classList.contains('active')));
+      }
+      show(patch, !!chosenPath);
+      if (!chosenPath) {
+        patch.replaceChildren();
+        return;
+      }
+      patch.textContent = '변경 내용을 읽는 중…';
+      try {
+        const str = await api.diff(f.name);
+        if (current !== gen || seq !== diffSeq) return;
+        const keep = anchorPage();
+        const lines = str.split('\n');
+        patch.replaceChildren(
+          ...lines
+            .slice(0, 2200)
+            .map((line) =>
+              node('div', line[0] === '+' ? 'ins' : line[0] === '-' ? 'del' : '', line)
+            )
+        );
+        if (lines.length > 2200) patch.append('… 표시 제한');
+        patch.scrollTop = last === chosenPath && !fromBefore ? previousScroll : 0;
+        keep();
+      } catch (e) {
+        if (current === gen && seq === diffSeq)
+          patch.textContent = e.message || '파일을 다시 선택하세요.';
+      }
     });
-    b.append(node('span', '', f.status), document.createTextNode(f.name));
-    $('files').append(b);
+    b.title = f.name;
+    b.dataset.name = f.name;
+    b.setAttribute('aria-expanded', 'false');
+    b.append(node('span', '', f.status), node('b', '', f.name));
+    const tag =
+      f.status === '??'
+        ? '미추적'
+        : /[U]/.test(f.status)
+          ? '충돌'
+          : f.status[0] === ' '
+            ? '작업 트리'
+            : f.status[1] === ' '
+              ? '스테이지'
+              : '양쪽';
+    b.append(node('small', '', tag));
+    list.append(b);
   }
-  if (example) $('files').firstElementChild?.click();
+  list.scrollTop = position;
+  const again = [...list.querySelectorAll('button')].find((b) => b.dataset.name === last);
+  if (requested && (!again || repo.files.find((f) => f.name === requested)?.status === '??')) {
+    tell('파일 상태가 달라졌습니다. 최신 변경 목록을 확인하세요.');
+  } else if (again) {
+    again.click();
+    if (requested)
+      list.scrollTop += again.getBoundingClientRect().top - list.getBoundingClientRect().top;
+  } else if (example && !last) list.querySelector('button')?.click();
+  release();
 }
+
 function bounds() {
   const { x, y, width, height } = $('surface').getBoundingClientRect();
   return { x, y, width, height };
 }
 function resize() {
-  if (tab === 'term' && term && $('console').clientWidth > 60 && $('console').clientHeight > 40) {
+  if (term && $('console').clientWidth > 60 && $('console').clientHeight > 40) {
     fit.fit();
     if (state?.active) api.size({ cols: term.cols, rows: term.rows });
   }
-  if (tab === 'web' && !workspace.hidden && !main.hidden) api.bounds(bounds());
+  if (tab === 'web' && !workspace.hidden && !main.hidden && !$('dialog').open) api.bounds(bounds());
 }
-// Tools share the same xterm and foreground workspace as the chronological view.
-const workspace = $('monitor');
+// Work sections share a single scrollable document and one mounted terminal.
+// The native browser needs a stationary rectangle, so it opens in a focused reading view.
+const workspace = $('monitor'),
+  column = document.querySelector('.lens-center');
+const pageScroller = () => (matchMedia('(max-width:760px)').matches ? workspace : column);
+const focused = () => workspace.classList.contains('full-tool') || tab === 'web';
+const sections = ['term', 'git', 'worker', 'log'];
+let savedPlace = null;
+function anchorPage() {
+  if (!state || workspace.hidden || focused()) return () => {};
+  const scroller = pageScroller(),
+    top = scroller.getBoundingClientRect().top + $('dockBar').offsetHeight;
+  let target = sections
+    .map($)
+    .filter((e) => e.offsetHeight && e.getBoundingClientRect().top <= top + 1)
+    .at(-1);
+  // Active input may be partway down the first page. Preserve the actual
+  // prompt position even when more summary rows appear above it.
+  const terminal = $('term');
+  const area = terminal.getBoundingClientRect();
+  if (
+    !target &&
+    terminal.contains(document.activeElement) &&
+    area.top < scroller.getBoundingClientRect().bottom &&
+    area.bottom > top
+  )
+    target = terminal;
+  if (!target) return () => {};
+  const child = target.id === 'log' ? '[data-seq]' : target.id === 'worker' ? 'details' : '';
+  const visible =
+    child && target.getBoundingClientRect().top < top - 20
+      ? [...target.querySelectorAll(child)].find(
+          (e) => e.getBoundingClientRect().bottom > top && e.getBoundingClientRect().top < top + 80
+        )
+      : null;
+  const key = target.id === 'log' ? 'seq' : 'id';
+  const y = (visible || target).getBoundingClientRect().top;
+  const old = visible?.dataset[key];
+  return () => {
+    if (!target.offsetHeight || focused()) return;
+    const now = visible
+      ? [...target.querySelectorAll(child)].find((e) => e.dataset[key] === old)
+      : target;
+    if (now) scroller.scrollTop += now.getBoundingClientRect().top - y;
+  };
+}
+function currentSection() {
+  const scroller = pageScroller();
+  const y = scroller.getBoundingClientRect().top + $('dockBar').offsetHeight + 20;
+  if (scroller.scrollTop && scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop < 3)
+    return 'log';
+  return (
+    sections.filter((k) => $(k).offsetHeight && $(k).getBoundingClientRect().top <= y).at(-1) ||
+    'term'
+  );
+}
+function syncLinks() {
+  const active = focused() ? tab : currentSection();
+  all('[data-tab]').forEach((b) => {
+    const highlight = b.dataset.tab === active;
+    b.classList.toggle('active', highlight);
+    if (highlight) b.setAttribute('aria-current', 'location');
+    else b.removeAttribute('aria-current');
+  });
+}
 function dockControls() {
   const large = workspace.classList.contains('full-tool');
-  show($('dockGrip'), !main.hidden && !large);
-  show($('closeDock'), !main.hidden);
-  show($('focus'), !main.hidden);
+  workspace.dataset.tool = tab;
+  workspace.classList.toggle('web-tool', tab === 'web');
+  show($('web'), tab === 'web');
+  show($('dockGrip'), !focused());
   $('focus').setAttribute('aria-pressed', String(large));
-  $('focus').title = large ? '분할 화면으로 복귀 (Alt + F)' : '도구 최대화 (Alt + F)';
+  $('focus').title = large ? '확대 해제 (Alt + F)' : '현재 구간 확대 (Alt + F)';
   $('focus').setAttribute('aria-label', $('focus').title);
-  all('[data-tab]').forEach((b) => {
-    const visible = !main.hidden && b.dataset.tab === tab;
-    b.classList.toggle('active', visible);
-    b.setAttribute('aria-pressed', String(visible));
-  });
-  showAgents();
+  const up = $('closeDock');
+  up.title = focused() ? '작업 페이지로 복귀' : '작업 경과로 이동 (Alt + 5)';
+  up.setAttribute('aria-label', up.title);
+  paint(up.querySelector('i'), focused() ? 'back' : 'arrow');
+  syncLinks();
 }
-function collapseDock() {
+function savePlace() {
+  if (!focused()) savedPlace = { y: pageScroller().scrollTop, line: $('lensStream').scrollTop };
+}
+function collapseDock(restore = false) {
   if (tab === 'web') api.hide();
+  if (!restore && $('term').contains(document.activeElement))
+    $('openMonitor').focus({ preventScroll: true });
+  tab = 'term';
+  show(main);
   workspace.classList.remove('full-tool');
-  show(main, false);
   dockControls();
+  const scroll = pageScroller();
+  scroll.scrollTop = restore && savedPlace ? savedPlace.y : 0;
+  if (restore && savedPlace) $('lensStream').scrollTop = savedPlace.line;
+  savedPlace = null;
+  syncLinks();
+  requestAnimationFrame(resize);
 }
-function switchTab(t) {
+function jumpTo(t) {
+  const el =
+    t === 'worker'
+      ? [...$('worker').querySelectorAll('details')].find((d) => d.dataset.id === selected) ||
+        $('worker')
+      : $(t);
+  const scroller = pageScroller();
+  scroller.scrollTop +=
+    el.getBoundingClientRect().top -
+    scroller.getBoundingClientRect().top -
+    $('dockBar').offsetHeight;
+  if (t !== 'term') el.focus({ preventScroll: true });
+}
+function switchTab(t, requested) {
   if (!state) return;
   if (workspace.hidden) monitor.open();
-  if (tab === 'web' && t !== 'web') api.hide();
+  if (t === 'web') savePlace();
+  if (tab === 'web' && t !== 'web') {
+    api.hide();
+    workspace.classList.remove('full-tool');
+    savedPlace = null;
+  }
   tab = t;
   show(main);
-  all('.panel').forEach((el) => show(el, el.id === t));
+  if (t === 'worker') {
+    worker();
+    const item = [...$('worker').querySelectorAll('details')].find(
+      (d) => d.dataset.id === selected
+    );
+    if (item) item.open = true;
+  }
   dockControls();
-  if (t === 'git') refreshGit();
+  showAgents();
+  if (t === 'git') refreshGit(requested);
   if (t === 'log') log();
-  if (t === 'worker') worker();
+  if (!focused()) jumpTo(t);
   requestAnimationFrame(() => {
     if (main.hidden || workspace.hidden || tab !== t) return;
     resize();
     if (t === 'web' && !$('dialog').open) safe(() => api.reveal?.(bounds()))();
-    if (t === 'term' && !example && state.active) term?.focus();
+    if (t === 'term') {
+      if (!state.active) $('start').focus({ preventScroll: true });
+      else if (example) $('demoInput').focus({ preventScroll: true });
+      else term?.focus();
+    }
   });
 }
 function setupDock() {
-  const grip = $('dockGrip'),
-    center = document.querySelector('.lens-center');
+  const grip = $('dockGrip');
   const height = () => Number(grip.getAttribute('aria-valuenow'));
-  function change(v) {
-    const n = Math.max(25, Math.min(75, Math.round(v)));
+  // Reserve enough space for a typical six-step turn above the input on a desktop.
+  const baseline = () => Math.max(26, Math.min(42, Math.floor((1 - 670 / innerHeight) * 100)));
+  let custom = false;
+  function change(v, manual = true) {
+    custom = manual;
+    const n = Math.max(24, Math.min(85, Math.round(v)));
     grip.setAttribute('aria-valuenow', n);
-    center.style.setProperty('--dock-size', n + '%');
+    grip.setAttribute(
+      'aria-valuetext',
+      Math.max(232, Math.round((innerHeight * n) / 100)) + '픽셀'
+    );
+    column.style.setProperty('--terminal-height', n + 'dvh');
   }
   grip.onpointerdown = (e) => {
     if (e.button !== 0) return;
@@ -577,25 +849,40 @@ function setupDock() {
   };
   grip.onpointermove = (e) => {
     if (!grip.hasPointerCapture(e.pointerId)) return;
-    change(
-      Number(grip.dataset.start) +
-        ((Number(grip.dataset.y) - e.clientY) * 100) / Math.max(1, center.clientHeight)
-    );
+    change(Number(grip.dataset.start) + ((e.clientY - Number(grip.dataset.y)) * 100) / innerHeight);
   };
   grip.onkeydown = (e) => {
     if (['ArrowUp', 'ArrowDown'].includes(e.key)) {
       e.preventDefault();
-      change(height() + (e.key === 'ArrowUp' ? 5 : -5));
+      change(height() + (e.key === 'ArrowDown' ? 5 : -5));
     }
   };
-  grip.ondblclick = () => change(46);
-  on('closeDock', collapseDock);
+  grip.ondblclick = () => change(baseline(), false);
+  change(baseline(), false);
+  window.addEventListener('resize', () => {
+    if (!custom) change(baseline(), false);
+  });
+  column.addEventListener('scroll', syncLinks, { passive: true });
+  workspace.addEventListener('scroll', syncLinks, { passive: true });
+  on('closeDock', () => collapseDock(focused()));
   on('focus', () => {
     if (!state) return;
-    if (main.hidden || workspace.hidden) switchTab('term');
+    if (workspace.hidden) monitor.open();
+    if (workspace.classList.contains('full-tool') && tab !== 'web') return collapseDock(true);
+    if (!focused()) {
+      savePlace();
+      tab = currentSection();
+    }
     workspace.classList.toggle('full-tool');
     dockControls();
     requestAnimationFrame(resize);
+  });
+  on('growStory', () => {
+    const open = workspace.classList.toggle('long-story');
+    $('growStory').setAttribute('aria-pressed', String(open));
+    $('growStory').title = open ? '경과 높이 복원' : '경과 전체 높이로 보기';
+    $('growStory').setAttribute('aria-label', $('growStory').title);
+    if (!open) $('lensStream').scrollTop = $('lensStream').scrollHeight;
   });
 }
 setupDock();
@@ -605,7 +892,7 @@ function openTerm() {
   $('console').replaceChildren();
   term = new Terminal({
     convertEol: false,
-    disableStdin: example,
+    disableStdin: example || !state.active,
     fontFamily: '"Cascadia Mono", Consolas, "Liberation Mono", "Malgun Gothic", monospace',
     fontSize: innerWidth < 1200 ? 13 : 14,
     lineHeight: 1.35,
@@ -649,7 +936,25 @@ async function copy(s) {
 }
 function project(s) {
   monitor.reset();
+  $('jumpTerminal').disabled = $('goalLine').disabled = false;
   show($('welcome'), false);
+  show($('environment'), false);
+  workspace.classList.remove('no-project', 'long-story', 'web-tool');
+  $('growStory').setAttribute('aria-pressed', 'false');
+  $('growStory').title = '경과 전체 높이로 보기';
+  $('growStory').setAttribute('aria-label', $('growStory').title);
+  $('tailRows').hidden = true;
+  $('moreTail').setAttribute('aria-expanded', 'false');
+  chosenPath = selected = '';
+  tab = 'term';
+  savedPlace = null;
+  $('worker').replaceChildren();
+  $('files').replaceChildren();
+  $('fileSummary').textContent = '';
+  $('branch').textContent = '';
+  $('count').textContent = '';
+  show($('patch'), false);
+  $('patch').replaceChildren();
   show($('guide'), !!s.pilot);
   workspace.classList.remove('full-tool');
   show(workspace);
@@ -657,7 +962,7 @@ function project(s) {
   repo = { files: [] };
   state = null;
   sync(s);
-  switchTab('term');
+  monitor.open();
   openTerm();
   refreshGit();
   boardOpenProject();
@@ -713,7 +1018,17 @@ async function boot(simulated) {
   if (data.state) {
     project(data.state);
     await workUI.fetchList();
-  } else show($('welcome'));
+  } else {
+    workspace.classList.add('no-project');
+    $('jumpTerminal').disabled = $('goalLine').disabled = true;
+    show(workspace);
+    show(main);
+    show($('welcome'));
+    show($('environment'));
+    $('lensStatus').textContent = '세션 대기';
+    $('lensSource').textContent = 'Windows 네이티브';
+    $('lensGoal').textContent = '첫 작업 시작';
+  }
   if (example)
     $('browserHint').textContent =
       '예시 모드는 오프라인입니다. Windows 앱에서 HTTPS 페이지를 열 수 있습니다.';
@@ -721,6 +1036,7 @@ async function boot(simulated) {
 on('health', settings);
 on('demoLabel', settings);
 on('choose', openFolder);
+on('jumpTerminal', () => switchTab('term'));
 function guide() {
   const folder = state.cwd;
   modal(
@@ -813,7 +1129,10 @@ document.addEventListener('keydown', (e) => {
     e.preventDefault();
     monitor.open();
   }
-  if (e.code === 'KeyF') $('focus').click();
+  if (e.code === 'KeyF') {
+    e.preventDefault();
+    $('focus').click();
+  }
 });
 const observer = new ResizeObserver(() => requestAnimationFrame(resize));
 observer.observe($('surface'));

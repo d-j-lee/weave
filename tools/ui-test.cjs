@@ -38,10 +38,26 @@ app.once('browser-window-created', (_, win) => {
       await until("!document.querySelector('#welcome').hidden");
       assert.equal(await js('typeof window.require'), 'undefined');
       assert.equal(await js('typeof window.desk.init'), 'function');
+      assert(
+        await js(
+          "!!document.querySelector('#monitor.no-project #term #welcome').offsetWidth && !!document.querySelector('#environment').offsetWidth"
+        )
+      );
       await click('#examples');
       await until("!!document.querySelector('.xterm')");
       await until("!!document.querySelector('#lensStream .has-fail:not(.expanded)')");
       assert.equal(await js("document.querySelectorAll('.output-block').length"), 6);
+      assert(
+        await js(
+          "['lensStream','console','git','worker','log'].every(id=>document.getElementById(id).offsetHeight>0)"
+        )
+      );
+      await click('#handoff');
+      assert(await js("document.querySelector('#dialog textarea').value.includes('이어 할 일')"));
+      await click('#close');
+      console.log(
+        'PASS single continuous work page, startup launcher, active terminal and handoff'
+      );
       await click('#freezeTail');
       await click('#fixTrace');
       await until("document.querySelector('#lensBrief').textContent.includes('성공 표시')");
@@ -119,6 +135,11 @@ app.once('browser-window-created', (_, win) => {
         'once.cjs'
       );
       await click('#close');
+      assert(
+        await js(
+          "!document.querySelector('#monitor').hidden && !!document.querySelector('#launch').offsetWidth && document.querySelector('#board').hidden"
+        )
+      );
       await click('#openMonitor');
       await click('#lensPolicy');
       await js("document.querySelector('#dialog textarea').value='검토 먼저'");
@@ -193,6 +214,17 @@ app.once('browser-window-created', (_, win) => {
         await childJS('term.buffer.active.getLine(0).translateToString(true)'),
         'private-B'
       );
+      await childJS("document.querySelector('[data-tab=log]').click()");
+      assert(
+        await childJS(
+          "document.querySelector('#term').offsetHeight>0 && document.querySelectorAll('.xterm').length===1"
+        )
+      );
+      await childJS("document.querySelector('#handoff').click()");
+      assert(
+        await childJS("!document.querySelector('#dialog textarea').value.includes('private-')")
+      );
+      await childJS("document.querySelector('#close').click()");
       assert.deepEqual(bufferA, []);
       assert.deepEqual(bufferB, ['only B']);
       hostB.auto.set(true, 3);

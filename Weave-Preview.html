@@ -9362,6 +9362,17 @@ footer :is(#signalText, #cli, #signal) {
   color: var(--ink);
   margin-right: 6px;
 }
+.quotaAdvice .quotaHold {
+  flex-basis: 100%;
+  font-size: 12px;
+  color: var(--brand-strong);
+  overflow-wrap: anywhere;
+}
+.teamSwitch button:disabled {
+  color: var(--muted-ink);
+  opacity: 0.6;
+  cursor: not-allowed;
+}
 #flowmap.teamMap .sleep {
   stroke: var(--muted-ink);
   opacity: 0.65;
@@ -9389,6 +9400,16 @@ footer :is(#signalText, #cli, #signal) {
 #dialog #unitRouting {
   margin-left: auto;
   padding: 4px 7px;
+}
+#dialog #unitProgress {
+  margin-right: auto;
+  color: var(--brand-strong);
+  line-height: 1.4;
+  font-size: 12.5px;
+  word-break: keep-all;
+}
+#dialog #unitSubmit {
+  flex: none;
 }
 #dialog #unitClearance,
 .unitReview {
@@ -13296,7 +13317,7 @@ header #branch {
       ><button id="returnInfo" hidden></button><span id="signal"><b class="dot"></b> 로컬</span
       ><span id="signalText"></span>
       <div class="space"></div>
-      <span id="cli"></span><span class="mono">Weave 0.21.0</span>
+      <span id="cli"></span><span class="mono">Weave 0.22.0</span>
     </footer>
     <dialog id="dialog" aria-labelledby="title">
       <div class="dialog-title">
@@ -13337,6 +13358,8 @@ window.makeExample = (index = 0, fork) => {
   const state = {
     provider: 'claude',
     routing: {
+      epoch: 0,
+      privateClaude: true,
       scope: 'personal',
       kind: 'personal',
       reason: 'gmail',
@@ -13496,6 +13519,11 @@ window.makeExample = (index = 0, fork) => {
       if (scope !== 'personal' && state.provider === 'codex' && state.active)
         throw Error('Codex 세션을 먼저 종료하세요.');
       state.routing = {
+        epoch: state.routing.epoch + 1,
+        privateClaude:
+          scope === 'unset' ||
+          (scope === 'personal' && kind === 'personal') ||
+          (scope === 'work' && kind === 'company'),
         scope,
         domain: site,
         custom,
@@ -13530,6 +13558,8 @@ window.makeExample = (index = 0, fork) => {
     },
     note: (m) => push('Note', m),
     start({ resume } = {}) {
+      if (state.provider === 'claude' && !state.routing.privateClaude)
+        throw Error('업무에 맞는 Claude 프로필을 확인하세요.');
       if (state.provider === 'codex' && state.routing.scope !== 'personal')
         throw Error('개인 업무에서만 Codex를 직접 시작할 수 있습니다.');
       if (!resume) state.session = state.provider + '-demo-' + index;
@@ -14445,6 +14475,14 @@ window.makeExample = (index = 0, fork) => {
       ? rank[Math.max(...all.map((x) => rank.indexOf(x)))]
       : 'unknown';
   }
+  function patchIssue({ patch, rehearsal, stale, ok }) {
+    // A desktop patch needs both byte comparisons. The offline scenario has no patch.
+    if ((patch || rehearsal) && (rehearsal?.forward !== true || rehearsal?.reverse !== true))
+      return 'rehearsal';
+    if (stale) return 'stale';
+    if (ok !== true) return 'patch';
+    return null;
+  }
   function view(run) {
     const { files, proposal, patch, source, controller, ...publicRun } = run;
     return JSON.parse(JSON.stringify(publicRun));
@@ -14478,7 +14516,16 @@ window.makeExample = (index = 0, fork) => {
     };
   }
   class Flow {
-    constructor({ call, inspect, notify, beforeRound, screen, now = () => Date.now() }) {
+    constructor({
+      call,
+      inspect,
+      notify,
+      beforeRound,
+      screen,
+      trackDispatch = false,
+      now = () => Date.now(),
+    }) {
+      this.trackDispatch = trackDispatch;
       this.screen = screen;
       this.beforeRound = beforeRound;
       this.call = call;
@@ -14582,7 +14629,7 @@ window.makeExample = (index = 0, fork) => {
         // Snapshot the reviewed input before awaiting either coordinator or user.
         files = Object.freeze(files.map((file) => Object.freeze({ ...file })));
       }
-      string(goal, 300);
+      string(goal, unit === 'shared' && goal === brief ? 600 : 300);
       string(rules, 800, true);
       string(feedback, 1200, true);
       const nodes = () => Object.fromEntries(order.map((k) => [k, { state: 'waiting' }]));
@@ -14607,6 +14654,8 @@ window.makeExample = (index = 0, fork) => {
                 round: prior.round,
                 nodes: prior.nodes,
                 verdict: prior.verdict,
+                precheck: prior.precheck,
+                unchanged: prior.unchanged,
                 diffs: prior.diffs,
                 syntax: prior.syntax,
                 rehearsal: prior.rehearsal,
@@ -14636,16 +14685,17 @@ window.makeExample = (index = 0, fork) => {
       const step = async (key, ctx, n = r.nodes[key]) => {
         guard();
         if (unit) ctx = delivery(key, { ...ctx, unit, brief: unit === 'shared' ? brief : undefined });
-        if (team) {
-          n.provider = ['plan', 'decide'].includes(key) ? 'claude' : 'codex';
-          let sent = false;
+        const tracked = this.trackDispatch && !reference;
+        let sent = false;
+        if (team || tracked) {
+          if (team) n.provider = ['plan', 'decide'].includes(key) ? 'claude' : 'codex';
           ctx = {
             ...ctx,
             dispatched: () => {
               guard();
-              ensure(!sent, '중복 호출');
+              ensure(!sent && n.state === 'running', '중복 호출');
               sent = true;
-              r.counts[n.provider]++;
+              if (team) r.counts[n.provider]++;
               r.calls++;
               this.emit();
             },
@@ -14653,7 +14703,7 @@ window.makeExample = (index = 0, fork) => {
         }
         n.state = 'running';
         n.begin = this.now();
-        if (!reference && !team) r.calls++;
+        if (!reference && !team && !tracked) r.calls++;
         this.emit();
         try {
           const response = reference
@@ -14667,6 +14717,7 @@ window.makeExample = (index = 0, fork) => {
                 ctx
               );
           guard();
+          ensure(!tracked || sent, '호출 기록을 확인할 수 없습니다.');
           if (Number.isFinite(response.cost) && response.cost >= 0) {
             n.cost = response.cost;
             r.spent += response.cost;
@@ -14783,23 +14834,43 @@ window.makeExample = (index = 0, fork) => {
           r.diffs = output
             .filter((f) => f.changes.length)
             .map((f) => ({ name: f.name, changes: f.changes }));
-          const ctx = { goal, rules, files: output, plan, proposal, feedback: r.feedback, team };
-          const [audit, verify] = await Promise.all([step('audit', ctx), step('verify', ctx)]);
-          const decision = await step('decide', { ...ctx, audits: { audit, verify }, reports });
-          guard();
-          r.verdict = verdict(r.nodes);
-          if (team && decision.next !== 'accept' && r.verdict === 'clear') r.verdict = 'check';
-          const result = await this.inspect(r, output);
-          guard();
+          let result, decision;
+          // Repair needs independent feedback and the coordinator's direction. Otherwise
+          // check the merged candidate before sending it to either reviewer.
+          if (!repair) {
+            result = await this.inspect(r, output);
+            guard();
+            const reason = patchIssue(result) || (result.syntax?.errors.length ? 'syntax' : null);
+            if (reason) {
+              r.precheck = reason;
+              r.verdict = 'block';
+              for (const key of ['audit', 'verify', 'decide']) r.nodes[key].state = 'cancelled';
+            }
+          }
+          if (!r.precheck) {
+            const ctx = { goal, rules, files: output, plan, proposal, feedback: r.feedback, team };
+            const [audit, verify] = await Promise.all([step('audit', ctx), step('verify', ctx)]);
+            decision = await step('decide', { ...ctx, audits: { audit, verify }, reports });
+            guard();
+            r.verdict = verdict(r.nodes);
+            if (team && decision.next !== 'accept' && r.verdict === 'clear') r.verdict = 'check';
+            if (repair) result = await this.inspect(r, output);
+            else if (result.recheck) {
+              const { ok, stale } = await result.recheck();
+              result = { ...result, ok, stale };
+            }
+            guard();
+          }
           r.stale = !!result.stale;
           r.patch = result.patch;
-          r.patchOK = !!result.ok;
+          r.patchOK = !patchIssue(result);
           r.syntax = result.syntax;
           r.rehearsal = result.rehearsal;
           if (r.syntax?.errors.length) r.verdict = 'block';
           const previous = r.history.at(-1);
           if (
             previous?.verdict === 'block' &&
+            (previous.unchanged || !['stale', 'patch', 'rehearsal'].includes(previous.precheck)) &&
             JSON.stringify(previous.diffs) === JSON.stringify(r.diffs)
           ) {
             r.verdict = 'block';
@@ -15212,6 +15283,7 @@ window.attachScenario = function (api) {
   };
   api.delegate = async (req) => {
     const route = api.inspect().routing;
+    if (!req.team && !route.privateClaude) throw Error('업무에 맞는 Claude 프로필을 확인하세요.');
     if (req.team && route.scope !== 'personal') {
       if (
         req.unit !== 'shared' ||
@@ -15227,6 +15299,7 @@ window.attachScenario = function (api) {
       )
         throw Error('공유할 작업을 다시 검토하세요.');
       permit = null;
+      if (route.kind === 'personal') req = { ...req, goal: req.brief, rules: '' };
     }
     if (running || engine.running) throw Error('다른 작업이 진행 중입니다.');
     const prior = req.previous ? engine.current : null;
@@ -18260,6 +18333,12 @@ window.raceLab = async function (count) {
     cycles: 1,
     days: 1,
   });
+  // Decimal telemetry can turn strict equality into a tiny positive residue
+  // (for example 100 - 68.8 - 0.2). Never use rounding noise to admit a turn.
+  function margin(left, required) {
+    const delta = left - required;
+    return Math.abs(delta) < 1e-10 ? 0 : delta;
+  }
   function quotaLevel(limited, held, incomplete, fullFits) {
     if (limited) return 'limited';
     if (held) return 'wait';
@@ -18267,6 +18346,9 @@ window.raceLab = async function (count) {
     return fullFits ? 'normal' : 'short';
   }
   function project(data = {}, reserve = 15, now = Date.now(), learned) {
+    // A project with a lower safety setting cannot spend a running team's margin.
+    const requestedReserve = reserve;
+    if (data.holdReserve) reserve = Math.max(reserve, data.holdReserve);
     const active = data.single ? keys.slice(0, 1) : keys;
     const rows = active.map((k, i) => {
       const x = data.windows?.[k];
@@ -18284,7 +18366,15 @@ window.raceLab = async function (count) {
       const status =
         x.reset <= now ? 'elapsed' : now - x.at >= 10 * minute || x.at > now ? 'stale' : 'fresh';
       const pending = data.pending?.[i] || 0;
-      return { label, status, ...x, pending, left: Math.max(0, 100 - x.used - pending) };
+      const held = data.held?.[i] || 0;
+      return {
+        label,
+        status,
+        ...x,
+        pending,
+        ...(held ? { held } : {}),
+        left: Math.max(0, 100 - x.used - pending - held),
+      };
     });
     const cost = (kind, i, forecast = learned) =>
       Math.max(
@@ -18292,13 +18382,15 @@ window.raceLab = async function (count) {
         kind === 'normal' && valid(forecast?.[i]) ? forecast[i] : 0,
         kind === 'normal' || kind === 'short' ? data.peak?.[i] || 0 : 0
       );
-    const press = rows.filter((x, i) => x.left !== undefined && x.left <= reserve + cost('short', i));
+    const press = rows.filter(
+      (x, i) => x.left !== undefined && margin(x.left, reserve + cost('short', i)) <= 0
+    );
     const held = press.filter((x) => x.reset > now);
     const wake = held.length ? Math.max(...held.map((x) => x.reset)) : 0;
     const normalAt = Math.max(
       0,
       ...rows
-        .filter((x, i) => x.reset > now && x.left <= reserve + cost('normal', i))
+        .filter((x, i) => x.reset > now && margin(x.left, reserve + cost('normal', i)) <= 0)
         .map((x) => x.reset)
     );
     const incomplete = data.unverified || rows.some((x) => x.status !== 'fresh');
@@ -18308,7 +18400,7 @@ window.raceLab = async function (count) {
         !held.length &&
         !data.limited &&
         !incomplete &&
-        rows.every((x, i) => x.left > reserve + estimate[i]);
+        rows.every((x, i) => margin(x.left, reserve + estimate[i]) > 0);
       const action = { kind: k, ok, estimate };
       if (k === 'normal' && learned) {
         // Only the historical adjustment is removed. Current peak and reservations stand.
@@ -18320,7 +18412,11 @@ window.raceLab = async function (count) {
     const level = quotaLevel(data.limited, held.length, incomplete, actions[0].ok);
     const why = {
       limited: (data.provider === 'codex' ? 'Codex' : 'Claude Code') + ' 한도에 도달했습니다.',
-      wait: held.map((x) => x.label).join(' · ') + ' 한도가 부족해 자동 호출을 보류합니다.',
+      wait:
+        held.map((x) => x.label).join(' · ') +
+        (held.some((x) => x.held)
+          ? ' · 협업 보호분을 빼면 여유가 부족합니다. 협업 후 다시 확인하세요.'
+          : ' 한도가 부족해 자동 호출을 보류합니다.'),
       unknown: rows.some((x) => x.status === 'elapsed')
         ? '초기화 시각 경과 · 새 사용률을 확인하세요.'
         : data.provider === 'codex'
@@ -18338,6 +18434,8 @@ window.raceLab = async function (count) {
       wake,
       normalAt,
       reserve,
+      ...(data.holdReserve ? { holdReserve: data.holdReserve } : {}),
+      ...(requestedReserve < reserve ? { requestedReserve } : {}),
       actions,
       ...(data.unverified ? { unverified: true } : {}),
     };
@@ -18413,15 +18511,17 @@ window.raceLab = async function (count) {
         r.used <= 100 &&
         valid(r.pending) &&
         r.pending >= 0 &&
-        r.left === Math.max(0, 100 - r.used - r.pending);
+        valid(r.held ?? 0) &&
+        (r.held ?? 0) >= 0 &&
+        r.left === Math.max(0, 100 - r.used - r.pending - (r.held ?? 0));
       const left = fresh ? r.left : null;
       return {
         label: r.label,
         status: r.status,
         left,
         after: left,
-        normalMargin: fresh ? left - (reserve + full[i]) : null,
-        shortMargin: fresh ? left - (reserve + check[i]) : null,
+        normalMargin: fresh ? margin(left, reserve + full[i]) : null,
+        shortMargin: fresh ? margin(left, reserve + check[i]) : null,
         normalBeforeShortMargin: null,
       };
     });
@@ -18435,9 +18535,9 @@ window.raceLab = async function (count) {
     function debit(cost) {
       rows.forEach((r, i) => {
         pending[i] += cost[i];
-        r.after = 100 - source[i].used - pending[i];
-        r.normalMargin = r.after - (reserve + full[i]);
-        r.shortMargin = r.after - (reserve + check[i]);
+        r.after = 100 - source[i].used - pending[i] - (source[i].held ?? 0);
+        r.normalMargin = margin(r.after, reserve + full[i]);
+        r.shortMargin = margin(r.after, reserve + check[i]);
       });
     }
     while (true) {
@@ -18481,19 +18581,40 @@ window.raceLab = async function (count) {
     });
     return { normal, short, total: normal + short, stop, rows, limiting };
   }
+  // The last call must clear the short-turn guard, even after a large recent peak.
+  // Apply that margin once per team, never as a debit for each call.
+  function delegationCost(count, estimate, short) {
+    return (count - 1) * estimate + Math.max(estimate, short);
+  }
   // Native reservations and the estimates in the launch sheet use the same strict margin.
   function fitsDelegation(view, count) {
     const a = view?.actions?.find((x) => x.kind === 'delegate');
+    const short = view?.actions?.find((x) => x.kind === 'short');
     return !!(
       Number.isSafeInteger(count) &&
       count > 0 &&
       a?.ok &&
       view.rows.length > 0 &&
       view.rows.length === a.estimate.length &&
-      view.rows.every((r, i) => r.status === 'fresh' && r.left > view.reserve + a.estimate[i] * count)
+      view.rows.every(
+        (r, i) =>
+          r.status === 'fresh' &&
+          margin(r.left, view.reserve + delegationCost(count, a.estimate[i], short?.estimate?.[i])) > 0
+      )
     );
   }
-  return { keys, costs, normalize, project, decision, horizon, defaults, options, fitsDelegation };
+  return {
+    keys,
+    costs,
+    normalize,
+    project,
+    decision,
+    horizon,
+    defaults,
+    options,
+    fitsDelegation,
+    delegationCost,
+  };
 });
 
 </script>
@@ -19143,7 +19264,7 @@ window.raceLab = async function (count) {
           'Claude',
           'route',
           '목표와 허용 파일을 좁힙니다.',
-          'Claude Code 프로젝트에서 새 작업을 열고 목표, 지켜야 할 제약, 대상 파일 1~8개를 고릅니다. Claude가 담당 범위와 완료 조건을 제시합니다. 기본 설정에서는 배정 승인 후에 Codex로 넘깁니다.',
+          'Claude Code 프로젝트에서 대상 파일 1~8개와 목표를 지정하세요. 회사 업무에서 Gmail을 쓸 때는 두 서비스에 허용된 공개 지시만 입력합니다. Claude가 담당 범위와 완료 조건을 제시하면 배정을 검토하세요.',
           '위임 검토 → 새 작업 → 멀티 세션 협업',
           'team',
           '실제 실행에는 두 CLI와 인증, 구독 여유, 허용된 파일 범위가 필요합니다. 두 서비스로 전송 가능한 코드인지 먼저 확인하세요.'
@@ -19212,11 +19333,15 @@ window.raceLab = async function (count) {
       notes: [
         [
           '개인 Gmail과 회사 Claude를 나눠 쓰려면',
-          '상단 구독 → 계정과 업무 범위에서 프로젝트를 분류하세요. 회사 이메일 도메인을 등록하고 미리 로그인한 Claude 설정 폴더를 지정합니다. 다른 프로젝트에는 다른 프로필을 연결할 수 있습니다. Gmail과 Googlemail은 개인으로 구분합니다.',
+          '상단 구독 → 계정과 업무 범위에서 프로젝트를 분류하세요. 회사 이메일 도메인을 등록하고 미리 로그인한 Claude 설정 폴더를 지정합니다. Gmail과 Googlemail은 개인으로 구분합니다. 미분류 폴더는 수동 Claude 작업만 가능합니다. 편집 후 자동 검토, 예약 브리핑, 오토파일럿에는 업무 구분과 일치하는 계정이 필요합니다.',
         ],
         [
           '회사 업무에서 Codex가 받는 내용은 무엇인가요?',
-          '민감한 작업은 Claude 단독으로 진행합니다. 승인된 독립 작업은 공개 지시를 따로 쓰고 파일 원문을 미리 봅니다. 구현자는 배정 파일만, 검토자는 선택 파일 전체의 변경 결과와 편집 내역을 받습니다. Claude용 목표와 제약, 배정 문장은 보내지 않습니다. 자동 재작업은 꺼집니다.',
+          '내부 작업은 승인된 회사 Claude 단독으로 진행합니다. 외부 공유가 허용된 독립 작업은 공개 지시를 따로 쓰고 파일 원문을 미리 봅니다. 구현자는 배정 파일만, 검토자는 선택 파일 전체의 변경 결과와 편집 내역을 받습니다. 내부 목표와 제약, 배정 문장은 보내지 않습니다. 자동 재작업은 꺼집니다.',
+        ],
+        [
+          '회사 업무인데 Gmail로 로그인했다면',
+          '핵심 세션, 단독 위임과 자동 보조 작업에는 회사 Claude가 필요합니다. 개인 Claude와 개인 Codex 모두에 공유할 수 있는 단위는 멀티 세션 협업에서 공개 지시와 파일을 확인하세요. Claude 한도 정보가 없으면 같은 Gmail 프로필로 개인 프로젝트에서 한도 보호를 켜고 사용량을 확인하세요.',
         ],
         [
           '전송이 차단되면',
@@ -19232,7 +19357,11 @@ window.raceLab = async function (count) {
         ],
         [
           '구현을 1세션으로 줄여도 유지되는 역할',
-          '코드 검토와 테스트 검토 두 세션은 유지됩니다. 구현 상한만 바뀝니다. 프로젝트 자동 호출 한도와 두 구독의 여유는 별도로 적용됩니다.',
+          '코드 검토와 테스트 검토 두 세션은 유지됩니다. 구현을 시작할 때 이번 종합 판단까지 필요한 두 구독의 예상량을 함께 확보합니다. 협업이 끝나면 미사용분을 돌려줍니다. 오토파일럿에서 협업 보호분과 안전 여유를 확인하세요.',
+        ],
+        [
+          '독립 검토가 미실행으로 표시되면',
+          '자동 수정을 끈 작업은 검토 전에 구문과 패치 적용·복원을 확인합니다. 검사에서 차단된 변경안은 실행 내역과 오류 위치를 확인하세요. 구문 검사를 지원하지 않는 파일은 검사 제외로 표시합니다.',
         ],
       ],
       links: ['autopilot', 'evidence', 'help'],
@@ -19844,6 +19973,7 @@ function settings() {
 }
 function newHelper(seed) {
   if (isCodex()) return subscriptions.open();
+  if (!routingUI.privateClaude()) return routingUI.open();
   if (!info.review) return settings();
   const select = node('select'),
     a = node('textarea');
@@ -20291,6 +20421,7 @@ function showAgents() {
     state.active,
     state.seen,
     state.provider,
+    routingUI.automaticClaude(),
     !!WeaveChecks.budget(state).left,
     api.secondary,
   ]);
@@ -20306,8 +20437,16 @@ function showAgents() {
   const capped = !WeaveChecks.budget(state).left;
   $('arm').disabled =
     !state.armed &&
-    (capped || !!api.secondary || isCodex() || !state.active || !state.seen || !info.review);
+    (capped ||
+      !!api.secondary ||
+      isCodex() ||
+      !routingUI.automaticClaude() ||
+      !state.active ||
+      !state.seen ||
+      !info.review);
   if (capped) $('armHint').textContent = '자동 호출 한도 소진';
+  if (!state.armed && !isCodex() && !routingUI.automaticClaude())
+    $('armHint').textContent = '업무 구분과 Claude 계정 확인 필요';
 }
 function sync(s) {
   if (!s) return;
@@ -20906,6 +21045,7 @@ async function openFolder() {
 }
 async function begin(resume) {
   if (loading) return;
+  if (!isCodex() && !routingUI.privateClaude()) return routingUI.open();
   loading = true;
   try {
     show($('launch'), false);
@@ -21938,6 +22078,13 @@ const routingUI = (() => {
   const scope = (r) => scopes[r?.scope] || scopes.unset;
   const kind = (r) => kinds[r?.kind] || kinds.unknown;
   const direct = () => state.routing?.scope === 'personal' || (example && !state.routing);
+  // The host classifies the active login. These checks only guide the UI.
+  const privateClaude = () => state.routing?.privateClaude === true;
+  const automaticClaude = () => privateClaude() && ['personal', 'work'].includes(state.routing.scope);
+  const privateHint = () =>
+    state.routing?.scope === 'work'
+      ? '내부 작업은 계정·업무 설정에서 회사 도메인과 Claude 프로필을 확인하세요.'
+      : '계정·업무 설정에서 이 프로젝트에 맞는 Claude 프로필을 확인하세요.';
   function teamText(s, k) {
     if (!['personal', 'work'].includes(s)) return '업무 구분 필요';
     if (!['personal', 'company'].includes(k)) return 'Claude 계정 확인 필요';
@@ -22024,9 +22171,11 @@ const routingUI = (() => {
     const preview = node('div', 'routeRules');
     const heading = node('strong');
     const directRule = node('b'),
+      privateRule = node('b'),
       teamRule = node('b');
     preview.append(
       heading,
+      group('', node('span', '', 'Claude 핵심 세션과 단독 위임'), privateRule),
       group('', node('span', '', 'Codex 핵심 세션'), directRule),
       group('', node('span', '', 'Claude 지휘 · Codex 협업'), teamRule),
       group('', node('span', '', '민감한 단위 작업'), node('b', '', 'Codex 배정 금지'))
@@ -22070,6 +22219,16 @@ const routingUI = (() => {
       putText(status, 'Claude · ' + kind(saved));
       putText(why, reasons[saved.reason] || reasons.unchecked);
       putText(heading, dirty ? '저장 후 예상 범위 · Codex 개인 전용' : '현재 범위 · Codex 개인 전용');
+      putText(
+        privateRule,
+        !dirty && saved.privateClaude
+          ? '사용 가능'
+          : dirty
+            ? '저장 후 계정 확인'
+            : type.value === 'work'
+              ? '회사 Claude 필요'
+              : '계정 확인 필요'
+      );
       putText(directRule, type.value === 'personal' ? '개인 계정 확인 후 허용' : '차단');
       putText(teamRule, teamText(type.value, known));
       domain.setAttribute('aria-invalid', String(invalid));
@@ -22173,7 +22332,7 @@ const routingUI = (() => {
         : { company: '회사 Claude', personal: 'Gmail Claude', unknown: 'Claude 계정 미확인' }[actor];
     return [scopes[scope], user].filter(Boolean).join(' · ');
   }
-  return { summary, open, sync, direct, label };
+  return { summary, open, sync, direct, label, privateClaude, automaticClaude, privateHint };
 })();
 
 </script>
@@ -22222,6 +22381,15 @@ const subscriptions = (() => {
       now
     );
   }
+  // The displayed balance has already deducted the undispatched stages.
+  // Keep this separate from requests already sent but not yet observed.
+  function holdText(view) {
+    const held = view.rows
+      .filter((r) => r.held > 0)
+      .map((r) => r.label + ' ' + Number(r.held.toFixed(2)) + '%p');
+    if (!held.length) return '';
+    return '협업 보호분 ' + held.join(' · ') + ' 차감 · 안전 여유 ' + view.reserve + '%';
+  }
   function meter(r) {
     const fresh = r.status === 'fresh' && Date.now() < r.reset && Date.now() - r.at < 600000;
     const b = node('b');
@@ -22238,14 +22406,16 @@ const subscriptions = (() => {
       node(
         'small',
         '',
-        fresh ? fmt(r.reset) + ' 초기화 예정' + (r.pending ? ' · 예약분 반영' : '') : '새 관측값 대기'
+        fresh
+          ? fmt(r.reset) + ' 초기화 예정' + (r.pending ? ' · 미반영 요청 차감' : '')
+          : '새 관측값 대기'
       )
     );
   }
   function card(k) {
     const codex = k === 'codex',
       current = k === provider(),
-      restricted = codex && !routingUI.direct();
+      restricted = codex ? !routingUI.direct() : !routingUI.privateClaude();
     const title = group(
       'subLine',
       node('strong', '', names[k]),
@@ -22270,8 +22440,10 @@ const subscriptions = (() => {
           ? 'ConPTY · 예시'
           : 'CLI · ConPTY'
         : 'claude.exe 설치 필요';
-    const values = quota(k).rows;
-    selected.append(title, node('span', 'subStatus', status), ...values.map(meter));
+    const view = quota(k);
+    selected.append(title, node('span', 'subStatus', status), ...view.rows.map(meter));
+    const held = holdText(view);
+    if (held) selected.append(node('small', 'subFoot', held));
     const actions = group('subActions');
     if (!current) {
       const pick = button(names[k] + ' 선택', async () => {
@@ -22355,7 +22527,12 @@ const subscriptions = (() => {
         node(
           'p',
           'subFoot',
-          '한도 보호를 켠 Claude 세션에서 사용량을 확인하세요. 협업은 위임 검토에서 시작합니다. 민감한 작업은 Claude 단독으로 진행하세요.'
+          routingUI.privateClaude()
+            ? '한도 보호를 켠 Claude 세션에서 사용량을 확인하세요. 위임 검토에서 협업을 시작합니다. 내부용 작업은 승인된 회사 Claude로만 진행하세요.'
+            : routingUI.privateHint() +
+                (state.routing?.scope === 'work' && state.routing?.kind === 'personal'
+                  ? ' 개인 계정으로는 위임 검토에서 공유 승인한 단위만 진행할 수 있습니다.'
+                  : '')
         )
       );
     const actions = [];
@@ -22379,7 +22556,10 @@ const subscriptions = (() => {
           },
           resume || !state.session ? 'primary' : ''
         );
-        go.disabled = !!state.checking || !info[provider()] || (isCodex() && !routingUI.direct());
+        go.disabled =
+          !!state.checking ||
+          !info[provider()] ||
+          (isCodex() ? !routingUI.direct() : !routingUI.privateClaude());
         actions.push(go);
       }
     } else actions.push(button('작업실로 돌아가기', hide, 'primary'));
@@ -22394,6 +22574,7 @@ const subscriptions = (() => {
     render();
   }
   async function draft(message) {
+    if (!isCodex() && !routingUI.privateClaude()) throw Error(routingUI.privateHint());
     if (isCodex() && $('demoInput').value.trim()) throw Error('작성 중인 입력을 먼저 정리하세요.');
     const result = await api.draft(message);
     if (isCodex() && typeof result === 'string') $('demoInput').value = result;
@@ -22423,8 +22604,13 @@ const subscriptions = (() => {
     $('demoInput').placeholder = codex
       ? 'Codex에 요청  ·  Enter 전송  /  Shift+Enter 줄바꿈'
       : '예시 명령 입력  ·  /help';
-    $('newHelper').disabled = codex;
-    $('newHelper').title = codex ? '독립 검토는 Claude Code 전용입니다.' : '독립 검토 요청';
+    const restricted = !routingUI.privateClaude();
+    $('newHelper').disabled = codex || restricted;
+    $('newHelper').title = codex
+      ? '독립 검토는 Claude Code 전용입니다.'
+      : restricted
+        ? routingUI.privateHint()
+        : '독립 검토 요청';
     if (codex) {
       show($('prompt'), state.active);
       const restricted = !routingUI.direct();
@@ -22451,7 +22637,12 @@ const subscriptions = (() => {
       $('signal').textContent = example ? '예시' : state.active ? 'Codex' : '로컬';
       $('interrupt').title = '현재 Codex 요청 중단';
     } else {
-      $('resume').disabled = false;
+      $('resume').disabled = restricted;
+      if (restricted) {
+        $('start').disabled = true;
+        $('runTitle').textContent = 'Claude 계정 확인 필요';
+        $('runText').textContent = routingUI.privateHint();
+      }
       $('interrupt').title = 'Esc 전송';
     }
     if ($('dialog').open && $('subPanel')) render();
@@ -22463,7 +22654,7 @@ const subscriptions = (() => {
     $('demoInput').value = '';
     if (example) api.unsent = '';
   }
-  return { sync, open, draft, clearDrafts, quota };
+  return { sync, open, draft, clearDrafts, quota, holdText };
 })();
 
 </script>
@@ -23380,10 +23571,12 @@ const flightUI = (() => {
       [40, 51, 95],
       [74, 51, 95],
       [5, 48, 299],
+      [65, 50, 75],
     ][step];
     const view = R.project(
       {
         provider: state.provider,
+        ...(step === 9 ? { held: [8, 2], holdReserve: 20 } : {}),
         windows: {
           five_hour: {
             used: isCodex() && !step ? 19 : a,
@@ -23458,7 +23651,13 @@ const flightUI = (() => {
           const fill = node('span');
           if (r.status === 'fresh') {
             fill.style.width = Math.max(0, Math.min(100, r.left)) + '%';
-            reading.title = '초기화 예정 ' + when(r.reset) + ' · 안전 여유 ' + v.reserve + '%';
+            reading.title =
+              '초기화 예정 ' +
+              when(r.reset) +
+              ' · 안전 여유 ' +
+              v.reserve +
+              '%' +
+              (r.held ? ' · 협업 보호분 ' + Number(r.held.toFixed(2)) + '%p 차감' : '');
             const reset = node('small', 'quotaReset', when(r.reset) + ' 초기화 예정');
             reading.append(reset);
             bar.dataset.tone =
@@ -23564,6 +23763,7 @@ const flightUI = (() => {
       ].map((v, i) => [i, v])
     );
     scenario.id = 'flightScenario';
+    scenario.add(new Option('다른 협업의 검토 여유 확보', '9'), scenario.options[8]);
     leftSide.append(
       node('h3', '', '진행 기준'),
       field('작업 방향', direction),
@@ -23598,7 +23798,7 @@ const flightUI = (() => {
       node(
         'p',
         'flightFoot',
-        '미반영 요청은 미리 차감합니다. 추가 소모와 초기화를 가정하지 않은 추정치이며 실행 전에 다시 확인합니다.'
+        '미반영 요청과 진행 중인 협업의 남은 단계는 미리 차감합니다. 다른 앱과 기기에서의 추가 사용량은 예측할 수 없습니다.'
       ),
       status
     );
@@ -23690,6 +23890,8 @@ const flightUI = (() => {
               single: current.view.rows.length === 1,
               unverified: current.view.unverified,
               pending: current.view.rows.map((x) => x.pending || 0),
+              held: current.view.rows.map((x) => x.held || 0),
+              holdReserve: current.view.holdReserve,
               peak: current.view.actions
                 .find((a) => a.kind === 'short')
                 .estimate.map((x, i) => (x > R.costs.short[i] ? x : 0)),
@@ -23726,9 +23928,9 @@ const flightUI = (() => {
         const bar = node('div', 'flightBar'),
           value = node('b');
         value.style.width = (r.status === 'fresh' ? r.left : 0) + '%';
-        bar.style.setProperty('--safety', plan.reserve + '%');
+        bar.style.setProperty('--safety', view.reserve + '%');
         bar.append(value, node('i'));
-        if (r.left <= plan.reserve + view.actions[1].estimate[i]) line.classList.add('warning');
+        if (r.left <= view.reserve + view.actions[1].estimate[i]) line.classList.add('warning');
         line.append(
           row('flightTitle', node('strong', '', r.label + ' 잔여'), flex(), node('b', '', left(r))),
           bar,
@@ -23739,6 +23941,7 @@ const flightUI = (() => {
               ? '사용 ' +
                   round(r.used) +
                   (r.pending ? ' · 미반영 ' + Number(r.pending.toFixed(2)) + '%p' : '') +
+                  (r.held ? ' · 협업 보호분 ' + Number(r.held.toFixed(2)) + '%p' : '') +
                   ' · ' +
                   time(r.at) +
                   ' 관측 · ' +
@@ -23748,6 +23951,19 @@ const flightUI = (() => {
           )
         );
         meters.append(line);
+      }
+      if (view.holdReserve) {
+        meters.append(
+          node(
+            'p',
+            'flightFoot',
+            '현재 안전 여유 ' +
+              view.reserve +
+              '% · 협업 중에는 최소 ' +
+              view.holdReserve +
+              '%를 남깁니다. 사용하지 않은 보호분은 협업이 끝나면 풀립니다.'
+          )
+        );
       }
       const next = R.decision(
         view,
@@ -23785,28 +24001,33 @@ const flightUI = (() => {
       }
       const gap = WeaveCriteria.summary(state);
       const hold = WeaveChecks.hold(state) || gap.hold;
-      const why = !state.active
-        ? '세션을 먼저 시작하세요.'
-        : !current.enabled
-          ? '다음 연결 시 Hooks와 구독 한도 보호를 켜세요.'
-          : !state.seen
-            ? '세션 연결 대기'
-            : isCodex() && state.phase !== 'ready'
-              ? 'Codex 응답 대기'
-              : !state.goal
-                ? '목표를 먼저 설정하세요.'
-                : state.phase === 'approval'
-                  ? '권한 확인 대기'
-                  : state.armed || state.coach?.remaining
-                    ? '브리핑 또는 편집 후 검토 예약을 먼저 해제하세요.'
-                    : (state.coach?.override || state.coach?.global)?.mode === 'watch'
-                      ? '개입 설정이 관찰 전용입니다.'
-                      : hold ||
-                        (!WeaveChecks.budget(state).left
-                          ? '프로젝트 자동 호출 한도 소진'
-                          : !['normal', 'short'].includes(view.level)
-                            ? view.why
-                            : '');
+      const why =
+        !isCodex() && !routingUI.privateClaude()
+          ? routingUI.privateHint()
+          : !isCodex() && !routingUI.automaticClaude()
+            ? '자동 진행 전에 계정과 업무 범위에서 프로젝트를 분류하세요.'
+            : !state.active
+              ? '세션을 먼저 시작하세요.'
+              : !current.enabled
+                ? '다음 연결 시 Hooks와 구독 한도 보호를 켜세요.'
+                : !state.seen
+                  ? '세션 연결 대기'
+                  : isCodex() && state.phase !== 'ready'
+                    ? 'Codex 응답 대기'
+                    : !state.goal
+                      ? '목표를 먼저 설정하세요.'
+                      : state.phase === 'approval'
+                        ? '권한 확인 대기'
+                        : state.armed || state.coach?.remaining
+                          ? '브리핑 또는 편집 후 검토 예약을 먼저 해제하세요.'
+                          : (state.coach?.override || state.coach?.global)?.mode === 'watch'
+                            ? '개입 설정이 관찰 전용입니다.'
+                            : hold ||
+                              (!WeaveChecks.budget(state).left
+                                ? '프로젝트 자동 호출 한도 소진'
+                                : !['normal', 'short'].includes(view.level)
+                                  ? view.why
+                                  : '');
       const invalid = !reserve.value || !reserve.validity.valid;
       submit.disabled = invalid || !direction.value.trim() || (!example && (!!why || liveState.armed));
       if (invalid) {
@@ -23880,7 +24101,8 @@ const flightUI = (() => {
             'tiny'
           );
           act.disabled =
-            state.active && (state.phase !== 'ready' || !['normal', 'short'].includes(view.level));
+            (isCodex() ? !routingUI.direct() : !routingUI.privateClaude()) ||
+            (state.active && (state.phase !== 'ready' || !['normal', 'short'].includes(view.level)));
           point.append(act);
         } else if (!x.same)
           point.append(node('small', '', '현재 목표 또는 세션이 달라 직접 확인이 필요합니다.'));
@@ -27040,6 +27262,7 @@ const monitor = (() => {
       state.learning?.revision,
       state.learnedRisk,
       usage?.level,
+      routingUI.privateClaude(),
       usage?.actions,
       state.flight?.armed,
       a,
@@ -27286,7 +27509,10 @@ const monitor = (() => {
       );
     if (c.status === 'working')
       actions.append(action('AI 브리핑 중 · 중단', () => api.cancelCoach(), 'wide', 'stop'));
-    else {
+    else if (!routingUI.privateClaude()) {
+      actions.append(action('Claude 계정·업무 설정', () => routingUI.open(), 'wide', 'lock'));
+      return;
+    } else {
       const main = action(
         example ? 'AI 브리핑 체험' : 'AI 브리핑 요청',
         briefDialog,
@@ -27374,7 +27600,10 @@ const monitor = (() => {
       },
       'primary'
     );
-    put.disabled = state.phase !== 'ready' || !state.active;
+    put.disabled =
+      state.phase !== 'ready' ||
+      !state.active ||
+      (isCodex() ? !routingUI.direct() : !routingUI.privateClaude());
     modal(
       '핵심 세션에 전달할 내용',
       [
@@ -27434,6 +27663,7 @@ const monitor = (() => {
   }
   function briefDialog(include = false) {
     if (isCodex()) return subscriptions.open();
+    if (!routingUI.privateClaude()) return routingUI.open();
     const area = node('textarea');
     area.maxLength = 1600;
     area.rows = 5;
@@ -27568,6 +27798,7 @@ const monitor = (() => {
         !L.abstain(proposed);
       amount.disabled =
         isCodex() ||
+        !routingUI.automaticClaude() ||
         !eligible ||
         !state.active ||
         !state.seen ||
@@ -27595,13 +27826,15 @@ const monitor = (() => {
       );
       armNote.textContent = isCodex()
         ? 'Codex에서는 위 방향을 로컬 제안에 사용합니다. 자동 진행은 오토파일럿에서 설정하세요.'
-        : WeaveChecks.hold(state)
-          ? '테스트 검증에서 결과를 확인한 뒤 예약하세요.'
-          : gap.hold
-            ? gap.hold + ' 예약 브리핑과 자동 초안 준비를 보류합니다. 직접 요청은 가능합니다.'
-            : example
-              ? '예약 체험은 흐름 재생에서 동작하며 모델 호출이 없습니다.'
-              : '예약은 자동 준비와 Hooks 연결이 필요합니다. 실패 조건은 도구 실패 이벤트 기준입니다. 다음 요청부터 목표·방향·이벤트만 전송하며 원문은 제외합니다. 저장하면 이전 예약이 해제됩니다.';
+        : !routingUI.automaticClaude()
+          ? routingUI.privateHint()
+          : WeaveChecks.hold(state)
+            ? '테스트 검증에서 결과를 확인한 뒤 예약하세요.'
+            : gap.hold
+              ? gap.hold + ' 예약 브리핑과 자동 초안 준비를 보류합니다. 직접 요청은 가능합니다.'
+              : example
+                ? '예약 체험은 흐름 재생에서 동작하며 모델 호출이 없습니다.'
+                : '예약은 자동 준비와 Hooks 연결이 필요합니다. 실패 조건은 도구 실패 이벤트 기준입니다. 다음 요청부터 목표·방향·이벤트만 전송하며 원문은 제외합니다. 저장하면 이전 예약이 해제됩니다.';
     }
     function load() {
       const value = scope.value === 'session' ? p() : c.global;
@@ -29221,9 +29454,11 @@ const teamUI = (() => {
     return {
       personal,
       work,
+      solo: routingUI.privateClaude(),
+      publicOnly: work && r.kind === 'personal',
       ready: (personal && r.kind === 'personal') || (work && known),
       mismatch: personal && r.kind === 'company',
-      stamp: JSON.stringify([r.scope, r.kind, r.domain, r.custom]),
+      stamp: JSON.stringify([r.scope, r.kind, r.domain, r.custom, r.privateClaude, r.epoch]),
       scope: work ? '회사 업무' : personal ? '개인 업무' : '업무 미분류',
       account: known
         ? r.kind === 'personal'
@@ -29246,13 +29481,15 @@ const teamUI = (() => {
       original = '';
     const solo = button('Claude 단독', () => pick(false));
     solo.id = 'soloMode';
+    solo.disabled = !policy.solo;
+    if (solo.disabled) solo.title = routingUI.privateHint();
     const multi = button('멀티 세션 협업', () => pick(true));
     multi.id = 'teamMode';
     multi.prepend(icon('route'));
     line.append(solo, multi);
     const usage = elem('div', 'teamUsage');
     usage.title =
-      '최근 관측에서 미반영 예상 사용량과 안전 여유를 고려합니다. 실행 직전에 다시 확인합니다.';
+      '미반영 요청과 진행 중인 협업의 보호분을 뺀 예상 잔여량입니다. 전송 직전에 다시 확인합니다.';
     let selectedPlan;
     function report(plan) {
       selectedPlan = plan;
@@ -29276,7 +29513,12 @@ const teamUI = (() => {
         let note = '',
           low = false;
         if (!fresh || view.unverified) {
-          note = service === 'claude' ? '최근 한도 확인 필요' : '시작 시 한도 확인';
+          note =
+            service === 'claude'
+              ? policy.publicOnly
+                ? '같은 Gmail 프로필로 개인 프로젝트에서 한도 보호를 켜고 사용량을 확인하세요.'
+                : '최근 한도 확인 필요'
+              : '시작 시 한도 확인';
         } else if (plan) {
           const initial = service === 'claude' ? 2 : plan.builders + 2;
           if (!WeaveRunway.fitsDelegation(view, initial)) {
@@ -29290,15 +29532,18 @@ const teamUI = (() => {
             note = '재검토 여유 부족';
           } else note = plan.extra ? '재검토까지 여유 예상' : '첫 검토 여유 예상';
         }
-        descriptions.push({ name, label, note, low });
+        const held = subscriptions.holdText(view);
+        descriptions.push({ name, label, note, low, held });
       }
       const stamp = JSON.stringify(descriptions);
       if (usage.dataset.stamp === stamp) return;
       usage.dataset.stamp = stamp;
       usage.replaceChildren();
-      for (const { name, label, note, low } of descriptions) {
+      for (const { name, label, note, low, held } of descriptions) {
         const status = node('span', low ? 'amber' : '', note);
-        usage.append(elem('div', 'quotaAdvice', node('b', '', name), node('span', '', label), status));
+        const row = elem('div', 'quotaAdvice', node('b', '', name), node('span', '', label), status);
+        if (held) row.append(node('small', 'quotaHold', held));
+        usage.append(row);
       }
     }
     const settings = button('계정·업무 설정', configure, 'tiny');
@@ -29336,6 +29581,11 @@ const teamUI = (() => {
             ? '개인 Codex · 검토한 범위만'
             : '개인 Codex';
       description.className = 'muted';
+      if (!team && !policy.solo) {
+        description.className = 'amber';
+        description.textContent = routingUI.privateHint();
+        return;
+      }
       if (team && !policy.ready) {
         description.className = 'amber';
         description.textContent = policy.mismatch
@@ -29343,9 +29593,14 @@ const teamUI = (() => {
           : '협업하려면 계정·업무 설정에서 업무 구분과 Claude 계정을 먼저 확인하세요.';
         return;
       }
+      if (policy.publicOnly) {
+        description.textContent =
+          '개인 Claude와 개인 Codex에 모두 공유해도 되는 자료만 선택하세요. 내부 작업에는 회사 Claude가 필요합니다.';
+        return;
+      }
       if (policy.work) {
         description.textContent = team
-          ? '민감한 업무는 Claude 단독으로 분리하세요. 아래 목표와 제약은 Claude에만 보냅니다. 개인 계정 사용이 허용되는지도 확인하세요.'
+          ? '목표와 제약은 회사 Claude에만 보냅니다. 선택한 파일과 공개 지시는 개인 Codex에도 전달됩니다.'
           : '목표, 제약과 파일을 현재 Claude 계정에 보내도 되는지 확인하세요. 외부 공유가 허용된 작업만 멀티 세션 협업을 선택하세요.';
         return;
       }
@@ -29385,7 +29640,7 @@ const teamUI = (() => {
   }
   // A ticket belongs to one foreground form. Never persist it, put it in
   // the DOM, reuse it across projects, or display a late preview response.
-  function clearance(owner, selection, current, change) {
+  function clearance(owner, selection, current, change, publicOnly) {
     const el = node('section', 'unitClearance'),
       share = node('input'),
       brief = node('textarea'),
@@ -29402,11 +29657,12 @@ const teamUI = (() => {
     manifest.id = 'unitManifest';
     approval.id = 'unitApprove';
     warning.setAttribute('role', 'alert');
+    const recipients = publicOnly ? '개인 Claude와 개인 Codex' : '개인 Codex';
     const approve = elem(
       'label',
       'teamGate',
       approval,
-      '지시와 파일의 이름·내용을 검토했습니다. 민감 정보가 없고 개인 Codex 전송이 허용됩니다.'
+      '지시와 파일의 이름·내용을 검토했습니다. 민감 정보가 없고 ' + recipients + ' 전송이 허용됩니다.'
     );
     let epoch = 0,
       busy = false,
@@ -29460,7 +29716,8 @@ const teamUI = (() => {
             node(
               'strong',
               '',
-              '개인 Codex · ' +
+              recipients +
+                ' · ' +
                 result.files.length +
                 '개 파일 · ' +
                 result.bytes.toLocaleString('ko-KR') +
@@ -29479,7 +29736,10 @@ const teamUI = (() => {
           }
           manifest.append(
             muted(
-              '각 구현자는 배정된 파일만 받습니다. 두 검토자는 선택한 파일 전체의 변경 결과와 수정 전후 내역을 받습니다. Claude의 계획 문장은 전달하지 않습니다. 자동 수정과 재전송은 꺼집니다.'
+              (publicOnly
+                ? '개인 Claude가 이 지시와 파일로 계획하고 변경안과 검토 결과를 종합합니다. '
+                : '') +
+                '각 Codex 구현자는 담당 파일만, 두 검토자는 선택 파일 전체의 변경 결과와 편집 내역을 받습니다. Claude의 계획 문장은 Codex에 전달하지 않습니다.'
             ),
             approve
           );
@@ -29501,7 +29761,12 @@ const teamUI = (() => {
     preview.id = 'unitPreview';
     el.append(
       elem('label', 'teamGate', share, '회사에서 외부 공유를 허용한 독립 작업입니다.'),
-      elem('label', 'setupLabel', node('b', '', 'Codex 공개 지시'), brief),
+      elem(
+        'label',
+        'setupLabel',
+        node('b', '', publicOnly ? 'Claude · Codex 공통 공개 지시' : 'Codex 공개 지시'),
+        brief
+      ),
       muted(
         '회사명, 고객 정보, 내부 도메인, 비밀값을 제거하세요. 선택한 파일의 경로와 원문도 전송 대상입니다.'
       ),
@@ -29535,6 +29800,14 @@ const teamUI = (() => {
         approval.disabled = pending;
       },
       approved: () => matches() && approval.checked && current(),
+      next() {
+        if (busy) return '전송 범위 확인 중';
+        if (!selection().size) return '대상 파일 선택';
+        if (!share.checked) return '외부 공유 허용 여부 확인';
+        if (!brief.value.trim()) return '공개 지시 입력';
+        if (!matches()) return '전송 범위 미리보기';
+        return approval.checked ? '범위 확인 완료' : '전송 범위 확인 필요';
+      },
       request: () => ({ brief: brief.value.trim(), ticket }),
     };
   }
@@ -29594,7 +29867,7 @@ const teamUI = (() => {
           node('p', '', b.brief),
           node('small', 'mono', b.names.join(' · ')),
           muted(
-            '구현은 배정된 파일로, 검토는 선택한 전체 변경안으로 제한합니다. 목표와 제약, Claude의 배정 문장은 포함되지 않습니다.'
+            '구현은 담당 파일로, 검토는 선택한 전체 변경안으로 제한합니다. 내부 목표와 제약, Claude의 배정 문장은 제외합니다.'
           )
         )
       );
@@ -29605,7 +29878,7 @@ const teamUI = (() => {
         '',
         example
           ? '오프라인 예시입니다. 승인하면 각 세션의 작업 과정을 재생합니다.'
-          : 'Codex에 선택한 파일을 보내기 전입니다. 10분 이내에 결정하세요. 한도와 원본을 다시 확인합니다.'
+          : 'Codex 전송 전입니다. 10분 안에 승인하면 원본과 계정을 다시 확인하고 이번 종합 판단까지 두 구독의 여유를 확보합니다.'
       )
     );
     const remain = node('span', 'deadline mono');
@@ -29712,7 +29985,7 @@ const teamUI = (() => {
         ? verdictLabels[flag]
         : run.awaiting && a.k === 'plan'
           ? '승인 대기'
-          : stateLabels[n.state];
+          : stepStatus(r, n);
       const b = button(
         '',
         () => {
@@ -29800,6 +30073,15 @@ const stateLabels = {
   failed: '오류',
   cancelled: '중단',
 };
+const precheckReason = {
+  syntax: '변경안 구문 오류',
+  rehearsal: '패치 적용·복원 결과 불일치',
+  stale: '검증 중 원본 변경',
+  patch: '현재 작업 폴더에 적용 불가',
+};
+const stepStatus = (run, step) =>
+  run.precheck && step.state === 'cancelled' && !step.begin ? '미실행' : stateLabels[step.state];
+const stoppedReviews = '로컬 검사에서 차단해 독립 검토 2건과 종합 판단은 실행하지 않았습니다.';
 const elem = (type, cls, ...children) => {
   const el = node(type, cls);
   el.append(...children);
@@ -29987,7 +30269,7 @@ function chart(r) {
     b.style.left = x + '%';
     b.style.top = y + '%';
     const unit = elem('div', 'node-name', icon(roleIcon[key]), node('b', '', flowLib.roles[key].name));
-    const status = flag ? verdictLabels[flag] : stateLabels[n.state];
+    const status = flag ? verdictLabels[flag] : stepStatus(r, n);
     const line = elem(
       'div',
       'node-status',
@@ -30140,7 +30422,13 @@ function drawInspect(r) {
       body.append(panel);
     }
     if (!body.childElementCount)
-      body.append(node('p', 'padded', '독립 검토가 끝나면 근거를 비교할 수 있습니다.'));
+      body.append(
+        node(
+          'p',
+          'padded',
+          r.precheck ? stoppedReviews : '독립 검토가 끝나면 근거를 비교할 수 있습니다.'
+        )
+      );
     return;
   }
   if (boardPage === 'plan') {
@@ -30193,7 +30481,7 @@ function drawInspect(r) {
         (boardRun.team ? (['plan', 'decide'].includes(key) ? 'Claude · ' : 'Codex · ') : '') +
           flowLib.roles[key].name
       ),
-      node('span', '', stateLabels[n.state]),
+      node('span', '', stepStatus(r, n)),
       flex(),
       node('time', '', n.begin ? time(n.begin) : '—'),
       node('time', '', n.end ? fmtDuration(n.end - n.begin) : '—'),
@@ -30270,7 +30558,8 @@ function handoffBoard() {
     },
     'primary'
   );
-  const canDraft = () => !isCodex() || (root.unit === 'personal' && teamUI.route().personal);
+  const canDraft = () =>
+    isCodex() ? root.unit === 'personal' && teamUI.route().personal : routingUI.privateClaude();
   draft.disabled =
     !canDraft() || !state.active || state.phase !== 'ready' || !!root.archived || root.stale;
   buttons.push(draft);
@@ -30281,7 +30570,7 @@ function handoffBoard() {
       muted(
         canDraft()
           ? '기록은 로컬에 평문 저장됩니다. 초안은 입력 대기 중인 핵심 세션에 한 줄로 넣습니다. Enter는 사용자가 누릅니다.'
-          : '기록은 로컬에 평문 저장됩니다. 이 작업의 내부 지시와 검토 결과를 Codex 입력창으로 옮길 수 없습니다.'
+          : '기록은 로컬에 평문 저장됩니다. 현재 계정으로는 이 작업을 전달할 수 없습니다.'
       ),
     ],
     buttons
@@ -30376,7 +30665,7 @@ function judge(r) {
       '',
       b.unchanged && !past
         ? '이전 차단 사유가 남아 있습니다.'
-        : critical?.summary || '결과를 확인하세요.'
+        : critical?.summary || precheckReason[r.precheck] || '결과를 확인하세요.'
     )
   );
   if (critical) {
@@ -30392,7 +30681,12 @@ function judge(r) {
     'div',
     'suggest',
     elem('div', 'row', icon('fork'), node('strong', '', '권고 조치')),
-    node('p', '', critical?.action || '재검토하세요.')
+    node(
+      'p',
+      '',
+      critical?.action ||
+        (r.precheck ? '원본과 변경 내용을 확인한 뒤 다시 위임하세요.' : '재검토하세요.')
+    )
   );
   content.append(action);
   if (b.repairHeld) content.append(node('p', 'warn', '자동 재작업 보류 · ' + b.repairHeld));
@@ -30480,7 +30774,8 @@ function judge(r) {
     );
     content.append(details);
   }
-  content.append(node('strong', 'review-title', '독립 검토'));
+  if (r.precheck) content.append(node('p', 'warn', stoppedReviews));
+  else content.append(node('strong', 'review-title', '독립 검토'));
   for (const key of ['audit', 'verify']) {
     const d = r.nodes[key].data;
     if (!d) continue;
@@ -30592,7 +30887,9 @@ function mergeDialog(reverse) {
 function freshUnit(b) {
   const policy = teamUI.route();
   return (
-    b.unit === 'shared' || (b.team && (b.unit !== 'personal' || !policy.personal || !policy.ready))
+    b.unit === 'shared' ||
+    (!b.team && !policy.solo) ||
+    (b.team && (b.unit !== 'personal' || !policy.personal || !policy.ready))
   );
 }
 function revisionForm() {
@@ -30733,16 +31030,22 @@ async function startForm(seed, preferTeam = false) {
       present();
     });
   }
-  const mode = teamUI.mode(policy.personal && (preferTeam || !!seed?.team), update, policy, configure);
+  const mode = teamUI.mode(
+    policy.publicOnly || (policy.personal && (preferTeam || !!seed?.team)),
+    update,
+    policy,
+    configure
+  );
   const review = teamUI.clearance(
     owner,
     () => select,
     () => active() && mode.shared,
-    update
+    update,
+    policy.publicOnly
   );
   mode.el.previewExpired = review.expired;
   $('dialog').addEventListener('close', review.clear, { once: true });
-  let lastTeam = mode.team,
+  let lastTeam = false,
     repairChoice = repair.checked;
   const submit = button(
     example ? '시뮬레이션 시작' : '위임 내용 확인',
@@ -30751,16 +31054,16 @@ async function startForm(seed, preferTeam = false) {
         !active() ||
         pending ||
         submit.disabled ||
-        (mode.team && !policy.ready) ||
+        (mode.team ? !policy.ready : !policy.solo) ||
         (mode.shared && !review.approved())
       )
         return;
       pending = true;
       submit.disabled = true;
       const args = {
-        goal: goal.value.trim(),
+        goal: policy.publicOnly ? review.request().brief : goal.value.trim(),
         maxBuilders: Number(concurrency.value),
-        rules: rules.value.trim(),
+        rules: policy.publicOnly ? '' : rules.value.trim(),
         names: [...select],
         team: mode.team,
         unit: mode.unit,
@@ -30800,6 +31103,9 @@ async function startForm(seed, preferTeam = false) {
     'primary'
   );
   submit.id = 'unitSubmit';
+  const progress = node('small');
+  progress.id = 'unitProgress';
+  progress.setAttribute('role', 'status');
   function update() {
     const team = mode.team;
     if (lastTeam !== team) {
@@ -30815,6 +31121,8 @@ async function startForm(seed, preferTeam = false) {
       }
     }
     review.update(mode.shared && policy.ready, pending);
+    show(progress, mode.shared && policy.ready);
+    if (!progress.hidden) putText(progress, !matching() ? '계정 변경 · 새 위임 필요' : review.next());
     show(concurrency, team);
     const missing = !example && (!info.batch || (team && !info.codex));
     const room = example ? Infinity : WeaveChecks.budget(state).left;
@@ -30831,10 +31139,10 @@ async function startForm(seed, preferTeam = false) {
     submit.disabled =
       pending ||
       !plan?.canStart ||
-      !goal.value.trim() ||
+      (!policy.publicOnly && !goal.value.trim()) ||
       missing ||
       !matching() ||
-      (team && !policy.ready) ||
+      (team ? !policy.ready : !policy.solo) ||
       (mode.shared && !review.approved());
     if (!matching()) {
       review.clear();
@@ -30871,7 +31179,7 @@ async function startForm(seed, preferTeam = false) {
       notice.textContent = team
         ? 'Claude Code 제한 모드와 Codex CLI가 필요합니다.'
         : 'Claude Code 제한 모드가 필요합니다.';
-    else if (mode.shared && policy.ready && !goal.value.trim())
+    else if (mode.shared && policy.ready && !policy.publicOnly && !goal.value.trim())
       notice.textContent = '공개 지시와 별도로 Claude 작업 목표를 입력하세요.';
     else if (!plan.canStart)
       notice.textContent = '첫 검토에 프로젝트 자동 호출 잔여량이 최소 5회 필요합니다.';
@@ -30963,7 +31271,7 @@ async function startForm(seed, preferTeam = false) {
       [
         mode.el,
         mode.hint(hint),
-        elem('div', 'setupGrid', task, files),
+        policy.publicOnly ? files : elem('div', 'setupGrid', task, files),
         review.el,
         controls,
         summary,
@@ -30974,7 +31282,7 @@ async function startForm(seed, preferTeam = false) {
             : '파일별 64 KiB · 합계 96 KiB 이내. CLI 예산과 실제 청구액은 다를 수 있습니다. 협업 한도는 실행 직전에 다시 확인합니다. 적용은 별도 승인이 필요합니다.'
         ),
       ],
-      [submit]
+      [progress, submit]
     );
     update();
   }

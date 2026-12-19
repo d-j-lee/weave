@@ -4,6 +4,9 @@ const fs = require('node:fs'),
 const root = path.resolve(__dirname, '..');
 const read = (f) => fs.readFileSync(path.join(root, f), 'utf8');
 const map = {
+  'desk.js': 'src/core/desk.js',
+  'desk-ui.js': 'src/ui/desk-ui.js',
+  'studio.css': 'src/ui/studio.css',
   'team.js': 'src/ui/team.js',
   'team.css': 'src/ui/team.css',
   'subscriptions.js': 'src/ui/subscriptions.js',

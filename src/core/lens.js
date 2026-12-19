@@ -66,8 +66,103 @@
   };
   const mutedHeading = /^[\s│└┌─⎿╰├⏺●✻✽✳✢*•↳]+/u;
   const clean = (s) => s.replace(mutedHeading, '').trim();
+  // Counts printed by a runner are local clues only. Never combine summaries
+  // from different packages or treat skipped tests as successes.
+  function totals(line) {
+    if (!line || line.length > 512) return null;
+    const t = clean(line);
+    let m;
+    const counts = (
+      total,
+      failed = 0,
+      errors = 0,
+      skipped = 0,
+      passed = total - failed - errors - skipped
+    ) => {
+      if (!total || passed < 0 || passed + failed + errors + skipped !== total) return null;
+      return { total, failed, errors, skipped, passed };
+    };
+    if (
+      (m =
+        /^(?:\[(?:ERROR|INFO)\]\s*)?Tests run:\s*(\d{1,8}),\s*Failures:\s*(\d{1,8}),\s*Errors:\s*(\d{1,8}),\s*Skipped:\s*(\d{1,8})(?:\s*(?:,|--).*)?$/i.exec(
+          t
+        ))
+    )
+      return counts(+m[1], +m[2], +m[3], +m[4]);
+    if (
+      (m = /^(\d{1,8}) tests? completed(?:,\s*(\d{1,8}) failed)?(?:,\s*(\d{1,8}) skipped)?$/i.exec(
+        t
+      ))
+    )
+      return counts(+m[1], Number(m[2] || 0), 0, Number(m[3] || 0));
+    if (
+      (m =
+        /^(?:Failed!|Passed!)\s*-\s*Failed:\s*(\d{1,8}),\s*Passed:\s*(\d{1,8}),\s*Skipped:\s*(\d{1,8}),\s*Total:\s*(\d{1,8})(?:,\s*Duration:.*)?$/i.exec(
+          t
+        ))
+    )
+      return counts(+m[4], +m[1], 0, +m[3], +m[2]);
+    const jest = /^Tests:\s*(.+),\s*(\d{1,8}) total$/i.exec(t);
+    const py = !jest && /^=+\s+(.+?)\s+in\s+\d+(?:\.\d+)?s\s+=+$/i.exec(t);
+    if (!jest && !py) return null;
+    const parts = (jest || py)[1].toLowerCase().split(/,\s*/);
+    const rows = new Map();
+    for (const part of parts) {
+      const row = /^(\d{1,8}) (passed|failed|skipped|errors?|warnings?|todo)$/.exec(part);
+      if (!row) return null;
+      const key = row[2].replace(/^errors$/, 'error');
+      if (rows.has(key)) return null;
+      rows.set(key, +row[1]);
+    }
+    const passed = rows.get('passed') || 0,
+      failed = rows.get('failed') || 0,
+      errors = rows.get('error') || 0;
+    const skipped = (rows.get('skipped') || 0) + (rows.get('todo') || 0);
+    return counts(
+      jest ? +jest[2] : passed + failed + errors + skipped,
+      failed,
+      errors,
+      skipped,
+      passed
+    );
+  }
+  function nodeTotals(lines) {
+    const first = lines.findLastIndex((l) => /^(?:ℹ|#)\s+tests\s+\d{1,8}$/u.test(clean(l)));
+    if (first < 0) return null;
+    const fields = new Map();
+    for (const l of lines.slice(first, first + 10)) {
+      const row = /^(?:ℹ|#)\s+(tests|suites|pass|fail|cancelled|skipped|todo)\s+(\d{1,8})$/u.exec(
+        clean(l)
+      );
+      if (!row || fields.has(row[1])) break;
+      fields.set(row[1], Number(row[2]));
+    }
+    const total = fields.get('tests'),
+      passed = fields.get('pass'),
+      failed = fields.get('fail');
+    const skipped = (fields.get('skipped') || 0) + (fields.get('todo') || 0);
+    const errors = fields.get('cancelled') || 0;
+    if (!total || total !== passed + failed + errors + skipped) return null;
+    return { total, passed, failed, errors, skipped };
+  }
+  function formatTotals(c) {
+    return [
+      '통과 ' + c.passed + '/' + c.total,
+      c.failed ? '실패 ' + c.failed : '',
+      c.errors ? '오류 ' + c.errors : '',
+      c.skipped ? '제외 ' + c.skipped : '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+  }
   function failed(s) {
     const q = clean(s);
+    if (
+      /^(?:> Task \S+ FAILED$|--- FAIL:|BUILD FAILED\b|(?:ℹ|#) fail [1-9]\d*\b|Caused by: [\w.$]+(?:Error|Exception)\b)/i.test(
+        q
+      )
+    )
+      return true;
     if (
       /^(?:tests?:\s*)?(?:\d+\s+passed[ ,·]+\s*[1-9]\d*\s+failed|(?:[1-9]\d*\s+failed)\b)/i.test(q)
     )
@@ -83,6 +178,7 @@
   function classify(line) {
     const t = line.trim(),
       q = clean(line);
+    if (/^> Task :\S+/.test(t)) return failed(q) ? 'fail' : '';
     if (/^[❯›]\s*\S/.test(t) || /^>\s+\S/.test(t)) return 'ask';
     if (failed(line)) return 'fail';
     if (/^(Read|Grep|Search|Glob|WebSearch|WebFetch|Explore|List|LS)\s*[(（]/i.test(q))
@@ -98,13 +194,16 @@
         : 'run';
     if (
       passed(q) ||
-      /^(?:npm test|node --test|pytest|go test|dotnet test|cargo test|테스트 결과)/i.test(q)
+      /^(?:npm test|node --test|pytest|go test|dotnet test|cargo test|(?:\.[\\/])?(?:mvnw?|gradlew?)(?:\.bat|\.cmd)?\s+.*\b(?:test|check|verify|build)\b|테스트 결과)/i.test(
+        q
+      )
     )
       return 'test';
     if (/^[●⏺]\s/.test(t)) return 'reply';
     return '';
   }
-  function shade(line) {
+  function shade(line, summary = totals(line)) {
+    if (summary) return summary.failed || summary.errors ? 'neg' : summary.passed ? 'pos' : 'warn';
     if (failed(line)) return 'neg';
     if (passed(line)) return 'pos';
     const t = line.replace(/^[\s│└⎿]+/, '');
@@ -166,7 +265,8 @@
         if (g && g.lines.at(-1)?.trim()) g.lines.push('');
         continue;
       }
-      let k = classify(l);
+      const summary = totals(l);
+      let k = summary ? (['test', 'run', 'fail'].includes(g?.kind) ? '' : 'test') : classify(l);
       // npm script echoes start with > inside the command output.
       if (k === 'ask' && /^>\s+/.test(l.trim()) && ['test', 'run'].includes(g?.kind)) k = '';
       if (k === 'ask') turn++;
@@ -190,7 +290,9 @@
         out.push(g);
       }
       g.lines.push(l);
-      const tone = shade(l);
+      const tone = shade(l, summary);
+      if (summary && (!g.totals || tone === 'neg' || (!g.totals.failed && !g.totals.errors)))
+        g.totals = summary;
       if (tone === 'neg') {
         g.hits++;
         if (!g.fail) g.fail = clean(l);
@@ -201,6 +303,16 @@
     }
     for (const el of out) {
       if (!el.lines.at(-1)) el.lines.pop();
+      if (el.kind === 'test' || el.kind === 'run') {
+        const stats = nodeTotals(el.lines);
+        if (stats) {
+          el.totals = stats;
+          if (stats.failed || stats.errors) {
+            if (!el.hits) el.hits = 1;
+            if (!el.fail) el.fail = formatTotals(stats);
+          } else if (stats.passed && !el.pass) el.pass = 1;
+        }
+      }
       if (el.hits || el.pass) el.values = measurement(el.lines);
       const progress = el.lines.at(-1)?.match(/(?:^|\s)(100|\d{1,2})%(?:\s|$)/);
       if (progress) el.progress = Number(progress[1]);
@@ -285,10 +397,15 @@
         problem?.values && problem.values.expected !== problem.values.received
           ? '기대값과 실제값이 다릅니다'
           : problem
-            ? '오류로 보이는 출력이 있습니다'
+            ? problem.totals && (problem.totals.failed || problem.totals.errors)
+              ? '테스트 집계에 실패나 오류가 있습니다'
+              : '오류로 보이는 출력이 있습니다'
             : '실패 이벤트가 관찰됐습니다';
       detail = problem
-        ? '출력 단서 · ' + problem.fail.slice(0, 180)
+        ? '출력 단서 · ' +
+          (problem.totals && (problem.totals.failed || problem.totals.errors)
+            ? formatTotals(problem.totals)
+            : problem.fail.slice(0, 180))
         : '이 턴의 도구 실패 또는 중단 이벤트를 확인하세요.';
       action = tip;
       alt = '수정을 보류하고 재현 조건과 예상 결과만 먼저 정리하세요.';
@@ -306,7 +423,9 @@
       target = test;
       detail =
         '출력 단서 · ' +
-        clean(test.lines.find(passed) || '').slice(0, 130) +
+        (test.totals
+          ? formatTotals(test.totals)
+          : clean(test.lines.find(passed) || '').slice(0, 130)) +
         ' · 실행 결과를 독립 확인하지 않았습니다.';
       action = tip;
       alt = '추가 작업 없이 미확인 조건을 판단 기록으로 남길 수 있습니다.';
@@ -391,5 +510,19 @@
       f,
     };
   }
-  return { defaults, policy, signal, matches, abstain, types, screen, digest, assess, shade, safe };
+  return {
+    defaults,
+    policy,
+    signal,
+    matches,
+    abstain,
+    types,
+    screen,
+    digest,
+    assess,
+    shade,
+    safe,
+    totals,
+    formatTotals,
+  };
 });

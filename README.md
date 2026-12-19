@@ -1,8 +1,17 @@
 # Weave
 
-**Windows 네이티브 Claude Code · Codex 작업 환경 · 0.13.0 alpha · 2026-12-19**
+**Windows 네이티브 Claude Code · Codex 작업 환경 · 0.14.0 alpha · 2026-12-19**
 
 **작업실**에서 Claude Code 또는 Codex와 대화하면서 요청별 진행 상황을 읽고, **위임 검토**에서 여러 에이전트가 만든 변경안을 비교하고 적용 여부를 결정한다. 각 프로젝트는 별도의 터미널과 브라우저, 할 일과 검토 상태를 유지한다.
+
+### 0.14에서 먼저 확인할 흐름
+
+1. **작업실 예시 → 확인할 일 → 터미널 단서**에서 중복 승인 실패가 기록된 구간으로 이동한다. 기대 1회와 실제 4회를 대조하고 **근거 담기**를 누른다. 다른 턴에서도 구간을 담을 수 있다.
+2. **작업 흐름 → 근거**에서 원문을 읽고 필요한 항목만 선택해 **인계문에 넣기**를 누른다. 초안을 닫은 뒤 일반 **인계문 작성**을 열어 발췌가 자동으로 붙지 않는지 확인한다.
+3. 왼쪽의 **멀티 세션 협업**을 연다. 구현 상한을 2세션에서 1세션으로 바꿔 재작업 포함 최대 호출 수가 11회에서 9회로 바뀌는지 본다. 코드와 테스트를 검토하는 두 세션은 유지된다. 사용량은 서비스별 관측치와 프로젝트 예산으로 따로 표시한다.
+4. **시뮬레이션 시작** 후 작업실의 **세션 협업**에서 Claude가 배정만 한 상태를 확인한다. 카드로 돌아가 **배정 승인 후 진행**을 누른다. v2가 준비되면 **버전 비교**에서 v1의 차단 근거와 실제로 바뀐 줄을 대조한다.
+
+상단 **보기 설정** 또는 Ctrl+K에서 작업 흐름과 검토 글자, 터미널 글자와 높이, 화면 효과를 바꾼다. 설정 변경 시 터미널 인스턴스와 전송 전 입력을 유지한다. 단일 HTML은 오프라인 예시 데이터로 시작한다.
 
 ### 한 작업에서 Claude가 Codex 팀을 지휘하기
 
@@ -72,7 +81,7 @@ HTML 예시에서 **오프라인 상황 실험**을 바꾸며 5시간 또는 7�
 
 | 상황 | 선택 | 확인하는 내용 |
 | --- | --- | --- |
-| 설치 전 | 오프라인 HTML 또는 앱의 **예시 둘러보기** | 턴 재생, 근거로 이동, 화면 고정, 상주 AI 설정과 모의 개입 |
+| 설치 전 | 오프라인 HTML 또는 앱의 **작업실 예시** | 턴 재생, 근거로 이동, 화면 고정, 상주 AI 설정과 모의 개입 |
 | 병행 업무 | **업무 찾기** 또는 Ctrl + Shift + P | 최대 5개 프로젝트 전환, 우선 확인 순서, 프로젝트별 할 일 24개, 전체 호출 예약 해제 |
 | 작업 중 | **작업실** 또는 Alt + 5 | 순서대로 요약한 출력, 근거 비교와 현시점 브리핑 |
 | 도구 사용 | Alt + 1부터 4까지 | 터미널 입력·Git 변경·브라우저·기록. Alt + 5로 작업 경과에 복귀 |
@@ -97,7 +106,7 @@ HTML 예시에서 **오프라인 상황 실험**을 바꾸며 5시간 또는 7�
 소스 ZIP에는 작업 트리와 이력 복원용 Git 번들이 함께 있다. 이력이 필요하면 ZIP을 푼 위치에서 아래 명령으로 별도 사본을 만든다. 이미 Git으로 복제한 경우 이 단계는 생략한다.
 
 ```powershell
-git clone .\Weave-0.13.0.bundle Weave-dev
+git clone .\Weave-0.14.0.bundle Weave-dev
 Set-Location .\Weave-dev
 ```
 
@@ -125,12 +134,13 @@ Compress-Archive -Path .\dist\Weave -DestinationPath .\Weave-local-x64.zip
 
 미리보기는 dist/Weave-Preview.html이다. pack:win은 Windows용 Electron 런타임이 준비된 환경에서 실행한다. verify:win은 패키지의 모듈 경로를 대조하고 복사된 코드로 세 가지 자체 진단을 실행한다. GitHub Actions의 Windows 워크플로는 ZIP을 한글 경로에 풀고 새 프로필로 Weave.exe의 창 제목과 정상 종료를 검사한다. 해당 빌드와 미리보기, SHA-256 목록을 7일 보관하도록 구성했다. 공개 릴리스를 생성하지 않는다.
 
-추가로 Python Playwright와 Chromium을 사용할 수 있는 환경에서는 `python tools/preview-test.py`로 오프라인 미리보기 상호작용을 확인한다. 협업 예시는 `python tools/team-test.py`로 검사한다. Codex CLI가 설치된 환경에서 `node tools/team-smoke.cjs`는 임시 프로필의 미로그인 차단과 빈 세션 8개의 실행 조건을 확인한다. 모델 요청은 보내지 않는다. Playwright에 설치된 Chromium을 기본 사용하고 이미 준비된 브라우저는 WEAVE_TEST_CHROMIUM 환경 변수로 경로를 지정할 수 있다.
+추가로 Python Playwright와 Chromium을 사용할 수 있는 환경에서는 `python tools/preview-test.py`로 오프라인 미리보기 상호작용을 확인한다. 협업 예시는 `python tools/team-test.py`로 검사한다. `python tools/studio-test.py`는 근거 발췌와 입력 보존, 협업 상한 조절, 이전 버전 대조를 여섯 가지 폭에서 확인한다. Codex CLI가 설치된 환경에서 `node tools/team-smoke.cjs`는 임시 프로필의 미로그인 차단과 빈 세션 8개의 실행 조건을 확인한다. 모델 요청은 보내지 않는다. Playwright에 설치된 Chromium을 기본 사용하고 이미 준비된 브라우저는 WEAVE_TEST_CHROMIUM 환경 변수로 경로를 지정할 수 있다.
 
 ## 코드를 읽는 순서
 
 | 파일 | 책임 |
 | --- | --- |
+| src/core/desk.js, src/ui/desk-ui.js, src/ui/studio.css | 확인할 일, 근거 발췌와 원문 연결, 진행률, 두 버전의 변경 줄 대조, 보기 설정 |
 | src/core/team.cjs, src/core/flow.js, src/ui/team.js | Claude 배정, 사용량과 실행 범위, Codex 병렬 세션, 승인 및 근거 탐색 |
 | src/core/focus.js, src/ui/workspace.js, workspace.css | 우선 판단과 출처, 개입 상태, 경로 선택, 프로젝트 활동과 색상 체계 |
 | src/core/lens.js, story.js, src/ui/monitor.js | 터미널 재구성, 검색, 근거와 로컬 브리핑 |

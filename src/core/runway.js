@@ -208,5 +208,19 @@
         .join(' '),
     };
   }
-  return { keys, costs, normalize, project, decision, defaults, options };
+  // Native reservations and the estimates in the launch sheet use the same strict margin.
+  function fitsDelegation(view, count) {
+    const a = view?.actions?.find((x) => x.kind === 'delegate');
+    return !!(
+      Number.isSafeInteger(count) &&
+      count > 0 &&
+      a?.ok &&
+      view.rows.length > 0 &&
+      view.rows.length === a.estimate.length &&
+      view.rows.every(
+        (r, i) => r.status === 'fresh' && r.left > view.reserve + a.estimate[i] * count
+      )
+    );
+  }
+  return { keys, costs, normalize, project, decision, defaults, options, fitsDelegation };
 });

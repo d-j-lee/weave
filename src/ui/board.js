@@ -278,6 +278,18 @@ function drawInspect(r) {
   if (boardRun.history.length) {
     const v = node('select');
     v.setAttribute('aria-label', '검토 버전');
+    if (boardRun.status === 'ready') {
+      const compare = glyphBtn(
+        'compare',
+        '버전 비교',
+        () => deskUI.compare(boardRun, priorIndex),
+        'tiny'
+      );
+      compare.id = 'compareRounds';
+      compare.setAttribute('aria-label', '버전 비교');
+      compare.title = '두 판의 변경 줄과 검토 의견 비교';
+      bar.append(compare);
+    }
     v.add(new Option('v' + boardRun.round + ' · 최신', '-1'));
     boardRun.history.forEach((h, i) => v.add(new Option('v' + h.round + ' · 이전', String(i))));
     v.value = String(priorIndex);
@@ -846,6 +858,7 @@ function revisionForm() {
         if (
           await api.delegate({
             previous: b.id,
+            maxBuilders: b.maxBuilders,
             team: !!b.team,
             checkpoint: !!b.team,
             names: b.names,
@@ -878,7 +891,9 @@ function revisionForm() {
       a,
       muted(
         b.team
-          ? '기존 원본 유지 · Claude 2회와 Codex 최대 4회 · 새 배정안 확인'
+          ? '기존 원본 유지 · Claude 2회와 Codex 최대 ' +
+              (b.maxBuilders === 1 ? 3 : 4) +
+              '회 · 새 배정안 확인'
           : '기존 원본 유지 · 5회 호출 · 자동 적용 없음'
       ),
     ],
@@ -911,16 +926,32 @@ async function startForm(seed, preferTeam = false) {
   const repair = node('input');
   repair.type = 'checkbox';
   repair.checked = true;
-  const summary = node('small');
+  input.setAttribute('aria-label', 'Git 추적 파일 검색');
+  cap.setAttribute('aria-label', 'Claude CLI 호출당 예산 옵션');
+  cap.title = 'Claude CLI 호출당 예산 옵션 · 실제 청구 한도와 다를 수 있습니다.';
+  cap.disabled = example;
+  const concurrency = node('select');
+  concurrency.id = 'builders';
+  concurrency.setAttribute('aria-label', '구현 세션 상한');
+  concurrency.add(new Option('구현 최대 2세션', '2'));
+  concurrency.add(new Option('구현 1세션', '1'));
+  concurrency.value = String(seed?.maxBuilders === 1 ? 1 : 2);
+  const summary = node('div', 'costPlan');
+  summary.setAttribute('role', 'status');
+  const notice = muted('');
+  notice.setAttribute('role', 'alert');
+  let pending = false;
   const mode = teamUI.mode(preferTeam || !!seed?.team, update);
   const submit = button(
     example ? '시뮬레이션 시작' : '위임 내용 확인',
     async () => {
+      pending = true;
       submit.disabled = true;
       try {
         if (
           await api.delegate({
             goal: goal.value.trim(),
+            maxBuilders: Number(concurrency.value),
             rules: rules.value.trim(),
             names: [...select],
             team: mode.team,
@@ -931,45 +962,75 @@ async function startForm(seed, preferTeam = false) {
         )
           $('dialog').close();
       } catch (err) {
-        summary.textContent = err.message;
-        summary.className = 'amber';
+        notice.textContent = err.message;
+        notice.className = 'amber';
       } finally {
+        pending = false;
         submit.disabled = false;
       }
     },
     'primary'
   );
   function update() {
-    const calls = repair.checked ? 9 : 5;
-    if (mode.team) {
-      const n = (Math.min(2, select.size) + 2) * (repair.checked ? 2 : 1);
-      const lead = repair.checked ? 3 : 2;
-      count.textContent = select.size + ' / 8개 선택';
-      const missing = !example && (!info.codex || !info.batch);
-      const room = WeaveChecks.budget(state).left;
-      summary.textContent = missing
-        ? '두 CLI와 Claude Code 제한 모드가 필요합니다.'
-        : (example ? '예시 · 비용 없음' : '프로젝트 잔여 ' + room + '회') +
-          ' · Claude 최대 ' +
-          lead +
-          '회 ($' +
-          Number(cap.value) * lead +
-          ') · Codex 최대 ' +
-          n +
-          '회' +
-          (!example && room < n + lead ? ' · 한도 내에서만 진행' : '');
-      submit.disabled = !select.size || !goal.value.trim() || missing || (!example && room < 5);
+    const team = mode.team;
+    show(concurrency, team);
+    const missing = !example && (!info.batch || (team && !info.codex));
+    const room = example ? Infinity : WeaveChecks.budget(state).left;
+    const plan = flowLib.estimate({
+      team,
+      repair: repair.checked,
+      fileCount: select.size,
+      maxBuilders: Number(concurrency.value),
+      left: room,
+    });
+    mode.report(plan);
+    count.textContent = select.size + ' / 8개 선택';
+    notice.textContent = '';
+    submit.disabled = pending || !plan?.canStart || !goal.value.trim() || missing;
+    summary.replaceChildren();
+    if (!plan) {
+      summary.append(muted('변경할 파일을 선택하면 필요한 호출 수를 계산합니다.'));
       return;
     }
-    count.textContent = select.size + ' / 8개 선택';
-    summary.textContent =
-      (example
-        ? '예시 응답 사용 · 과금 없음'
-        : '전체 파일 내용 전송 · 최대 ' +
-          calls +
-          '회 · CLI 예산 합계 $' +
-          Number(cap.value) * calls) + ' · 적용 전 승인';
-    submit.disabled = !select.size || !goal.value.trim() || (!example && !info.batch);
+    const heading = elem(
+      'div',
+      'planTotal',
+      node('strong', '', team ? '구현 ' + plan.builders + '세션 기준' : 'Claude Code 단독'),
+      flex(),
+      node('b', '', '최대 ' + plan.total + '회')
+    );
+    const segment = (name, num) =>
+      elem('div', 'callComponent', node('span', '', name), node('b', '', num + '회'));
+    const parts = elem('div', 'callParts', segment('첫 검토까지', plan.initial));
+    if (plan.extra) parts.append(node('span', '', '+'), segment('수정 및 재검토', plan.extra));
+    const cost = example
+      ? '예시 · 실제 호출 없음'
+      : (team ? '프로젝트 잔여 ' + room + '회 · ' : '') +
+        'Claude CLI 예산 합계 $' +
+        Number(cap.value) * plan.claude;
+    const byProvider =
+      'Claude ' + plan.claude + '회' + (team ? ' · Codex ' + plan.codex + '회' : '');
+    parts.append(flex(), node('span', '', byProvider));
+    const line = muted(cost);
+    summary.append(heading, parts, line);
+    if (missing)
+      notice.textContent = team
+        ? 'Claude Code 제한 모드와 Codex CLI가 필요합니다.'
+        : 'Claude Code 제한 모드가 필요합니다.';
+    else if (!plan.canStart)
+      notice.textContent = '첫 검토에 프로젝트 자동 호출 잔여량이 최소 5회 필요합니다.';
+    else if (!plan.canFinish)
+      notice.textContent =
+        room >= 9 && plan.builders === 2
+          ? '재검토까지 ' +
+            (plan.total - room) +
+            '회 부족합니다. 구현 1세션으로 묶으면 총 9회 이내입니다.'
+          : '현재 프로젝트 한도에서는 자동 수정이 보류될 수 있습니다.';
+    else if (team && !example && select.size > 1 && Number(concurrency.value) > plan.builders)
+      notice.textContent = '프로젝트 잔여량에 맞춰 구현 1세션으로 제한합니다.';
+    notice.className = 'amber setupWarning';
+    for (const c of list.querySelectorAll('input'))
+      c.disabled = example || (!c.checked && select.size >= 8);
   }
   function render() {
     const visible = names.filter((s) => s.toLowerCase().includes(input.value.toLowerCase()));
@@ -979,7 +1040,7 @@ async function startForm(seed, preferTeam = false) {
       const c = node('input');
       c.type = 'checkbox';
       c.checked = select.has(name);
-      c.disabled = example;
+      c.disabled = example || (!c.checked && select.size >= 8);
       c.onchange = () => {
         if (c.checked && select.size >= 8) {
           c.checked = false;
@@ -994,7 +1055,7 @@ async function startForm(seed, preferTeam = false) {
     if (!visible.length) list.append(muted('선택할 수 있는 추적 파일이 없습니다.'));
     if (visible.length > 100) list.append(muted('100개까지 표시합니다. 검색으로 범위를 좁히세요.'));
   }
-  goal.oninput = repair.onchange = cap.onchange = update;
+  goal.oninput = repair.onchange = cap.onchange = concurrency.onchange = update;
   input.oninput = render;
   if (example) {
     goal.readOnly = rules.readOnly = true;
@@ -1004,22 +1065,43 @@ async function startForm(seed, preferTeam = false) {
   render();
   update();
   const hint = example
-    ? '오프라인 결제 사례입니다. 재작업 허용 여부를 바꿔 비교해 보세요.'
-    : !info.batch
-      ? 'Claude Code의 제한 모드와 구조화 응답이 필요합니다.'
-      : '기존 변경안이 교체됩니다. 선택한 소스 전체를 모델에 보냅니다. 1개 64 KiB, 합계 96 KiB 이하입니다.';
+    ? '결제 재시도 사례입니다. 자동 수정 허용 여부에 따라 결과를 비교해 보세요.'
+    : '선택한 파일 전체를 Claude Code에 전달합니다. 기존 변경안과 되돌리기 연결이 교체됩니다.';
+  const task = elem(
+    'div',
+    'setupFields',
+    elem('label', 'setupLabel', node('b', '', '작업 목표'), goal),
+    elem('label', 'setupLabel', node('b', '', '제약과 완료 기준'), rules)
+  );
+  const files = elem(
+    'div',
+    'setupFiles',
+    elem('div', 'row', node('b', '', '대상 파일'), flex(), count),
+    input,
+    list
+  );
+  const controls = elem(
+    'div',
+    'runlimit',
+    elem('label', 'row', repair, '차단 시 자동 수정 1회'),
+    flex(),
+    concurrency,
+    cap
+  );
   modal(
     '새 작업 위임',
     [
       mode.el,
       mode.hint(hint),
-      goal,
-      rules,
-      elem('div', 'row', node('b', '', '대상 파일'), flex(), count),
-      input,
-      list,
-      elem('div', 'row runlimit', elem('label', 'row', repair, '차단 시 자동 수정 1회'), cap),
+      elem('div', 'setupGrid', task, files),
+      controls,
       summary,
+      notice,
+      muted(
+        example
+          ? '선택한 파일과 응답은 오프라인 예시입니다. 원본은 바뀌지 않습니다.'
+          : '파일별 64 KiB · 합계 96 KiB 이내. CLI 예산과 실제 청구액은 다를 수 있습니다. 협업 한도는 실행 직전에 다시 확인합니다. 적용은 별도 승인이 필요합니다.'
+      ),
     ],
     [submit]
   );
@@ -1178,6 +1260,7 @@ function drawBoard() {
             rules: b.rules,
             names: b.names,
             cap: 1,
+            maxBuilders: b.maxBuilders,
             repair: false,
             team: !!b.team,
             checkpoint: !!b.team,
@@ -1187,7 +1270,17 @@ function drawBoard() {
   const kicker = elem(
     'div',
     'task-meta',
-    node('span', '', b.archived ? '보관한 작업' : b.team ? '멀티 세션 협업' : 'AUTOPILOT'),
+    node(
+      'span',
+      '',
+      b.archived
+        ? '보관한 작업'
+        : b.team
+          ? '멀티 세션 협업'
+          : b.reference
+            ? '참조 실습'
+            : 'Claude Code 위임'
+    ),
     node('time', '', b.revision.slice(0, 9)),
     node('span', '', b.repair ? '자동 수정 1회 허용' : '직접 판단')
   );

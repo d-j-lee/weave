@@ -501,3 +501,32 @@ test('reject a plan over its budget even before manual allocation approval', asy
   assert.equal(x.threads.length, 0);
   x.clean();
 });
+
+test('single implementation selected under a 10-call cap retains independent reviews and fits rework', async (t) => {
+  const x = setup(t, {
+    limit: 10,
+    veto: true,
+    plan: { ...plan, assignments: [{ task: 'one', files: names }] },
+  });
+  const r = await x.start({ maxBuilders: 1, checkpoint: false });
+  assert.equal(r.status, 'ready', r.error);
+  assert.match(x.claude[0].input, /구현 세션 한 개/);
+  assert.equal(x.approval.codex, 6);
+  assert.equal(x.approval.builders, 1);
+  assert.equal(r.round, 2);
+  assert.deepEqual(r.counts, { claude: 3, codex: 6 });
+  assert.equal(r.nodes.build.sessions.length, 1);
+  assert.equal(r.nodes.audit.state, 'done');
+  assert.equal(r.nodes.verify.state, 'done');
+  x.clean();
+});
+test('selected implementation cap cannot be exceeded or forged before dispatch', async (t) => {
+  const x = setup(t);
+  await assert.rejects(x.batch.launch({ ...request, maxBuilders: 3 }, yes), /상한/);
+  assert.equal(x.server, undefined);
+  const r = await x.start({ maxBuilders: 1 });
+  assert.equal(r.status, 'failed');
+  assert.equal(r.calls, 1);
+  assert.equal(x.threads.length, 0);
+  x.clean();
+});

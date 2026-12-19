@@ -8,6 +8,7 @@ const { CodexRPC } = require('./codex-rpc.cjs');
 const { check, uuid } = require('./policy.cjs');
 const { budget } = require('./oversight.js');
 const usage = require('./codex-usage.cjs');
+const { fitsDelegation } = require('./runway.js');
 const disabled = [
   'apps',
   'plugins',
@@ -75,7 +76,7 @@ function capacity(ws, provider, count = 1) {
   const v = m.view(ws.flight.config.reserve, ws.flight.clock());
   const a = v.actions.find((x) => x.kind === 'delegate');
   const label = provider === 'claude' ? 'Claude Code' : 'Codex';
-  const fits = (n) => a?.ok && v.rows.every((r, i) => r.left > v.reserve + a.estimate[i] * n);
+  const fits = (n) => fitsDelegation(v, n);
   check(
     fits(count),
     label +
@@ -184,12 +185,13 @@ class Team {
     w.meters[provider].take('delegate', w.flight.config.reserve, w.flight.clock());
     w.update();
   }
-  async plan() {
+  async plan(maxBuilders = 2) {
     await this.start();
     await this.verify();
     const fits = capacity(this.ws, 'codex', 3);
     capacity(this.ws, 'claude', 2);
-    this.maxBuilders = budget(this.ws.journal.data).left >= 6 && fits(4) ? 2 : 1;
+    this.maxBuilders =
+      maxBuilders === 2 && budget(this.ws.journal.data).left >= 6 && fits(4) ? 2 : 1;
     this.reserve('claude', 5);
   }
   async round(plan) {

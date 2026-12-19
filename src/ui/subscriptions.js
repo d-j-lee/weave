@@ -22,15 +22,16 @@ const subscriptions = (() => {
     if (!info.codex) return 'codex.exe 설치 필요';
     if (state.checking) return '로그인 확인 중';
     const a = state.account;
-    if (a?.state === 'connected') return 'ChatGPT · ' + a.plan;
+    if (a?.state === 'connected')
+      return !a.plan || a.plan === 'ChatGPT' ? 'ChatGPT · 로그인됨' : 'ChatGPT · ' + a.plan;
     return (
       { login: 'ChatGPT 로그인 필요', unsupported: '로그인 방식 확인', changed: '계정 변경됨' }[
         a?.state
       ] || 'ChatGPT · 확인 전'
     );
   }
-  function rows(k) {
-    if (!example) return k === provider() ? state.flight.view.rows : state.otherUsage;
+  function quota(k) {
+    if (!example) return k === provider() ? state.flight.view : state.otherQuota;
     const now = Date.now();
     return WeaveRunway.project(
       {
@@ -41,7 +42,7 @@ const subscriptions = (() => {
       },
       15,
       now
-    ).rows;
+    );
   }
   function meter(r) {
     const fresh = r.status === 'fresh' && Date.now() < r.reset && Date.now() - r.at < 600000;
@@ -82,7 +83,7 @@ const subscriptions = (() => {
           ? 'ConPTY · 예시'
           : 'CLI · ConPTY'
         : 'claude.exe 설치 필요';
-    const values = rows(k);
+    const values = quota(k).rows;
     selected.append(title, node('span', 'subStatus', status), ...values.map(meter));
     const actions = group('subActions');
     if (!current) {
@@ -264,5 +265,5 @@ const subscriptions = (() => {
     $('demoInput').value = '';
     if (example) api.unsent = '';
   }
-  return { sync, open, draft, clearDrafts, rows };
+  return { sync, open, draft, clearDrafts, quota };
 })();

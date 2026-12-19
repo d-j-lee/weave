@@ -153,3 +153,84 @@ test('only exact tracked paths in the current Git list are linked, never a basen
   assert.deepEqual(links(['● Update(a.ts)', '● Update(../src/b.js)', '● Update(secrets.txt)']), []);
   assert.deepEqual(links(['● Bash(npm test)', 'at D:\\src\\a.ts:16', 'at a.ts:42']), []);
 });
+test('server-side runner summaries separate failures, errors and omitted tests', () => {
+  const { totals, assess, defaults } = require('../src/core/lens.js');
+  for (const [cmd, line] of [
+    [
+      '.\\mvnw.cmd verify',
+      '[ERROR] Tests run: 9, Failures: 1, Errors: 1, Skipped: 2, Time elapsed: 0.199 s <<< FAILURE! -- in org.example.Tests',
+    ],
+    ['./gradlew test', '9 tests completed, 2 failed, 2 skipped'],
+    [
+      'dotnet test',
+      'Failed!  - Failed:   2, Passed: 5, Skipped:  2, Total:  9, Duration: 190 ms - Payment.Tests.dll',
+    ],
+    ['pytest', '=============== 2 failed, 5 passed, 2 skipped in 0.31s ==============='],
+    ['npm test', 'Tests:  2 failed, 2 skipped, 5 passed, 9 total'],
+  ]) {
+    const rows = totals(line);
+    assert.equal(rows.passed, 5, line);
+    assert.equal(rows.failed + rows.errors, 2);
+    assert.equal(rows.skipped, 2);
+    const groups = digest(['❯ test', '● Bash(' + cmd + ')', line]);
+    const item = build(groups).byId.get(2);
+    assert.equal(item.mark, 'bad');
+    assert.match(item.main, /통과 5\/9.*제외 2/);
+    assert.equal(item.cmd, cmd);
+    const analysis = assess({ active: true, phase: 'ready', goal: 'test' }, groups, defaults());
+    assert.equal(analysis.code, 'risk');
+    assert.match(analysis.detail, /통과 5\/9/);
+    assert(!analysis.draft.includes(line));
+  }
+});
+test('skipped-only, inconsistent and incomplete counts cannot confirm a passing suite', () => {
+  const { totals } = require('../src/core/lens.js');
+  for (const line of [
+    'Tests: 1 passed, 8 total',
+    'Tests: 2 passed, 1 passed, 3 total',
+    'Tests run: 1, Failures: 2, Errors: 1, Skipped: 0',
+    'tests: 0 passed, 0 total',
+    'tests: 8 passed, 8 total. rerun',
+  ])
+    assert.equal(totals(line), null);
+  assert.equal(shade('Tests run: 2, Failures: 0, Errors: 0, Skipped: 2'), 'warn');
+  assert.equal(shade('Tests run: 2, Failures: 0, Errors: 0, Skipped: 0'), 'pos');
+  const mixed = read([
+    '● Bash(mvn test)',
+    '[ERROR] Tests run: 2, Failures: 1, Errors: 0, Skipped: 0',
+    '[INFO] Tests run: 7, Failures: 0, Errors: 0, Skipped: 0',
+  ]);
+  assert.match(mixed.turns[0].items[0].main, /통과 1\/2.*실패 1/);
+});
+test('wrapper commands keep their turn and terminal evidence stays attached on recovery', () => {
+  const result = read([
+    '❯ 테스트',
+    './gradlew test',
+    '> Task :core:test FAILED',
+    '9 tests completed, 2 failed',
+    '❯ 재시도',
+    './gradlew test',
+    '9 tests completed',
+  ]);
+  assert.equal(result.turns.length, 2);
+  assert.equal(result.turns[1].delta, '실패 → 통과 표시');
+  assert.match(result.turns[0].items[1].sub, /통과 7\/9/);
+  assert.equal(shade('Caused by: java.lang.IllegalStateException: bad'), 'neg');
+  assert.equal(shade('--- FAIL: TestWallet (0.02s)'), 'neg');
+});
+test('node test and TAP totals account for cancellation, pending tests and skips', () => {
+  for (const token of ['ℹ', '#']) {
+    const groups = digest([
+      '● Bash(node --test)',
+      ...['tests 8', 'suites 0', 'pass 4', 'fail 1', 'cancelled 1', 'skipped 1', 'todo 1'].map(
+        (k) => token + ' ' + k
+      ),
+    ]);
+    assert.deepEqual(groups[0].totals, { total: 8, passed: 4, failed: 1, errors: 1, skipped: 2 });
+    assert.equal(groups[0].hits, 1);
+    assert.match(build(groups).byId.get(1).main, /통과 4\/8.*오류 1/);
+  }
+  const g = digest(['● Bash(node --test)', 'ℹ tests 4', 'ℹ pass 1', 'ℹ fail 0'])[0];
+  assert.equal(g.totals, undefined);
+  assert.equal(g.pass, 0);
+});

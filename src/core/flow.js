@@ -277,6 +277,31 @@
       .join('\n')
       .slice(0, 2400);
   }
+  // Per invocation, not a billing limit. A repair reuses the approved plan.
+  function estimate({ team, repair, fileCount, maxBuilders = 2, left = Infinity }) {
+    if (
+      !Number.isInteger(fileCount) ||
+      fileCount < 1 ||
+      fileCount > 8 ||
+      ![1, 2].includes(maxBuilders)
+    )
+      return null;
+    const builders = team ? Math.min(fileCount, maxBuilders, left >= 6 ? 2 : 1) : 1;
+    const initial = builders + 4;
+    const extra = repair ? initial - 1 : 0;
+    const total = initial + extra;
+    const codex = team ? (builders + 2) * (repair ? 2 : 1) : 0;
+    return {
+      builders,
+      initial,
+      extra,
+      total,
+      codex,
+      claude: total - codex,
+      canStart: !team || left >= initial,
+      canFinish: !team || left >= total,
+    };
+  }
   class Flow {
     constructor({ call, inspect, notify, beforeRound, now = () => Date.now() }) {
       this.beforeRound = beforeRound;
@@ -298,16 +323,23 @@
         this.running && r?.id === id && r.awaiting && this.continuePlan,
         '진행할 배정안이 바뀌었습니다.'
       );
+      if (this.now() >= r.approveBy) {
+        const reason = '배정안 확인 시간이 지났습니다. 다시 시작하세요.';
+        this.continuePlan(reason);
+        throw Error(reason);
+      }
       this.continuePlan();
       return true;
     }
     async waitForPlan(r) {
       r.awaiting = true;
+      r.approveBy = this.now() + 10 * 60000;
       await new Promise((resolve, reject) => {
         const done = (err) => {
           clearTimeout(timer);
           r.controller.signal.removeEventListener('abort', cancel);
           r.awaiting = false;
+          delete r.approveBy;
           this.continuePlan = null;
           if (err) reject(err);
           else resolve();
@@ -349,15 +381,17 @@
       cap = 1,
       team = false,
       checkpoint = false,
+      maxBuilders = 2,
     }) {
       ensure(!this.running, '이미 실행 중인 작업이 있습니다.');
+      ensure(!team || [1, 2].includes(maxBuilders), '구현 세션 상한을 확인하세요.');
       string(goal, 300);
       string(rules, 800, true);
       string(feedback, 1200, true);
       const nodes = () => Object.fromEntries(order.map((k) => [k, { state: 'waiting' }]));
       const r = (this.current = {
         id,
-        ...(team ? { team: true, checkpoint, counts: { claude: 0, codex: 0 } } : {}),
+        ...(team ? { team: true, checkpoint, maxBuilders, counts: { claude: 0, codex: 0 } } : {}),
         goal,
         rules,
         revision,
@@ -438,6 +472,8 @@
             r.spent += response.cost;
           } else if (n.provider !== 'codex') r.unpriced++;
           const data = (team ? validateTeam : validate)(key, response.data, ctx.files);
+          if (team && key === 'plan')
+            ensure(data.assignments.length <= maxBuilders, '승인한 구현 세션 상한을 초과했습니다.');
           n.data = key === 'build' ? { summary: data.summary } : data;
           n.state = 'done';
           n.end = this.now();
@@ -635,6 +671,7 @@
   }
   return {
     Flow,
+    estimate,
     view,
     validate,
     validateTeam,

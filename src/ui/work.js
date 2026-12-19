@@ -524,6 +524,23 @@ const workUI = (() => {
         );
       for (const [mark, label, f, key] of [
         ['plus', '할 일 추가', () => taskForm()],
+        [
+          'list',
+          '확인할 일과 근거',
+          () => {
+            boardMode(false);
+            deskUI.inbox();
+          },
+        ],
+        [
+          'pin',
+          '모은 근거와 인계',
+          () => {
+            boardMode(false);
+            deskUI.openPins();
+          },
+        ],
+        ['layout', '보기 설정', deskUI.display],
         ['pulse', '복귀 요약', recap],
         ['target', '작업 목표 수정', () => edit('goal')],
         ['check', '완료 기준과 근거', criteriaUI.list],

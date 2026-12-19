@@ -2,26 +2,26 @@
 :root {
   color-scheme: light;
   --surface: #ffffff;
-  --panel-bg: #f6f7fb;
-  --raised: #f0f2f7;
-  --hover-bg: #e9edf6;
-  --ink: #191e30;
-  --sub: #485369;
-  --muted-ink: #65718a;
-  --rule-color: #e1e5ee;
-  --keyline: #c9d0e1;
+  --panel-bg: #f5f8fa;
+  --raised: #eef3f6;
+  --hover-bg: #e7eef3;
+  --ink: #132334;
+  --sub: #40546a;
+  --muted-ink: #607287;
+  --rule-color: #dfe7ed;
+  --keyline: #c6d3dc;
   --wash: #2538670b;
-  --brand: #4d51df;
-  --brand-fill: #5054df;
-  --brand-strong: #423cc6;
-  --brand-surface: #eeefff;
-  --link: #3268bb;
-  --violet-ink: #7650bd;
-  --positive: #087859;
+  --brand: #006e68;
+  --brand-fill: #00756b;
+  --brand-strong: #005f58;
+  --brand-surface: #e3f5f0;
+  --link: #225fa4;
+  --violet-ink: #6b4eab;
+  --positive: #007350;
   --pass-surface: #e3f6ee;
-  --danger: #be3d2e;
-  --risk-surface: #fff2ef;
-  --risk-line: #f7d7d0;
+  --danger: #b63429;
+  --risk-surface: #fff3ef;
+  --risk-line: #f6d3c8;
   --ochre: #945902;
   --warn-surface: #fff3dd;
   --cool: #eaf3ff;
@@ -39,19 +39,19 @@
 }
 :root[data-theme='dark'] {
   color-scheme: dark;
-  --surface: #171b25;
-  --panel-bg: #12151e;
-  --raised: #202635;
-  --hover-bg: #282e41;
+  --surface: #142130;
+  --panel-bg: #101b28;
+  --raised: #203142;
+  --hover-bg: #273d4f;
   --ink: #eef2ff;
   --sub: #c2cbdf;
   --muted-ink: #9caac2;
-  --rule-color: #2d3445;
-  --keyline: #454f69;
+  --rule-color: #293d4d;
+  --keyline: #425969;
   --wash: #f1f3ff0a;
-  --brand: #adb1ff;
-  --brand-surface: #282b50;
-  --brand-strong: #c4c7ff;
+  --brand: #5ee4c4;
+  --brand-surface: #153b3c;
+  --brand-strong: #88f0d3;
   --link: #94bfff;
   --violet-ink: #c7a9ff;
   --positive: #6fddbb;
@@ -61,7 +61,7 @@
   --risk-line: #643940;
   --ochre: #f9bf72;
   --warn-surface: #3a2c1e;
-  --cool: #202e49;
+  --cool: #173249;
   --shadow: 0 7px 20px #07080e30;
 }
 body {
@@ -98,7 +98,7 @@ button.primary,
   border-color: transparent;
 }
 :is(button.primary, .choiceAction):hover:not(:disabled) {
-  background: #403fc4;
+  background: #006057;
   color: #fff;
 }
 button.plain,
@@ -927,7 +927,7 @@ footer :is(#signalText, #cli, #signal) {
 }
 #term {
   color: #dbe2f4;
-  background: #171c2b;
+  background: #111d2d;
   --muted: #abb9d2;
   --accent: #aab6ff;
   --line: #30384b;
@@ -950,7 +950,7 @@ footer :is(#signalText, #cli, #signal) {
 }
 #term #console {
   margin: 8px 9px 3px 17px;
-  background: #171c2b;
+  background: #111d2d;
 }
 #term .xterm .xterm-viewport {
   scrollbar-color: #475269 transparent;
@@ -1380,7 +1380,7 @@ footer :is(#signalText, #cli, #signal) {
   margin-block: 3px 9px;
 }
 #monitor #term #console {
-  background: #171c2b;
+  background: #111d2d;
 }
 #monitor #term #launch {
   color: var(--ink);
@@ -1882,10 +1882,10 @@ footer :is(#signalText, #cli, #signal) {
 }
 #term .xterm .xterm-scrollable-element,
 #term .xterm .xterm-viewport {
-  background-color: #171c2b;
+  background-color: #111d2d;
 }
 #term #console > .xterm {
-  background: #171c2b;
+  background: #111d2d;
 }
 @media (max-width: 1130px) and (min-width: 1021px) {
   #workMenu span {

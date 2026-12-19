@@ -4,7 +4,7 @@ const path = require('node:path');
 const os = require('node:os');
 const { execFile, spawn } = require('node:child_process');
 const { createHash, randomUUID } = require('node:crypto');
-const { Flow } = require('./flow.js');
+const { Flow, estimate } = require('./flow.js');
 const { text, check } = require('./policy.cjs');
 const sum = (raw) => createHash('sha256').update(raw).digest('hex');
 const allowed = (name) =>
@@ -359,10 +359,10 @@ class Batch {
               if (this.run === run && run.awaiting && this.engine.running)
                 this.engine.continuePlan?.(reason);
             };
-            await t.plan();
+            await t.plan(run.maxBuilders);
             if (t.maxBuilders === 1) {
               input =
-                '이번 작업은 한도상 구현 세션 한 개만 허용한다. 파일을 나누지 말고 모든 파일을 assignments 한 항목에 묶는다.\n' +
+                '이번 작업은 구현 세션 한 개만 허용한다. 파일을 나누지 말고 모든 파일을 assignments 한 항목에 묶는다.\n' +
                 input;
             }
           }
@@ -474,11 +474,19 @@ class Batch {
           '원본 또는 목표가 달라졌습니다. 새 작업으로 시작하세요.'
         );
       const repair = req.repair === true;
-      const claude = team ? (repair ? 3 : 2) : repair ? 9 : 5;
-      const codex = team ? (Math.min(2, snap.files.length) + 2) * (repair ? 2 : 1) : 0;
+      const maxBuilders = req.maxBuilders === undefined ? prior?.maxBuilders || 2 : req.maxBuilders;
+      check([1, 2].includes(maxBuilders), '구현 세션 상한을 확인하세요.');
+      const { builders, claude, codex } = estimate({
+        team,
+        repair,
+        fileCount: snap.files.length,
+        maxBuilders,
+        left: team ? require('./oversight.js').budget(this.ws.journal.data).left : Infinity,
+      });
       if (
         !confirm(snap, claude * cap, {
           team,
+          builders,
           claude,
           codex,
           goal,
@@ -501,6 +509,7 @@ class Batch {
         repair,
         team,
         checkpoint: req.checkpoint === true,
+        maxBuilders: builders,
       });
       const signal = this.run?.controller.signal;
       run

@@ -101,6 +101,7 @@ const monitor = (() => {
     );
   }
   function wipe() {
+    deskUI.clear();
     history = [];
     expandedRanges.clear();
     turnChoices.clear();
@@ -234,7 +235,11 @@ const monitor = (() => {
   }
   function update(last) {
     if (!state) return;
-    const cleared = last && (last.provider !== state.provider || last.seq > state.seq);
+    const cleared =
+      last &&
+      (last.provider !== state.provider ||
+        last.seq > state.seq ||
+        (state.active && last.session && last.session !== state.session));
     if (cleared || (last && state.active && !last.active)) {
       wipe();
       quote = null;
@@ -600,6 +605,7 @@ const monitor = (() => {
       const rows = node('div', 'group-lines mono');
       for (let i = 0; i < g.lines.length; i++) rows.append(lineNode(g.lines[i], g.id + i, query));
       const links = node('div', 'evidenceLinks');
+      links.append(deskUI.pinButton(g, item, data().at));
       for (const name of WeaveStory.relatedFiles(g, item, repo.files).slice(0, 3)) {
         const link = action(
           'Git 변경 · ' + name.split('/').at(-1),
@@ -1065,7 +1071,7 @@ const monitor = (() => {
         alternative.append(summary, last);
         alternative.open = prevAlternative === last.textContent;
       }
-      if (!focus.waiting)
+      if (!focus.waiting && focus.reason !== '배정 확인')
         adviceBox.append(
           action('다음 행동 선택', () => studio.options(!!ai), 'choiceAction', 'right')
         );
@@ -1239,6 +1245,7 @@ const monitor = (() => {
       tail();
     }
     const priority = studio.sync(a, story(live).turns.at(-1), revealSource, modeLabel[p().mode]);
+    deskUI.sync(a, () => live.groups, revealSource);
     renderBrief(a, force, priority);
   }
   function draft(initial) {

@@ -46,6 +46,10 @@ const studio = (() => {
       save('rail', root.classList.contains('fold-rail') ? 'fold' : 'open');
     });
     on('quotaLink', () => verification.limits());
+    on('newTeam', () => {
+      boardMode(true);
+      return startForm(undefined, true);
+    });
     on('dispatchLink', () => {
       boardMode(true);
       if (!latestRun) return startForm(undefined, true);
@@ -174,7 +178,8 @@ const studio = (() => {
     const link = $('dispatchLink');
     const label = run?.awaiting ? '배정 확인' : run ? status : '팀 구성';
     const head = run && !run.team ? '위임 검토' : '세션 협업';
-    show(link, (!!run || !isCodex()) && !api.secondary);
+    show(link, !!run && !api.secondary);
+    show($('newTeam'), !isCodex() && !api.secondary && (!run || run.status !== 'running'));
     if (link.dataset.label !== head + label) {
       link.dataset.label = head + label;
       link.replaceChildren(

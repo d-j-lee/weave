@@ -73,6 +73,24 @@ app.once('browser-window-created', (_, win) => {
       console.log(
         'PASS single continuous work page, startup launcher, active terminal and handoff'
       );
+      await click('#inbox');
+      assert.equal(await js("document.querySelectorAll('.issue').length"), 3);
+      await click('[data-issue=terminal]');
+      await until("!!document.querySelector('.has-fail .pinEvidence')");
+      await click('.has-fail .pinEvidence');
+      await click('#pinList');
+      await click('#actions .primary');
+      assert(await js("document.querySelector('#pinnedDraft').value.includes('Received  4')"));
+      await click('#close');
+      await until("!document.querySelector('#pinnedDraft')");
+      await click('#handoff');
+      assert(await js("!document.querySelector('#dialog textarea').value.includes('Received  4')"));
+      await click('#close');
+      await click('.has-fail .pinEvidence');
+      assert.equal(await js("document.querySelector('#pinList b').textContent"), '0');
+      console.log(
+        'PASS prioritized inbox, source navigation, explicit excerpts and private default handoff'
+      );
       await click('#freezeTail');
       await click('#fixTrace');
       await until("document.querySelector('#lensBrief').textContent.includes('성공 표시')");
@@ -133,6 +151,7 @@ app.once('browser-window-created', (_, win) => {
       await click('#newRun');
       await until("!!document.querySelector('#teamMode')");
       await click('#teamMode');
+      assert(await js("document.querySelector('.costPlan').innerText.includes('최대 11회')"));
       await click('#actions .primary');
       await until("!!document.querySelector('#releaseTeam')");
       assert.equal(await js("document.querySelectorAll('.teamNode').length"), 6);
@@ -143,6 +162,12 @@ app.once('browser-window-created', (_, win) => {
       );
       await until("document.querySelector('#judgment').innerText.includes('예시 변경안 적용')");
       assert(await js("document.querySelector('#mapFoot').innerText.includes('8회')"));
+      await click('#compareRounds');
+      assert.equal(await js("document.querySelectorAll('.shift').length"), 3);
+      assert(
+        await js("document.querySelector('.revisionCode .after').innerText.includes('runOnce')")
+      );
+      await click('#close');
       await click('#openMonitor');
       console.log(
         'PASS offline Claude allocation gate, concurrent Codex workers, independent reviews and one revision'
@@ -152,6 +177,18 @@ app.once('browser-window-created', (_, win) => {
       await click('#actions .primary');
       await ready;
       await until("!document.querySelector('#welcome').hidden");
+      await click('#openCheck');
+      await until("document.querySelector('#title').innerText==='환경 및 기록'");
+      await click('#close');
+      await click('#teamExample');
+      await until("document.querySelector('#teamMode')?.getAttribute('aria-pressed')==='true'");
+      await click('#close');
+      await click('#demoLabel');
+      const startup = new Promise((resolve) => win.webContents.once('did-finish-load', resolve));
+      await click('#actions .primary');
+      await startup;
+      await until("!document.querySelector('#welcome').hidden");
+      console.log('PASS environment check, direct team example and return to native launcher');
       // Also work from a source archive with no .git metadata and no project selected.
       const cwd = path.join(dir, 'UI 검증');
       fs.mkdirSync(cwd);

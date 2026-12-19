@@ -57,6 +57,11 @@
       target = 'term';
       cta = '환경 오류 확인';
       reason = '로컬 오류';
+    } else if (current?.team && current.awaiting && current.status === 'running') {
+      index = 2;
+      target = 'board';
+      cta = '배정안 검토';
+      reason = '배정 확인';
     } else if (busy || warnings) {
       target = 'validation';
       cta = busy ? '진행 상황 보기' : '실행 결과 대조';
@@ -128,7 +133,7 @@
     const origin =
       notice?.origin ||
       (analysis.code === 'risk' || analysis.code === 'check' ? '터미널 분석' : '로컬 분석');
-    const locked = waiting || !!s.problem || !!O.hold(s);
+    const locked = waiting || !!s.problem || !!O.hold(s) || reason === '배정 확인';
     const blockDelivery =
       !s.active ||
       locked ||
@@ -198,6 +203,14 @@
         title: '세션 연결을 확인하세요',
         detail: '현재 오류를 확인한 뒤 작업을 재개하세요.',
         level: 'risk',
+      };
+    if (reason === '배정 확인')
+      return {
+        origin: '멀티 세션 협업',
+        title: 'Claude가 작업을 배정했습니다',
+        detail: 'Codex에 선택한 파일을 보내기 전입니다. 담당 파일과 두 검토 질문을 확인하세요.',
+        action: '배정안을 검토한 뒤 진행하거나 협업을 중단하세요.',
+        level: 'check',
       };
     const record = s.checks?.[0];
     if (O.hold(s)) {

@@ -104,9 +104,7 @@ const flightUI = (() => {
         ? labels[f.status] + (f.wakeAt ? ' · ' + time(f.wakeAt) : ' · ' + f.remaining + '회')
         : f.status !== 'off'
           ? labels[f.status]
-          : !f.enabled
-            ? '설정'
-            : names[v.level];
+          : '꺼짐';
       const head = row(
         'flightHead',
         icon('bolt'),
@@ -117,11 +115,30 @@ const flightUI = (() => {
       );
       el.replaceChildren(head);
       el.dataset.level = f.armed && f.wakeAt ? 'wait' : v.level;
+      el.dataset.armed = String(!!f.armed);
       el.title = f.note || v.why;
       if (f.enabled || f.point) {
         const info = row('flightMini');
-        for (const r of v.rows)
-          info.append(row('', node('span', '', r.label + ' 잔여'), node('b', '', left(r))));
+        for (const r of v.rows) {
+          const reading = row(
+            'quotaReading',
+            node('span', '', r.label + ' 잔여'),
+            node('b', '', left(r))
+          );
+          const bar = node('span', 'quotaTrack');
+          const fill = node('span');
+          if (r.status === 'fresh') {
+            fill.style.width = Math.max(0, Math.min(100, r.left)) + '%';
+            reading.title = '초기화 예정 ' + when(r.reset) + ' · 안전 여유 ' + v.reserve + '%';
+            const reset = node('small', 'quotaReset', when(r.reset) + ' 초기화 예정');
+            reading.append(reset);
+            bar.dataset.tone =
+              r.left <= v.reserve ? 'empty' : r.left <= v.reserve + 10 ? 'low' : 'normal';
+          }
+          bar.append(fill);
+          reading.append(bar);
+          info.append(reading);
+        }
         el.append(info);
       }
       if (f.armed || f.status === 'error' || ['wait', 'limited'].includes(v.level))

@@ -18,24 +18,58 @@ const teamUI = (() => {
     multi.prepend(icon('route'));
     line.append(solo, multi);
     const usage = elem('div', 'teamUsage');
-    usage.title = '최근 관측한 잔여량에서 미반영 예상 사용량을 뺀 값입니다.';
-    for (const [service, name] of [
-      ['claude', 'Claude'],
-      ['codex', 'Codex'],
-    ]) {
-      const rows = subscriptions.rows(service);
-      const ok =
-        rows?.length &&
-        rows.every(
-          (x) => x.status === 'fresh' && x.reset > Date.now() && Date.now() - x.at < 600000
+    usage.title =
+      '최근 관측에서 미반영 예상 사용량과 안전 여유를 고려합니다. 실행 직전에 다시 확인합니다.';
+    let selectedPlan;
+    function report(plan) {
+      selectedPlan = plan;
+      if (!team) return;
+      const descriptions = [];
+      const now = Date.now();
+      for (const [service, name] of [
+        ['claude', 'Claude'],
+        ['codex', 'Codex'],
+      ]) {
+        const view = subscriptions.quota(service);
+        const fresh =
+          view.rows.length &&
+          view.rows.every(
+            (x) => x.status === 'fresh' && x.reset > now && now >= x.at && now - x.at < 600000
+          );
+        const label = fresh
+          ? view.rows.map((x) => x.label + ' ' + Math.floor(x.left) + '%').join(' · ')
+          : '';
+        let note = '',
+          low = false;
+        if (!fresh || view.unverified) {
+          note = service === 'claude' ? '최근 한도 확인 필요' : '시작 시 한도 확인';
+        } else if (plan) {
+          const initial = service === 'claude' ? 2 : plan.builders + 2;
+          if (!WeaveRunway.fitsDelegation(view, initial)) {
+            low = true;
+            note =
+              service === 'codex' && initial === 4 && WeaveRunway.fitsDelegation(view, 3)
+                ? '구현 1세션분 예상'
+                : '첫 검토 여유 부족';
+          } else if (plan.extra && !WeaveRunway.fitsDelegation(view, plan[service])) {
+            low = true;
+            note = '재검토 여유 부족';
+          } else note = plan.extra ? '재검토까지 여유 예상' : '첫 검토 여유 예상';
+        }
+        descriptions.push({ name, label, note, low });
+      }
+      const stamp = JSON.stringify(descriptions);
+      if (usage.dataset.stamp === stamp) return;
+      usage.dataset.stamp = stamp;
+      usage.replaceChildren();
+      for (const { name, label, note, low } of descriptions) {
+        const status = node('span', low ? 'amber' : '', note);
+        usage.append(
+          elem('div', 'quotaAdvice', node('b', '', name), node('span', '', label), status)
         );
-      const label = ok
-        ? rows.map((x) => x.label + ' ' + Math.floor(x.left) + '%').join(' · ')
-        : service === 'claude'
-          ? '최근 한도 확인 필요'
-          : '시작 시 확인';
-      usage.append(elem('span', '', node('b', '', name), label));
+      }
     }
+    el.updateQuota = () => report(selectedPlan);
     el.append(line, gate, usage);
     function paint() {
       multi.setAttribute('aria-pressed', String(team));
@@ -43,7 +77,9 @@ const teamUI = (() => {
       show(gate, team);
       show(usage, team);
       description.textContent = team
-        ? 'Claude가 파일을 나눠 배정합니다. Codex가 구현과 두 독립 검토를 맡고 Claude가 이견을 종합합니다. 선택한 코드는 두 서비스에 전달됩니다.'
+        ? example
+          ? 'Claude가 배정과 종합을, Codex가 구현과 두 독립 검토를 맡는 예시입니다.'
+          : 'Claude가 배정과 종합을, Codex가 구현과 두 독립 검토를 맡습니다. 선택한 파일 전체와 변경안이 두 서비스에 전달됩니다.'
         : original;
     }
     function pick(on) {
@@ -53,6 +89,7 @@ const teamUI = (() => {
     }
     return {
       el,
+      report,
       hint(s) {
         original = s;
         paint();
@@ -118,6 +155,10 @@ const teamUI = (() => {
           : 'Codex에 선택한 파일을 보내기 전입니다. 10분 이내에 결정하세요. 한도와 원본을 다시 확인합니다.'
       )
     );
+    const remain = node('span', 'deadline mono');
+    remain.dataset.until = String(b.approveBy);
+    content.append(remain);
+    deskUI.tick();
     const go = glyphBtn('play', '배정 승인 후 진행', () => api.continueTeam(b.id), 'primary wide');
     go.id = 'releaseTeam';
     box.append(

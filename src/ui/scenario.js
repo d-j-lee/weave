@@ -162,31 +162,41 @@ window.attachScenario = function (api) {
       if (ctx.team) {
         if (key === 'plan')
           Object.assign(value, {
-            assignments: [
-              {
-                slot: 1,
-                files: [file],
-                task: '승인 요청 전에 키를 선점합니다. 외부 API와 24시간 유효기간을 유지하세요.',
-              },
-              {
-                slot: 2,
-                files: [test],
-                task: '중복 키를 가진 동시 요청에서도 결제 승인 호출이 한 번인지 검증할 테스트를 설계하세요.',
-              },
-            ],
+            assignments:
+              engine.current.maxBuilders === 1
+                ? [
+                    {
+                      slot: 1,
+                      files: [file, test],
+                      task: '키 선점과 동시 요청 회귀 테스트를 함께 구현하세요. 외부 API와 24시간 유효기간을 유지하세요.',
+                    },
+                  ]
+                : [
+                    {
+                      slot: 1,
+                      files: [file],
+                      task: '승인 요청 전에 키를 선점합니다. 외부 API와 24시간 유효기간을 유지하세요.',
+                    },
+                    {
+                      slot: 2,
+                      files: [test],
+                      task: '중복 키를 가진 동시 요청에서도 결제 승인 호출이 한 번인지 검증할 테스트를 설계하세요.',
+                    },
+                  ],
             audit: '조회와 저장 사이에 중복 결제가 가능한지 검토하세요.',
             verify: '동시 요청을 실제로 재현하는 반례가 있는지 판단하세요.',
           });
         if (key === 'build') {
           value.edits = value.edits.filter((e) => ctx.assignment.files.includes(e.file));
-          value.summary =
-            ctx.assignment.slot === 1
-              ? fixed
-                ? '승인 전 키 선점으로 변경했습니다.'
-                : '저장된 승인 결과를 먼저 조회합니다.'
-              : fixed
-                ? '병렬 재시도 사례를 추가했습니다.'
-                : '순차 재시도 검증을 추가했습니다.';
+          if (ctx.assignment.files.length === 1)
+            value.summary =
+              ctx.assignment.slot === 1
+                ? fixed
+                  ? '승인 전 키 선점으로 변경했습니다.'
+                  : '저장된 승인 결과를 먼저 조회합니다.'
+                : fixed
+                  ? '병렬 재시도 사례를 추가했습니다.'
+                  : '순차 재시도 검증을 추가했습니다.';
         }
         if (key === 'decide') value.next = fixed ? 'accept' : 'revise';
       }

@@ -24,6 +24,9 @@ const meter = new (require('./core/meter.cjs').Meter)();
 const codexMeter = new (require('./core/meter.cjs').Meter)('codex');
 const origin = 'weave://desk/';
 const assets = {
+  '/desk.js': ['core/desk.js', 'text/javascript'],
+  '/desk-ui.js': ['ui/desk-ui.js', 'text/javascript'],
+  '/studio.css': ['ui/studio.css', 'text/css'],
   '/team.js': ['ui/team.js', 'text/javascript'],
   '/team.css': ['ui/team.css', 'text/css'],
   '/subscriptions.js': ['ui/subscriptions.js', 'text/javascript'],
@@ -574,6 +577,7 @@ async function handle(slot, key, arg) {
                   snap.files.map((f) => f.name).join('\n'),
                   snap.bytes +
                     ' bytes · 선택한 파일 전체와 목표, 제약, 수정 지시를 두 서비스에 전송합니다. 각 서비스에 다른 서비스의 결과와 변경안도 전달됩니다. 조직의 반출 정책과 기밀을 확인하세요.',
+                  'Codex 구현 최대 ' + plan.builders + '세션 · 코드 검토 1세션 · 테스트 검토 1세션',
                   'Claude Code 최대 ' +
                     plan.claude +
                     '회 · CLI 예산 옵션 합계 USD ' +

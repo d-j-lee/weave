@@ -28,7 +28,7 @@
     const match = clean(line).match(/^(?:Bash|PowerShell|Run|Shell|Terminal)\((.+)\)$/i);
     if (match) return match[1];
     if (
-      /^(?:PS [A-Z]:\\.*?> |\$ |npm test\b|node --test\b|go test\b|dotnet test\b|pytest\b|cargo test\b)/i.test(
+      /^(?:PS [A-Z]:\\.*?> |\$ |npm test\b|node --test\b|go test\b|dotnet test\b|pytest\b|cargo test\b|(?:\.[\\/])?(?:mvnw?|gradlew?)(?:\.bat|\.cmd)?\s+)/i.test(
         line
       )
     )
@@ -91,6 +91,21 @@
       }
       if (link && link !== main && link !== sub)
         sub = [sub, link.replace(/^at\s+/, '')].filter(Boolean).join(' · ');
+      if (g.totals) {
+        const detail = L.formatTotals(g.totals);
+        if (
+          g.hits &&
+          g.fail &&
+          !L.totals(g.fail) &&
+          g.fail !== detail &&
+          !/^(?:ℹ|#) fail \d+$/u.test(g.fail)
+        ) {
+          sub = [detail, sub].filter(Boolean).join(' · ');
+        } else {
+          main = detail;
+          sub = cmd || link || '터미널 출력 집계';
+        }
+      }
       if (g.values) measure = '기대 ' + g.values.expected + ' / 실제 ' + g.values.received;
       if (previous?.mark && mark && previous.mark !== mark) {
         change = previous.mark === 'bad' ? '실패 → 통과 표시' : '통과 → 실패 표시';

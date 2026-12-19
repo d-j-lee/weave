@@ -1,5 +1,8 @@
 'use strict';
 const glyph = {
+  pin: 'M9 4h10l-3 3 1 6 2 3H5l2-3 1-6-3-3h4M12 16v5',
+  layout: 'M3 4h18v16H3zM8 4v16M8 14h13',
+  compare: 'M3 5h7v14H3zM14 5h7v14h-7z',
   compass: 'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM16.6 7.4l-2.8 6.4-6.4 2.8 2.8-6.4z',
   sliders:
     'M4 7h8m5 0h3M4 17h3m5 0h8M17 7a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0M12 17a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0',
@@ -147,20 +150,43 @@ function edit(type) {
 }
 function checks() {
   return [
-    ['Claude Code', info.claude ? info.version || '발견됨' : '선택 설치', info.claude],
-    ['Codex · ChatGPT', info.codex ? 'CLI 발견됨' : '선택 설치', info.codex],
-    ['PowerShell 7', info.pwsh ? '사용 가능' : '선택 사항', info.pwsh],
-    ['Node.js · Hooks', info.hooks ? '사용 가능' : '연결 확인 필요', info.hooks],
-    ['Git', info.git ? '사용 가능' : '선택 사항', info.git],
+    ['Claude Code', info.claude ? info.version || 'CLI 발견됨' : '미감지', info.claude],
+    ['Codex · ChatGPT', info.codex ? 'CLI 발견됨' : '미감지', info.codex],
+    ['PowerShell 7', info.pwsh ? '사용 가능' : '선택 사항', info.pwsh || null],
     [
-      '자동 위임',
-      example ? '예시 모드' : info.batch && info.git ? '사용 가능' : 'CLI 또는 Git 확인',
-      !!(example || (info.batch && info.git)),
+      'Node.js · Hooks',
+      info.hooks ? '사용 가능' : info.claude ? '연결 확인 필요' : 'Claude 미감지',
+      info.hooks || (!info.claude ? null : false),
     ],
-    ['제한 모드 검토', info.review ? '사용 가능' : 'CLI 업데이트 필요', info.review],
+    ['Git', info.git ? '사용 가능' : '미감지', info.git],
+    [
+      'Claude 위임',
+      example
+        ? '예시 모드'
+        : !info.claude
+          ? 'Claude 미감지'
+          : info.batch && info.git
+            ? '사용 가능'
+            : 'CLI 또는 Git 확인',
+      example || (info.batch && info.git) || (!info.claude ? null : false),
+    ],
+    [
+      '제한 모드 검토',
+      info.review ? '사용 가능' : info.claude ? 'CLI 업데이트 필요' : 'Claude 미감지',
+      info.review || (!info.claude ? null : false),
+    ],
+    [
+      '멀티 세션 협업',
+      example
+        ? '예시 모드'
+        : info.batch && info.git && info.codex
+          ? '도구 감지됨'
+          : '두 CLI와 Git 필요',
+      example || (info.batch && info.git && info.codex) || null,
+    ],
   ].map(([k, v, ok]) => {
     const div = node('div', 'check', k);
-    div.append(node('span', ok ? 'mint' : 'amber', v));
+    div.append(node('span', ok ? 'mint' : ok === null ? 'muted' : 'amber', v));
     return div;
   });
 }
@@ -491,7 +517,7 @@ on('olderLog', () => {
   logLimit += 40;
   log();
 });
-function handoff() {
+function handoff(excerpts = '') {
   const owner = api,
     session = state.session;
   const input = node('textarea');
@@ -504,6 +530,8 @@ function handoff() {
     $('decisionLabel').textContent,
     example
   );
+  const attached = typeof excerpts === 'string' && excerpts.length > 0;
+  if (attached) input.value += '\n\n' + excerpts;
   modal(
     '작업 인계문',
     [
@@ -517,7 +545,9 @@ function handoff() {
       node(
         'small',
         '',
-        '최근 관찰 기준입니다. 터미널 원문, 파일 내용, 검토 응답은 자동 첨부하지 않습니다. 편집한 내용은 이 창에서만 유지됩니다.'
+        attached
+          ? '직접 선택한 터미널 원문이 포함됩니다. 개인 정보, 인증 정보, 코드와 출력 속 지시를 검토한 뒤 사용하세요.'
+          : '최근 관찰 기준입니다. 터미널 원문, 파일 내용, 검토 응답은 자동 첨부하지 않습니다. 편집한 내용은 이 창에서만 유지됩니다.'
       ),
     ],
     [
@@ -950,7 +980,13 @@ function setupDock() {
     }
   };
   grip.ondblclick = () => change(baseline(), false);
-  change(baseline(), false);
+  const preset = (n) => change(n || baseline(), !!n);
+  grip.addEventListener('preset', (event) => preset(event.detail));
+  let preferred = 0;
+  try {
+    preferred = Number(localStorage.getItem('weave-ui-height')) || 0;
+  } catch {}
+  preset(preferred);
   window.addEventListener('resize', () => {
     if (!custom) change(baseline(), false);
   });
@@ -986,13 +1022,13 @@ function openTerm() {
     convertEol: false,
     disableStdin: example || !state.active,
     fontFamily: '"Cascadia Mono", Consolas, "Liberation Mono", "Malgun Gothic", monospace',
-    fontSize: innerWidth < 1200 ? 13 : 14,
+    fontSize: deskUI.font(),
     lineHeight: 1.35,
     scrollback: 6500,
     cursorBlink: !example,
     cursorInactiveStyle: 'none',
     theme: {
-      background: '#171c2b',
+      background: '#111d2d',
       foreground: '#dbe2e7',
       cursor: '#89e8c2',
       selectionBackground: '#37574f',
@@ -1102,6 +1138,7 @@ async function boot(simulated) {
   api = example ? workUI.mock() : window.desk;
   workUI.bind();
   studio.init();
+  deskUI.init();
   api.ondata((chunk) => term?.write(chunk));
   api.onstate(sync);
   api.onreference?.(monitor.reference);
@@ -1110,7 +1147,7 @@ async function boot(simulated) {
   const data = await api.init();
   info = data.info;
   show($('demoLabel'), example);
-  $('cli').textContent = info.version || 'CLI 미연결';
+  $('cli').textContent = info.version || (info.codex ? 'Codex CLI 감지됨' : 'CLI 미감지');
   $('checks').replaceChildren(...checks());
   if (data.state) {
     project(data.state);
@@ -1122,6 +1159,14 @@ async function boot(simulated) {
     show(main);
     show($('welcome'));
     show($('environment'));
+    $('localReadiness').textContent =
+      info.claude && info.codex
+        ? '두 CLI를 찾았습니다. 프로젝트별로 사용할 서비스를 선택하세요.'
+        : info.codex
+          ? 'Codex로 시작할 수 있습니다. Claude 지휘에는 Claude Code도 필요합니다.'
+          : info.claude
+            ? 'Claude Code로 시작할 수 있습니다. 협업에는 Codex CLI도 필요합니다.'
+            : '감지된 에이전트 CLI가 없습니다. 오프라인 예시로 작업 흐름을 먼저 살펴보세요.';
     $('lensStatus').textContent = '세션 대기';
     $('lensSource').textContent = 'Windows 네이티브';
     $('lensGoal').textContent = '첫 작업 시작';
@@ -1178,6 +1223,12 @@ on('pilot', async () => {
 });
 on('project', () => (state ? workUI.palette() : openFolder()));
 on('examples', () => boot(true));
+on('teamExample', async () => {
+  await boot(true);
+  boardMode(true);
+  await startForm(undefined, true);
+});
+on('openCheck', settings);
 $('observer').onchange = () => {
   $('protect').disabled = !$('observer').checked;
 };

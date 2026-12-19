@@ -165,10 +165,10 @@ class Workspace {
       checking: !!this.probe,
       account: this.account,
       otherSession: !!alternate.session,
-      otherUsage: this.meters[this.provider === 'claude' ? 'codex' : 'claude'].view(
-        15,
+      otherQuota: this.meters[this.provider === 'claude' ? 'codex' : 'claude'].view(
+        this.flight.config.reserve,
         this.flight.clock()
-      ).rows,
+      ),
       cwd: this.cwd,
       name: path.basename(this.cwd) || this.cwd,
       pilot: this.pilot,

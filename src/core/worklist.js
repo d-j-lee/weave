@@ -25,6 +25,8 @@
       );
     if (s.flight?.enabled && ['limited', 'wait'].includes(s.flight.view?.level))
       return result(1, '한도 주의', 'monitor', '진행 지점과 구독 한도를 확인하세요.');
+    if (run?.team && run.awaiting)
+      return result(1, '배정 확인', 'board', 'Claude의 파일 배정과 검토 기준을 확인하세요.');
     if (run?.status === 'failed')
       return result(1, '위임 중단', 'board', '위임 중 중단된 단계와 원인을 확인하세요.');
     if (run?.status === 'ready' && !run.applied && run.stale)

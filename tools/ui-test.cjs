@@ -129,6 +129,24 @@ app.once('browser-window-created', (_, win) => {
       await click('#mark');
       await until("document.querySelector('#brief').innerText.includes('최신 기록')");
       console.log('PASS example, Git, one-shot, result isolation and read cursor');
+      await click('#openBoard');
+      await click('#newRun');
+      await until("!!document.querySelector('#teamMode')");
+      await click('#teamMode');
+      await click('#actions .primary');
+      await until("!!document.querySelector('#releaseTeam')");
+      assert.equal(await js("document.querySelectorAll('.teamNode').length"), 6);
+      assert(await js("document.querySelector('#mapFoot').innerText.includes('0회')"));
+      await click('#releaseTeam');
+      await until(
+        "document.querySelectorAll('.teamNode[data-step=build][data-state=running]').length===2"
+      );
+      await until("document.querySelector('#judgment').innerText.includes('예시 변경안 적용')");
+      assert(await js("document.querySelector('#mapFoot').innerText.includes('8회')"));
+      await click('#openMonitor');
+      console.log(
+        'PASS offline Claude allocation gate, concurrent Codex workers, independent reviews and one revision'
+      );
       await click('#demoLabel');
       const ready = new Promise((r) => win.webContents.once('did-finish-load', r));
       await click('#actions .primary');

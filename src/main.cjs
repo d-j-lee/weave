@@ -24,6 +24,8 @@ const meter = new (require('./core/meter.cjs').Meter)();
 const codexMeter = new (require('./core/meter.cjs').Meter)('codex');
 const origin = 'weave://desk/';
 const assets = {
+  '/team.js': ['ui/team.js', 'text/javascript'],
+  '/team.css': ['ui/team.css', 'text/css'],
   '/subscriptions.js': ['ui/subscriptions.js', 'text/javascript'],
   '/subscriptions.css': ['ui/subscriptions.css', 'text/css'],
   '/adapt.js': ['core/adapt.js', 'text/javascript'],
@@ -364,6 +366,13 @@ async function handle(slot, key, arg) {
     ['review', 'delegate', 'arm', 'briefCoach', 'reserveCoach', 'recheck'].includes(key)
   )
     throw Error('이 보조 기능은 Claude Code 전용입니다. 다른 구독에 요청하지 않았습니다.');
+  if (
+    ws.batch.run?.team &&
+    ws.batch.engine.running &&
+    arg !== false &&
+    ['review', 'briefCoach', 'reserveCoach', 'arm', 'autopilot', 'start'].includes(key)
+  )
+    throw Error('진행 중인 협업을 마친 후 다시 시도하세요.');
   switch (key) {
     case 'provider':
       return ws.selectProvider(arg);
@@ -555,21 +564,61 @@ async function handle(slot, key, arg) {
       );
       return ws.batch.launch(
         arg,
-        (snap, limit) =>
+        (snap, limit, plan) =>
           isFront() &&
-          confirm(
-            '선택한 코드와 목표를 Claude Code에 전송할까요?',
-            snap.files.map((f) => f.name).join('\n') +
-              '\n\n' +
-              snap.bytes +
-              ' bytes · 총 ' +
-              (arg.repair === true ? '최대 9' : '5') +
-              '회 호출 · CLI 예산 옵션 합계 USD ' +
-              limit +
-              '. 실제 청구 한도는 아닙니다.\n선택한 파일의 전체 내용이 전송됩니다. 기밀 정보와 조직 정책을 확인하세요. 기존 변경안이 교체되며 이전 작업의 되돌리기는 종료됩니다.',
-            '위임 시작'
-          )
+          (plan.team
+            ? confirm(
+                'Claude Code 지휘로 Codex 협업을 시작할까요?',
+                [
+                  '목표 · ' + plan.goal,
+                  snap.files.map((f) => f.name).join('\n'),
+                  snap.bytes +
+                    ' bytes · 선택한 파일 전체와 목표, 제약, 수정 지시를 두 서비스에 전송합니다. 각 서비스에 다른 서비스의 결과와 변경안도 전달됩니다. 조직의 반출 정책과 기밀을 확인하세요.',
+                  'Claude Code 최대 ' +
+                    plan.claude +
+                    '회 · CLI 예산 옵션 합계 USD ' +
+                    limit +
+                    ' · Codex 최대 ' +
+                    plan.codex +
+                    '개 임시 세션 · 구독 및 추가 크레딧 사용 가능 · 프로젝트 자동 호출 상한 공유',
+                  plan.checkpoint
+                    ? 'Claude 배정 후 직접 확인하기 전에는 Codex에 코드를 보내지 않습니다.'
+                    : 'Claude 배정 후 자동으로 Codex에 작업을 전송합니다.',
+                  '기존 변경안과 되돌리기 연결은 교체됩니다. 작업 트리에 적용할 때 별도로 승인합니다.',
+                ].join('\n\n'),
+                '협업 시작'
+              )
+            : confirm(
+                '선택한 코드와 목표를 Claude Code에 전송할까요?',
+                snap.files.map((f) => f.name).join('\n') +
+                  '\n\n' +
+                  snap.bytes +
+                  ' bytes · 총 ' +
+                  (arg.repair === true ? '최대 9' : '5') +
+                  '회 호출 · CLI 예산 옵션 합계 USD ' +
+                  limit +
+                  '. 실제 청구 한도는 아닙니다.\n선택한 파일의 전체 내용이 전송됩니다. 기밀 정보와 조직 정책을 확인하세요. 기존 변경안이 교체되며 이전 작업의 되돌리기는 종료됩니다.',
+                '위임 시작'
+              ))
       );
+    }
+    case 'continueTeam': {
+      const run = ws.batch.match(arg);
+      check(run.team && run.awaiting && isFront(), '현재 프로젝트의 배정안을 확인하세요.');
+      const list = run.nodes.plan.data.assignments.map(
+        (a) => '구현 ' + a.slot + ' · ' + a.files.join(', ') + '\n' + a.task
+      );
+      if (
+        !confirm(
+          '확인한 배정으로 Codex 세션을 시작할까요?',
+          list.join('\n\n') +
+            '\n\n독립 검토 세션은 전체 변경안을 봅니다. 파일과 구독 한도를 다시 확인하고 전송합니다.',
+          '배정 승인'
+        )
+      )
+        return false;
+      check(isFront());
+      return ws.batch.engine.release(arg);
     }
     case 'halt':
       ws.batch.match(arg);

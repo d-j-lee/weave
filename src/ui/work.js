@@ -538,6 +538,18 @@ const workUI = (() => {
         ['pulse', '작업 요약', () => go('monitor'), 'Alt 5'],
         ...(!api.secondary ? [['route', '위임 검토', () => go('board'), 'Alt 0']] : []),
         ['cycle', '구독과 사용량', subscriptions.open],
+        ...(!api.secondary && !isCodex()
+          ? [
+              [
+                'route',
+                'Claude 지휘 · 멀티 세션 협업',
+                () => {
+                  boardMode(true);
+                  return startForm(undefined, true);
+                },
+              ],
+            ]
+          : []),
         ['review', '독립 검토 요청', newHelper],
         ['bolt', 'AI 브리핑 요청', () => monitor.briefDialog(false)],
         ['settings', '개입 설정', monitor.settingsDialog],

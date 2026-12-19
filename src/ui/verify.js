@@ -230,7 +230,7 @@ const verification = (() => {
     strict.checked = budget.strict;
     const row = node('label', 'testAttach');
     row.append(strict, document.createTextNode('변경안 적용 전에 비교 테스트 통과 필수'));
-    const used = (k) => budget.charges.filter((c) => c.kind === k).length;
+    const used = (k, team) => budget.charges.filter((c) => c.kind === k && c.team === team).length;
     const hint = node('small', '');
     const quota = () => {
       hint.textContent =
@@ -255,6 +255,10 @@ const verification = (() => {
           used('review') +
           '회 · 자동 진행 및 복귀 ' +
           used('turn') +
+          '회 · 협업 Claude ' +
+          used('turn', 'claude') +
+          '회 · 협업 Codex ' +
+          used('turn', 'codex') +
           '회'
       ),
       field,
@@ -262,7 +266,7 @@ const verification = (() => {
       node(
         'p',
         '',
-        '세 종류의 자동 호출을 합산합니다. 실행 직전 차감하며 요청 실패도 포함합니다. 수동 호출, 위임, 핵심 세션과 실제 청구 금액은 별도입니다.'
+        '협업에서는 Claude와 Codex의 각 요청을 한 번씩 셉니다. 실행 직전 차감하며 요청 실패도 포함합니다. Claude 단독 위임과 직접 입력한 요청은 별도로 처리합니다. 실제 요금은 각 계정에서 확인하세요.'
       ),
       row,
       node(

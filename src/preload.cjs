@@ -22,6 +22,7 @@ for (const method of [
   'stopValidation',
   'ackValidation',
   'delegate',
+  'continueTeam',
   'recheck',
   'halt',
   'merge',

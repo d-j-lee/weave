@@ -211,7 +211,9 @@ class Workspace {
     this.update();
     return true;
   }
-  consume(kind) {
+  consume(kind, team) {
+    if (team !== undefined && (kind !== 'turn' || !['claude', 'codex'].includes(team)))
+      return false;
     const b = O.budget(this.journal.data);
     if (kind !== 'turn' && !this.flight.willFit(kind === 'coach' ? 'coach' : 'review'))
       return false;
@@ -227,7 +229,7 @@ class Workspace {
         policy: {
           limit: b.limit,
           strict: b.strict,
-          charges: [...b.charges, { kind, time: Date.now() }],
+          charges: [...b.charges, { kind, time: Date.now(), ...(team ? { team } : {}) }],
         },
       });
     } catch {

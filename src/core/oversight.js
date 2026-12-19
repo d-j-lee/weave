@@ -81,7 +81,9 @@
           x.time > 0 &&
           ['review', 'coach', 'follow', 'turn'].includes(x.kind)
       );
-      return { time: x.time, kind: x.kind };
+      const entry = { time: x.time, kind: x.kind };
+      if (x.kind === 'turn' && ['claude', 'codex'].includes(x.team)) entry.team = x.team;
+      return entry;
     });
     verify(Array.isArray(checks) && checks.length <= 8);
     return {

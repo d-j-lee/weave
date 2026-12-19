@@ -5,7 +5,7 @@ const { check } = require('./policy.cjs');
 
 // Local app-server protocol. No listening port, renderer RPC passthrough or stderr forwarding.
 class CodexRPC {
-  constructor(exe, notify, ended, launch = spawn) {
+  constructor(exe, notify, ended, launch = spawn, worker = null) {
     check(exe, 'codex.exe를 설치하고 Weave를 다시 시작하세요.');
     this.seq = 0;
     this.pending = new Map();
@@ -19,9 +19,16 @@ class CodexRPC {
         delete env[k];
     this.child = launch(
       exe,
-      ['app-server', '--listen', 'stdio://', '-c', 'model_provider="openai"'],
+      [
+        'app-server',
+        '--listen',
+        'stdio://',
+        '-c',
+        'model_provider="openai"',
+        ...(worker?.flags || []),
+      ],
       {
-        cwd: os.homedir(),
+        cwd: worker?.cwd || os.homedir(),
         env,
         stdio: ['pipe', 'pipe', 'ignore'],
         windowsHide: true,

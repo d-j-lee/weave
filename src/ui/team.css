@@ -1,0 +1,234 @@
+#teamChoice {
+  display: grid;
+  gap: 10px;
+}
+.teamSwitch {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 4px;
+  background: var(--panel-bg);
+  border-radius: 9px;
+  border: 1px solid var(--rule-color);
+}
+.teamSwitch button {
+  background: none;
+  border: none;
+  min-height: 34px;
+  padding: 4px;
+  color: var(--muted-ink);
+  font-size: 13px;
+}
+.teamSwitch button[aria-pressed='true'] {
+  color: var(--brand);
+  background: var(--surface);
+  font-weight: 650;
+  box-shadow: var(--shadow);
+}
+.teamGate {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+}
+.teamGate input {
+  margin: 0;
+  accent-color: var(--brand);
+}
+#flowmap.teamMap {
+  container-type: size;
+}
+.teamNode {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  text-align: left;
+  gap: 3px;
+  padding: 10px 13px;
+  width: 20.5%;
+  max-width: 215px;
+  background: var(--surface);
+  border-radius: 11px;
+  border: 1px solid var(--keyline);
+  box-shadow: var(--shadow);
+  --role: var(--positive);
+}
+.teamNode[data-owner='claude'] {
+  --role: var(--brand);
+  background: color-mix(in srgb, var(--brand) 4%, var(--surface));
+}
+.teamNode .teamOwner {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--role);
+  font-size: 11px;
+  letter-spacing: 0.02em;
+  font-weight: 650;
+}
+.teamOwner svg {
+  width: 13px;
+  height: 13px;
+}
+.teamNode strong {
+  font-size: 14px;
+  color: var(--ink);
+  font-weight: 650;
+}
+.teamNode small,
+.teamNode strong,
+.teamStatus {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.teamNode small {
+  font-size: 10px;
+  color: var(--muted-ink);
+}
+.teamStatus {
+  font-size: 11px;
+  color: var(--muted-ink);
+}
+.teamStatus:before {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  vertical-align: middle;
+  margin-right: 6px;
+}
+.teamNode:is([data-state='done'], [data-state='clear']) .teamStatus {
+  color: var(--positive);
+}
+.teamNode[data-state='running'] .teamStatus {
+  color: var(--brand);
+}
+.teamNode:is([data-state='block'], [data-state='failed']) .teamStatus {
+  color: var(--danger);
+}
+.teamNode[data-state='check'] .teamStatus {
+  color: var(--ochre);
+}
+.teamNode:is([aria-pressed='true'], [data-state='running'], :hover) {
+  border-color: var(--role);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--role) 13%, transparent);
+}
+.teamTasks {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin: 14px 0;
+}
+.teamTask,
+.workerOutcomes > div {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+  min-width: 0;
+  line-height: 1.55;
+  padding: 12px;
+  background: var(--panel-bg);
+  border: 1px solid var(--rule-color);
+  border-radius: 9px;
+  overflow-wrap: anywhere;
+}
+.teamTask b,
+.workerOutcomes b {
+  font-size: 12px;
+  color: var(--link);
+}
+.teamTask small,
+.workerOutcomes small {
+  font-size: 11px;
+  color: var(--muted-ink);
+}
+.workerOutcomes {
+  display: grid;
+  gap: 7px;
+  margin: 10px 0;
+}
+.teamPill {
+  border-radius: 6px;
+  color: var(--brand);
+  background: var(--brand-surface);
+  padding: 5px 8px;
+  font-weight: 650;
+  font-size: 12px;
+}
+.teamCriteria {
+  padding-left: 16px;
+  font-size: 13px;
+  line-height: 1.7;
+}
+@container (height < 235px) {
+  .teamNode {
+    gap: 1px;
+    padding: 6px 10px;
+  }
+  .teamNode small {
+    display: none;
+  }
+}
+@container (height < 167px) {
+  .teamNode {
+    line-height: 1.15;
+    gap: 2px;
+    padding: 4px 7px;
+  }
+}
+@media (max-width: 740px) {
+  #flowmap.teamMap {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 0;
+  }
+  .teamMap > svg {
+    display: none;
+  }
+  .teamNode {
+    position: static;
+    transform: none;
+    padding: 7px;
+    max-width: none;
+    width: 100%;
+    gap: 2px;
+  }
+  .teamTasks {
+    grid-template-columns: 1fr;
+  }
+  .teamNode small {
+    display: none;
+  }
+  .teamNode strong {
+    font-size: 12px;
+  }
+  .teamSwitch button {
+    font-size: 12px;
+  }
+}
+.teamUsage {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  font-size: 12px;
+  padding: 7px 10px;
+  border-radius: 6px;
+  background: var(--panel-bg);
+  color: var(--muted-ink);
+}
+.teamUsage b {
+  color: var(--ink);
+  margin-right: 6px;
+}
+#flowmap.teamMap .sleep {
+  stroke: var(--muted-ink);
+  opacity: 0.65;
+}

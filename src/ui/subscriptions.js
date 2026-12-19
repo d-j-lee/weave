@@ -154,7 +154,7 @@ const subscriptions = (() => {
     if (isCodex()) {
       const text =
         state.account?.state === 'connected'
-          ? 'Codex는 ChatGPT 로그인으로 실행됩니다. 모델과 계정 설정에 따라 크레딧을 사용할 수 있습니다. 독립 검토·AI 브리핑·위임 실행은 Claude Code 전용입니다.'
+          ? 'Codex는 ChatGPT 로그인으로 실행됩니다. 모델과 계정 설정에 따라 크레딧을 사용할 수 있습니다. 협업을 지휘하려면 Claude Code를 선택하고 위임 검토에서 새 작업을 여세요.'
           : 'PowerShell에서 codex login을 실행하고 ChatGPT로 로그인한 뒤 구독 확인을 누르세요. CLI를 새로 설치했다면 Weave를 다시 시작하세요.';
       panel.append(node('p', 'subFoot', text));
       if (state.problem) panel.append(node('p', 'subError', state.problem));
@@ -163,7 +163,7 @@ const subscriptions = (() => {
         node(
           'p',
           'subFoot',
-          'Claude Code 한도는 보호를 켠 세션에서 관측합니다. Codex는 선택 후 ChatGPT 구독을 확인할 수 있습니다.'
+          '한도 보호를 켠 Claude 세션에서 사용량을 확인하세요. 위임 검토에서 멀티 세션 협업을 선택하면 Claude가 Codex에 작업을 배정합니다.'
         )
       );
     const actions = [];
@@ -264,5 +264,5 @@ const subscriptions = (() => {
     $('demoInput').value = '';
     if (example) api.unsent = '';
   }
-  return { sync, open, draft, clearDrafts };
+  return { sync, open, draft, clearDrafts, rows };
 })();

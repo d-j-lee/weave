@@ -46,7 +46,10 @@ const studio = (() => {
       save('rail', root.classList.contains('fold-rail') ? 'fold' : 'open');
     });
     on('quotaLink', () => verification.limits());
-    on('dispatchLink', () => boardMode(true));
+    on('dispatchLink', () => {
+      boardMode(true);
+      if (!latestRun) return startForm(undefined, true);
+    });
     setInterval(() => {
       if (state && !workspace.hidden) activity();
     }, 30000);
@@ -169,13 +172,15 @@ const studio = (() => {
               ? '검토 완료'
               : '이견';
     const link = $('dispatchLink');
-    show(link, !!run && !api.secondary);
-    if (link.dataset.label !== status) {
-      link.dataset.label = status;
+    const label = run?.awaiting ? '배정 확인' : run ? status : '팀 구성';
+    const head = run && !run.team ? '위임 검토' : '세션 협업';
+    show(link, (!!run || !isCodex()) && !api.secondary);
+    if (link.dataset.label !== head + label) {
+      link.dataset.label = head + label;
       link.replaceChildren(
         icon('route'),
-        node('span', '', '위임 검토'),
-        node('b', '', status),
+        node('span', '', head),
+        node('b', '', label),
         icon('chevron')
       );
     }

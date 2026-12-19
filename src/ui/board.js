@@ -75,9 +75,15 @@ async function boardOpenProject() {
       chosenRole = 'decide';
       priorIndex = -1;
     }
-    if (run?.status === 'running')
+    if (run?.awaiting) {
+      chosenRole = 'plan';
+      boardPage = 'plan';
+    } else if (run?.status === 'running')
       chosenRole = flowLib.order.find((k) => run.nodes[k].state === 'running') || 'decide';
-    else if (run?.status === 'ready') chosenRole = 'decide';
+    else if (run?.status === 'ready') {
+      chosenRole = 'decide';
+      if (run.team && boardPage === 'plan') boardPage = 'diff';
+    }
     drawBoard();
   });
   if (example) {
@@ -124,6 +130,8 @@ function currentRound() {
 function chart(r) {
   const canvas = $('flowmap');
   canvas.replaceChildren();
+  canvas.classList.toggle('teamMap', !!boardRun.team);
+  if (boardRun.team) return teamUI.chart(r);
   const points = {
     plan: [12, 50],
     build: [37, 50],
@@ -370,6 +378,7 @@ function drawInspect(r) {
       node('h3', '', d?.summary || '설계 중'),
       node('p', '', boardRun.rules || '추가 제약 없음')
     );
+    if (boardRun.team && d) teamUI.assignments(box, r);
     for (const [label, k] of [
       ['작업 단계', 'steps'],
       ['완료 기준', 'criteria'],
@@ -400,11 +409,17 @@ function drawInspect(r) {
     (a, b) => (a[1].begin || Infinity) - (b[1].begin || Infinity)
   );
   for (const [key, n] of sequence) {
+    if (boardRun.team && key === 'build' && n.sessions) teamUI.sessions(box, n);
     const row = elem(
       'div',
       'runlog',
       icon(roleIcon[key]),
-      node('b', '', flowLib.roles[key].name),
+      node(
+        'b',
+        '',
+        (boardRun.team ? (['plan', 'decide'].includes(key) ? 'Claude · ' : 'Codex · ') : '') +
+          flowLib.roles[key].name
+      ),
       node('span', '', stateLabels[n.state]),
       flex(),
       node('time', '', n.begin ? time(n.begin) : '—'),
@@ -519,6 +534,7 @@ function judge(r) {
   box.append(title);
   const content = node('div', 'judge-content');
   box.append(content);
+  if (b.awaiting) return teamUI.review(box, content, b);
   if (!isDone) {
     const active = flowLib.order
       .filter((k) => r.nodes[k].state === 'running')
@@ -535,6 +551,7 @@ function judge(r) {
       ),
       node('p', '', b.error || '선택한 코드로 변경안을 검토하고 있습니다. 작업 트리는 유지됩니다.')
     );
+    if (b.team && r.nodes.build.sessions) teamUI.sessions(content, r.nodes.build);
     for (const k of flowLib.order) {
       const n = r.nodes[k];
       if (n.data)
@@ -606,6 +623,19 @@ function judge(r) {
     node('p', '', critical?.action || '재검토하세요.')
   );
   content.append(action);
+  if (b.repairHeld) content.append(node('p', 'warn', '자동 재작업 보류 · ' + b.repairHeld));
+  if (b.team && decision) {
+    content.append(
+      node(
+        'strong',
+        'review-title',
+        'Claude 지휘 · ' +
+          ({ accept: '채택 제안', revise: '재작업 요청', hold: '직접 판단 요청' }[decision.next] ||
+            '판단 대기')
+      )
+    );
+    if (decision !== critical) content.append(node('p', '', decision.action));
+  }
   content.append(node('strong', 'review-title', '검증 근거'));
   const proof = button('', () => proofSheet(r), 'review-row');
   proof.id = 'openProof';
@@ -816,6 +846,8 @@ function revisionForm() {
         if (
           await api.delegate({
             previous: b.id,
+            team: !!b.team,
+            checkpoint: !!b.team,
             names: b.names,
             goal: b.goal,
             rules: b.rules,
@@ -844,12 +876,16 @@ function revisionForm() {
           : '같은 파일 기준으로 새 변경안을 작성하고 독립 검토를 다시 진행합니다. 이전 결과도 비교할 수 있습니다.'
       ),
       a,
-      muted('기존 원본 유지 · 5회 호출 · 자동 적용 없음'),
+      muted(
+        b.team
+          ? '기존 원본 유지 · Claude 2회와 Codex 최대 4회 · 새 배정안 확인'
+          : '기존 원본 유지 · 5회 호출 · 자동 적용 없음'
+      ),
     ],
     [submit]
   );
 }
-async function startForm(seed) {
+async function startForm(seed, preferTeam = false) {
   if (isCodex()) return subscriptions.open();
   if (!seed && state.pilot) seed = state.pilot;
   const names = await api.listScope();
@@ -876,6 +912,7 @@ async function startForm(seed) {
   repair.type = 'checkbox';
   repair.checked = true;
   const summary = node('small');
+  const mode = teamUI.mode(preferTeam || !!seed?.team, update);
   const submit = button(
     example ? '시뮬레이션 시작' : '위임 내용 확인',
     async () => {
@@ -886,6 +923,8 @@ async function startForm(seed) {
             goal: goal.value.trim(),
             rules: rules.value.trim(),
             names: [...select],
+            team: mode.team,
+            checkpoint: mode.checkpoint,
             repair: repair.checked,
             cap: Number(cap.value),
           })
@@ -902,6 +941,26 @@ async function startForm(seed) {
   );
   function update() {
     const calls = repair.checked ? 9 : 5;
+    if (mode.team) {
+      const n = (Math.min(2, select.size) + 2) * (repair.checked ? 2 : 1);
+      const lead = repair.checked ? 3 : 2;
+      count.textContent = select.size + ' / 8개 선택';
+      const missing = !example && (!info.codex || !info.batch);
+      const room = WeaveChecks.budget(state).left;
+      summary.textContent = missing
+        ? '두 CLI와 Claude Code 제한 모드가 필요합니다.'
+        : (example ? '예시 · 비용 없음' : '프로젝트 잔여 ' + room + '회') +
+          ' · Claude 최대 ' +
+          lead +
+          '회 ($' +
+          Number(cap.value) * lead +
+          ') · Codex 최대 ' +
+          n +
+          '회' +
+          (!example && room < n + lead ? ' · 한도 내에서만 진행' : '');
+      submit.disabled = !select.size || !goal.value.trim() || missing || (!example && room < 5);
+      return;
+    }
     count.textContent = select.size + ' / 8개 선택';
     summary.textContent =
       (example
@@ -952,7 +1011,8 @@ async function startForm(seed) {
   modal(
     '새 작업 위임',
     [
-      muted(hint),
+      mode.el,
+      mode.hint(hint),
       goal,
       rules,
       elem('div', 'row', node('b', '', '대상 파일'), flex(), count),
@@ -975,7 +1035,9 @@ function renderVerification() {
   }
   const text =
     r.status === 'running'
-      ? '진행 중'
+      ? r.awaiting
+        ? '배정 확인'
+        : '진행 중'
       : r.status === 'ready'
         ? r.stale
           ? '기준 변경'
@@ -1061,6 +1123,7 @@ function drawBoard() {
       node('h1', '', '새 작업을 위임하세요'),
       muted('목표를 쓰고 Claude Code가 검토할 파일을 선택하세요.')
     );
+    $('flowmap').classList.remove('teamMap');
     $('flowmap').replaceChildren();
     $('mapFoot').replaceChildren();
     $('mapLegend').textContent = '실행 대기';
@@ -1086,7 +1149,7 @@ function drawBoard() {
           '',
           '설계와 구현을 거쳐 두 역할이 독립적으로 검토합니다. 적용 전에는 파일 상태를 다시 확인합니다. 테스트는 실행 범위를 확인하고 승인하면 별도 사본에서 실행합니다.'
         ),
-        button('위임 시작', () => startForm(), 'primary')
+        button('Claude 지휘 · 멀티 세션 협업', () => startForm(undefined, true), 'primary')
       )
     );
     $('judgment').replaceChildren(
@@ -1110,13 +1173,21 @@ function drawBoard() {
     b.status === 'running'
       ? api.halt(b.id)
       : example
-        ? api.delegate({ goal: b.goal, rules: b.rules, names: b.names, cap: 1, repair: false })
+        ? api.delegate({
+            goal: b.goal,
+            rules: b.rules,
+            names: b.names,
+            cap: 1,
+            repair: false,
+            team: !!b.team,
+            checkpoint: !!b.team,
+          })
         : startForm(b)
   );
   const kicker = elem(
     'div',
     'task-meta',
-    node('span', '', b.archived ? '보관한 작업' : 'AUTOPILOT'),
+    node('span', '', b.archived ? '보관한 작업' : b.team ? '멀티 세션 협업' : 'AUTOPILOT'),
     node('time', '', b.revision.slice(0, 9)),
     node('span', '', b.repair ? '자동 수정 1회 허용' : '직접 판단')
   );

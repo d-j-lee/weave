@@ -344,8 +344,59 @@ class Batch {
     this.ws = ws;
     this.busy = false;
     this.locked = false;
+    this.teams = new WeakMap();
     this.engine = new Flow({
-      call: (key, input, schema, signal, cap, ctx) => {
+      beforeRound: (plan, signal) => this.teams.get(signal).round(plan),
+      call: async (key, input, schema, signal, cap, ctx) => {
+        if (ctx.team) {
+          if (key === 'plan') {
+            const run = this.run;
+            const t = new (require('./team.cjs').Team)(ws, signal, run.revision, () =>
+              this.snapshot(run.names)
+            );
+            this.teams.set(signal, t);
+            t.onDisconnect = (reason) => {
+              if (this.run === run && run.awaiting && this.engine.running)
+                this.engine.continuePlan?.(reason);
+            };
+            await t.plan();
+            if (t.maxBuilders === 1) {
+              input =
+                '이번 작업은 한도상 구현 세션 한 개만 허용한다. 파일을 나누지 말고 모든 파일을 assignments 한 항목에 묶는다.\n' +
+                input;
+            }
+          }
+          const team = this.teams.get(signal);
+          if (key === 'decide') await team.decide();
+          if (key !== 'plan' && key !== 'decide') return team.work(input, schema, ctx.dispatched);
+          team.live();
+          ctx.dispatched();
+          const result = await execute(
+            ws.bin.claude,
+            args(schema, cap),
+            input,
+            signal,
+            (exe, params, options) => {
+              const env = { ...process.env };
+              for (const k of Object.keys(env)) {
+                if (
+                  /^(ANTHROPIC_.*|CLAUDE_CODE_USE_(BEDROCK|VERTEX|FOUNDRY)|OPENAI_.*|CODEX_API_KEY|ELECTRON_RUN_AS_NODE)$/i.test(
+                    k
+                  )
+                )
+                  delete env[k];
+              }
+              return ws.childFactory(exe, params, { ...options, cwd: team.cwd, env });
+            }
+          );
+          team.live();
+          if (key === 'plan')
+            check(
+              result.data?.assignments?.length <= team.maxBuilders,
+              'Claude의 파일 배정이 현재 허용한 구현 세션 수를 초과합니다.'
+            );
+          return result;
+        }
         ws.flight?.guard('delegate');
         return invoke
           ? invoke(key, input, schema, signal, cap, ctx)
@@ -397,6 +448,19 @@ class Batch {
     this.busy = true;
     try {
       const prior = req.previous ? this.match(req.previous) : null;
+      check(req.team === undefined || typeof req.team === 'boolean', '협업 방식을 확인하세요.');
+      const team = req.team === true;
+      check(!prior || !!prior.team === team, '기존 위임과 동일한 방식으로만 재검토할 수 있습니다.');
+      if (team) {
+        const { eligible, capacity } = require('./team.cjs');
+        check(!reference && typeof req.checkpoint === 'boolean', '협업 확인 설정이 필요합니다.');
+        eligible(this.ws);
+        capacity(this.ws, 'claude', 2);
+        check(
+          require('./oversight.js').budget(this.ws.journal.data).left >= 5,
+          '협업에 필요한 자동 호출 잔여량은 최소 5회입니다.'
+        );
+      }
       const goal = text(req.goal, 300),
         rules = text(req.rules || '', 800),
         feedback = text(req.feedback || '', 1200);
@@ -410,7 +474,20 @@ class Batch {
           '원본 또는 목표가 달라졌습니다. 새 작업으로 시작하세요.'
         );
       const repair = req.repair === true;
-      if (!confirm(snap, (repair ? 9 : 5) * cap)) return false;
+      const claude = team ? (repair ? 3 : 2) : repair ? 9 : 5;
+      const codex = team ? (Math.min(2, snap.files.length) + 2) * (repair ? 2 : 1) : 0;
+      if (
+        !confirm(snap, claude * cap, {
+          team,
+          claude,
+          codex,
+          goal,
+          rules,
+          feedback,
+          checkpoint: req.checkpoint,
+        })
+      )
+        return false;
       const run = this.engine.execute({
         id: randomUUID(),
         reference,
@@ -422,8 +499,16 @@ class Batch {
         feedback,
         prior,
         repair,
+        team,
+        checkpoint: req.checkpoint === true,
       });
-      run.catch(() => {});
+      const signal = this.run?.controller.signal;
+      run
+        .finally(() => {
+          this.teams.get(signal)?.close();
+          this.teams.delete(signal);
+        })
+        .catch(() => {});
       return true;
     } finally {
       this.busy = false;

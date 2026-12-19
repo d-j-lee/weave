@@ -3,7 +3,14 @@
 // A random stream marker prevents accidental log collisions. It is not an authentication token.
 const path = require('node:path');
 const mark = process.env.WEAVE_REPORT;
-delete process.env.WEAVE_REPORT;
+// Preloaded only in the single-process test copy. Discard the report marker and
+// Windows-injected environment keys before any user module can observe them.
+if (mark) {
+  const keep = new Set(['TEMP', 'TMP', 'TMPDIR', 'HOME', 'USERPROFILE', 'TZ', 'SYSTEMROOT']);
+  for (const key of Object.keys(process.env)) {
+    if (!keep.has(key.toUpperCase())) delete process.env[key];
+  }
+}
 const tidy = (v, n) =>
   String(v ?? '')
     .replace(/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, ' ')

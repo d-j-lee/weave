@@ -144,6 +144,8 @@ async function runCopy(node, files, entry, signal, timeout = 20000) {
       '--allow-fs-read=' + root,
       '--no-addons',
       '--max-old-space-size=192',
+      // Initialize the reporter and its environment before loading even the test's imports.
+      '--require=' + reporter,
       '--test',
       '--test-isolation=none',
       '--test-reporter=' + pathToFileURL(reporter).href,
@@ -159,7 +161,21 @@ async function runCopy(node, files, entry, signal, timeout = 20000) {
       USERPROFILE: root,
       TZ: 'UTC',
     };
-    if (process.platform === 'win32') env.SystemRoot = process.env.SystemRoot;
+    if (process.platform === 'win32') {
+      // libuv fills missing Windows variables from the parent, even with an explicit env.
+      // Supply empty values before spawn. The preloaded reporter removes the placeholders.
+      Object.assign(env, {
+        SystemRoot: process.env.SystemRoot,
+        WINDIR: process.env.SystemRoot,
+        PATH: '',
+        HOMEDRIVE: '',
+        HOMEPATH: '',
+        LOGONSERVER: '',
+        SYSTEMDRIVE: '',
+        USERDOMAIN: '',
+        USERNAME: '',
+      });
+    }
     signal.throwIfAborted();
     return await new Promise((resolve, reject) => {
       const start = Date.now();

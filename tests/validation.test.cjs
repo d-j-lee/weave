@@ -76,13 +76,43 @@ test('Node copy runner rejects empty, skipped-only, forged and malformed success
     decode('MARK{"type":"end","success":true,"node":"24.0.0","counts":{}}', 'MARK', 0, 1)
   );
 });
+test('copy preload removes Windows search paths and account fields before module evaluation', () => {
+  const preload = require.resolve('../src/core/test-reporter.cjs');
+  const env = {
+    WEAVE_REPORT: 'fixture',
+    Path: 'parent-search-path',
+    USERNAME: 'fixture',
+    USERDOMAIN: 'fixture',
+    HOMEDRIVE: 'X:',
+    LOGONSERVER: 'fixture',
+    TZ: 'UTC',
+  };
+  if (process.platform === 'win32') env.SystemRoot = process.env.SystemRoot;
+  const script = `const blocked = /^(PATH|USERNAME|USERDOMAIN|HOMEDRIVE|LOGONSERVER|WEAVE_REPORT)$/i;
+    process.stdout.write(JSON.stringify([Object.keys(process.env).filter(k => blocked.test(k)),process.env.TZ]));`;
+  const result = execFileSync(bin.node, ['--require', preload, '--input-type=module', '-e', script], {
+    env,
+    encoding: 'utf8',
+    windowsHide: true,
+  });
+  assert.deepEqual(JSON.parse(result), [[], 'UTC']);
+});
 test('runner strips caller environment and does not grant writes or subprocesses', async () => {
   const x = await script(String.raw`
     const test=require('node:test'), assert=require('node:assert/strict');
+    const inherited = Object.keys(process.env).filter(key =>
+      !['TEMP','TMP','TMPDIR','HOME','USERPROFILE','TZ','SYSTEMROOT'].includes(key.toUpperCase())
+    );
     test('restricted',()=>{
-      assert.equal(process.env.PATH,undefined);
+      assert.deepEqual(inherited, []);
+      assert.equal(process.env.PATH === undefined, true);
       assert.equal(process.env.NODE_OPTIONS,undefined);
       assert.equal(process.env.NODE_TEST_CONTEXT,undefined);
+      assert.equal(process.env.WEAVE_REPORT,undefined);
+      for (const name of ['HOME','USERPROFILE','TEMP']) {
+        assert.equal(require('node:path').relative(process.cwd(),process.env[name]),'');
+      }
+      assert.equal(process.env.TZ,'UTC');
       assert.throws(()=>require('node:fs').writeFileSync('side.txt','x'),{code:'ERR_ACCESS_DENIED'});
       assert.throws(()=>require('node:child_process').spawnSync(process.execPath,['-v']),{code:'ERR_ACCESS_DENIED'});
     });

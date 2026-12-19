@@ -8,6 +8,7 @@ class Meter {
     this.windows = {};
     this.peak = [0, 0];
     this.pending = [0, 0];
+    this.covered = [0, 0];
     this.limited = false;
     this.listeners = new Set();
     this.waking = null;
@@ -19,30 +20,43 @@ class Meter {
   notify() {
     for (const fn of this.listeners) fn();
   }
-  sample(raw, now = Date.now()) {
+  sample(raw, now = Date.now(), { partial = false } = {}) {
     const clean = R.normalize(raw, now, this.provider);
     let changed = false;
     for (const [i, k] of R.keys.entries()) {
       const item = clean[k],
         old = this.windows[k];
       if (!item || (old && now < old.at)) continue;
+      // Sparse notifications can tighten a known period, never refresh or replace it.
+      if (partial) {
+        if (!old || item.minutes !== old.minutes || item.reset !== old.reset || item.used <= old.used)
+          continue;
+        item.at = old.at;
+      }
       // Do not let an out-of-order status redraw replenish the same period.
       if (old && old.reset > now && old.minutes === item.minutes) {
         if (item.used < old.used) continue;
         item.reset = Math.max(old.reset, item.reset);
-        if (item.used > old.used) {
-          const delta = item.used - old.used;
-          this.peak[i] = Math.max(this.peak[i], Math.ceil(delta * 10) / 10);
-          this.pending[i] = Math.max(0, this.pending[i] - delta);
+        const delta = item.used - old.used;
+        this.peak[i] = Math.max(this.peak[i], Math.ceil(delta * 10) / 10);
+        // Only reconcile reservations on a verified read. Never credit a later
+        // reservation with a usage increase that preceded it.
+        if (partial || this.unverified)
+          this.covered[i] = Math.min(this.pending[i], this.covered[i] + delta);
+        else {
+          this.pending[i] = Math.max(0, this.pending[i] - this.covered[i] - delta);
+          this.covered[i] = 0;
         }
       } else {
         this.pending[i] = 0;
+        this.covered[i] = 0;
         this.peak[i] = 0;
       }
       this.windows[k] = item;
       changed = true;
     }
     if (
+      !partial &&
       this.limited &&
       !this.unverified &&
       this.keys.every((k) => this.windows[k]?.at === now && this.windows[k].used < 100) &&

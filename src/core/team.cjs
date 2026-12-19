@@ -84,10 +84,17 @@ function capacity(ws, provider, count = 1) {
       (v.level === 'unknown' && provider === 'claude'
         ? '한도 보호를 켠 Claude 세션에서 최근 사용량을 먼저 확인하세요.'
         : a?.ok
-          ? '다음 작업 묶음에 필요한 여유가 부족합니다.'
+          ? `이번 단계부터 종합 판단까지 필요한 ${count}회분의 구독 여유가 부족합니다.`
           : v.why)
   );
   return fits;
+}
+function projectCapacity(w, calls) {
+  const left = budget(w.journal.data).left;
+  check(
+    left >= calls,
+    `프로젝트 자동 호출 잔여량 ${left}회 · Claude 종합 판단까지 최소 ${calls}회 필요합니다.`
+  );
 }
 function eligible(w) {
   check(
@@ -112,6 +119,7 @@ class Team {
     this.signal = signal;
     this.revision = revision;
     this.checkSource = checkSource;
+    this.remainingCodex = 0;
     this.ids = new Set();
     this.active = new Map();
     this.cancel = () => this.close();
@@ -174,15 +182,21 @@ class Team {
     );
   }
   // Perform checks and the reservation synchronously immediately before dispatch.
-  reserve(provider, count = 1) {
+  reserve(provider, projectCalls = 1) {
     const w = this.ws;
     this.live();
     eligible(w);
-    capacity(w, provider);
-    if (provider === 'codex') capacity(w, 'claude');
-    check(budget(w.journal.data).left >= count, '프로젝트 자동 호출 잔여량이 부족합니다.');
+    // Source and account checks await I/O. Another project may have used shared
+    // quota since round() ran. Count only unsent workers plus the Claude decision.
+    if (provider === 'codex') {
+      capacity(w, 'codex', this.remainingCodex);
+      projectCalls = this.remainingCodex + 1;
+    }
+    capacity(w, 'claude');
+    projectCapacity(w, projectCalls);
     check(w.consume('turn', provider), '프로젝트 호출 기록을 저장할 수 없습니다.');
     w.meters[provider].take('delegate', w.flight.config.reserve, w.flight.clock());
+    if (provider === 'codex') this.remainingCodex--;
     w.update();
   }
   async plan(maxBuilders = 2) {
@@ -198,12 +212,10 @@ class Team {
     await this.read();
     await this.verify();
     const n = plan.assignments.length + 2;
-    check(
-      budget(this.ws.journal.data).left >= n + 1,
-      '다음 구현·검토·종합 단계에 필요한 프로젝트 호출 잔여량이 부족합니다.'
-    );
+    projectCapacity(this.ws, n + 1);
     capacity(this.ws, 'claude');
     capacity(this.ws, 'codex', n);
+    this.remainingCodex = n;
   }
   async decide() {
     await this.read();
@@ -280,9 +292,10 @@ class Team {
       this.ws.update();
       return this.fail('계정이 바뀌어 협업을 멈췄습니다.');
     }
-    if (method === 'account/rateLimits/updated' && usage.blocked(usage.bucket(p))) {
-      this.ws.meters.codex.rateLimit(this.ws.flight.clock());
-      return this.fail('Codex 사용 한도가 소진되었습니다.');
+    if (method === 'account/rateLimits/updated') {
+      if (usage.partial(this.ws.meters.codex, p, this.ws.flight.clock()))
+        this.fail('Codex 구독 사용 제한으로 협업을 중지했습니다.');
+      return;
     }
     const t = this.active.get(p.threadId);
     if (!t) return;

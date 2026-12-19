@@ -5,7 +5,6 @@ const { stripVTControlCharacters } = require('node:util');
 const { check, uuid, text } = require('./policy.cjs');
 const { CodexRPC } = require('./codex-rpc.cjs');
 const usage = require('./codex-usage.cjs');
-const R = require('./runway.js');
 const clean = (s) =>
   stripVTControlCharacters(String(s ?? ''))
     .replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, '')
@@ -201,14 +200,16 @@ class CodexSession {
             f.armed &&
             f.grant.id === this.id &&
             !f.eligibility() &&
-            !f.meter.unverified,
+            f.willFit('short'),
           '자동 복귀 조건이 달라졌습니다.'
         );
-        f.meter.take('short', f.config.reserve, f.clock(), f.forecast());
       } else if (f.armed) check(['normal', 'short'].includes(f.view().level), f.view().why);
       w.phase = 'busy';
       const extra = this.event('UserPromptSubmit')?.hookSpecificOutput?.additionalContext;
-      if (waking) check(f.grant?.probe, '복귀가 취소되었습니다.');
+      if (waking) {
+        check(f.grant?.probe && !w.problem, '복귀가 취소되었습니다.');
+        check(f.reserveTurn('short'), '복귀 한도가 부족하거나 호출 기록 저장에 실패했습니다.');
+      }
       this.out('\n❯ ' + prompt + '\n');
       await this.sendTurn(prompt + (extra ? '\n\n' + extra : ''), false);
     } catch (err) {
@@ -362,23 +363,7 @@ class CodexSession {
       return;
     }
     if (method === 'account/rateLimits/updated' && this.id) {
-      const b = usage.bucket(p);
-      if (!b) return;
-      if (usage.blocked(b)) {
-        f.meter.rateLimit(f.clock());
-        f.cancel('Codex 한도 신호 · 직접 확인하세요.');
-        return;
-      }
-      // Sparse updates may reduce headroom. Only a full read restores eligibility.
-      const u = usage.usage(p, f.clock());
-      const rates = {};
-      for (const k of R.keys) {
-        const a = u.windows[k],
-          old = f.meter.windows[k];
-        if (a && old && a.minutes === old.minutes && a.reset === old.reset && a.used >= old.used)
-          rates[k] = u.rates[k];
-      }
-      f.meter.sample(rates, f.clock());
+      if (usage.partial(f.meter, p, f.clock())) f.cancel('Codex 한도 신호 · 직접 확인하세요.');
       return;
     }
     if (!t || !this.id || p.threadId !== this.id || t.finished) return;

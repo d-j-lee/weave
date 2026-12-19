@@ -3,7 +3,7 @@
 const workUI = (() => {
   const W = WeaveWork;
   let snapshot = { items: [] },
-    away,
+    pending = new WeakMap(),
     demos,
     activeDemo,
     lastHash = '';
@@ -14,7 +14,16 @@ const workUI = (() => {
       return criteriaUI.list();
     }
     if (target === 'tasks') return tasks();
-    if (target === 'monitor') return monitor.open();
+    if (target === 'monitor') {
+      monitor.open();
+      requestAnimationFrame(() => {
+        $('lensBrief').scrollTop = 0;
+        const panel = document.querySelector('.lens-insight');
+        if (panel.getBoundingClientRect().top >= window.innerHeight || window.innerWidth <= 760)
+          panel.scrollIntoView({ block: 'start' });
+      });
+      return;
+    }
     if (target === 'board') return boardMode(true);
     if (target === 'review') {
       const h = state.helpers.findLast((h) => ['done', 'failed'].includes(h.status));
@@ -25,17 +34,47 @@ const workUI = (() => {
     switchTab(target);
   };
   const current = () => snapshot.items.find((x) => x.id === snapshot.self);
+  // Keep a separate cursor for every project, including each in-memory demo.
+  // Opening a briefing or following a link never acknowledges its records.
+  function returnStatus() {
+    const strip = $('returnStrip');
+    const cursor = pending.get(api);
+    if (!cursor || state.read >= state.seq || cursor.since >= state.seq) {
+      pending.delete(api);
+      show($('returnInfo'), false);
+      show(strip, false);
+      return;
+    }
+    cursor.since = Math.max(cursor.since, state.read);
+    const d = W.changes(state, cursor.since);
+    const label = '새 기록 ' + d.count + '건';
+    putText($('returnInfo'), '복귀 요약 · ' + label);
+    const summary = [
+      label,
+      d.failures && '실패 ' + d.failures,
+      d.edits && '편집 ' + d.edits,
+      d.reviews && '검토 ' + d.reviews,
+      d.turns && '턴 종료 ' + d.turns,
+      d.partial && '일부 집계',
+    ]
+      .filter(Boolean)
+      .join('  ·  ');
+    putText(strip.querySelector('span'), summary);
+    strip.title = summary;
+    strip.classList.toggle('hasFailures', !!d.failures);
+    show(strip);
+    show($('returnInfo'));
+    return summary;
+  }
   function arrival({ since, target }) {
     if (!state) return;
-    if (Number.isSafeInteger(since)) {
-      const d = W.changes(state, since);
-      if (d.count) {
-        away = { ...d, since };
-        const label = '복귀 요약 · 새 기록 ' + d.count + '건';
-        $('returnInfo').textContent = label;
-        show($('returnInfo'));
-        tell(label + '  /  편집 ' + d.edits + ' · 실패 ' + d.failures + ' · 검토 ' + d.reviews);
-      }
+    if (Number.isSafeInteger(since) && state.seq > Math.max(since, state.read)) {
+      const earlier = pending.get(api);
+      pending.set(api, {
+        since: Math.min(earlier?.since ?? since, since),
+        switched: earlier?.switched ?? true,
+      });
+      returnStatus();
     }
     if (target) go(target);
     else if (!workspace.hidden && !main.hidden && tab === 'web') api.reveal?.(bounds());
@@ -97,7 +136,7 @@ const workUI = (() => {
           if (!dest) return;
           const target = attention ? W.attention(dest.inspect(), dest.run).target : null;
           if (dest !== activeDemo) {
-            a.away = state.seq;
+            a.away = pending.get(a)?.since ?? state.seq;
             a.unsent = $('demoInput').value;
             $('demoInput').value = dest.unsent || '';
             $('worker').replaceChildren();
@@ -188,7 +227,14 @@ const workUI = (() => {
         const here = p.id === list.self;
         const b = button('', () => jump(p.id, here), 'workRow' + (here ? ' selected' : ''));
         b.dataset.project = p.id;
-        b.title = displayName(p) + ' · ' + p.detail;
+        b.title =
+          displayName(p) +
+          ' · ' +
+          (here ? '확인할 위치로' : '이전 화면으로') +
+          ' · ' +
+          (p.provider === 'codex' ? 'Codex' : 'Claude') +
+          ' · ' +
+          p.detail;
         if (here) b.setAttribute('aria-current', 'true');
         const label = node('span', 'workName');
         label.append(node('strong', '', displayName(p)), status(p));
@@ -204,9 +250,13 @@ const workUI = (() => {
         ?.focus({ preventScroll: true });
   }
   function update(last) {
-    if (!last || last.seq > state.seq) {
-      away = null;
-      show($('returnInfo'), false);
+    if (last && last.seq > state.seq) pending.delete(api);
+    if (!last && !example && state.seq > state.read)
+      pending.set(api, { since: state.read, switched: false });
+    if (!last || last.seq !== state.seq || last.read !== state.read) {
+      returnStatus();
+      const refresh = document.querySelector('.recapRefresh');
+      if (refresh && $('dialog').open) refresh.sync();
     }
     if (last && JSON.stringify(last.tasks) === JSON.stringify(state.tasks)) return;
     const list = queue();
@@ -365,10 +415,15 @@ const workUI = (() => {
     );
     requestAnimationFrame(() => box.querySelector('.active')?.scrollIntoView({ block: 'nearest' }));
   }
-  function recap() {
-    const d = away || W.changes(state, state.read),
-      p = current(),
+  function recap(includeEarlier = false) {
+    const source = api,
+      through = state.seq,
+      cursor = pending.get(source);
+    const since = includeEarlier ? state.read : (cursor?.since ?? state.read);
+    const d = W.digest(state, since, through);
+    const p = W.attention(state, latestRun),
       t = queue()[0];
+    p.provider = state.provider;
     const group = node('div', 'recap');
     const stats = node('div', 'recapStats');
     for (const [k, v] of [
@@ -382,52 +437,199 @@ const workUI = (() => {
       stats.append(item);
     }
     const note = state.events.findLast((e) => e.kind === 'Note');
+    const refresh = button('', () => recap(includeEarlier), 'recapRefresh');
+    refresh.sync = () => {
+      const delta = state.seq - through;
+      show(refresh, delta > 0);
+      refresh.textContent = '읽는 동안 ' + delta + '건 추가 · 최신으로 보기';
+    };
+    refresh.sync();
     group.append(
       node('strong', '', state.goal || state.name),
       node(
         'small',
         '',
-        (away ? '다른 프로젝트를 보는 동안' : '마지막 확인 이후') +
+        (cursor?.switched && !includeEarlier ? '다른 프로젝트를 보기 시작한 뒤' : '마지막 확인 이후') +
           ' · 새 기록 ' +
           d.count +
           '건' +
-          (d.partial ? ' · 최근 300건만 집계' : '')
+          (d.partial ? ' · 보관된 일부만 집계' : '')
       ),
+      refresh,
       stats
     );
+    const follow = (target) => {
+      close();
+      go(target);
+    };
+    const next = node('div', 'recapNext');
+    next.append(status(p), node('p', '', p.detail));
+    if (t) next.append(node('small', '', (t.waiting ? '응답 대기 · ' : '이어 할 일 · ') + t.title));
+    group.append(next);
     const gap = WeaveCriteria.summary(state);
     if (gap.total) group.append(node('small', '', '완료 기준 · ' + gap.text));
+    if (d.steps.length) {
+      const timeline = node('ol', 'recapSteps');
+      group.append(node('small', '', '주요 경과 · 선택하면 해당 기록으로 이동합니다'));
+      timeline.setAttribute('aria-label', '시간순 주요 기록');
+      for (const step of d.steps) {
+        const li = node('li');
+        const b = button('', () => {
+          close();
+          revealEvent(step.seq);
+        });
+        b.title = '해당 기록으로 이동 · ' + step.seq;
+        b.dataset.seq = step.seq;
+        b.dataset.tone = step.tone;
+        const at = node('time', 'mono', step.at ? time(step.at) : '–');
+        at.title = step.at ? openedAt.format(step.at) : '';
+        const copy = node('span');
+        copy.append(node('b', '', step.label), node('small', '', step.detail));
+        b.append(at, copy, icon('right'));
+        li.append(b);
+        timeline.append(li);
+      }
+      group.append(timeline);
+      if (d.omitted)
+        group.append(node('small', '', '나머지 ' + d.omitted + '개 구간은 기록에서 확인하세요.'));
+    }
     if (note) group.append(node('small', '', '마지막 판단 기록'), node('p', '', note.message));
-    if (t)
-      group.append(
-        node('small', '', t.waiting ? '응답 대기' : '이어 할 일'),
-        node('p', '', t.title)
-      );
-    group.append(status(p), node('p', '', p.detail));
-    const done = () => {
-      away = null;
-      show($('returnInfo'), false);
-      close();
-    };
-    modal(
-      '업무 복귀 · ' + state.name,
-      [group],
-      [
-        button('기록 보기', () => {
-          done();
-          go('log');
-        }),
+    const actions = [button('기록 보기', () => follow('log'))];
+    if (since > state.read) {
+      actions.push(button('이전 ' + (since - state.read) + '건 포함', () => recap(true)));
+    } else if (through > state.read) {
+      actions.push(
         button(
-          '확인할 위치로',
-          () => {
-            done();
-            go(p.target);
+          '여기까지 확인',
+          async () => {
+            if (api !== source) return;
+            await source.read({ through });
+            if (group.isConnected && $('dialog').open) close();
+            if (api === source) {
+              const more = state.seq - through;
+              if (more > 0) {
+                pending.set(api, { since: through, switched: false });
+                returnStatus();
+              }
+              tell(
+                more > 0 ? '확인 후 새 기록 ' + more + '건이 남았습니다.' : '이 시점까지 확인했습니다.'
+              );
+            }
           },
-          'primary'
-        ),
-      ]
+          'recapRead'
+        )
+      );
+    }
+    actions.push(
+      button('확인할 위치로', () => follow(W.attention(state, latestRun).target), 'primary')
     );
+    modal('업무 복귀 · ' + state.name, [group], actions);
   }
+  const openedAt = new Intl.DateTimeFormat('ko-KR', {
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  });
+  function recentName(rows, r) {
+    return rows.some((other) => other.id !== r.id && other.name === r.name)
+      ? r.name + '  ·  ' + r.id.slice(0, 6)
+      : r.name;
+  }
+  async function reopen(id) {
+    if ($('dialog').open) close();
+    const s = await api.openRecent({ id });
+    if (!s) return;
+    project(s);
+    await fetchList();
+  }
+  function recentRow(rows, r, management = false) {
+    const item = node('div', 'recentItem');
+    const title = recentName(rows, r);
+    const open = button('', () => reopen(r.id), 'recentOpen');
+    open.append(
+      icon('folder'),
+      node('b', '', title),
+      node('small', '', r.opened ? '열려 있음' : openedAt.format(r.at)),
+      icon('right')
+    );
+    open.title = title + ' · 경로 확인 후 열기';
+    item.append(open);
+    if (management) {
+      const remove = button(
+        '지우기',
+        async () => {
+          if (await api.removeRecent({ id: r.id })) await refreshRecent(item);
+        },
+        'plain'
+      );
+      remove.setAttribute('aria-label', title + ' 목록에서 지우기');
+      item.append(remove);
+    }
+    return item;
+  }
+  let shelfVersion = 0;
+  function clearShelf() {
+    shelfVersion++;
+    $('recentList').replaceChildren();
+    show($('recentShelf'), false);
+  }
+  async function loadShelf() {
+    clearShelf();
+    if (state || example || !api.recents) return;
+    const version = shelfVersion;
+    try {
+      const rows = await api.recents();
+      if (version !== shelfVersion || !rows.length) return;
+      $('recentList').replaceChildren(...rows.slice(0, 3).map((r) => recentRow(rows, r)));
+      $('manageRecent').textContent = '전체 ' + rows.length + '개 관리';
+    } catch (error) {
+      if (version !== shelfVersion) return;
+      $('recentList').replaceChildren(node('small', '', error.message));
+    }
+    show($('recentShelf'));
+  }
+  async function refreshRecent(item) {
+    if (!state) await loadShelf();
+    if ($('dialog').open && item.isConnected) await manageRecent();
+  }
+  async function manageRecent() {
+    const box = node('div', 'recentManager', '최근 목록을 읽고 있습니다…');
+    const clear = button(
+      '목록 전체 지우기',
+      async () => {
+        if (await api.clearRecents()) await refreshRecent(box);
+      },
+      'danger'
+    );
+    clear.disabled = true;
+    modal(
+      '최근 프로젝트',
+      [
+        node(
+          'p',
+          '',
+          '이 PC에 저장한 최근 폴더를 최대 8개까지 표시합니다. 열기 전에 전체 경로를 확인하세요. 목록에서 지워도 프로젝트와 작업 기록은 유지됩니다.'
+        ),
+        box,
+      ],
+      [clear]
+    );
+    try {
+      const rows = await api.recents();
+      if (!box.isConnected) return;
+      if (!rows.length) box.textContent = '저장한 최근 프로젝트가 없습니다.';
+      else {
+        box.replaceChildren(...rows.map((r) => recentRow(rows, r, true)));
+        clear.disabled = false;
+      }
+    } catch (error) {
+      box.textContent = error.message;
+      clear.disabled = false;
+    }
+  }
+  on('manageRecent', manageRecent);
   function palette() {
     const input = node('input', 'jumpSearch'),
       list = node('div', 'jumpList');
@@ -440,7 +642,12 @@ const workUI = (() => {
     list.id = 'workResults';
     list.setAttribute('role', 'listbox');
     const banner = node('div', 'jumpSummary');
-    const help = node('small', 'jumpHint', '↑ ↓  이동        Enter  열기        Esc  닫기');
+    const help = node(
+      'small',
+      'jumpHint',
+      '↑ ↓ 이동    Enter 확인할 위치로    Shift + Enter 이전 화면으로    Esc 닫기'
+    );
+    let recent = [];
     let cursor = 0,
       choices = [];
     function select(i) {
@@ -488,6 +695,16 @@ const workUI = (() => {
       for (const p of order) {
         const tag = p.id === snapshot.self ? '현재 · ' : '';
         const n = choices.length;
+        const codex = p.provider === 'codex';
+        const service = codex ? 'Codex' : 'Claude';
+        const activity = [
+          service,
+          p.active ? '세션 활성' : '세션 대기',
+          p.briefing && '브리핑 중',
+          p.count && '할 일 ' + p.count,
+        ]
+          .filter(Boolean)
+          .join(' · ');
         add(
           '프로젝트 · 우선 확인 순',
           badge(p, p.i),
@@ -497,22 +714,29 @@ const workUI = (() => {
             (p.delta ? ' · +' + p.delta : '') +
             (p.reserved ? ' · 예약 ' + p.reserved + '회' : ''),
           () => jump(p.id, true),
-          p.detail
+          [p.detail, activity, codex ? '코덱스' : '클로드'].join(' ')
         );
         if (n !== choices.length) {
           choices.at(-1).dataset.key = p.id;
           const col = choices.at(-1).children[1];
-          col.append(node('small', 'jumpReason', p.detail));
+          choices.at(-1).dataset.resume = p.id;
+          choices.at(-1).title = p.detail;
+          col.append(node('small', 'jumpReason', activity), node('small', 'jumpReason', p.detail));
         }
       }
       if (!example)
-        add(
-          '프로젝트 · 우선 확인 순',
-          'plus',
-          '프로젝트 추가',
-          '최대 ' + W.limit + '개',
-          openFolder
-        );
+        add('프로젝트 · 우선 확인 순', 'plus', '프로젝트 추가', '최대 ' + W.limit + '개', openFolder);
+      for (const r of recent) {
+        if (!r.opened)
+          add(
+            '최근 프로젝트',
+            'folder',
+            recentName(recent, r),
+            openedAt.format(r.at),
+            () => reopen(r.id),
+            '최근 프로젝트 다시 열기'
+          );
+      }
       for (const t of queue())
         add(
           state.name + ' · 할 일',
@@ -542,7 +766,7 @@ const workUI = (() => {
         ],
         ['layout', '보기 설정', deskUI.display],
         ['book', 'Weave 사용 안내 · 개념과 흐름', () => handbook.open(), 'Alt 6'],
-        ['pulse', '복귀 요약', recap],
+        ['pulse', '복귀 요약', () => recap()],
         ['target', '작업 목표 수정', () => edit('goal')],
         ['check', '완료 기준과 근거', criteriaUI.list],
         ['test', '테스트 검증과 복구', () => go('validation')],
@@ -568,10 +792,15 @@ const workUI = (() => {
               ],
             ]
           : []),
-        ['review', '독립 검토 요청', newHelper],
-        ['bolt', 'AI 브리핑 요청', () => monitor.briefDialog(false)],
+        ...(!isCodex()
+          ? [
+              ['review', '독립 검토 요청', () => newHelper()],
+              ['bolt', 'AI 브리핑 요청', () => monitor.briefDialog(false)],
+            ]
+          : []),
         ['settings', '개입 설정', monitor.settingsDialog],
         ['settings', '환경 및 기록 설정', settings],
+        ...(!example ? [['folder', '최근 목록 관리', manageRecent]] : []),
         ...(!example ? [['x', '현재 프로젝트 닫기', () => api.closeWork()]] : []),
       ])
         add('현재 프로젝트 명령', mark, label, key || '', f);
@@ -587,7 +816,11 @@ const workUI = (() => {
         select((cursor + (e.key === 'ArrowDown' ? 1 : -1) + choices.length) % choices.length);
       } else if (e.key === 'Enter') {
         e.preventDefault();
-        choices[cursor].click();
+        const previous = choices[cursor].dataset.resume;
+        if (e.shiftKey && previous) {
+          close();
+          safe(() => jump(previous))();
+        } else choices[cursor].click();
       }
     };
     function summary() {
@@ -627,12 +860,27 @@ const workUI = (() => {
     };
     fill();
     input.focus();
+    if (!example && api.recents) {
+      api
+        .recents()
+        .then((rows) => {
+          if ($('dialog').open && list.isConnected) {
+            recent = rows;
+            list.refresh();
+          }
+        })
+        .catch(() => {
+          if (list.isConnected)
+            help.textContent = '최근 목록을 읽지 못했습니다. 최근 목록 관리에서 확인하세요.';
+        });
+    }
   }
   on('taskNew', () => taskForm());
   on('openMore', openFolder);
   on('workMenu', palette);
   on('workQuota', palette);
-  on('returnInfo', recap);
+  on('returnInfo', () => recap());
+  on('returnStrip', () => recap());
   $('dialog').addEventListener('close', () => {
     if (!$('dialog').open && state && !workspace.hidden && !main.hidden && tab === 'web')
       safe(() => api.reveal?.(bounds()))();
@@ -661,5 +909,17 @@ const workUI = (() => {
   }
   document.addEventListener('focusin', keyHint);
   document.addEventListener('focusout', () => requestAnimationFrame(keyHint));
-  return { bind, update, fetchList, palette, mock, taskForm, recap, headerLabel };
+  return {
+    clearShelf,
+    loadShelf,
+    manageRecent,
+    bind,
+    update,
+    fetchList,
+    palette,
+    mock,
+    taskForm,
+    recap,
+    headerLabel,
+  };
 })();

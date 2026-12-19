@@ -136,6 +136,7 @@ function setup(t, opts = {}) {
           case 'thread/start': {
             const id = opts.duplicate && x.threads.length ? x.threads[0].id : randomUUID();
             x.threads.push({ id, ...p });
+            opts.onThread?.(x);
             return reply({
               thread: {
                 id,
@@ -471,6 +472,88 @@ test('a live account change cancels both workers and invalidates the Codex meter
   assert.equal(x.w.meters.codex.unverified, true);
   assert(!x.w.meters.claude.unverified);
   assert.equal(x.w.account.state, 'changed');
+  x.clean();
+});
+for (const [label, at] of [
+  ['before either builder', 1],
+  ['before either reviewer', 3],
+]) {
+  test('another project uses the last Codex margin ' + label, async (t) => {
+    const opts = {
+      used: 65,
+      onThread({ threads, w }) {
+        // A concurrent project leaves exactly reserve + the remaining turns.
+        // One request still fits but completing both independent reviews does not.
+        if (threads.length === at) w.meters.codex.take('delegate', w.flight.config.reserve);
+      },
+    };
+    const x = setup(t, opts),
+      r = await x.start({ checkpoint: false });
+    assert.equal(r.status, 'failed');
+    assert.deepEqual(r.counts, { claude: 1, codex: at - 1 });
+    assert.match(r.error, new RegExp('Codex.*' + (5 - at) + '회.*여유'));
+    assert.equal(x.codex.length, at - 1);
+    assert.equal(budget(x.w.journal.data).charges.length, at);
+    assert.equal(x.server.killed, true);
+    assert.equal(r.patchOK, undefined);
+    x.clean();
+  });
+}
+test('a smaller project cap mid-round protects the final Claude decision before starting reviews', async (t) => {
+  const x = setup(t, {
+    onThread({ threads, w }) {
+      if (threads.length === 3) w.setLimits({ limit: 5, strict: false });
+    },
+  });
+  const r = await x.start({ checkpoint: false });
+  assert.equal(r.status, 'failed');
+  assert.match(r.error, /프로젝트.*잔여량 2회.*최소 3회/);
+  assert.deepEqual(r.counts, { claude: 1, codex: 2 });
+  assert.deepEqual(
+    x.codex.map((c) => c.role),
+    ['build', 'build']
+  );
+  assert.equal(budget(x.w.journal.data).left, 2);
+  x.clean();
+});
+test('a live Codex reading during approval cannot be undone by a delayed full read', async (t) => {
+  const x = setup(t),
+    r = await x.start();
+  assert(r.awaiting);
+  const meter = x.w.meters.codex;
+  const window = meter.windows.five_hour;
+  x.notify('account/rateLimits/updated', {
+    rateLimits: {
+      limitId: 'codex',
+      primary: { usedPercent: 82, windowDurationMins: window.minutes, resetsAt: window.reset / 1000 },
+    },
+  });
+  assert.equal(meter.windows.five_hour.used, 82);
+  assert.equal(x.batch.engine.release(r.id), true);
+  await x.done();
+  assert.equal(r.status, 'failed');
+  assert.equal(meter.windows.five_hour.used, 82);
+  assert.equal(x.codex.length, 0);
+  assert.equal(x.threads.length, 0);
+  assert.deepEqual(r.counts, { claude: 1, codex: 0 });
+  x.clean();
+});
+test('an explicit usage stop interrupts both active workers without starting any reviews', async (t) => {
+  const x = setup(t, { hang: true }),
+    r = await x.start();
+  x.batch.engine.release(r.id);
+  await until(() => x.codex.length === 2);
+  x.notify('account/rateLimits/updated', {
+    ordinaryUsageAllowed: false,
+    rateLimits: { limitId: 'codex' },
+  });
+  await x.done();
+  assert.equal(r.status, 'failed');
+  assert.equal(x.cancelled.length, 2);
+  assert.equal(x.w.meters.codex.limited, true);
+  assert.equal(x.w.meters.claude.limited, false);
+  assert.deepEqual(r.counts, { claude: 1, codex: 2 });
+  assert.equal(r.patchOK, undefined);
   x.clean();
 });
 for (const [name, options] of Object.entries({

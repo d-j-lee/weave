@@ -81,6 +81,10 @@ app.once('browser-window-created', (_, win) => {
       await until("!!document.querySelector('.xterm')");
       await until("!!document.querySelector('#lensStream .has-fail:not(.expanded)')");
       console.log('PASS guide before project selection, local quota lab and safe demo launch');
+      // xterm can deliver the trailing Stop in a second render after the failure.
+      await until(
+        "document.querySelector('#lensStream').textContent.includes('요청이 동시에 도착하면')"
+      );
       assert.equal(await js("document.querySelectorAll('.output-block').length"), 6);
       assert(
         await js(
@@ -404,6 +408,11 @@ app.once('browser-window-created', (_, win) => {
         "document.querySelector('.judge-actions .primary')?.textContent.includes('변경안 적용')"
       );
       assert.deepEqual(fs.readFileSync(path.join(pilotPath, 'once.cjs')), pilotOriginal);
+      await js("desk.provider('codex')");
+      assert.equal(await js('desk.recheck(latestRun.id)'), true);
+      assert(await js("desk.review({}).then(()=>false,e=>e.message.includes('Claude Code'))"));
+      await js("desk.provider('claude')");
+      console.log('PASS local recheck under Codex without enabling Claude calls');
       await click('#openMonitor');
       console.log(
         'PASS real Node copies through Electron, project limits, reference comparison, explicit apply and reverse'
@@ -618,6 +627,21 @@ app.once('browser-window-created', (_, win) => {
       assert(!(await js('JSON.stringify(state)')).includes('두 번째 폴더'));
       assert.equal(await js("document.querySelector('#board').hidden"), false);
       await until("!document.querySelector('#returnInfo').hidden");
+      await click('#returnInfo');
+      assert(await js("!!document.querySelector('.recap')"));
+      await click('#close');
+      const cursor = (await js('desk.init()')).state.seq;
+      await assert.rejects(js('desk.read({through:' + (cursor + 1) + '})'));
+      await js("desk.note('새로 도착한 기록')");
+      await js('desk.read({through:' + cursor + '})');
+      await js('desk.read({through:0})');
+      await until('state.read===' + cursor + '&&state.seq>state.read');
+      assert(await js("document.querySelector('#returnInfo').textContent.includes('새 기록 1건')"));
+      await js('desk.read({through:state.seq})');
+      await until(
+        "document.querySelector('#returnInfo').hidden && document.querySelector('#returnStrip').hidden"
+      );
+      console.log('PASS bounded read cursor, concurrent arrival and explicit acknowledgement');
       await js("desk.input('only A')");
       await childJS("desk.input('wrong B')");
       await js('desk.init()');

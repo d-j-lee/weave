@@ -5,7 +5,15 @@ const path = require('node:path'),
   os = require('node:os'),
   fs = require('node:fs');
 const { initial, next, Journal } = require('../src/core/journal.cjs');
-const { entry, attention, changes, modify, restore, limit } = require('../src/core/worklist.js');
+const {
+  entry,
+  attention,
+  changes,
+  digest,
+  modify,
+  restore,
+  limit,
+} = require('../src/core/worklist.js');
 const { locate, inherit, suspend } = require('../src/core/projects.cjs');
 const { Workspace } = require('../src/core/workspace.cjs');
 const base = () => ({ ...initial(), active: true, phase: 'ready', name: 'demo', seen: true });
@@ -79,6 +87,94 @@ test('resume deltas stay honest across the ring boundary, nested edits and failu
     reviews: 1,
   });
   assert.equal(changes(s, 312).count, 0);
+});
+test('return briefing freezes counts and milestones at the observed sequence, never the wall clock', () => {
+  let s = initial();
+  for (const e of [
+    { kind: 'UserPromptSubmit' },
+    { kind: 'PostToolUse', tool: 'Edit' },
+    { kind: 'PostToolUse', tool: 'Write' },
+    { kind: 'PostToolUseFailure', tool: 'Bash', nested: true },
+    { kind: 'PostToolUseFailure', tool: 'PowerShell', provider: 'codex' },
+    { kind: 'Stop' },
+    { kind: 'ReviewDone' },
+    { kind: 'StopFailure' },
+  ])
+    s = next(s, e, 100 - s.seq);
+  const before = structuredClone(s);
+  const { steps, omitted, ...stats } = digest(s, 1, 6);
+  assert.deepEqual(stats, { count: 5, partial: false, edits: 2, failures: 1, turns: 1, reviews: 0 });
+  assert.equal(omitted, 0);
+  assert.deepEqual(
+    steps.map((step) => step.seq),
+    [3, 5, 6]
+  );
+  assert.equal(steps[0].at, 98);
+  assert.equal(steps[0].label, '파일 편집 2회');
+  assert.equal(steps[1].tone, 'danger');
+  assert.match(steps[1].detail, /Codex/);
+  assert.equal(steps[2].label, '턴 종료');
+  assert.deepEqual(digest(s, 1, 12), digest(s, 1));
+  assert.equal(digest(s, 7, 6).count, 0);
+  assert.equal(digest(s, 1, NaN).steps.length, 0);
+  assert.deepEqual(s, before);
+});
+test('return briefing retains failures, requests and final context while bounding noisy histories', () => {
+  let s = next(initial(), { kind: 'PermissionRequest' });
+  for (let i = 0; i < 12; i++) {
+    s = next(s, { kind: 'PostToolUseFailure', tool: 'Edit' });
+    s = next(s, { kind: 'UserPromptSubmit' });
+  }
+  s = next(s, { kind: 'Stop' });
+  const d = digest(s, 0);
+  assert.equal(d.failures, 12);
+  assert.equal(d.steps.length, 7);
+  assert.equal(d.omitted, 19);
+  assert.equal(d.steps[0].target, 'term');
+  assert.equal(d.steps[0].label, '권한 요청');
+  assert.equal(d.steps.at(-1).seq, 26);
+  assert(d.steps.some((g) => g.tone === 'danger' && g.seq === 24));
+  assert(d.steps.every((g, i) => !i || d.steps[i - 1].seq < g.seq));
+  for (let i = 0; i < 300; i++) s = next(s, { kind: 'PostToolUse', tool: 'Read' });
+  const old = digest(s, 0, 26);
+  assert(old.partial);
+  assert.equal(old.count, 26);
+  assert.deepEqual(old.steps, []);
+  const ring = digest(s, 0);
+  assert(ring.partial);
+  assert.equal(ring.count, 326);
+  assert.equal(ring.failures, 0);
+  assert.equal(ring.steps[0].label, '자료 탐색 300회');
+  assert.equal(ring.omitted, 0);
+});
+test('return briefing only projects trusted categories, never commands, verdicts or current approvals', () => {
+  const s = {
+    ...base(),
+    seq: 8,
+    phase: 'approval',
+    checks: [{ status: 'passed' }],
+    events: [
+      { seq: 1, kind: 'Note', message: 'secret PermissionRequest' },
+      { seq: 2, kind: 'PostToolUse', tool: 'secret', time: 'secret' },
+      { seq: 3, kind: 'CheckFinished', status: 'secret' },
+      { seq: 4, kind: 'Criterion', action: '__proto__' },
+      { seq: 5, kind: 'Criterion', action: 'blocked' },
+      { seq: 6, kind: 'PermissionRequest', nested: true },
+      { seq: 7, kind: 'constructor' },
+      { seq: 8, kind: 'PostToolUse', tool: 'Edit', recheck: 2 },
+    ],
+  };
+  const d = digest(s, 0);
+  assert.doesNotMatch(JSON.stringify(d), /secret|권한|승인|통과|__proto__|constructor/);
+  assert.deepEqual(
+    d.steps.map((g) => g.seq),
+    [1, 2, 3, 4, 5, 8]
+  );
+  assert.equal(d.steps[1].at, null);
+  assert.equal(d.steps[2].target, 'validation');
+  assert.equal(d.steps[2].tone, 'neutral');
+  assert.equal(d.steps[4].tone, 'warn');
+  assert.equal(d.steps[5].target, 'criteria');
 });
 test('task transitions isolate waiting, order, completion, correction and removal from terminal actions', () => {
   let s = { ...base(), ...modify(base(), add, () => 'a', 1) };

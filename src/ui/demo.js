@@ -167,8 +167,10 @@ window.makeExample = (index = 0) => {
       state.goal = g;
       emit();
     },
-    read: () => {
-      state.read = state.seq;
+    read: ({ through = state.seq } = {}) => {
+      if (!Number.isSafeInteger(through) || through < 0 || through > state.seq)
+        throw Error('확인 범위를 다시 선택하세요.');
+      state.read = Math.max(state.read, through);
       emit();
     },
     note: (m) => push('Note', m),

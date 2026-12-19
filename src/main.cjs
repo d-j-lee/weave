@@ -14,12 +14,14 @@ const fs = require('node:fs'),
 const { Workspace } = require('./core/workspace.cjs');
 const { channel } = require('./core/output.cjs');
 const { Reader } = require('./core/browser.cjs');
-const { binaries, capabilities, text, check } = require('./core/policy.cjs');
+const { Recents } = require('./core/recents.cjs');
+const { binaries, capabilities, text, check, uuid } = require('./core/policy.cjs');
 const git = require('./core/git.cjs');
 const recall = require('./core/recall.cjs');
 const { catalog } = require('./core/batch.cjs');
 const { selfTest } = require('./core/selftest.cjs');
-let diagnosing = false,
+let recents,
+  diagnosing = false,
   opening = false;
 const meter = new (require('./core/meter.cjs').Meter)();
 const codexMeter = new (require('./core/meter.cjs').Meter)('codex');
@@ -143,7 +145,8 @@ function activate(s, target) {
   const prev = front;
   if (prev !== s) {
     if (prev) {
-      prev.away = prev.ws?.journal.data.seq;
+      const data = prev.ws?.journal.data;
+      if (data) prev.away = Math.max(prev.unseen ?? data.seq, data.read);
       prev.reader.hide();
       if (prev.view) win.contentView.removeChildView(prev.view);
     }
@@ -153,6 +156,7 @@ function activate(s, target) {
   }
   s.wc.focus();
   const since = s.away;
+  if (s.ws && since < s.ws.journal.data.seq) s.unseen = since;
   s.away = undefined;
   broadcast();
   send(s, 'arrival', { since, target });
@@ -229,14 +233,37 @@ function confirm(message, detail, action) {
     }) === 1
   );
 }
-async function open(slot, pilot = false) {
+async function recentById(arg) {
+  check(uuid(arg?.id) && Object.keys(arg).length === 1, '최근 프로젝트를 다시 선택하세요.');
+  const entry = (await recents.list()).find((item) => item.id === arg.id);
+  check(entry, '최근 목록에서 제거된 프로젝트입니다.');
+  return entry;
+}
+async function open(slot, pilot, saved) {
   const { ws } = slot;
-  const result = dialog.showOpenDialogSync(win, {
-    title: pilot ? '새 실습 폴더를 만들 로컬 위치 선택' : '신뢰하는 로컬 프로젝트 폴더 선택',
-    properties: ['openDirectory'],
-  });
-  if (!result) return null;
-  let cwd = fs.realpathSync(result[0]);
+  const trust = '이 폴더의 코드와 설정을 신뢰하나요?';
+  const warning =
+    '\n\nClaude Code, Codex와 Git이 이 저장소의 설정을 사용할 수 있습니다. 세션은 직접 시작할 때만 연결됩니다.';
+  let cwd,
+    remember = false;
+  if (saved) {
+    if (!confirm(trust, saved.cwd + warning, '다시 열기')) return null;
+    try {
+      cwd = fs.realpathSync(saved.cwd);
+      if (path.relative(saved.cwd, cwd) || !fs.statSync(cwd).isDirectory()) throw Error();
+    } catch {
+      throw Error('폴더가 이동했거나 접근할 수 없습니다. 프로젝트 열기에서 위치를 다시 선택하세요.');
+    }
+    remember = true;
+  } else {
+    const result = dialog.showOpenDialogSync(win, {
+      title: pilot ? '새 실습 폴더를 만들 로컬 위치 선택' : '신뢰하는 로컬 프로젝트 폴더 선택',
+      properties: ['openDirectory'],
+    });
+    if (!result) return null;
+    check(!/^\\\\/.test(result[0]), '로컬 프로젝트 폴더를 선택하세요.');
+    cwd = fs.realpathSync(result[0]);
+  }
   check(!/^\\\\/.test(cwd), '로컬 프로젝트 폴더를 선택하세요.');
   const found = locate(cwd, projects());
   if (found) {
@@ -244,7 +271,7 @@ async function open(slot, pilot = false) {
     return null;
   }
   if (pilot) {
-    check(!ws && !diagnosing && !opening, '첫 화면에서 다시 시작하세요.');
+    check(!ws && !diagnosing, '첫 화면에서 다시 시작하세요.');
     if (
       !confirm(
         '독립된 Git 실습 폴더를 만들까요?',
@@ -254,21 +281,24 @@ async function open(slot, pilot = false) {
       )
     )
       return null;
-    opening = true;
-    try {
-      cwd = await require('./core/pilot.cjs').createPilot(cwd, bin.git);
-    } finally {
-      opening = false;
-    }
-  } else if (
-    !confirm(
-      '이 폴더의 코드와 설정을 신뢰하나요?',
-      cwd +
-        '\n\nClaude Code, Codex와 Git은 이 저장소의 설정을 사용할 수 있습니다. 신뢰할 수 있는 프로젝트만 여세요.',
-      '프로젝트 열기'
-    )
-  )
-    return null;
+    cwd = await require('./core/pilot.cjs').createPilot(cwd, bin.git);
+  } else if (!saved) {
+    const choice = dialog.showMessageBoxSync(win, {
+      type: 'question',
+      title: 'Weave',
+      message: trust,
+      detail:
+        cwd +
+        warning +
+        '\n\n최근 목록은 경로를 이 PC에 암호화해 보관하고 첫 화면에 폴더 이름을 표시합니다. 한 번만 열면 목록을 변경하지 않습니다. 작업 기록은 별도로 유지됩니다.',
+      buttons: ['취소', '열고 최근에 저장', '한 번만 열기'],
+      noLink: true,
+      cancelId: 0,
+      defaultId: 0,
+    });
+    if (choice !== 1 && choice !== 2) return null;
+    remember = choice === 1;
+  }
   check(slot === front && !slot.closed && !quitting);
   if (pilot) locate(cwd, projects());
   let dest = slot;
@@ -303,18 +333,25 @@ async function open(slot, pilot = false) {
       send: dest.emit,
       ptyFactory: (...args) => require('node-pty').spawn(...args),
     });
+    const data = dest.ws.journal.data;
+    if (data.read < data.seq) dest.unseen = data.read;
     if (pilot) dest.ws.pilot = require('./core/pilot.cjs').seed;
     if (dest !== slot) {
-      opening = true;
+      await dest.wc.loadURL(origin);
+      check(!quitting && !dest.closed);
+      activate(dest);
+    }
+    if (remember) {
       try {
-        await dest.wc.loadURL(origin);
-        check(!quitting && !dest.closed);
-        activate(dest);
-        return null;
-      } finally {
-        opening = false;
+        await recents.remember(cwd);
+      } catch {
+        dest.emit(
+          'fault',
+          '프로젝트를 열었지만 최근 목록에는 저장하지 못했습니다. 환경 설정에서 목록을 확인하세요.'
+        );
       }
     }
+    if (dest !== slot) return null;
     broadcast();
     return dest.ws.snapshot();
   } catch (err) {
@@ -369,14 +406,47 @@ async function handle(slot, key, arg) {
       diagnosing = false;
     }
   }
-  if (key === 'open' || key === 'pilot') {
-    check(!opening, '실습 폴더를 만드는 중입니다.');
-    return open(slot, key === 'pilot');
+  if (key === 'recents') {
+    const list = await recents.list();
+    check(isFront());
+    return list.map(({ id, cwd, at }) => ({
+      id,
+      name: path.basename(cwd) || '로컬 드라이브',
+      at,
+      opened: projects().some((p) => path.relative(p.ws.cwd, cwd) === ''),
+    }));
+  }
+  if (key === 'removeRecent' || key === 'clearRecents') {
+    check(!opening, '프로젝트를 여는 중입니다.');
+    const item = key === 'removeRecent' ? await recentById(arg) : null;
+    check(isFront() && !opening);
+    if (
+      !confirm(
+        item ? '이 프로젝트를 최근 목록에서 지울까요?' : '최근 프로젝트 목록 전체를 지울까요?',
+        (item ? item.cwd + '\n\n' : '') + '폴더와 작업 기록, 열린 세션에는 영향이 없습니다.',
+        '목록에서 지우기'
+      )
+    )
+      return false;
+    if (item) await recents.remove(item.id);
+    else await recents.clear();
+    return true;
+  }
+  if (['open', 'pilot', 'openRecent'].includes(key)) {
+    check(!opening, '프로젝트를 여는 중입니다.');
+    opening = true;
+    try {
+      const item = key === 'openRecent' ? await recentById(arg) : null;
+      check(isFront());
+      return await open(slot, key === 'pilot', item);
+    } finally {
+      opening = false;
+    }
   }
   check(ws, '먼저 프로젝트를 여세요.');
   if (
     ws.provider === 'codex' &&
-    ['review', 'delegate', 'arm', 'briefCoach', 'reserveCoach', 'recheck'].includes(key)
+    ['review', 'delegate', 'arm', 'briefCoach', 'reserveCoach'].includes(key)
   )
     throw Error('이 보조 기능은 Claude Code 전용입니다. 다른 구독에 요청하지 않았습니다.');
   if (
@@ -810,19 +880,29 @@ async function handle(slot, key, arg) {
     case 'goal':
       ws.setGoal(text(arg, 300));
       break;
-    case 'read':
-      ws.journal.set({ read: ws.journal.data.seq });
+    case 'read': {
+      const { seq, read } = ws.journal.data;
+      const through = arg === undefined ? seq : arg?.through;
+      check(
+        Number.isSafeInteger(through) && through >= 0 && through <= seq,
+        '확인 범위를 다시 선택하세요.'
+      );
+      ws.journal.set({ read: Math.max(read || 0, through) });
+      if (through >= seq) slot.unseen = undefined;
+      else if (slot.unseen !== undefined) slot.unseen = Math.max(slot.unseen, through);
       ws.update();
       break;
+    }
     case 'forget':
       check(!ws.active, '실행 중인 작업을 종료한 후 기록을 지울 수 있습니다.');
       if (
         confirm(
           '이 프로젝트의 Weave 기록을 삭제할까요?',
-          '목표, 완료 기준과 근거, 검증 및 학습 기록, 진행 지점, 한도, 복구본, 할 일, 암호화한 변경안, 메모, 최근 세션 연결이 사라집니다. Claude Code와 Codex 자체 기록과 코드는 유지됩니다.',
+          '목표, 완료 기준과 근거, 검증 및 학습 기록, 진행 지점, 한도, 복구본, 할 일, 암호화한 변경안, 메모, 최근 세션 연결과 최근 목록의 경로가 사라집니다. Claude Code와 Codex 자체 기록과 코드는 유지됩니다.',
           '삭제'
         )
       ) {
+        slot.away = slot.unseen = undefined;
         ws.forgetProfiles();
         ws.recovery.remove();
         ws.validation.reset();
@@ -835,6 +915,11 @@ async function handle(slot, key, arg) {
         ws.problem = '';
         ws.seen = false;
         ws.update();
+        await recents
+          .forget(ws.cwd)
+          .catch(() =>
+            slot.emit('fault', '최근 목록에서 경로를 지우지 못했습니다. 최근 목록 관리를 확인하세요.')
+          );
         return true;
       }
       break;
@@ -862,6 +947,7 @@ app.on('second-instance', () => {
 app
   .whenReady()
   .then(async () => {
+    recents = new Recents(app.getPath('userData'), safeStorage);
     // The allowlist is finite and contains only bundled, immutable assets.
     // Share in-flight reads across windows. Never cache project files or HTTPS pages.
     const resources = new Map();

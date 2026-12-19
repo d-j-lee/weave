@@ -65,6 +65,15 @@ function usage(data, now) {
     allowed: data?.ordinaryUsageAllowed === true && !!b,
   };
 }
+function partial(meter, data, now) {
+  const u = usage(data, now);
+  if (u.limited) {
+    meter.rateLimit(now);
+    return true;
+  }
+  if (meter.owner && !meter.unverified) meter.sample(u.rates, now, { partial: true });
+  return false;
+}
 function update(w, raw, data, session, meter = w.flight.meter) {
   const now = w.flight.clock();
   const account = accountInfo(raw);
@@ -112,4 +121,4 @@ function update(w, raw, data, session, meter = w.flight.meter) {
   meter.notify();
   return u;
 }
-module.exports = { usage, accountInfo, update, blocked, bucket };
+module.exports = { usage, accountInfo, update, partial, blocked, bucket };

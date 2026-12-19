@@ -2,13 +2,26 @@
 
 [![Windows 검증](https://github.com/d-j-lee/weave/actions/workflows/windows.yml/badge.svg?branch=main)](https://github.com/d-j-lee/weave/actions/workflows/windows.yml?query=branch%3Amain)
 
-**Windows 네이티브 Claude Code · Codex 작업 환경 · 0.16.0 alpha · 2026-12-19**
+**Windows 네이티브 Claude Code · Codex 작업 환경 · 0.17.0 alpha · 2026-12-19**
 
 **작업실**에서 Claude Code 또는 Codex와 대화하면서 요청별 진행 상황을 읽고, **위임 검토**에서 여러 에이전트가 만든 변경안을 비교하고 적용 여부를 결정한다. 각 프로젝트는 별도의 터미널과 브라우저, 할 일과 검토 상태를 유지한다.
 
 [Windows 시작 안내](docs/WINDOWS.md) · [설계와 한계](docs/Weave-Blueprint.ko.md) · [검증 기록](docs/STATUS.md) · [의존성 고지](THIRD-PARTY.md)
 
 **Windows 빌드 받기** · GitHub에 로그인하고 [main의 Windows 검증](https://github.com/d-j-lee/weave/actions/workflows/windows.yml?query=branch%3Amain)에서 원하는 커밋의 성공한 실행 기록을 연다. 하단 **Artifacts**에서 **Weave-unsigned-windows-x64**를 내려받는다. 7일 동안 보관되는 서명 전 시험판이다. 바깥 ZIP을 풀고 `SHA256SUMS.txt`와 안쪽 ZIP의 `Get-FileHash` 결과를 대조한다. 안쪽 ZIP도 모두 풀고 `Weave\Weave.exe`를 실행한다. 실행 파일 없이 살펴보려면 함께 든 `Weave-Preview.html`을 연다.
+
+## 중단한 업무로 돌아가기
+
+**작업실 → 복귀 요약**을 열면 마지막 확인 지점부터 생긴 편집, 실패, 턴 종료, 검토를 볼 수 있다. 시간순 항목을 누르면 해당 작업 기록으로 이동한다. 이전 미확인 구간이 있으면 먼저 포함하고 **여기까지 확인**을 누른다. 요약을 읽는 동안 추가된 기록은 다음 확인 대상으로 남는다.
+
+| 상황 | 바로 할 일 |
+| --- | --- |
+| 어제 작업하던 저장소를 다시 열 때 | **열고 최근에 저장**을 선택했던 폴더를 첫 화면에서 고른다. 전체 경로를 확인한 뒤 할 일과 진행 지점을 읽고 세션을 직접 시작한다. |
+| 여러 프로젝트에서 확인 요청이 겹칠 때 | **Ctrl+K**에서 프로젝트명이나 클로드, 코덱스를 검색한다. 열린 프로젝트에서 **Enter**는 확인할 위치, **Shift+Enter**는 이전 화면으로 이동한다. 터미널에서는 **Ctrl+Shift+P**를 쓴다. |
+| 협업 중 다른 프로젝트가 구독을 사용할 때 | 남은 구현과 독립 검토, Claude 종합 판단에 필요한 여유를 호출 직전에 다시 계산한다. 남은 예산으로 마치기 어려우면 다음 호출을 보류한다. |
+| Codex 자동 복귀에 마지막 한 번이 남았을 때 | 계정·대화·사용량·기록을 확인한 뒤 재개 확인 한 번에 쓴다. 더 진행하려면 프로젝트 예산과 구독 여유가 모두 필요하다. |
+
+최근 목록은 선택한 최대 8개 경로를 운영체제의 암호화 기능으로 보관한다. 첫 화면에는 가장 최근 3개의 폴더명과 시각을 표시한다. **한 번만 열기**는 목록을 변경하지 않는다. 프로젝트의 작업 기록은 별도로 저장한다. 목록 관리에서 하나씩 지우거나 모두 지울 수 있다.
 
 ## 처음 5분
 
@@ -144,11 +157,11 @@ HTML 예시에서 **오프라인 상황 실험**을 바꾸며 5시간 또는 7�
 
 ## 소스에서 개발하기
 
-소스 ZIP에는 작업 트리와 이력 복원용 Git 번들이 함께 있다. 이력이 필요하면 ZIP을 푼 위치에서 아래 명령으로 별도 사본을 만든다. 이미 Git으로 복제한 경우 이 단계는 생략한다.
+공개 저장소의 main을 복제한다. 이미 복제했다면 해당 폴더에서 설치와 검증을 진행한다.
 
 ```powershell
-git clone .\Weave-0.16.0.bundle Weave-dev
-Set-Location .\Weave-dev
+git clone https://github.com/d-j-lee/weave.git
+Set-Location .\weave
 ```
 
 Windows x64, Node.js 24, Git for Windows가 기준이다. 실사용에는 선택한 서비스의 Windows용 claude.exe 또는 codex.exe와 로그인된 계정이 필요하다. pwsh.exe는 선택할 수 있다. npm 설치 스크립트는 건너뛰며 Electron은 처음 실행할 때 런타임이 필요하다.
@@ -157,6 +170,7 @@ Windows x64, Node.js 24, Git for Windows가 기준이다. 실사용에는 선택
 npm ci --ignore-scripts
 npm test
 npm run test:startup
+npm run test:recent
 npm run test:ui
 npm run smoke:windows
 npm run doctor

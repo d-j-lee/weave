@@ -235,6 +235,7 @@ function settings() {
       })
     );
 
+  if (!example) actions.push(button('최근 목록 관리', workUI.manageRecent));
   if (state)
     actions.push(
       button('로컬 기록 삭제', async () => {
@@ -524,6 +525,19 @@ function log() {
   const older = state.events.length - events.length;
   show($('olderLog'), older > 0);
   $('olderLog').textContent = '이전 기록 더 보기 · ' + older + '건';
+}
+function revealEvent(seq) {
+  const index = state.events.findIndex((e) => e.seq === seq);
+  if (index === -1) return tell('보관 범위를 벗어났습니다. 최신 복귀 요약을 확인하세요.');
+  logLimit = Math.max(logLimit, state.events.length - index);
+  switchTab('log');
+  const row = $('timeline').querySelector('[data-seq="' + seq + '"]');
+  if (!row) return;
+  row.tabIndex = -1;
+  row.classList.add('eventTarget');
+  row.focus({ preventScroll: true });
+  row.scrollIntoView({ block: 'center' });
+  row.addEventListener('blur', () => row.classList.remove('eventTarget'), { once: true });
 }
 on('olderLog', () => {
   logLimit += 40;
@@ -1176,6 +1190,7 @@ function project(s) {
   agentKey = sessionKey = '';
   monitor.reset();
   $('jumpTerminal').disabled = $('goalLine').disabled = false;
+  workUI.clearShelf();
   show($('welcome'), false);
   show($('environment'), false);
   workspace.classList.remove('no-project', 'long-story', 'web-tool');
@@ -1243,7 +1258,7 @@ async function begin(resume) {
   }
 }
 async function mark() {
-  await api.read();
+  await api.read({ through: state.seq });
   tell('이 시점까지 확인했습니다.');
 }
 async function boot(simulated) {
@@ -1271,6 +1286,7 @@ async function boot(simulated) {
     show(workspace);
     show(main);
     show($('welcome'));
+    workUI.loadShelf();
     show($('environment'));
     $('localReadiness').textContent =
       info.claude && info.codex

@@ -9,6 +9,7 @@ const O = require('./oversight.js'),
   R = require('./runway.js');
 const { Meter } = require('./meter.cjs');
 const hour = 3600000;
+const probeTimeout = 120000;
 const wakePrompt =
   'Weave 재개 확인입니다. 도구를 호출하거나 파일을 변경하지 말고, 직전의 미완료 단계와 다음 확인 항목만 두 줄로 답하세요.';
 const directive =
@@ -208,6 +209,15 @@ class Flight {
       this.meter.take(kind, this.config.reserve, this.clock());
     }
   }
+  reserveTurn(kind) {
+    const now = this.clock(),
+      reserve = this.config.reserve,
+      learned = this.forecast();
+    const view = this.meter.view(reserve, now, learned);
+    if (!view.actions.some((a) => a.kind === kind && a.ok) || !this.ws.consume('turn')) return false;
+    this.meter.take(kind, reserve, now, learned);
+    return true;
+  }
   eligibility() {
     const w = this.ws,
       d = w.journal.data;
@@ -218,6 +228,9 @@ class Flight {
         this.grant.until <= this.clock())
     )
       return '세션이나 목표가 바뀌었거나 예약 시간이 끝났습니다.';
+    // After suspend, RPC completions can run before the first scheduler tick.
+    if (this.status === 'waking' && this.clock() - this.grant?.probeAt > probeTimeout)
+      return '복귀 응답 시간 초과 · 직접 확인하세요.';
     if (w.problem || w.disposed || w.phase === 'approval' || w.phase === 'failed')
       return '세션 오류 또는 권한 확인이 필요합니다.';
     if (
@@ -423,8 +436,7 @@ class Flight {
       return;
     }
     // All gates run synchronously in the host immediately before emitting the Stop response.
-    if (!w.consume('turn')) return this.cancel('프로젝트 한도 소진 또는 저장 실패');
-    this.meter.take(decision.kind, this.config.reserve, this.clock(), this.forecast());
+    if (!this.reserveTurn(decision.kind)) return this.cancel('한도 소진 또는 저장 실패');
     g.left--;
     g.handled ||= !!g.failed;
     g.failed = false;
@@ -502,7 +514,9 @@ class Flight {
         )
       )
         return this.cancel('다른 한도 확인이 필요합니다.');
-      if (!w.consume('turn')) return this.cancel('프로젝트 한도 소진');
+      // Claude starts with the prompt. Codex validates the resumed thread and
+      // account asynchronously and charges only when ready to send the probe.
+      if (w.provider !== 'codex' && !w.consume('turn')) return this.cancel('프로젝트 한도 소진');
       // One explicitly approved reconciliation prompt, never an assumed full allowance.
       g.wakes++;
       g.reduced = false;
@@ -515,7 +529,7 @@ class Flight {
       this.save('waking', '기존 세션에서 재개 확인 · 새 사용률 대기');
       w.start({ ...this.startOptions, resume: true }, wakePrompt);
       this.signal();
-    } else if (this.status === 'waking' && now - g.probeAt > 120000)
+    } else if (this.status === 'waking' && now - g.probeAt > probeTimeout)
       this.cancel('복귀 응답 시간 초과 · 직접 확인하세요.');
   }
   exited() {

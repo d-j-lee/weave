@@ -421,38 +421,105 @@ test('hard limit and explicit backend denial override credits and cancel the cha
   assert.equal(x.prompts().length, 1);
   assert(!x.calls.some((m) => m.method?.includes('resetCredit')));
 });
+async function parked(t, limit) {
+  const x = setup(t),
+    w = x.w;
+  await x.start();
+  if (limit !== undefined) w.setLimits({ limit, strict: false });
+  x.arm();
+  await w.pty.submit('do');
+  x.limits.rateLimits.primary.usedPercent = 92;
+  await x.done();
+  assert.equal(w.flight.status, 'cooldown');
+  x.now += 8100;
+  w.flight.tick();
+  assert.equal(w.flight.status, 'parked');
+  assert(!w.pty);
+  x.now = w.flight.wakeAt + 100;
+  x.limits = sample(x.now, 1);
+  return x;
+}
 for (const changed of [false, true])
   test(
     'pre-limit parking and same-thread wake ' +
       (changed ? 'refuse a changed account' : 'require a fresh affirmative read'),
     async (t) => {
-      const x = setup(t),
+      const x = await parked(t),
         w = x.w;
-      await x.start();
-      x.arm();
-      await w.pty.submit('do');
-      x.limits.rateLimits.primary.usedPercent = 92;
-      await x.done();
-      assert.equal(w.flight.status, 'cooldown');
-      x.now += 8100;
-      w.flight.tick();
-      assert.equal(w.flight.status, 'parked');
-      assert(!w.pty);
-      x.now = w.flight.wakeAt + 100;
-      x.limits = sample(x.now, 1);
       if (changed) x.limits.accountId = 'new';
       w.flight.tick();
+      assert.equal(w.journal.data.policy.charges.length, 0);
       await until(() =>
         changed ? !w.flight.armed : x.prompts().length === 2 && !!w.pty.turn.id && !w.pty.sending
       );
       if (changed) {
         assert.equal(x.prompts().length, 1);
+        assert.equal(w.journal.data.policy.charges.length, 0);
+        assert.equal(w.flight.meter.spent, 0);
         return;
       }
       assert.match(x.prompts()[1], /재개 확인/);
       assert.equal(w.journal.data.session, x.thread.thread.id);
       await x.done();
       assert.equal(x.prompts().length, 3);
+      assert.equal(w.journal.data.policy.charges.length, 2);
+    }
+  );
+test('the last project call permits exactly one verified resume prompt', async (t) => {
+  const x = await parked(t, 1),
+    w = x.w;
+  w.flight.tick();
+  assert.equal(w.journal.data.policy.charges.length, 0);
+  await until(() => x.prompts().length === 2 && !w.pty.sending);
+  assert.match(x.prompts()[1], /재개 확인/);
+  assert.equal(w.journal.data.policy.charges.length, 1);
+  assert.equal(w.flight.meter.spent, 1);
+  await x.done();
+  assert.equal(x.prompts().length, 2);
+  assert(!w.flight.armed);
+});
+test('lost local prompt evidence cannot trigger a resume or consume the project allowance', async (t) => {
+  const x = await parked(t),
+    w = x.w;
+  const add = w.journal.add.bind(w.journal);
+  w.journal.add = (event, ...rest) => {
+    if (event.kind === 'UserPromptSubmit') throw Error('fixture');
+    return add(event, ...rest);
+  };
+  w.flight.tick();
+  await until(() => !w.flight.armed);
+  assert.equal(x.prompts().length, 1);
+  assert.equal(w.journal.data.policy.charges.length, 0);
+  assert.equal(w.flight.meter.spent, 0);
+});
+test('a failed project debit never reserves usage or submits a resume prompt', async (t) => {
+  const x = await parked(t),
+    w = x.w;
+  const set = w.journal.set.bind(w.journal);
+  w.journal.set = (patch) => {
+    if (patch.policy?.charges?.length) throw Error('fixture');
+    return set(patch);
+  };
+  w.flight.tick();
+  await until(() => !w.flight.armed);
+  assert.equal(x.prompts().length, 1);
+  assert.equal(w.journal.data.policy.charges.length, 0);
+  assert.equal(w.flight.meter.spent, 0);
+});
+for (const sent of [false, true])
+  test(
+    'resume deadline survives a delayed scheduler tick ' + (sent ? 'after' : 'before') + ' dispatch',
+    async (t) => {
+      const x = await parked(t),
+        w = x.w;
+      w.flight.tick();
+      if (sent) await until(() => x.prompts().length === 2 && !w.pty.sending);
+      x.now += 120001;
+      if (sent) await x.done();
+      await until(() => !w.flight.armed);
+      assert.equal(x.prompts().length, sent ? 2 : 1);
+      assert.equal(w.journal.data.policy.charges.length, sent ? 1 : 0);
+      assert.equal(w.flight.meter.spent, sent ? 1 : 0);
     }
   );
 test('invalid responses and disconnect during request never revive a closed session', async (t) => {
@@ -514,23 +581,73 @@ test('partial progress and fallback are bounded by the same project allowance', 
   assert.equal(x.prompts().length, 2);
   assert.equal(w.journal.data.policy.charges.length, 1);
 });
-test('no automatic restart from reset time alone or if a full reading is unavailable', async (t) => {
+for (const low of [false, true])
+  test(
+    'resume refuses ' + (low ? 'insufficient capacity' : 'missing permission') + ' without a debit',
+    async (t) => {
+      const x = await parked(t),
+        w = x.w;
+      if (low) x.limits.rateLimits.primary.usedPercent = 94;
+      else x.limits.ordinaryUsageAllowed = null;
+      w.flight.tick();
+      await until(() => !w.flight.armed);
+      assert.equal(x.prompts().length, 1);
+      assert.equal(w.journal.data.policy.charges.length, 0);
+      assert.equal(w.flight.meter.spent, 0);
+      assert(!w.pty);
+    }
+  );
+test('sparse usage never refreshes the clock or supersedes a hard hold', async (t) => {
   const x = setup(t),
     w = x.w;
   await x.start();
+  const measured = x.now;
+  x.now += 600001;
+  x.push('account/rateLimits/updated', x.limits);
+  assert.equal(w.flight.view().level, 'unknown');
+  x.limits.rateLimits.primary.usedPercent = 15;
+  x.push('account/rateLimits/updated', x.limits);
+  assert.equal(w.flight.view().level, 'unknown');
+  assert.equal(w.flight.meter.windows.five_hour.at, measured);
+  assert.equal(w.flight.meter.windows.five_hour.used, 15);
+  await w.refreshAccount();
   x.arm();
-  await w.pty.submit('do');
-  x.limits.rateLimits.primary.usedPercent = 92;
-  await x.done();
-  x.now += 8100;
-  w.flight.tick();
-  x.now = w.flight.wakeAt + 100;
-  x.limits = sample(x.now);
+  x.push('account/rateLimits/updated', { ordinaryUsageAllowed: false });
+  assert(!w.flight.armed);
+  assert.equal(w.flight.view().level, 'limited');
+  x.now += 600001;
+  x.push('account/rateLimits/updated', x.limits);
+  assert.equal(w.flight.view().level, 'limited');
+  await w.refreshAccount();
+  assert.equal(w.flight.view().level, 'normal');
+});
+test('sparse increases retain pending usage until a full read and never credit later reservations', async (t) => {
+  const x = setup(t),
+    w = x.w,
+    m = w.flight.meter;
+  await x.start();
+  const update = (primary) =>
+    x.push('account/rateLimits/updated', { rateLimits: { limitId: 'codex', primary } });
+  update(period(x.now, 99, 300, 31));
+  update(period(x.now, 99, 600));
+  update(period(x.now, 5));
+  assert.equal(m.windows.five_hour.used, 10);
+  update(period(x.now, 12));
+  m.take('normal', 15, x.now);
+  update(period(x.now, 16));
+  update(period(x.now, 16));
+  assert.equal(m.windows.five_hour.used, 16);
+  assert.equal(w.flight.view().rows[0].left, 76);
+  assert.deepEqual(m.pending, [8, 2]);
+  x.limits.rateLimits.primary.usedPercent = 16;
   x.limits.ordinaryUsageAllowed = null;
-  w.flight.tick();
-  await until(() => !w.flight.armed);
-  assert.equal(x.prompts().length, 1);
-  assert(!w.pty);
+  await w.refreshAccount();
+  assert.deepEqual(m.pending, [8, 2]);
+  x.limits.ordinaryUsageAllowed = true;
+  await w.refreshAccount();
+  assert.deepEqual(m.pending, [4, 2]);
+  await w.refreshAccount();
+  assert.deepEqual(m.pending, [4, 2]);
 });
 test('sparse limit signal cancels immediately, cross-account notification closes transport', async (t) => {
   const x = setup(t),

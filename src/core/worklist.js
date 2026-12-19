@@ -112,22 +112,120 @@
         (s.flight?.wakesLeft || 0),
     };
   }
-  function changes(s, since) {
-    const rows = s.events.filter((e) => e.seq > since);
-    const count = Math.max(0, s.seq - since);
+  const editTools = ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'];
+  function summarize(rows, count) {
     const types = { edits: 0, failures: 0, turns: 0, reviews: 0 };
     for (const e of rows) {
       if (e.nested) continue;
-      if (
-        e.kind === 'PostToolUse' &&
-        ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'].includes(e.tool)
-      )
-        types.edits++;
+      if (e.kind === 'PostToolUse' && editTools.includes(e.tool)) types.edits++;
       if (['PostToolUseFailure', 'StopFailure', 'ReviewFailed'].includes(e.kind)) types.failures++;
       if (e.kind === 'Stop') types.turns++;
       if (e.kind === 'ReviewDone') types.reviews++;
     }
     return { count, partial: rows.length < count, ...types };
+  }
+  function changes(s, since) {
+    return summarize(
+      s.events.filter((e) => e.seq > since),
+      Math.max(0, s.seq - since)
+    );
+  }
+
+  // Historical signals only. A permission request has no recorded decision, and a finished
+  // check has no verdict in its event. Neither can be reconstructed from today's state.
+  const milestones = {
+    Started: ['터미널 시작', '세션 연결 확인', 'term'],
+    SessionStart: ['세션 연결', '대화 시작', 'term'],
+    UserPromptSubmit: ['요청 전달', '새 턴 시작', 'monitor'],
+    PermissionRequest: ['권한 요청', '현재 요청 상태 확인', 'term', 'warn'],
+    Interrupt: ['작업 중단', '마지막 응답 확인', 'term', 'warn'],
+    SubagentStart: ['하위 에이전트 시작', '병렬 작업', 'monitor'],
+    SubagentStop: ['하위 에이전트 종료', '결과 확인', 'monitor'],
+    PreCompact: ['대화 압축 시작', '맥락 정리', 'monitor'],
+    PostCompact: ['대화 압축 완료', '목표와 진행 지점 대조', 'monitor'],
+    Stop: ['턴 종료', '마지막 응답 확인', 'monitor'],
+    StopFailure: ['턴 오류', '중단 원인 확인', 'term', 'danger'],
+    SessionEnd: ['세션 종료', '마지막 기록 확인', 'term'],
+    Closed: ['직접 종료', '다음 작업 확인', 'term'],
+    Exited: ['프로세스 종료', '마지막 출력 확인', 'term', 'warn'],
+    CheckStarted: ['복사본 검증 시작', '검증 범위 확인', 'validation'],
+    CheckFinished: ['복사본 검증 종료', '실제 판정 확인', 'validation'],
+    CheckChanged: ['검증 범위 변경', '기존 결과 재확인', 'validation', 'warn'],
+    CheckReviewed: ['검증 결과 확인 표시', '최근 검증 기록', 'validation'],
+    ReviewStarted: ['보조 작업 시작', '독립 세션', 'review'],
+    ReviewDone: ['보조 작업 완료', '검토 결과 확인', 'review', 'good'],
+    ReviewFailed: ['보조 작업 오류', '오류 원인 확인', 'review', 'danger'],
+    ReviewCancelled: ['보조 작업 취소', '진행 내역 확인', 'review', 'warn'],
+    Armed: ['편집 후 검토 예약', '예약 상태 확인', 'monitor'],
+    Disarmed: ['검토 예약 해제', '남은 예약 확인', 'monitor'],
+    Limits: ['자동화 설정 변경', '호출 한도와 적용 조건 확인', 'monitor', 'warn'],
+    Restored: ['원본 복구', '변경 내용 재확인', 'board', 'warn'],
+    Note: ['판단 기록 추가', '기록에서 내용 확인', 'log'],
+  };
+  function milestone(e) {
+    if (e.kind === 'Criterion') {
+      const label =
+        typeof e.action === 'string' && Object.hasOwn(C.actions, e.action)
+          ? C.actions[e.action]
+          : '완료 기준 변경';
+      const warn = ['blocked', 'stale'].includes(e.action);
+      return [label, '완료 조건과 근거 확인', 'criteria', warn ? 'warn' : 'neutral'];
+    }
+    if (e.kind === 'PostToolUse' || e.kind === 'PostToolUseFailure') {
+      const label = editTools.includes(e.tool)
+        ? '파일 편집'
+        : ['Bash', 'PowerShell'].includes(e.tool)
+          ? '명령 실행'
+          : ['Read', 'Grep', 'Glob', 'WebSearch', 'WebFetch'].includes(e.tool)
+            ? '자료 탐색'
+            : '도구 실행';
+      if (e.kind === 'PostToolUseFailure')
+        return [label + ' 실패', '실패 출력과 후속 결과 대조', 'monitor', 'danger'];
+      if (e.recheck > 0) return [label, '완료 기준 재확인 필요', 'criteria', 'warn'];
+      return [label, editTools.includes(e.tool) ? '변경 범위 확인' : '실행 내역 확인', 'monitor'];
+    }
+    return typeof e.kind === 'string' && Object.hasOwn(milestones, e.kind) ? milestones[e.kind] : null;
+  }
+  function digest(s, since, through = s.seq) {
+    const end = Number.isSafeInteger(through) ? Math.max(0, Math.min(s.seq, through)) : 0;
+    const start = Number.isSafeInteger(since) ? Math.max(0, since) : end;
+    const rows = s.events.filter((e) => Number.isSafeInteger(e.seq) && e.seq > start && e.seq <= end);
+    const groups = [];
+    for (const e of rows) {
+      if (e.nested) continue;
+      const kind = milestone(e);
+      if (!kind) continue;
+      const [label, hint, target, tone = 'neutral'] = kind;
+      const detail = (e.provider === 'codex' ? 'Codex · ' : '') + hint;
+      const prev = groups.at(-1);
+      if (prev?.label === label && prev.detail === detail && prev.seq + 1 === e.seq) prev.size++;
+      else groups.push({ label, detail, target, tone, size: 1 });
+      const group = groups.at(-1);
+      group.seq = e.seq;
+      group.at =
+        Number.isSafeInteger(e.time) && e.time > 0 && e.time <= 8640000000000000 ? e.time : null;
+    }
+    // Preserve context and one of each kind of alert even during a long burst of errors.
+    const priority = { danger: 3, warn: 2, good: 1, neutral: 0 };
+    const pinned = new Set([
+      groups.at(-1),
+      groups.findLast((g) => g.tone === 'warn'),
+      groups.findLast((g) => g.tone === 'danger'),
+    ]);
+    const rank = (g) => (pinned.has(g) ? 4 : priority[g.tone]);
+    const steps = groups
+      .sort((a, b) => rank(b) - rank(a) || b.seq - a.seq)
+      .slice(0, 7)
+      .sort((a, b) => a.seq - b.seq)
+      .map(({ size, label, ...step }) => ({
+        ...step,
+        label: size > 1 ? label + ' ' + size + '회' : label,
+      }));
+    return {
+      ...summarize(rows, Math.max(0, end - start)),
+      steps,
+      omitted: groups.length - steps.length,
+    };
   }
 
   // An item has no executable form. Finishing it is a local acknowledgement only.
@@ -189,5 +287,5 @@
     }
     return { tasks };
   }
-  return { attention, entry, limit, changes, modify, restore };
+  return { attention, entry, limit, changes, digest, modify, restore };
 });

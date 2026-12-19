@@ -136,6 +136,9 @@
                 </button>
               </h1>
               <nav aria-label="목표부터 인계까지" id="journey"></nav>
+              <button id="returnStrip" hidden aria-haspopup="dialog">
+                <i data-i="pulse"></i><b>복귀 요약</b><span></span><i data-i="right"></i>
+              </button>
             </div>
           </div>
 
@@ -236,6 +239,13 @@
                     <div class="row">
                       <button id="choose" class="primary"><i data-i="folder"></i>프로젝트 열기</button>
                     </div>
+                    <section id="recentShelf" hidden aria-labelledby="recentHeading">
+                      <div class="recentHeading">
+                        <h2 id="recentHeading">최근 프로젝트</h2>
+                        <button id="manageRecent" class="plain" aria-haspopup="dialog">목록 관리</button>
+                      </div>
+                      <div id="recentList"></div>
+                    </section>
                     <div class="startCases">
                       <h2>모델 호출 없이 둘러보기</h2>
                       <button id="examples"><i data-i="terminal"></i>
@@ -449,7 +459,7 @@
       ><button id="returnInfo" hidden></button><span id="signal"><b class="dot"></b> 로컬</span
       ><span id="signalText"></span>
       <div class="space"></div>
-      <span id="cli"></span><span class="mono">Weave 0.16.0</span>
+      <span id="cli"></span><span class="mono">Weave 0.17.0</span>
     </footer>
     <dialog id="dialog" aria-labelledby="title">
       <div class="dialog-title">

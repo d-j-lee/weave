@@ -14,6 +14,12 @@ try {
     $extract = Join-Path $root 'unpacked'
     [IO.Compression.ZipFile]::ExtractToDirectory((Resolve-Path -LiteralPath $Archive).Path, $extract)
     $exe = Join-Path $extract 'Weave\Weave.exe'
+    # Wait for the document title, not Electron's initial window caption.
+    $page = Join-Path $extract 'Weave\resources\app\src\ui\index.html'
+    $markup = [IO.File]::ReadAllText($page, [Text.Encoding]::UTF8)
+    $titleMatch = [regex]::Match($markup, '(?i)<title>([^<]+)</title>')
+    $expectedTitle = [Net.WebUtility]::HtmlDecode($titleMatch.Groups[1].Value).Trim()
+    if ($expectedTitle -cnotmatch '^Weave · \S') { throw 'Missing Weave document title in package.' }
     $info = [Diagnostics.ProcessStartInfo]::new($exe)
     $info.WorkingDirectory = Split-Path -Parent $exe
     $info.UseShellExecute = $false
@@ -24,8 +30,8 @@ try {
         Start-Sleep -Milliseconds 250
         $child.Refresh()
         if ($child.HasExited) { throw "Closed during startup with code $($child.ExitCode)" }
-        if ([DateTime]::UtcNow -gt $deadline) { throw 'Weave document title did not appear.' }
-    } until ($child.MainWindowHandle -ne [IntPtr]::Zero -and $child.MainWindowTitle -eq 'Weave · Claude Code')
+        if ([DateTime]::UtcNow -gt $deadline) { throw "Expected document title did not appear: $expectedTitle" }
+    } until ($child.MainWindowHandle -ne [IntPtr]::Zero -and $child.MainWindowTitle -ceq $expectedTitle)
     if (-not $child.Responding) { throw 'The packaged window is unresponsive.' }
     if (-not $child.CloseMainWindow() -or -not $child.WaitForExit(15000) -or $child.ExitCode -ne 0) {
         throw 'The packaged window did not shut down cleanly.'

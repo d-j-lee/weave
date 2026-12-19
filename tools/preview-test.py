@@ -22,7 +22,8 @@ with sync_playwright() as pw:
     def press(s, t):
         p.locator(s).get_by_text(t, exact=False).first.click()
     contains('#lensStream', '기대 1 / 실제 4')
-    assert p.locator('#modes button').count()==2
+    assert p.locator('#modes button').count()==3
+    assert p.locator('#openHandbook').is_visible()
     # The first page has a single live terminal and sequential sections, without any click.
     order=['#lensStream','#term','#git','#worker','#log']
     assert all(p.locator(k).is_visible() for k in order)

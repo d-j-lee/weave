@@ -58,9 +58,29 @@ app.once('browser-window-created', (_, win) => {
           "!!document.querySelector('#monitor.no-project #term #welcome').offsetWidth && !!document.querySelector('#environment').offsetWidth"
         )
       );
-      await click('#examples');
+      await click('#openHandbook');
+      assert(
+        await js(
+          "!document.querySelector('#handbook').hidden && !state && document.querySelectorAll('#hbIndex button').length===8"
+        )
+      );
+      await click('[data-topic=autopilot]');
+      assert.equal(
+        await js("document.querySelector('#handbook .hb-result').dataset.kind"),
+        'short'
+      );
+      await click('#hbReturn');
+      assert(
+        await js(
+          "!document.querySelector('#monitor').hidden && !state && !document.querySelector('#welcome').hidden"
+        )
+      );
+      await click('#openHandbook');
+      await click('[data-topic=first]');
+      await click('#hbActions .hb-go');
       await until("!!document.querySelector('.xterm')");
       await until("!!document.querySelector('#lensStream .has-fail:not(.expanded)')");
+      console.log('PASS guide before project selection, local quota lab and safe demo launch');
       assert.equal(await js("document.querySelectorAll('.output-block').length"), 6);
       assert(
         await js(
@@ -669,6 +689,14 @@ app.once('browser-window-created', (_, win) => {
       assert.equal(await wc.executeJavaScript('typeof window.desk'), 'undefined');
       assert.equal(await wc.executeJavaScript('typeof window.require'), 'undefined');
       assert.notEqual(win.webContents.session, wc.session);
+      await click('#openHandbook');
+      for (let n = 0; n < 50 && win.contentView.children.length; n++) await wait(30);
+      assert.equal(win.contentView.children.length, 0);
+      await click('#hbReturn');
+      for (let n = 0; n < 50 && !win.contentView.children.length; n++) await wait(30);
+      assert.equal(win.contentView.children[0]?.webContents, wc);
+      assert.equal(await wc.executeJavaScript('typeof window.desk'), 'undefined');
+      console.log('PASS help detaches the HTTPS view and returns to the same isolated page');
       let items;
       const originalMenu = Menu.buildFromTemplate;
       try {

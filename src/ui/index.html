@@ -21,6 +21,7 @@
     <link rel="stylesheet" href="subscriptions.css" />
     <link rel="stylesheet" href="team.css" />
     <link rel="stylesheet" href="studio.css" />
+    <link rel="stylesheet" href="handbook.css" />
   </head>
   <body>
     <header>
@@ -40,15 +41,16 @@
       <span id="branch" class="mono muted"></span>
       <div class="space"></div>
       <button id="subscriptions" title="프로젝트 구독과 사용량" aria-haspopup="dialog" hidden><i data-i="cycle"></i><span id="currentProvider"></span><i data-i="chevron"></i></button>
-      <div id="modes" hidden>
-        <button id="openMonitor" title="작업 요약 (Alt + 5)">
+      <nav id="modes" aria-label="주요 화면">
+        <button id="openMonitor" aria-controls="monitor" class="picked" title="작업 요약 (Alt + 5)">
           <i data-i="desk"></i>작업실<span id="monFlag" hidden></span>
         </button>
-        <button id="openBoard">
+        <button id="openBoard" aria-controls="board" hidden>
           <i data-i="route"></i>위임 검토 <span id="decisionLabel"></span
           ><span id="alertDot"></span>
         </button>
-      </div>
+        <button id="openHandbook" aria-controls="handbook" aria-pressed="false" title="사용 안내 (Alt + 6)"><i data-i="book"></i>안내</button>
+      </nav>
       <button
         id="workMenu"
         hidden
@@ -422,12 +424,32 @@
         <section id="judgment"></section>
       </section>
     </section>
+    <section id="handbook" aria-label="Weave 사용 안내" hidden>
+      <aside class="hb-side">
+        <h2><i data-i="book"></i> 사용 안내</h2>
+        <label class="hb-search"><i data-i="search"></i><input type="search" autocomplete="off" maxlength="100" placeholder="개념, 기능, 단축키 검색" id="hbSearch" aria-label="안내 검색" /></label>
+        <select id="hbPicker" aria-label="안내 주제"></select>
+        <nav id="hbIndex" aria-label="안내 목차"></nav>
+        <div id="hbResults" hidden><div id="hbCount" role="status"></div><nav id="hbHits" aria-label="검색 결과"></nav></div>
+        <p class="hb-local"><i data-i="lock"></i> 오프라인 안내 · 모델 호출 없음</p>
+      </aside>
+      <div id="hbPage" tabindex="-1" role="region" aria-label="선택한 안내 내용">
+        <div class="hb-wrap">
+          <div class="hb-top">
+            <span id="hbCrumb"></span><span class="space"></span>
+            <button id="hbContext" hidden></button>
+            <button id="hbReturn"><i data-i="back"></i><span id="hbReturnLabel">작업실로</span><kbd>Esc</kbd></button>
+          </div>
+          <article id="hbArticle" aria-labelledby="hbTitle"></article>
+        </div>
+      </div>
+    </section>
     <footer>
       <button id="workQuota" title="전체 예약과 브리핑 확인" hidden></button
       ><button id="returnInfo" hidden></button><span id="signal"><b class="dot"></b> 로컬</span
       ><span id="signalText"></span>
       <div class="space"></div>
-      <span id="cli"></span><span class="mono">Weave 0.15.0</span>
+      <span id="cli"></span><span class="mono">Weave 0.16.0</span>
     </footer>
     <dialog id="dialog" aria-labelledby="title">
       <div class="dialog-title">
@@ -454,7 +476,9 @@
     <script src="desk.js"></script>
     <script src="runway.js"></script>
     <script src="adapt.js"></script>
+    <script src="handbook.js"></script>
     <script src="app.js"></script>
+    <script src="handbook-ui.js"></script>
     <script src="subscriptions.js"></script>
     <script src="learning.js"></script>
     <script src="autopilot.js"></script>

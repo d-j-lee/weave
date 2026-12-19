@@ -541,6 +541,7 @@ const workUI = (() => {
           },
         ],
         ['layout', '보기 설정', deskUI.display],
+        ['book', 'Weave 사용 안내 · 개념과 흐름', () => handbook.open(), 'Alt 6'],
         ['pulse', '복귀 요약', recap],
         ['target', '작업 목표 수정', () => edit('goal')],
         ['check', '완료 기준과 근거', criteriaUI.list],

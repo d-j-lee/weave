@@ -303,6 +303,7 @@ const monitor = (() => {
     $('openMonitor').classList.remove('picked');
   }
   function open() {
+    handbook.leave(false);
     if (!state) return;
     show($('board'), false);
     show(root);

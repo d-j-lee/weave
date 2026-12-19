@@ -25,6 +25,9 @@ const meter = new (require('./core/meter.cjs').Meter)();
 const codexMeter = new (require('./core/meter.cjs').Meter)('codex');
 const origin = 'weave://desk/';
 const assets = {
+  '/handbook.js': ['core/handbook.js', 'text/javascript'],
+  '/handbook-ui.js': ['ui/handbook-ui.js', 'text/javascript'],
+  '/handbook.css': ['ui/handbook.css', 'text/css'],
   '/desk.js': ['core/desk.js', 'text/javascript'],
   '/desk-ui.js': ['ui/desk-ui.js', 'text/javascript'],
   '/studio.css': ['ui/studio.css', 'text/css'],

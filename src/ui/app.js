@@ -631,6 +631,7 @@ function sync(s) {
   const last = state;
   const restore = anchorPage();
   state = s;
+  if (!$('handbook').hidden) handbook.sync();
   if (!last || last.provider !== s.provider || last.seq > s.seq || s.active)
     $('term').classList.toggle('ended', false);
   else if (last.active) $('term').classList.add('ended');
@@ -1015,6 +1016,7 @@ function jumpTo(t) {
   if (t !== 'term') el.focus({ preventScroll: true });
 }
 function switchTab(t, requested) {
+  handbook.leave(false);
   if (!state) return;
   if (workspace.hidden) monitor.open();
   if (t === 'web') savePlace();
@@ -1147,7 +1149,7 @@ function openTerm() {
     if (state.active && !example && !isCodex()) api.input(s);
   });
   term.attachCustomKeyEventHandler((e) => {
-    if (e.ctrlKey && e.shiftKey && e.code === 'KeyP') return false;
+    if ((e.ctrlKey && e.shiftKey && e.code === 'KeyP') || (e.altKey && e.code === 'Digit6')) return false;
     if (e.type === 'keydown' && e.ctrlKey && e.shiftKey && e.code === 'KeyC') {
       safe(() => copy(term.getSelection()))();
       return false;
@@ -1169,6 +1171,7 @@ async function copy(s) {
   tell('복사했습니다.');
 }
 function project(s) {
+  handbook.reset();
   latestRun = boardRun = null;
   agentKey = sessionKey = '';
   monitor.reset();
@@ -1407,7 +1410,7 @@ document.addEventListener('keydown', (e) => {
   }
   if (e.code === 'KeyF') {
     e.preventDefault();
-    $('focus').click();
+    if ($('handbook').hidden) $('focus').click();
   }
 });
 const observer = new ResizeObserver(requestFit);

@@ -10,6 +10,7 @@
     <title>Weave · Claude Code</title>
     <link rel="stylesheet" href="terminal.css" />
     <link rel="stylesheet" href="app.css" />
+    <link rel="stylesheet" href="board.css" />
   </head>
   <body>
     <header>
@@ -31,6 +32,11 @@
       </button>
       <span id="branch" class="mono muted"></span>
       <div class="space"></div>
+      <div id="modes" hidden>
+        <button id="openBoard"><i data-i="route"></i>에이전트 <span id="alertDot"></span></button>
+        <button id="openTerm"><i data-i="terminal"></i>작업 공간</button>
+      </div>
+      <button id="guide" hidden>실습 안내</button>
       <button class="badge demo" id="demoLabel" hidden>예시 모드</button>
       <button id="focus" class="icon" title="터미널 집중 모드 (Alt + F)">
         <i data-i="expand"></i>
@@ -42,19 +48,50 @@
         <div class="eyebrow">WEAVE &nbsp; / &nbsp; WINDOWS</div>
         <h1>프로젝트를 열고<br />Claude Code로 시작하세요.</h1>
         <p>
-          한 곳에서 터미널의 작업을 이어가고, 보조 검토를 요청하고,<br />돌아왔을 때 확인할 결정을
-          기록하세요.
+          목표와 파일을 지정하면 설계부터 병렬 검토까지 진행합니다.<br />변경안을 비교하고 적용 여부를
+          결정하세요.
         </p>
         <div class="row">
           <button id="choose" class="primary"><i data-i="folder"></i>프로젝트 열기</button
           ><button id="examples">예시 둘러보기</button>
         </div>
+        <button id="pilot" class="plain" style="margin-top:16px"><i data-i="test"></i>실습 저장소 만들기</button>
       </div>
       <div class="system">
         <h3>실행 환경</h3>
         <div id="checks"></div>
-        <small>신뢰하는 로컬 폴더를 선택하세요. 세션은 직접 시작할 때만 실행됩니다.</small>
+        <small
+          >신뢰하는 로컬 폴더를 선택하세요. 오른쪽 위 설정에서 자체 진단을 실행할 수 있습니다.</small
+        >
       </div>
+    </section>
+    <section id="board" hidden>
+      <div id="ribbon">
+        <div id="taskHeading"></div>
+        <div class="row board-commands">
+          <button id="archive" title="마지막 보관본 열기"><i data-i="book"></i>보관본</button>
+          <button id="saveRun" title="현재 검토 기록 보관"><i data-i="bookmark"></i>저장</button>
+          <button id="newRun" class="primary"><i data-i="plus"></i>새 작업</button>
+        </div>
+      </div>
+      <section id="gridBoard">
+        <section class="board-left">
+          <section id="topology">
+            <div class="map-header">
+              <span class="row"><i data-i="route"></i>실행 흐름</span>
+              <div class="space"></div>
+              <span id="mapLegend"></span><button id="redo" class="tiny"></button>
+            </div>
+            <div id="flowmap"></div>
+            <div id="mapFoot"></div>
+          </section>
+          <section id="inspect">
+            <div id="inspectNav"></div>
+            <div id="inspectBody"></div>
+          </section>
+        </section>
+        <section id="judgment"></section>
+      </section>
     </section>
     <main hidden>
       <aside id="left">
@@ -71,8 +108,13 @@
           <div class="row">
             <i data-i="bolt"></i><strong>편집 후 검토</strong>
             <div class="space"></div>
-            <button id="arm" role="switch" aria-label="편집 후 한 번 검토"><b></b></button>
+            <button id="arm" role="switch" aria-label="편집 후 검토 예약"><b></b></button>
           </div>
+          <select id="armCount" aria-label="30분간 검토 횟수">
+            <option value="1">최대 1회 · 30분</option>
+            <option value="3">최대 3회 · 30분</option>
+            <option value="5">최대 5회 · 30분</option>
+          </select>
           <small id="armHint"></small>
         </div>
         <button id="mark" class="plain"><i data-i="bookmark"></i>현재까지 확인</button>
@@ -180,7 +222,7 @@
     <footer>
       <span id="signal"><b class="dot"></b> 로컬</span><span id="signalText"></span>
       <div class="space"></div>
-      <span id="cli"></span><span class="mono">Weave 0.1.0</span>
+      <span id="cli"></span><span class="mono">Weave 0.2.0</span>
     </footer>
     <dialog id="dialog">
       <div class="dialog-title">
@@ -195,6 +237,9 @@
     <script src="terminal.js"></script>
     <script src="fit.js"></script>
     <script src="demo.js"></script>
+    <script src="flow.js"></script>
+    <script src="scenario.js"></script>
     <script src="app.js"></script>
+    <script src="board.js"></script>
   </body>
 </html>

@@ -6,7 +6,7 @@ const crypto = require('node:crypto'),
   path = require('node:path'),
   os = require('node:os');
 const { spawnSync, execFileSync } = require('node:child_process');
-const { Journal, OneReview, initial, next } = require('../src/core/journal.cjs');
+const { Journal, ReviewWindow, initial, next } = require('../src/core/journal.cjs');
 const { minimize, config } = require('../src/core/hook.cjs');
 const {
   launch,
@@ -89,7 +89,7 @@ test('corruption cannot silently replace local history', (t) => {
   assert.equal(fs.readFileSync(j.file, 'utf8'), '{');
 });
 test('one-shot gate needs user opt-in and a successful main edit, then fires exactly once', () => {
-  const g = new OneReview(),
+  const g = new ReviewWindow(),
     edit = { kind: 'PostToolUse', tool: 'Edit' },
     stop = { kind: 'Stop' };
   g.observe(edit);
@@ -106,7 +106,7 @@ test('one-shot gate needs user opt-in and a successful main edit, then fires exa
   assert(!g.armed);
 });
 test('API failure and cancellation both disarm review', () => {
-  const g = new OneReview();
+  const g = new ReviewWindow();
   for (const kind of ['SessionEnd', 'StopFailure', 'Closed', 'Exited']) {
     g.set(true);
     g.observe({ kind: 'PostToolUse', tool: 'Write' });
@@ -202,4 +202,24 @@ test('real git repo with staged and unstaged edits rejects unlisted paths', asyn
   assert(!(await git.diff(exe, dir, 'new.txt')).includes('NEVER_READ'));
   await assert.rejects(git.diff(exe, dir, '../other'));
   await assert.rejects(git.diff(exe, dir, '*.txt'));
+});
+test('ambient review counts at most once per edited turn and expires after 30 minutes', () => {
+  const gate = new ReviewWindow(),
+    edit = { kind: 'PostToolUse', tool: 'Edit' },
+    stop = { kind: 'Stop' };
+  gate.set(true, 3, 0);
+  let count = 0;
+  for (let i = 0; i < 100; i++) {
+    gate.observe(edit, i);
+    gate.observe(edit, i);
+    if (gate.observe(stop, i)) count++;
+    if (gate.observe(stop, i)) count++;
+  }
+  assert.equal(count, 3);
+  assert(!gate.armed);
+  gate.set(true, 5, 0);
+  gate.observe(edit, 100);
+  assert(!gate.observe(stop, 1800000));
+  assert(!gate.armed);
+  assert.throws(() => gate.set(true, 6));
 });

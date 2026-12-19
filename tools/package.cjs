@@ -39,6 +39,8 @@ for (const name of ['@xterm/xterm', '@xterm/addon-fit', 'node-pty']) {
   copy(dir + 'lib', (f) => !f.endsWith('.map') && !f.endsWith('.test.js'));
 }
 copy('node_modules/@xterm/xterm/css');
+for (const file of ['LICENSE.txt', 'ThirdPartyNoticeText.txt', 'package.json', 'lib/typescript.js'])
+  copy('node_modules/typescript/' + file);
 for (const item of ['conpty', 'conpty_console_list']) {
   const file = 'node_modules/node-pty/prebuilds/win32-x64/' + item + '.node';
   copy(file);

@@ -1,0 +1,1022 @@
+'use strict';
+const flowLib = window.WeaveFlow;
+let boardRun = null,
+  boardPage = 'diff',
+  chosenRole = 'decide',
+  chosenFile = 0,
+  priorIndex = -1,
+  latestRun = null,
+  boardTicket = 0;
+const roleIcon = { plan: 'stack', build: 'code', audit: 'review', verify: 'test', decide: 'route' };
+const verdictLabels = {
+  block: '적용 차단',
+  check: '확인 필요',
+  clear: '검토 완료',
+  unknown: '검토 전',
+};
+const stateLabels = {
+  waiting: '대기',
+  running: '진행 중',
+  done: '완료',
+  failed: '오류',
+  cancelled: '중단',
+};
+const elem = (type, cls, ...children) => {
+  const el = node(type, cls);
+  el.append(...children);
+  return el;
+};
+const muted = (t) => node('small', 'muted', t);
+const flex = () => node('div', 'space');
+const glyphBtn = (mark, label, fn, c = '') => {
+  const b = button(label, fn, c);
+  b.prepend(icon(mark));
+  return b;
+};
+const fmtDuration = (ms) =>
+  ms < 1000
+    ? Math.max(1, Math.round(ms)) + 'ms'
+    : ms < 60000
+      ? (ms / 1000).toFixed(1) + 's'
+      : Math.floor(ms / 60000) + 'm ' + Math.round((ms % 60000) / 1000) + 's';
+const money = (cost) => (Number.isFinite(cost) ? '$' + cost.toFixed(2) : '—');
+function boardMode(yes) {
+  if (!state) return;
+  if (yes && tab === 'web') api.hide();
+  if (yes && latestRun?.status === 'ready' && !example) safe(() => api.recheck(latestRun.id))();
+  show($('board'), yes);
+  show(main, !yes);
+  show($('focus'), !yes);
+  $('openBoard').classList.toggle('picked', yes);
+  $('openTerm').classList.toggle('picked', !yes);
+  if (!yes) {
+    if (tab === 'web') switchTab('term');
+    requestAnimationFrame(resize);
+  } else drawBoard();
+}
+async function boardOpenProject() {
+  const ticket = ++boardTicket;
+  latestRun = boardRun = null;
+  priorIndex = -1;
+  chosenFile = 0;
+  chosenRole = 'decide';
+  boardPage = 'diff';
+  show($('modes'));
+  api.onflow((run) => {
+    if (ticket !== boardTicket) return;
+    const change = run?.id !== latestRun?.id || run?.round !== latestRun?.round;
+    latestRun = boardRun = run;
+    if (change) {
+      boardPage = 'diff';
+      chosenFile = 0;
+      chosenRole = 'decide';
+      priorIndex = -1;
+    }
+    if (run?.status === 'running')
+      chosenRole = flowLib.order.find((k) => run.nodes[k].state === 'running') || 'decide';
+    else if (run?.status === 'ready') chosenRole = 'decide';
+    drawBoard();
+  });
+  if (example) latestRun = boardRun = await api.prepare();
+  else {
+    try {
+      boardRun = await api.recall();
+    } catch (err) {
+      tell(err.message);
+    }
+  }
+  if (ticket !== boardTicket) return;
+  boardMode(true);
+}
+function tabDetails(key) {
+  chosenRole = key;
+  const d = currentRound().nodes[key].data;
+  if (key === 'plan') boardPage = 'plan';
+  else if (key === 'build') boardPage = 'diff';
+  else {
+    boardPage = 'reviews';
+    if (d?.file)
+      chosenFile = Math.max(
+        0,
+        currentRound().diffs.findIndex((f) => f.name === d.file)
+      );
+  }
+  drawBoard();
+  const chosen = $('inspectBody').querySelector('.selected-review');
+  if (chosen) $('inspectBody').scrollTop = Math.max(0, chosen.offsetTop - 8);
+  if (innerWidth <= 820) $('inspect').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+function currentRound() {
+  return priorIndex < 0 ? boardRun : boardRun.history[priorIndex];
+}
+function chart(r) {
+  const canvas = $('flowmap');
+  canvas.replaceChildren();
+  const points = {
+    plan: [12, 50],
+    build: [37, 50],
+    audit: [63, 25],
+    verify: [63, 75],
+    decide: [88, 50],
+  };
+  const ns = 'http://www.w3.org/2000/svg';
+  const layer = document.createElementNS(ns, 'svg');
+  layer.setAttribute('viewBox', '0 0 1000 240');
+  layer.setAttribute('preserveAspectRatio', 'none');
+  layer.setAttribute('aria-hidden', 'true');
+  for (const [a, b] of [
+    ['plan', 'build'],
+    ['build', 'audit'],
+    ['build', 'verify'],
+    ['audit', 'decide'],
+    ['verify', 'decide'],
+  ]) {
+    const [x, y] = points[a],
+      [u, v] = points[b];
+    // Horizontal ports, cubic fan-out. Lines are underneath the cards.
+    const mid = (x + u) * 5;
+    const p = document.createElementNS(ns, 'path');
+    p.setAttribute(
+      'd',
+      'M ' +
+        x * 10 +
+        ' ' +
+        y * 2.4 +
+        ' H ' +
+        (x * 10 + 80) +
+        ' C ' +
+        (mid + 20) +
+        ' ' +
+        y * 2.4 +
+        ' ' +
+        (mid - 20) +
+        ' ' +
+        v * 2.4 +
+        ' ' +
+        (u * 10 - 80) +
+        ' ' +
+        v * 2.4 +
+        ' H ' +
+        u * 10
+    );
+    const incoming = r.nodes[b].state;
+    p.setAttribute(
+      'class',
+      incoming === 'running'
+        ? 'flowing'
+        : incoming === 'waiting'
+          ? 'sleep'
+          : r.nodes[a]?.data?.verdict === 'block'
+            ? 'danger-line'
+            : 'done-line'
+    );
+    layer.append(p);
+  }
+  canvas.append(layer);
+  for (const key of flowLib.order) {
+    const n = r.nodes[key],
+      [x, y] = points[key],
+      flag = n.data?.verdict;
+    const b = button(
+      '',
+      () => tabDetails(key),
+      'flow-node ' + key + ' ' + n.state + ' ' + (flag || '') + (chosenRole === key ? ' picked' : '')
+    );
+    b.dataset.step = key;
+    b.title = n.data?.summary || flowLib.roles[key].task;
+    b.style.left = x + '%';
+    b.style.top = y + '%';
+    const unit = elem('div', 'node-name', icon(roleIcon[key]), node('b', '', flowLib.roles[key].name));
+    const status = flag ? verdictLabels[flag] : stateLabels[n.state];
+    const line = elem(
+      'div',
+      'node-status',
+      node('span', '', status),
+      flex(),
+      node('time', '', n.end ? fmtDuration(n.end - n.begin) : n.state === 'running' ? '•••' : '')
+    );
+    b.append(unit, line);
+    b.setAttribute('aria-label', flowLib.roles[key].name + ' ' + status);
+    canvas.append(b);
+  }
+  const p = boardRun;
+  $('mapLegend').textContent =
+    p.status === 'running'
+      ? '실시간 실행'
+      : p.archived
+        ? '저장된 기록'
+        : example
+          ? '시뮬레이션'
+          : 'Claude Code';
+  const metrics = [
+    ['clock', '소요 시간', fmtDuration((p.end || Date.now()) - p.started)],
+    ['pulse', 'CLI 호출', p.calls + '회'],
+    ['bolt', example ? '예시 비용' : '보고 비용', money(p.spent) + (p.unpriced ? ' + 미보고' : '')],
+    ['file', '대상', p.names.length + '개 파일'],
+  ];
+  $('mapFoot').replaceChildren(
+    ...metrics.map(([i, label, value]) =>
+      elem('div', 'metric', icon(i), node('span', '', label), node('b', 'mono', value))
+    )
+  );
+}
+function totals(diffs) {
+  return diffs
+    .flatMap((f) => f.changes)
+    .reduce((s, e) => [s[0] + e.replacement.length, s[1] + e.old.length], [0, 0]);
+}
+function drawInspect(r) {
+  const bar = $('inspectNav'),
+    body = $('inspectBody');
+  bar.replaceChildren();
+  body.replaceChildren();
+  const pages = { diff: '변경안', reviews: '검토 근거', plan: '설계와 기준', events: '실행 내역' };
+  for (const [id, label] of Object.entries(pages)) {
+    const b = button(
+      label,
+      () => {
+        boardPage = id;
+        drawInspect(r);
+      },
+      id === boardPage ? 'active' : ''
+    );
+    b.dataset.page = id;
+    bar.append(b);
+  }
+  bar.append(flex());
+  if (boardRun.history.length) {
+    const v = node('select');
+    v.setAttribute('aria-label', '검토 버전');
+    v.add(new Option('v' + boardRun.round + ' · 최신', '-1'));
+    boardRun.history.forEach((h, i) => v.add(new Option('v' + h.round + ' · 이전', String(i))));
+    v.value = String(priorIndex);
+    v.onchange = () => {
+      priorIndex = Number(v.value);
+      chosenFile = 0;
+      drawBoard();
+    };
+    bar.append(v);
+  }
+  if (boardPage === 'diff') {
+    if (!r.diffs.length) {
+      body.append(
+        node('p', 'muted padded', boardRun.error || '구현 단계가 끝나면 변경할 줄이 여기에 표시됩니다.')
+      );
+      return;
+    }
+    const files = elem('div', 'filebar');
+    r.diffs.forEach((d, i) => {
+      const b = button(
+        d.name.split('/').at(-1),
+        () => {
+          chosenFile = i;
+          drawInspect(r);
+        },
+        chosenFile === i ? 'selected-file' : ''
+      );
+      b.title = d.name;
+      b.prepend(icon('file'));
+      files.append(b);
+    });
+    const [plus, minus] = totals(r.diffs);
+    files.append(flex(), node('span', 'mono mint', '+' + plus), node('span', 'mono red', '−' + minus));
+    body.append(files);
+    const f = r.diffs[chosenFile] || r.diffs[0];
+    const code = node('div', 'delta');
+    for (const h of f.changes) {
+      const head = node('div', 'hunk mono', f.name + '    ·    L' + (h.start + 1));
+      code.append(head);
+      const line = (l, n, sign, type) => {
+        const row = elem(
+          'div',
+          'code-row ' + type,
+          node('span', 'line-no', String(n)),
+          node('em', '', sign),
+          node('code', '', l || ' ')
+        );
+        if (type !== 'removed') row.dataset.line = String(n);
+        code.append(row);
+      };
+      h.lead.forEach((l, i) => line(l, h.at + 1 - h.lead.length + i, '', ''));
+      h.old.forEach((l, i) => line(l, h.start + 1 + i, '−', 'removed'));
+      h.replacement.forEach((l, i) => line(l, h.at + 1 + i, '+', 'added'));
+      h.trail.forEach((l, i) => line(l, h.at + 1 + h.replacement.length + i, '', ''));
+    }
+    body.append(code);
+    return;
+  }
+  if (boardPage === 'reviews') {
+    for (const k of ['audit', 'verify', 'decide']) {
+      const d = r.nodes[k].data;
+      if (!d) continue;
+      const panel = elem(
+        'section',
+        'review-detail ' + (chosenRole === k ? 'selected-review' : ''),
+        elem(
+          'div',
+          'row',
+          icon(roleIcon[k]),
+          node('b', '', flowLib.roles[k].name),
+          pill(d.verdict),
+          flex(),
+          evidence(d, r)
+        ),
+        node('h3', '', d.summary),
+        node('p', '', d.evidence),
+        node('p', 'tip', d.action)
+      );
+      body.append(panel);
+    }
+    if (!body.childElementCount)
+      body.append(node('p', 'padded', '독립 검토가 끝나면 근거를 비교할 수 있습니다.'));
+    return;
+  }
+  if (boardPage === 'plan') {
+    const d = r.nodes.plan.data;
+    const box = node('div', 'padded');
+    body.append(box);
+    box.append(
+      node('h3', '', d?.summary || '설계 중'),
+      node('p', '', boardRun.rules || '추가 제약 없음')
+    );
+    for (const [label, k] of [
+      ['작업 단계', 'steps'],
+      ['완료 기준', 'criteria'],
+    ]) {
+      if (!d?.[k]) continue;
+      box.append(node('b', 'mint', label));
+      const ul = node('ol');
+      for (const s of d[k]) ul.append(node('li', '', s));
+      box.append(ul);
+    }
+    box.append(node('small', '', boardRun.names.join('  ·  ')));
+    if (boardRun.feedback && priorIndex < 0) box.append(node('p', 'tip', boardRun.feedback));
+    return;
+  }
+  const box = node('div', 'padded');
+  body.append(box);
+  if (r.syntax) {
+    box.append(node('h3', '', '로컬 구문 검사'));
+    for (const error of r.syntax.errors)
+      box.append(evidence(error, r), node('p', 'amber', error.message));
+    box.append(
+      node('p', '', '검사한 파일 ' + (r.syntax.checked.join(', ') || '없음')),
+      node('p', '', '제외한 파일 ' + (r.syntax.skipped.join(', ') || '없음')),
+      muted('코드를 실행하지 않는 문법 검사입니다. 타입 검사와 테스트는 따로 필요합니다.')
+    );
+  }
+  const sequence = Object.entries(r.nodes).sort(
+    (a, b) => (a[1].begin || Infinity) - (b[1].begin || Infinity)
+  );
+  for (const [key, n] of sequence) {
+    const row = elem(
+      'div',
+      'runlog',
+      icon(roleIcon[key]),
+      node('b', '', flowLib.roles[key].name),
+      node('span', '', stateLabels[n.state]),
+      flex(),
+      node('time', '', n.begin ? time(n.begin) : '—'),
+      node('time', '', n.end ? fmtDuration(n.end - n.begin) : '—'),
+      node('time', '', money(n.cost))
+    );
+    box.append(row);
+  }
+  box.append(
+    node('p', '', '선택 파일 기준  ' + r.revision.slice(0, 12) + '  ·  ' + boardRun.names.join('  ·  '))
+  );
+}
+function evidence(d, r) {
+  const b = button(
+    d.file.split('/').at(-1) + '  L' + d.line,
+    () => {
+      const idx = r.diffs.findIndex((f) => f.name === d.file);
+      if (idx < 0) return tell('선택한 파일의 변경 구간 밖에 있는 근거입니다.');
+      chosenFile = idx;
+      boardPage = 'diff';
+      drawInspect(r);
+      const row = $('inspectBody').querySelector('[data-line="' + d.line + '"]');
+      if (row) {
+        row.classList.add('line-focus');
+        row.scrollIntoView({ block: 'nearest' });
+      } else tell('해당 줄은 변경 구간에 포함되지 않습니다.');
+    },
+    'source-link'
+  );
+  b.title = d.file;
+  return b;
+}
+function pill(code) {
+  return node('span', 'verdict ' + code, verdictLabels[code]);
+}
+function draftText() {
+  const r = currentRound();
+  return [
+    boardRun.goal,
+    ...['decide', 'audit', 'verify']
+      .map((k) => {
+        const d = r.nodes[k].data;
+        return d ? flowLib.roles[k].name + ' · ' + d.action + ' (' + d.file + ' L' + d.line + ')' : '';
+      })
+      .filter(Boolean),
+  ]
+    .join(' / ')
+    .slice(0, 690);
+}
+function handoff() {
+  const a = node('textarea');
+  a.maxLength = 710;
+  a.rows = 7;
+  a.value = draftText();
+  const root = boardRun;
+  const version = currentRound().round;
+  const memo = () =>
+    ('[위임 v' + version + ' · ' + root.revision.slice(0, 8) + '] ' + a.value.trim()).slice(0, 800);
+  const buttons = [
+    button('기록 남기기', async () => {
+      await api.note(memo());
+      $('dialog').close();
+      tell('프로젝트 인계 기록에 저장했습니다.');
+    }),
+  ];
+  const draft = button(
+    '터미널에 초안 입력',
+    async () => {
+      if (await api.draft(memo().replace(/[\r\n]/g, ' '))) {
+        $('dialog').close();
+        boardMode(false);
+        switchTab('term');
+      }
+    },
+    'primary'
+  );
+  draft.disabled = !state.active || state.phase !== 'ready' || !!root.archived || root.stale;
+  buttons.push(draft);
+  modal(
+    '핵심 세션에 전달할 내용',
+    [
+      a,
+      muted(
+        '기록은 로컬에 평문 저장됩니다. 초안은 입력 대기 중인 핵심 세션에 한 줄로 넣습니다. Enter는 사용자가 누릅니다.'
+      ),
+    ],
+    buttons
+  );
+}
+function judge(r) {
+  const box = $('judgment');
+  box.replaceChildren();
+  const b = boardRun,
+    past = priorIndex >= 0,
+    isDone = b.status === 'ready' || past;
+  const verdict = r.verdict;
+  const decision = r.nodes.decide.data;
+  const title = elem(
+    'div',
+    'judge-head',
+    icon('target'),
+    node('strong', '', '결정 사항'),
+    flex(),
+    node('span', 'mono', 'v' + r.round)
+  );
+  box.append(title);
+  const content = node('div', 'judge-content');
+  box.append(content);
+  if (!isDone) {
+    const active = flowLib.order
+      .filter((k) => r.nodes[k].state === 'running')
+      .map((k) => flowLib.roles[k].name);
+    content.append(
+      node(
+        'h2',
+        '',
+        b.status === 'running'
+          ? (active.join(' · ') || '결과 확인') + ' 진행 중'
+          : b.status === 'cancelled'
+            ? '위임 중단'
+            : '위임 실패'
+      ),
+      node('p', '', b.error || '선택한 코드로 변경안을 검토하고 있습니다. 작업 트리는 유지됩니다.')
+    );
+    for (const k of flowLib.order) {
+      const n = r.nodes[k];
+      if (n.data)
+        content.append(node('b', 'mint', flowLib.roles[k].name), node('p', '', n.data.summary));
+    }
+    const foot = node('div', 'judge-actions');
+    box.append(foot);
+    if (b.status === 'running')
+      foot.append(glyphBtn('stop', '위임 중단', () => api.halt(b.id), 'wide danger'));
+    else foot.append(button('다시 설정', () => startForm(b), 'primary wide'));
+    return;
+  }
+  const warn = b.archived
+    ? '보관본 · 읽기 전용'
+    : past
+      ? '이전 검토 · 읽기 전용'
+      : b.stale
+        ? '원본 변경 · 새 검토 필요'
+        : b.applied
+          ? '작업 트리에 반영됨'
+          : !b.patchOK
+            ? '패치 확인 실패'
+            : '';
+  const finding = ['audit', 'verify', 'decide']
+    .map((k) => r.nodes[k].data)
+    .find((d) => d?.verdict === verdict);
+  const problem = r.syntax?.errors?.[0];
+  const critical = problem
+    ? {
+        summary: '로컬 구문 검사 실패',
+        evidence: problem.message,
+        file: problem.file,
+        line: problem.line,
+        action: '구문 오류를 수정한 후 재검토하세요.',
+      }
+    : verdict === 'clear'
+      ? decision
+      : finding || decision;
+  content.append(elem('div', 'row', pill(verdict), muted(warn || '사용자 판단 대기')));
+  content.append(
+    node(
+      'h2',
+      '',
+      b.unchanged && !past
+        ? '이전 차단 사유가 남아 있습니다.'
+        : critical?.summary || '결과를 확인하세요.'
+    )
+  );
+  if (critical) {
+    const refs = elem('div', 'row evidence-row', evidence(critical, r));
+    if (example) {
+      const experiment = glyphBtn('test', '동시 요청 실험', lab, 'try-lab');
+      experiment.id = 'lab';
+      refs.append(experiment);
+    }
+    content.append(node('p', '', critical.evidence), refs);
+  }
+  const action = elem(
+    'div',
+    'suggest',
+    elem('div', 'row', icon('fork'), node('strong', '', '권고 조치')),
+    node('p', '', critical?.action || '재검토하세요.')
+  );
+  content.append(action);
+  content.append(node('strong', 'review-title', '독립 검토'));
+  if (r.syntax) {
+    const n = r.syntax.checked.length,
+      m = r.syntax.skipped.length;
+    const result = problem
+      ? '오류 ' + r.syntax.errors.length + '건'
+      : (n ? n + '개 통과' : '') + (m ? ' · ' + m + '개 제외' : '');
+    const details = button(
+      '',
+      () => {
+        boardPage = 'events';
+        drawInspect(r);
+      },
+      'review-row'
+    );
+    details.append(
+      icon('code'),
+      node('span', '', '로컬 구문 검사'),
+      flex(),
+      node('span', 'verdict ' + (problem ? 'block' : m ? 'check' : 'clear'), result),
+      icon('chevron')
+    );
+    content.append(details);
+  }
+  for (const key of ['audit', 'verify']) {
+    const d = r.nodes[key].data;
+    if (!d) continue;
+    const link = button('', () => tabDetails(key), 'review-row');
+    link.append(
+      icon(roleIcon[key]),
+      node('span', '', flowLib.roles[key].name),
+      flex(),
+      pill(d.verdict),
+      icon('chevron')
+    );
+    content.append(link);
+  }
+  const footerBox = node('div', 'judge-actions');
+  box.append(footerBox);
+  const message =
+    warn ||
+    (r === b && b.patchOK
+      ? (example ? '예시 패치' : 'Git 적용 검사 통과') + ' · 테스트 미실행'
+      : '테스트 미실행');
+  footerBox.append(muted(message));
+  if (b.archived || past)
+    footerBox.append(
+      button(
+        '최신 작업으로 돌아가기',
+        () => {
+          priorIndex = -1;
+          boardRun = latestRun;
+          drawBoard();
+        },
+        'wide'
+      )
+    );
+  else if (b.stale) footerBox.append(button('현재 코드로 새 작업', () => startForm(b), 'primary wide'));
+  else if (b.applied) footerBox.append(button('적용 되돌리기', () => mergeDialog(true), 'wide'));
+  else if (verdict === 'clear' && b.patchOK)
+    footerBox.append(
+      glyphBtn(
+        'check',
+        example ? '예시 변경안 적용' : '변경안 적용',
+        () => mergeDialog(false),
+        'wide primary'
+      )
+    );
+  else footerBox.append(glyphBtn('cycle', '수정 후 재검토', revisionForm, 'wide primary'));
+  footerBox.append(glyphBtn('terminal', '핵심 세션에 전달', handoff, 'wide'));
+}
+function mergeDialog(reverse) {
+  const r = boardRun;
+  const ok = button(
+    reverse ? '되돌리기' : '적용',
+    async () => {
+      ok.disabled = true;
+      try {
+        if (await api.merge({ id: r.id, reverse })) {
+          tell(reverse ? '적용을 되돌렸습니다.' : '변경안을 반영했습니다. 테스트 결과를 확인하세요.');
+          refreshGit();
+        }
+      } finally {
+        ok.disabled = false;
+        $('dialog').close();
+      }
+    },
+    'primary'
+  );
+  modal(
+    reverse ? '변경을 되돌릴까요?' : '검토한 변경안을 반영할까요?',
+    [
+      node(
+        'p',
+        '',
+        example
+          ? '예시 모드에서는 실제 파일을 수정하지 않습니다.'
+          : '적용 전에 핵심 세션과 보조 작업을 종료하세요. 원본이 바뀌면 적용을 중단합니다. 변경한 내용은 스테이징하지 않습니다.'
+      ),
+      node('pre', '', r.diffs.map((f) => f.name).join('\n')),
+      node('p', 'amber', '테스트는 실행되지 않았습니다.'),
+    ],
+    [button('취소', () => $('dialog').close()), ok]
+  );
+}
+function revisionForm() {
+  const b = boardRun;
+  const a = node('textarea');
+  a.rows = 6;
+  a.maxLength = 1200;
+  a.value = [
+    flowLib.question(b.nodes),
+    ...(b.syntax?.errors || []).map((e) => e.file + ' L' + e.line + ' ' + e.message),
+  ]
+    .join('\n')
+    .trim()
+    .slice(0, 1050);
+  const submit = button(
+    '수정 후 재검토',
+    async () => {
+      if (!a.value.trim()) return;
+      submit.disabled = true;
+      try {
+        if (
+          await api.delegate({
+            previous: b.id,
+            names: b.names,
+            goal: b.goal,
+            rules: b.rules,
+            cap: b.cap,
+            feedback: a.value,
+          })
+        )
+          $('dialog').close();
+      } catch (e) {
+        $('dialog').close();
+        throw e;
+      } finally {
+        submit.disabled = false;
+      }
+    },
+    'primary'
+  );
+  modal(
+    '수정 방향 확인',
+    [
+      node(
+        'p',
+        '',
+        example
+          ? '예시에서는 키를 먼저 선점하는 방식과 동시 요청 테스트를 검토합니다.'
+          : '같은 파일 기준으로 새 변경안을 작성하고 독립 검토를 다시 진행합니다. 이전 결과도 비교할 수 있습니다.'
+      ),
+      a,
+      muted('기존 원본 유지 · 5회 호출 · 자동 적용 없음'),
+    ],
+    [submit]
+  );
+}
+async function startForm(seed) {
+  if (!seed && state.pilot) seed = state.pilot;
+  const names = await api.listScope();
+  const goal = node('textarea');
+  goal.rows = 2;
+  goal.placeholder = '무엇을 달성할까요?';
+  goal.maxLength = 300;
+  goal.value = seed?.goal || state.goal;
+  const rules = node('textarea');
+  rules.rows = 2;
+  rules.maxLength = 800;
+  rules.placeholder = '유지할 동작, 금지한 변경, 완료 기준';
+  rules.value = seed?.rules || '';
+  const input = node('input');
+  input.type = 'search';
+  input.placeholder = 'Git 추적 파일 검색';
+  const select = new Set(example ? names : (seed?.names || []).filter((n) => names.includes(n)));
+  const list = node('div', 'scope-picker'),
+    count = node('small');
+  const cap = node('select');
+  for (const n of [0.5, 1, 2]) cap.add(new Option('호출당 $' + n, String(n)));
+  cap.value = String(seed?.cap || 1);
+  const repair = node('input');
+  repair.type = 'checkbox';
+  repair.checked = true;
+  const summary = node('small');
+  const submit = button(
+    example ? '시뮬레이션 시작' : '위임 내용 확인',
+    async () => {
+      submit.disabled = true;
+      try {
+        if (
+          await api.delegate({
+            goal: goal.value.trim(),
+            rules: rules.value.trim(),
+            names: [...select],
+            repair: repair.checked,
+            cap: Number(cap.value),
+          })
+        )
+          $('dialog').close();
+      } catch (err) {
+        summary.textContent = err.message;
+        summary.className = 'amber';
+      } finally {
+        submit.disabled = false;
+      }
+    },
+    'primary'
+  );
+  function update() {
+    const calls = repair.checked ? 9 : 5;
+    count.textContent = select.size + ' / 8개 선택';
+    summary.textContent =
+      (example
+        ? '예시 응답 사용 · 과금 없음'
+        : '전체 파일 내용 전송 · 최대 ' + calls + '회 · CLI 예산 합계 $' + Number(cap.value) * calls) +
+      ' · 적용 전 승인';
+    submit.disabled = !select.size || !goal.value.trim() || (!example && !info.batch);
+  }
+  function render() {
+    const visible = names.filter((s) => s.toLowerCase().includes(input.value.toLowerCase()));
+    visible.sort((a, b) => Number(select.has(b)) - Number(select.has(a)));
+    list.replaceChildren();
+    for (const name of visible.slice(0, 100)) {
+      const c = node('input');
+      c.type = 'checkbox';
+      c.checked = select.has(name);
+      c.disabled = example;
+      c.onchange = () => {
+        if (c.checked && select.size >= 8) {
+          c.checked = false;
+          return;
+        }
+        if (c.checked) select.add(name);
+        else select.delete(name);
+        update();
+      };
+      list.append(elem('label', 'row', c, node('span', 'mono', name)));
+    }
+    if (!visible.length) list.append(muted('선택할 수 있는 추적 파일이 없습니다.'));
+    if (visible.length > 100) list.append(muted('100개까지 표시합니다. 검색으로 범위를 좁히세요.'));
+  }
+  goal.oninput = repair.onchange = cap.onchange = update;
+  input.oninput = render;
+  if (example) {
+    goal.readOnly = rules.readOnly = true;
+    goal.value = '결제 재시도 시 중복 승인 방지';
+    rules.value = '외부 API 유지 · 동일 키 24시간 보관 · 동시 요청에서도 승인 1회';
+  }
+  render();
+  update();
+  const hint = example
+    ? '오프라인 결제 사례입니다. 재작업 허용 여부를 바꿔 비교해 보세요.'
+    : !info.batch
+      ? 'Claude Code의 제한 모드와 구조화 응답이 필요합니다.'
+      : '기존 변경안이 교체됩니다. 선택한 소스 전체를 모델에 보냅니다. 1개 64 KiB, 합계 96 KiB 이하입니다.';
+  modal(
+    '새 작업 위임',
+    [
+      muted(hint),
+      goal,
+      rules,
+      elem('div', 'row', node('b', '', '대상 파일'), flex(), count),
+      input,
+      list,
+      elem('div', 'row runlimit', elem('label', 'row', repair, '차단 시 자동 수정 1회'), cap),
+      summary,
+    ],
+    [submit]
+  );
+}
+function drawBoard() {
+  const b = boardRun;
+  $('alertDot').className = b?.status === 'running' ? 'live' : b?.verdict === 'block' ? 'warn' : '';
+  if ($('board').hidden) return;
+  $('saveRun').disabled = !b || b.status !== 'ready' || b.archived;
+  $('newRun').disabled = $('archive').disabled = b?.status === 'running';
+  $('board').classList.toggle('empty-run', !b);
+  $('archive').lastChild.textContent = b?.archived ? '돌아가기' : '보관본';
+  if (!b) {
+    $('taskHeading').replaceChildren(
+      node('h1', '', '새 작업을 위임하세요'),
+      muted('목표를 쓰고 Claude Code가 검토할 파일을 선택하세요.')
+    );
+    $('flowmap').replaceChildren();
+    $('mapFoot').replaceChildren();
+    $('mapLegend').textContent = '실행 대기';
+    show($('redo'), false);
+
+    for (const key of flowLib.order)
+      $('flowmap').append(
+        elem('div', 'empty-stage ' + key, icon(roleIcon[key]), node('b', '', flowLib.roles[key].name))
+      );
+    $('inspectNav').replaceChildren(node('strong', '', '위임 범위'));
+    $('inspectBody').replaceChildren(
+      elem(
+        'div',
+        'padded',
+        node('h2', '', '선택한 코드만 검토 컨텍스트로 사용합니다.'),
+        node(
+          'p',
+          '',
+          '설계와 구현을 거쳐 두 역할이 독립적으로 검토합니다. 적용 전에는 파일 상태를 다시 확인합니다. 프로그램이 테스트를 실행하지는 않습니다.'
+        ),
+        button('위임 시작', () => startForm(), 'primary')
+      )
+    );
+    $('judgment').replaceChildren(
+      elem(
+        'div',
+        'padded',
+        node('h2', '', '작업 환경'),
+        ...checks(),
+        node('p', '', '보관한 검토가 있으면 위의 보관본 버튼으로 확인하세요.'),
+        button('핵심 터미널 열기', () => boardMode(false), 'wide')
+      )
+    );
+    return;
+  }
+  show($('redo'));
+  $('redo').replaceChildren(
+    icon(b.status === 'running' ? 'stop' : 'refresh'),
+    document.createTextNode(b.status === 'running' ? '중단' : example ? '다시 실행' : '재설정')
+  );
+  on('redo', () =>
+    b.status === 'running'
+      ? api.halt(b.id)
+      : example
+        ? api.delegate({ goal: b.goal, rules: b.rules, names: b.names, cap: 1, repair: false })
+        : startForm(b)
+  );
+  const kicker = elem(
+    'div',
+    'task-meta',
+    node('span', '', b.archived ? '보관한 작업' : 'AUTOPILOT'),
+    node('time', '', b.revision.slice(0, 9)),
+    node('span', '', b.repair ? '자동 수정 1회 허용' : '직접 판단')
+  );
+  const heading = node('h1', '', b.goal);
+  heading.title = b.goal;
+  const limit = node('p', '', b.rules || '추가 제약 없음');
+  limit.title = b.rules;
+  $('taskHeading').replaceChildren(kicker, heading, limit);
+  const r = currentRound();
+  chart(r);
+  drawInspect(r);
+  judge(r);
+}
+on('openBoard', () => boardMode(true));
+on('openTerm', () => boardMode(false));
+on('newRun', () => startForm());
+on('archive', async () => {
+  if (boardRun?.archived) {
+    boardRun = latestRun;
+    priorIndex = -1;
+    drawBoard();
+    return;
+  }
+  const r = await api.recall();
+  if (!r) return tell('아직 보관한 결과가 없습니다.');
+  boardRun = r;
+  priorIndex = -1;
+  chosenFile = 0;
+  boardPage = 'diff';
+  drawBoard();
+});
+on('saveRun', async () => {
+  if (await api.saveRun(boardRun.id))
+    tell(example ? '예시 기록을 메모리에 보관했습니다.' : '이 PC에 검토 기록을 암호화해 보관했습니다.');
+});
+window.addEventListener(
+  'focus',
+  safe(async () => {
+    if (latestRun?.status === 'ready' && !example) await api.recheck(latestRun.id);
+  })
+);
+document.addEventListener('keydown', (e) => {
+  if (e.altKey && e.code === 'Digit0' && state && !$('dialog').open) {
+    e.preventDefault();
+    boardMode(true);
+  }
+});
+safe(boot)(example);
+async function lab() {
+  const limit = node('select');
+  limit.setAttribute('aria-label', '동시 요청 수');
+  for (const amount of [2, 4, 8, 16])
+    limit.add(new Option('동시 요청 ' + amount + '개', String(amount)));
+  limit.value = '4';
+  const result = node('div', 'raceOutput');
+  const trigger = glyphBtn('play', '실험 실행', experiment, 'primary');
+  async function experiment() {
+    trigger.disabled = true;
+    limit.disabled = true;
+    try {
+      const n = Number(limit.value);
+      const pairs = await window.raceLab(n);
+      result.replaceChildren();
+      for (const [i, stats] of pairs.entries()) {
+        const col = node('section', 'trial ' + (i ? 'after' : 'before'));
+        col.append(
+          node('b', '', i ? '키를 먼저 선점' : '조회 후 승인'),
+          elem(
+            'div',
+            'trial-count',
+            node('strong', 'mono', String(stats.calls)),
+            node('small', '', '승인 함수 호출')
+          ),
+          node('p', '', stats.unique + '개의 서로 다른 결과')
+        );
+        for (let row = 0; row < n; row++) {
+          const events = stats.trace.filter((x) => x.i === row);
+          const track = elem(
+            'div',
+            'trial-row',
+            node('time', '', 'R' + (row + 1)),
+            node('span', 'read', '조회')
+          );
+          if (events.some((x) => x.key === 'shared')) track.append(node('span', 'shared', '결과 공유'));
+          else track.append(node('span', 'charge', '승인 호출'));
+          track.style.animationDelay = row * 46 + 'ms';
+          col.append(track);
+        }
+        result.append(col);
+      }
+      result.append(
+        node(
+          'small',
+          'lab-conclusion',
+          '같은 키로 ' +
+            n +
+            '개 요청을 동시에 보냈습니다. 진행 중인 결과를 공유하자 승인 함수 호출이 ' +
+            pairs[0].calls +
+            '회에서 ' +
+            pairs[1].calls +
+            '회로 줄었습니다.'
+        )
+      );
+    } finally {
+      trigger.disabled = false;
+      limit.disabled = false;
+    }
+  }
+  modal(
+    '동시 승인 재현 실험',
+    [
+      node(
+        'p',
+        '',
+        '브라우저 안에서 두 가지 요청 처리 방식을 실행합니다. 동일 프로세스의 메모리 예시이며 실제 결제, 분산 저장소 또는 생성된 패치를 실행하지 않습니다.'
+      ),
+      elem('div', 'row lab-controls', limit, trigger),
+      result,
+    ],
+    [button('검토로 돌아가기', () => $('dialog').close())]
+  );
+  await experiment();
+}

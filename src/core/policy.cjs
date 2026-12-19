@@ -51,13 +51,19 @@ async function capabilities(bin) {
     const review = [
       '--restricted',
       '--tools',
+      '--disallowedTools',
       '--strict-mcp-config',
       '--permission-mode',
       '--max-budget-usd',
       '--no-session-persistence',
       '--output-format',
     ].every((x) => stdout.includes(x));
-    return { version, hooks, review };
+    return {
+      version,
+      hooks,
+      review,
+      batch: review && stdout.includes('--json-schema') && stdout.includes('--disallowedTools'),
+    };
   } catch {
     return { version: null, review: false, hooks: false };
   }

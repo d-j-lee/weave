@@ -10,6 +10,7 @@ const bin = binaries();
     version: cap.version,
     hooks: cap.hooks,
     review: cap.review,
+    delegation: !!cap.batch,
   });
   if (!bin.claude || process.platform !== 'win32' || process.arch !== 'x64') {
     console.warn('Live terminal target: Windows x64 + native claude.exe.');

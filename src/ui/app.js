@@ -1,5 +1,14 @@
 'use strict';
 const glyph = {
+  route:
+    'M2 10h5v5H2zM17 3h5v5h-5zM17 16h5v5h-5zM7 12h3q2 0 2-2V7q0-2 2-2h3M7 12h3q2 0 2 2v3q0 2 2 2h3',
+  play: 'M6 3l14 9-14 9z',
+  alert: 'M12 3 2 21h20zM12 9v5m0 3v.1',
+  fork: 'M3 12h17m-6-6 6 6-6 6',
+  lock: 'M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3M12 14v3',
+  file: 'M5 3h9l5 5v13H5zM14 3v6h5M9 13h6m-6 4h4',
+  list: 'M8 6h13M8 12h13M8 18h13M3 6h.1M3 12h.1M3 18h.1',
+  cycle: 'M8 5h8a5 5 0 0 1 5 5v1M3 13v1a5 5 0 0 0 5 5h8M12 1 8 5l4 4m0 6 4 4-4 4',
   folder: 'M3 6V4h7l2 3h9v13H3z M3 10h18',
   chevron: 'm6 9 6 6 6-6',
   branch:
@@ -41,7 +50,8 @@ const node = (tag, c = '', value = '') => {
   return e;
 };
 function paint(el, name) {
-  el.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="' + glyph[name] + '"/></svg>';
+  el.innerHTML =
+    '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="' + glyph[name] + '"/></svg>';
   return el;
 }
 const icon = (n) => paint(node('i'), n);
@@ -94,7 +104,9 @@ function edit(type) {
   const a = node('textarea');
   a.maxLength = isGoal ? 300 : 800;
   a.rows = 4;
-  a.placeholder = isGoal ? '지금 지켜야 하는 목표와 제약' : '결정, 이유, 미해결 사항을 짧게 남기세요.';
+  a.placeholder = isGoal
+    ? '지금 지켜야 하는 목표와 제약'
+    : '결정, 이유, 미해결 사항을 짧게 남기세요.';
   a.value = isGoal ? state.goal : '';
   modal(
     isGoal ? '작업 목표' : '판단 기록 남기기',
@@ -128,6 +140,11 @@ function checks() {
     ['PowerShell 7', info.pwsh ? '사용 가능' : '선택 사항', info.pwsh],
     ['Node.js · Hooks', info.hooks ? '사용 가능' : '연결 확인 필요', info.hooks],
     ['Git', info.git ? '사용 가능' : '선택 사항', info.git],
+    [
+      '자동 위임',
+      example ? '예시 모드' : info.batch && info.git ? '사용 가능' : 'CLI 또는 Git 확인',
+      !!(example || (info.batch && info.git)),
+    ],
     ['제한 모드 검토', info.review ? '사용 가능' : 'CLI 업데이트 필요', info.review],
   ].map(([k, v, ok]) => {
     const div = node('div', 'check', k);
@@ -137,6 +154,37 @@ function checks() {
 }
 function settings() {
   const actions = [];
+  if (!example)
+    actions.push(
+      button('자체 진단', () => {
+        const report = node(
+          'pre',
+          'diagnose',
+          '사용자 프로젝트 대신 임시 Git 저장소에서 작업합니다. 실제 Claude Code를 호출하지 않습니다.'
+        );
+        const go = button(
+          '검사 시작',
+          async () => {
+            go.disabled = true;
+            report.textContent = 'ConPTY와 변경안 적용을 검사하고 있습니다…';
+            try {
+              report.textContent = await api.probe();
+            } catch (err) {
+              report.textContent = err.message;
+            } finally {
+              go.disabled = false;
+            }
+          },
+          'primary'
+        );
+        modal(
+          'Windows 자체 진단',
+          [report],
+          [button('결과 복사', () => copy(report.textContent)), go]
+        );
+      })
+    );
+
   if (state)
     actions.push(
       button('로컬 기록 삭제', async () => {
@@ -163,7 +211,7 @@ function settings() {
         'p',
         '',
         state
-          ? '최근 이벤트 300개와 목표, 메모, 최근 세션 ID를 보관합니다. 터미널 원문과 검토 응답은 Weave 기록에 저장하지 않습니다.'
+          ? '목표와 메모, 최근 세션 ID, 이벤트 300개는 평문입니다. 사용자가 저장한 위임 결과는 코드 조각을 포함해 별도로 암호화합니다. 터미널 원문은 기록하지 않습니다.'
           : 'Node.js가 없으면 Hooks 기록 없이 터미널만 사용할 수 있습니다.'
       ),
     ],
@@ -328,7 +376,8 @@ function eventRow(e, long = false) {
 function summary() {
   const unseen = state.events.filter((e) => e.seq > state.read),
     writes = unseen.filter(
-      (e) => e.kind === 'PostToolUse' && ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'].includes(e.tool)
+      (e) =>
+        e.kind === 'PostToolUse' && ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'].includes(e.tool)
     ).length;
   const reviews = unseen.filter((e) => e.kind === 'ReviewDone').length,
     errors = unseen.filter((e) =>
@@ -411,9 +460,10 @@ function showAgents() {
   $('core').replaceWith(core);
   $('helpers').replaceChildren(...[...state.helpers].sort((a, b) => b.time - a.time).map(agent));
   $('arm').setAttribute('aria-checked', String(state.armed));
+  $('armCount').disabled = state.armed;
   $('armHint').textContent = state.armed
-    ? '다음 편집 턴이 끝나면 한 번만 검토합니다.'
-    : '한 번 예약 · 읽기 전용';
+    ? '남은 검토 ' + state.remaining + '회 · ' + time(state.expires) + '까지'
+    : '편집 턴마다 검토 · 읽기 전용';
   $('arm').disabled = !state.active || !state.seen || !info.review;
 }
 function sync(s) {
@@ -470,7 +520,11 @@ function sync(s) {
   brief();
   if (tab === 'worker') worker();
   if (tab === 'log') log();
-  if (last && last.seq !== s.seq && ['Stop', 'ReviewDone', 'Exited'].includes(s.events.at(-1)?.kind))
+  if (
+    last &&
+    last.seq !== s.seq &&
+    ['Stop', 'ReviewDone', 'Exited'].includes(s.events.at(-1)?.kind)
+  )
     refreshGit();
   requestAnimationFrame(resize);
 }
@@ -492,7 +546,8 @@ async function refreshGit() {
 function files() {
   $('patch').replaceChildren();
   $('files').replaceChildren();
-  if (!repo.files.length) $('files').append(node('p', '', repo.info || '현재 변경 사항이 없습니다.'));
+  if (!repo.files.length)
+    $('files').append(node('p', '', repo.info || '현재 변경 사항이 없습니다.'));
   const current = gen;
   for (const f of repo.files) {
     const b = button('', async () => {
@@ -600,7 +655,8 @@ function openTerm() {
       safe(() => copy(term.getSelection()))();
       return false;
     }
-    if (e.altKey && ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'KeyF'].includes(e.code)) return false;
+    if (e.altKey && ['Digit0', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'KeyF'].includes(e.code))
+      return false;
     return true;
   });
   resize();
@@ -613,6 +669,7 @@ async function copy(s) {
 }
 function project(s) {
   show($('welcome'), false);
+  show($('guide'), !!s.pilot);
   show(main);
   repo = { files: [] };
   state = null;
@@ -620,6 +677,7 @@ function project(s) {
   switchTab('term');
   openTerm();
   refreshGit();
+  boardOpenProject();
 }
 async function openFolder() {
   if (example) return settings();
@@ -652,7 +710,7 @@ async function mark() {
 }
 async function boot(simulated) {
   example = simulated;
-  api = example ? window.makeExample() : window.desk;
+  api = example ? window.attachScenario(window.makeExample()) : window.desk;
   api.ondata((chunk) => term?.write(chunk));
   api.onstate(sync);
   api.onfault(tell);
@@ -671,6 +729,46 @@ async function boot(simulated) {
 on('health', settings);
 on('demoLabel', settings);
 on('choose', openFolder);
+function guide() {
+  const folder = state.cwd;
+  modal(
+    '실습 · 동시 요청 8개를 한 번만 처리하기',
+    [
+      node('p', '', '실습 폴더를 만들 때 모델을 호출하지 않습니다. 테스트는 직접 실행합니다.'),
+      node('p', 'mono', folder),
+      node(
+        'p',
+        '',
+        '이 폴더의 PowerShell에서 아래 명령을 실행하면 처음에는 5개 중 2개가 실패합니다.'
+      ),
+      node('p', 'mono', 'node --test once.test.cjs'),
+      node(
+        'p',
+        '',
+        '새 작업에 목표와 once.cjs를 준비했습니다. 실제 위임에는 전송 확인과 비용이 따릅니다. 패치를 검토한 뒤 신뢰할 수 있을 때만 테스트를 다시 실행하세요. 성공 기준은 5개 모두 통과입니다.'
+      ),
+    ],
+    [
+      button('경로 복사', () => copy(folder)),
+      button(
+        '실습 설정 열기',
+        () => {
+          $('dialog').close();
+          return startForm(state.pilot);
+        },
+        'primary'
+      ),
+    ]
+  );
+}
+on('guide', guide);
+on('pilot', async () => {
+  const s = await api.pilot();
+  if (s) {
+    project(s);
+    guide();
+  }
+});
 on('project', openFolder);
 on('examples', () => boot(true));
 on('start', () => begin(false));
@@ -681,7 +779,7 @@ on('interrupt', () => {
   api.input('\x1b');
   term.focus();
 });
-on('arm', () => api.arm(!state.armed));
+on('arm', () => api.arm(state.armed ? false : Number($('armCount').value)));
 on('newHelper', newHelper);
 on('add', newHelper);
 on('close', () => $('dialog').close());
@@ -696,6 +794,7 @@ on('toggle', () => {
 });
 on('focus', () => {
   if (state) {
+    boardMode(false);
     main.classList.remove('slim');
     main.classList.toggle('focus');
     switchTab('term');
@@ -725,6 +824,7 @@ document.addEventListener('keydown', (e) => {
   if (!state || $('dialog').open || !e.altKey) return;
   const page = ['term', 'git', 'web', 'log'][Number(e.key) - 1];
   if (page) {
+    boardMode(false);
     e.preventDefault();
     switchTab(page);
   }
@@ -733,4 +833,3 @@ document.addEventListener('keydown', (e) => {
 const observer = new ResizeObserver(() => requestAnimationFrame(resize));
 observer.observe($('surface'));
 observer.observe($('console'));
-safe(boot)(example);

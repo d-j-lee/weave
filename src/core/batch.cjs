@@ -1,0 +1,413 @@
+'use strict';
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const os = require('node:os');
+const { execFile, spawn } = require('node:child_process');
+const { createHash, randomUUID } = require('node:crypto');
+const { Flow } = require('./flow.js');
+const { text, check } = require('./policy.cjs');
+const sum = (raw) => createHash('sha256').update(raw).digest('hex');
+const allowed = (name) =>
+  typeof name === 'string' &&
+  name.length <= 200 &&
+  !/(^|\/)(?:\.|node_modules\/|vendor\/|dist\/|build\/|con[./]|aux[./]|prn[./]|nul[./]|(?:com|lpt)\d[./])/i.test(
+    name
+  ) &&
+  !/[\x00-\x1f\x7f<>:"|?*\\\u202a-\u202e\u2066-\u2069]/.test(name) &&
+  !/(secret|credentials?|private[._-]?key|password|token|\.env[.]|^env\.)/i.test(name) &&
+  name.split('/').every((s) => s.length > 0 && s === s.trim() && !s.endsWith('.')) &&
+  /\.(ts|tsx|jsx|js|mjs|cjs|py|go|rb|kt|java|cs|fs|php|cpp|cc|h|hpp|c|rs|vue|svelte|css|scss|md|sql|html|xml|dart|swift|scala|sh|ps1)$/i.test(
+    name
+  );
+function command(exe, cwd, args, { codes = [0], input } = {}) {
+  check(exe, 'Git 실행 파일이 필요합니다.');
+  check(
+    !Object.keys(process.env).some((k) =>
+      /^GIT_(DIR|WORK_TREE|INDEX_FILE|COMMON_DIR|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES)$/i.test(
+        k
+      )
+    ),
+    'Git 경로 재정의를 해제한 후 실행하세요.'
+  );
+  return new Promise((resolve, reject) => {
+    const p = execFile(
+      exe,
+      [
+        '--no-optional-locks',
+        '--literal-pathspecs',
+        '-c',
+        'core.fsmonitor=false',
+        '-c',
+        'color.ui=false',
+        ...args,
+      ],
+      { cwd, windowsHide: true, timeout: 12000, maxBuffer: 8 * 1024 * 1024, encoding: 'utf8' },
+      (err, out) =>
+        err && !codes.includes(err.code)
+          ? reject(Error('Git 검증에 실패했습니다. 프로젝트 루트, 파일 상태와 패치를 확인하세요.'))
+          : resolve(out)
+    );
+    p.stdin.on('error', () => {});
+    p.stdin.end(input);
+  });
+}
+async function catalog(exe, cwd) {
+  check(
+    !(await command(exe, cwd, ['rev-parse', '--show-prefix'])).trim(),
+    '프로젝트의 Git 최상위 폴더를 선택하세요.'
+  );
+  const entries = await command(exe, cwd, ['ls-files', '-s', '-z']);
+  const map = new Map();
+  for (const item of entries.split('\0')) {
+    const m = /^(100644|100755) ([0-9a-f]+) 0\t(.+)$/.exec(item);
+    if (m && allowed(m[3])) map.set(m[3], m[1] + m[2]);
+  }
+  return map;
+}
+async function capture(exe, cwd, names) {
+  check(
+    Array.isArray(names) && names.length > 0 && names.length <= 8,
+    '검토할 텍스트 파일을 1~8개 선택하세요.'
+  );
+  check(
+    new Set(names).size === names.length && names.every(allowed),
+    '허용되지 않거나 중복된 경로입니다.'
+  );
+  const tracked = await catalog(exe, cwd);
+  const commit = (await command(exe, cwd, ['rev-parse', '--verify', 'HEAD'])).trim();
+  const branch = (await command(exe, cwd, ['rev-parse', '--abbrev-ref', 'HEAD'])).trim();
+  const files = [];
+  let bytes = 0;
+  for (const name of names) {
+    check(tracked.has(name), 'Git 추적 파일만 선택할 수 있습니다.');
+    let p = cwd;
+    for (const part of name.split('/')) {
+      p = path.join(p, part);
+      const stat = await fs.lstat(p);
+      check(!stat.isSymbolicLink(), '심볼릭 링크와 연결 폴더는 지원하지 않습니다.');
+    }
+    const stat = await fs.stat(p);
+    check(
+      stat.isFile() && stat.nlink === 1 && stat.size <= 65536,
+      '일반 파일만 지원합니다. 파일당 최대 64 KiB입니다.'
+    );
+    const raw = await fs.readFile(p);
+    bytes += raw.length;
+    check(bytes <= 98304, '선택한 코드의 합계가 96 KiB를 넘습니다.');
+    const s = raw.toString('utf8');
+    check(
+      Buffer.from(s).equals(raw) &&
+        !s.includes('\0') &&
+        !s.includes('\x1b') &&
+        !s.includes('\ufeff') &&
+        !/\r(?!\n)/.test(s),
+      'BOM 없는 UTF-8 텍스트 파일만 선택하세요.'
+    );
+    const crlf = s.includes('\r\n');
+    check(!crlf || !/(^|[^\r])\n/.test(s), '혼합 개행 파일은 지원하지 않습니다.');
+    files.push({
+      name,
+      content: s.replace(/\r\n/g, '\n'),
+      crlf,
+      hash: sum(raw),
+      index: tracked.get(name),
+    });
+  }
+  const revision = sum(
+    JSON.stringify([commit, branch, files.map((f) => [f.name, f.hash, f.index])])
+  );
+  return { files, commit, branch, revision, bytes };
+}
+const ending = (file, content) => (file.crlf ? content.replace(/\n/g, '\r\n') : content);
+async function createPatch(exe, files, output) {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'weave-delta-'));
+  let patch = '';
+  try {
+    for (const f of files) {
+      const n = output.find((x) => x.name === f.name);
+      if (!n?.changes.length) continue;
+      for (const [key, content] of [
+        ['a', f.content],
+        ['b', n.content],
+      ]) {
+        const target = path.join(dir, key, f.name);
+        await fs.mkdir(path.dirname(target), { recursive: true });
+        await fs.writeFile(target, ending(f, content), { mode: 0o600, flag: 'wx' });
+      }
+      patch += await command(
+        exe,
+        dir,
+        [
+          '-c',
+          'core.autocrlf=false',
+          '-c',
+          'core.quotePath=false',
+          'diff',
+          '--no-index',
+          '--no-prefix',
+          '--no-ext-diff',
+          '--no-textconv',
+          '--no-renames',
+          '--no-color',
+          '--',
+          'a/' + f.name,
+          'b/' + f.name,
+        ],
+        { codes: [1] }
+      );
+    }
+    check(patch.startsWith('diff --git '), '유효한 변경이 없습니다.');
+    return patch;
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+}
+function apply(exe, cwd, patch, reverse = false, dry = true) {
+  return command(
+    exe,
+    cwd,
+    [
+      '-c',
+      'core.autocrlf=false',
+      'apply',
+      '--whitespace=nowarn',
+      ...(dry ? ['--check'] : []),
+      ...(reverse ? ['--reverse'] : []),
+      '-',
+    ],
+    { input: patch }
+  );
+}
+function args(schema, cap) {
+  check([0.5, 1, 2].includes(cap));
+  return [
+    '-p',
+    '--restricted',
+    '--strict-mcp-config',
+    '--tools',
+    '',
+    '--disallowedTools',
+    'mcp__*',
+    '--permission-mode',
+    'dontAsk',
+    '--no-session-persistence',
+    '--max-budget-usd',
+    String(cap),
+    '--output-format',
+    'json',
+    '--json-schema',
+    JSON.stringify(schema),
+  ];
+}
+function execute(exe, params, input, signal, factory = spawn, deadline = 180000) {
+  return new Promise((resolve, reject) => {
+    signal.throwIfAborted();
+    const child = factory(exe, params, {
+      cwd: os.tmpdir(),
+      stdio: ['pipe', 'pipe', 'ignore'],
+      windowsHide: true,
+      shell: false,
+    });
+    let done = false,
+      raw = '';
+    function finish(err, value) {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      signal.removeEventListener('abort', abort);
+      if (err) {
+        child.kill();
+        reject(err);
+      } else resolve(value);
+    }
+    const abort = () => finish(Error('요청을 취소했습니다.'));
+    const timer = setTimeout(() => finish(Error('CLI 응답 시간 제한을 초과했습니다.')), deadline);
+    signal.addEventListener('abort', abort, { once: true });
+    child.on('error', () => finish(Error('Claude Code 프로세스를 시작하지 못했습니다.')));
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (chunk) => {
+      if (!done) {
+        raw += chunk;
+        if (raw.length > 1024 * 1024) finish(Error('응답 크기 제한을 초과했습니다.'));
+      }
+    });
+    child.on('close', (code) => {
+      if (done) return;
+      try {
+        const r = JSON.parse(raw);
+        if (code || r.is_error || !r.structured_output) throw Error();
+        finish(null, { data: r.structured_output, cost: r.total_cost_usd });
+      } catch {
+        finish(
+          Error('구조화 응답이 없습니다. 로그인, 조직 정책, CLI 버전 또는 예산을 확인하세요.')
+        );
+      }
+    });
+    child.stdin.on('error', () => {});
+    child.stdin.end(input);
+  });
+}
+class Batch {
+  constructor(ws, invoke) {
+    this.ws = ws;
+    this.busy = false;
+    this.locked = false;
+    this.engine = new Flow({
+      call:
+        invoke ||
+        ((_key, input, schema, signal, cap) =>
+          execute(ws.bin.claude, args(schema, cap), input, signal)),
+      inspect: async (run, output) => {
+        // A successful write must still satisfy the same constraints used by capture() and undo.
+        let size = 0;
+        for (const [i, file] of output.entries()) {
+          const bytes = Buffer.byteLength(ending(run.files[i], file.content));
+          size += bytes;
+          check(
+            bytes <= 65536 && size <= 98304 && !file.content.includes('\ufeff'),
+            '변경안이 파일 크기 또는 인코딩 제한을 초과합니다. 적용을 중단했습니다.'
+          );
+        }
+        const [patch, syntax] = await Promise.all([
+          createPatch(ws.bin.git, run.files, output),
+          require('./syntax.cjs').examine(output),
+        ]);
+        const expected = run.files.map((f, i) => sum(ending(f, output[i].content)));
+        run.expected = expected;
+        const stale = (await this.snapshot(run.names)).revision !== run.revision;
+        let ok = false;
+        if (!stale)
+          try {
+            await apply(ws.bin.git, ws.cwd, patch);
+            ok = true;
+          } catch {}
+        return { patch, ok, stale, syntax };
+      },
+      notify: (run) => {
+        if (!ws.disposed) ws.send('flow', run);
+      },
+    });
+  }
+  get active() {
+    return this.engine.running || this.busy || this.locked;
+  }
+  get run() {
+    return this.engine.current;
+  }
+  snapshot(names) {
+    return capture(this.ws.bin.git, this.ws.cwd, names);
+  }
+  async launch(req, confirm) {
+    check(!this.active, '실행 중인 위임 작업이 있습니다.');
+    this.busy = true;
+    try {
+      const prior = req.previous ? this.match(req.previous) : null;
+      const goal = text(req.goal, 300),
+        rules = text(req.rules || '', 800),
+        feedback = text(req.feedback || '', 1200);
+      const cap = req.cap;
+      check([0.5, 1, 2].includes(cap) && goal && !/[\u001b]/.test(goal + rules + feedback));
+      const snap = await this.snapshot(req.names);
+      check(!this.ws.disposed);
+      if (prior)
+        check(
+          prior.revision === snap.revision && prior.goal === goal && !prior.applied,
+          '원본 또는 목표가 달라졌습니다. 새 작업으로 시작하세요.'
+        );
+      const repair = req.repair === true;
+      if (!confirm(snap, (repair ? 9 : 5) * cap)) return false;
+      const run = this.engine.execute({
+        id: randomUUID(),
+        goal,
+        rules,
+        files: snap.files,
+        revision: snap.revision,
+        cap,
+        feedback,
+        prior,
+        repair,
+      });
+      run.catch(() => {});
+      return true;
+    } finally {
+      this.busy = false;
+    }
+  }
+  match(id) {
+    const r = this.run;
+    check(r && r.id === id, '더 최근의 작업이 있습니다.');
+    return r;
+  }
+  async refresh(id) {
+    const r = this.match(id);
+    if (r.status !== 'ready' || this.locked) return false;
+    let stale = true;
+    try {
+      stale = (await this.snapshot(r.names)).revision !== (r.applied ? r.after : r.revision);
+    } catch {}
+    if (r === this.run && !this.locked && stale !== r.stale) {
+      r.stale = stale;
+      this.engine.emit();
+    }
+    return !stale;
+  }
+  async integrate(id, reverse, ask) {
+    const r = this.match(id);
+    check(
+      !this.active && r.status === 'ready' && !!r.patch && r.patchOK,
+      '변경안을 먼저 검증하세요.'
+    );
+    check(r.verdict === 'clear' && r.applied === reverse, '검토 중인 변경안은 적용할 수 없습니다.');
+    check(
+      !this.ws.pty && ![...this.ws.helpers.values()].some((h) => h.status === 'running'),
+      '실행 중인 세션과 보조 작업을 먼저 종료하세요.'
+    );
+    this.locked = true;
+    try {
+      const original = reverse ? r.after : r.revision;
+      const verify = async () => {
+        const current = await this.snapshot(r.names);
+        if (current.revision !== original) {
+          r.stale = true;
+          this.engine.emit();
+          throw Error('선택한 파일이나 Git 기준이 바뀌었습니다. 적용을 중단했습니다.');
+        }
+        check(!this.ws.disposed && !this.ws.pty, '세션 상태가 바뀌었습니다.');
+      };
+      await verify();
+      await apply(this.ws.bin.git, this.ws.cwd, r.patch, reverse, true);
+      if (!ask(r)) return false;
+      await verify();
+      await apply(this.ws.bin.git, this.ws.cwd, r.patch, reverse, false);
+      r.applied = !reverse;
+      r.stale = true;
+      const result = await this.snapshot(r.names);
+      const hashes = reverse ? r.files.map((f) => f.hash) : r.expected;
+      check(
+        result.files.every((f, i) => f.hash === hashes[i]),
+        '작업 트리에 변경을 반영했지만 사후 검증이 일치하지 않습니다. Git에서 직접 확인하세요.'
+      );
+      r.after = reverse ? null : result.revision;
+      r.stale = false;
+      this.ws.record('Note', {
+        message:
+          '[Weave ' +
+          r.id.slice(0, 8) +
+          '] ' +
+          (reverse ? '적용 되돌림' : '검토한 패치 적용') +
+          ' · ' +
+          r.diffs.length +
+          '개 파일 · ' +
+          result.revision.slice(0, 10),
+      });
+      return true;
+    } finally {
+      this.locked = false;
+      this.engine.emit();
+    }
+  }
+  dispose() {
+    this.engine.stop();
+  }
+}
+module.exports = { Batch, capture, catalog, createPatch, apply, allowed, execute, args };

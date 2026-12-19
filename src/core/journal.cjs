@@ -69,23 +69,34 @@ class Journal {
     this.data = initial();
   }
 }
-class OneReview {
+class ReviewWindow {
   armed = false;
   changed = false;
-  set(enabled) {
+  remaining = 0;
+  expires = 0;
+  set(enabled, count = 1, now = Date.now()) {
+    if (![1, 3, 5].includes(count)) throw Error('허용되지 않은 검토 횟수입니다.');
     this.armed = enabled;
+    this.remaining = enabled ? count : 0;
+    this.expires = enabled ? now + 30 * 60 * 1000 : 0;
     this.changed = false;
   }
-  observe(e) {
+  expired(now = Date.now()) {
+    return this.armed && now >= this.expires;
+  }
+  observe(e, now = Date.now()) {
+    if (this.expired(now)) this.set(false);
     if (!this.armed || e.nested) return false;
     if (e.kind === 'PostToolUse' && ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'].includes(e.tool))
       this.changed = true;
     if (['SessionEnd', 'StopFailure', 'Closed', 'Exited'].includes(e.kind)) this.set(false);
     if (this.changed && e.kind === 'Stop') {
-      this.set(false);
+      this.changed = false;
+      this.remaining--;
+      if (!this.remaining) this.set(false);
       return true;
     }
     return false;
   }
 }
-module.exports = { Journal, OneReview, next, initial, cleanEvent };
+module.exports = { Journal, ReviewWindow, next, initial, cleanEvent };

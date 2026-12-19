@@ -125,7 +125,9 @@ window.makeExample = () => {
       push('Closed');
     },
     arm: (x) => {
-      state.armed = x;
+      state.armed = !!x;
+      state.remaining = x || 0;
+      state.expires = Date.now() + 30 * 60 * 1000;
       push(x ? 'Armed' : 'Disarmed');
     },
     async review({ role, request }) {
@@ -181,8 +183,8 @@ window.makeExample = () => {
         push('PostToolUse', '', 'Edit');
         push('Stop');
         api.write('  예시 편집 턴을 마쳤습니다.\r\n');
-        if (state.armed) {
-          state.armed = false;
+        if (state.armed && Date.now() < state.expires) {
+          state.armed = --state.remaining > 0;
           api.review({ role: 'review', request: '예약된 검토' });
         }
       } else if (cmd === '/status')

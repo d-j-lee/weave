@@ -1,21 +1,34 @@
 # Weave
 
-**Claude Code 전용 Windows 작업 환경 · 0.1.0 실험판**
+**Windows 네이티브 Claude Code 작업 환경 · 0.2.0 alpha · 2026-12-17**
 
-핵심 세션이 코드를 다루는 동안 다른 Claude Code 호출이 별도로 검토한다. 복귀할 때 목표와 이전 판단, 현재 Git 변경, 보조 작업의 결론을 한 화면에서 대조한다. 프로젝트 이름은 가칭이다.
+동시 요청에서 중복 차감이 발생하는 버그를 맡겼다고 하자. 두 검토 역할이 변경안을 서로 독립적으로 읽는다. 구현자는 고쳤다고 했지만 검토자가 경합을 발견했다면 어떤 줄에서 어떤 조건이 깨졌는지 확인한다. 재작업 후 전후 근거를 비교하고, 승인한 변경만 작업 트리에 반영한다. 핵심 세션에는 선택한 요약만 전달할 수 있다.
 
-- [Windows 실행과 실제 검증 방법](docs/WINDOWS.md)
-- [제품 지향점, 기술 선택 근거, 단계별 검증](docs/Weave-Blueprint.ko.md)
-- [현재 검증 결과와 후속 작업](docs/STATUS.md)
-- [의존성 고지](THIRD-PARTY.md)
+[Windows 사용 안내](docs/WINDOWS.md) · [설계와 의사결정](docs/Weave-Blueprint.ko.md) · [검증 기록과 SHA-256](docs/STATUS.md) · [의존성 고지](THIRD-PARTY.md)
 
-## 상태
+## 시작 경로
 
-Windows x64와 ConPTY를 대상으로 만든 실험판이다. Linux에서 Node 테스트와 헤드리스 Electron UI 검사를 수행했고 Windows 실기 확인은 남아 있다. 원격 저장소 공개, 코드 서명, 무인 변경·병합·배포는 수행하지 않았다.
+| 상황 | 선택 | 확인하는 내용 |
+| --- | --- | --- |
+| 설치 전 | 오프라인 HTML 또는 앱의 **예시 둘러보기** | 동시 요청 실험, 검토 차단, 수정과 이전 판 비교, 모의 적용·복원 |
+| Windows 환경 확인 | 톱니바퀴 → **자체 진단** | ConPTY 및 임시 Git 프로젝트에서 고정 응답 9회, 로컬 암호화와 패치 왕복 |
+| 실제 위임을 처음 시도할 때 | **실습 저장소 만들기** | 업무 코드 없이 테스트 5건이 있는 저장소를 만든다. once.cjs만 선택한 다음 모델 전송을 별도로 승인한다. |
+| 기존 업무 | **프로젝트 열기** | 에이전트 화면에서 범위를 정해 위임하거나 작업 공간에서 Claude Code 터미널을 직접 사용한다. |
 
-## 개발 실행
+설계 → 구현 → 병렬 검토 두 건 → 종합 판단을 한 번에 실행한다. 차단 시 자동 수정은 요청당 한 차례까지다. 선택한 파일 전체가 모델에 전송되며 요청당 최대 9회의 CLI 호출에 요금이 발생할 수 있다. 테스트 설계 의견, JS·TS 구문 검사, 실제 테스트 결과를 구분한다. 변경안 적용과 되돌리기는 사용자의 최종 확인이 필요하다.
 
-Windows 11 x64, Node.js 24, Git을 사용한다. 실사용에는 로그인된 Windows 네이티브 Claude Code가 필요하다. npm의 설치 스크립트를 건너뛰고 잠금 파일로 설치한다. Electron을 처음 실행할 때 공식 런타임을 다운로드한다.
+실험판의 대상은 Windows 11 x64다. Windows 실기, 실제 계정의 모델 응답과 비용은 아직 확인하지 않았다. 배포본은 서명 전이다. 신뢰하는 로컬 저장소에서 사용하고 첫 시험에는 실습 저장소를 권장한다. GitHub 공개와 자체 코드의 배포 라이선스는 미정이다.
+
+## 소스에서 개발하기
+
+소스 ZIP에는 작업 트리와 이력 복원용 Git 번들이 함께 있다. 이력이 필요하면 ZIP을 푼 위치에서 아래 명령으로 별도 사본을 만든다. 이미 Git으로 복제한 경우 이 단계는 생략한다.
+
+```powershell
+git clone .\Weave-0.2.0.bundle Weave-dev
+Set-Location .\Weave-dev
+```
+
+Windows x64, Node.js 24, Git for Windows가 기준이다. 실사용에는 Windows용 claude.exe와 로그인된 계정이 필요하다. pwsh.exe는 선택할 수 있다. npm 설치 스크립트는 건너뛰며 Electron은 처음 실행할 때 런타임이 필요하다.
 
 ```powershell
 npm ci --ignore-scripts
@@ -26,29 +39,29 @@ npm run doctor
 npm start
 ```
 
-`npm run doctor`는 Windows x64 또는 claude.exe가 없으면 종료 코드 1을 반환한다. `npm run test:ui`는 모델을 호출하지 않는다. `npm run smoke:windows`는 임시 한글 경로에 cmd.exe를 실행해 실제 콘솔의 입력·크기 변경·출력·종료를 점검한다. Windows에서 직접 검증할 때는 터미널 대화와 IME도 별도 점검한다.
+doctor는 대상 OS나 claude.exe가 없으면 종료 코드 1을 반환한다. 자동 검사는 모델과 외부 프로젝트를 사용하지 않는다. 실기 점검 항목은 docs/WINDOWS.md에 있다.
 
-## 배포본 재생성
+## 미리보기와 배포본 생성
 
 ```powershell
 npm run preview
 npm run pack:win
+npm run verify:win
 Compress-Archive -Path .\dist\Weave -DestinationPath .\Weave-local-x64.zip
 ```
 
-Windows Electron 런타임이 준비된 후 실행한다. 기본 미리보기는 dist/Weave-Preview.html이다. 이 파일은 모든 스크립트를 내장한 오프라인 시뮬레이션이며 실제 CLI·웹 요청을 보내지 않는다. 배포 디렉터리에는 별도 Claude Code, Node.js, PowerShell, Git을 포함하지 않는다.
+미리보기는 dist/Weave-Preview.html이다. pack:win은 Windows용 Electron 런타임이 준비된 환경에서 실행한다. verify:win은 패키지의 모듈 경로를 대조하고 복사된 코드로 두 자체 진단을 실행한다. GitHub Actions의 Windows 워크플로는 검사를 거친 임시 빌드를 7일 보관하도록 구성했다. 공개 릴리스를 생성하지 않는다.
 
-## 구조
+## 코드를 읽는 순서
 
-| 경로 | 책임 |
+| 파일 | 책임 |
 | --- | --- |
-| src/main.cjs, src/preload.cjs | 로컬 프로토콜, IPC 경계, 폴더 선택 및 확인 대화상자 |
-| src/core/workspace.cjs | 핵심 세션과 제한된 병렬 작업 수명 주기 |
-| src/core/hook.cjs, journal.cjs | 이벤트 최소 수집, 프로젝트별 기록 및 1회 예약 |
-| src/core/policy.cjs | 실행 파일 탐색, 옵션, URL과 터미널 크기 검증 |
-| src/core/git.cjs, browser.cjs | 작업 트리 읽기와 별도 브라우저 파티션 |
-| src/ui | Xterm 기반 렌더러와 오프라인 예시 |
-| tests, tools | Node 테스트, UI·ConPTY 검사, 빌드 및 패키징 |
-| .github/workflows/windows.yml | Windows 검증과 7일 보관 빌드. GitHub Release를 만들지 않는다. |
+| src/core/flow.js | 역할, 입력, 응답 스키마, 원문 일치, 병렬 검토와 재작업 |
+| src/core/batch.cjs, syntax.cjs | Git 상태 고정, 자식 프로세스, 로컬 구문 검사, 승인과 역패치 |
+| src/core/workspace.cjs, hook.cjs, journal.cjs | 핵심 터미널, 보조 요청, 편집 관찰, 인계 기준 |
+| src/main.cjs, src/preload.cjs, src/core/browser.cjs | IPC 발신자 검사, 사용자 확인, 격리 브라우저 |
+| src/core/recall.cjs, pilot.cjs, selftest.cjs | 명시적 보관, 실습 저장소 생성, 자체 진단 |
+| src/ui | 에이전트 화면, 변경 구간, 작업 공간과 오프라인 시나리오 |
+| tests, tools | 회귀 테스트, 실기 검사 및 패키징 |
 
-자체 코드의 공개 라이선스는 결정 전이다. 공개와 재배포 전에 소유자가 선택한다. 제공된 Git 번들은 소스 코드의 초기 이력 복원용이다.
+Weave는 가칭이며 자체 코드 공개 라이선스는 아직 결정하지 않았다. Claude Code, PowerShell, Git, 독립 Node.js 실행 파일은 포함하지 않는다.

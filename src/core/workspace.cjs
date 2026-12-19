@@ -4,7 +4,7 @@ const path = require('node:path'),
   { randomUUID } = require('node:crypto');
 const { spawn } = require('node:child_process');
 const { check, size, uuid, launch, reviewPrompt, reviewArgs } = require('./policy.cjs');
-const { OneReview, Journal } = require('./journal.cjs');
+const { ReviewWindow, Journal } = require('./journal.cjs');
 const { config, EVENTS } = require('./hook.cjs');
 const git = require('./git.cjs');
 const roleNames = { map: '구조 탐색', review: '코드 검토', test: '테스트 설계' };
@@ -18,8 +18,10 @@ class Workspace {
     this.ptyFactory = ptyFactory;
     this.childFactory = childFactory;
     this.journal = new Journal(path.join(base, 'history'), cwd);
-    this.auto = new OneReview();
+    this.auto = new ReviewWindow();
     this.helpers = new Map();
+    this.batch = new (require('./batch.cjs').Batch)(this);
+    this.archive = this.journal.file + '.wvr';
     this.pty = null;
     this.inbox = null;
     this.seen = false;
@@ -31,15 +33,20 @@ class Workspace {
     this.observerMuted = false;
   }
   get active() {
-    return !!this.pty || [...this.helpers.values()].some((h) => h.status === 'running');
+    return (
+      this.batch.active || !!this.pty || [...this.helpers.values()].some((h) => h.status === 'running')
+    );
   }
   snapshot() {
     return {
       cwd: this.cwd,
       name: path.basename(this.cwd) || this.cwd,
+      pilot: this.pilot,
       ...this.journal.data,
       active: !!this.pty,
       armed: this.auto.armed,
+      remaining: this.auto.remaining,
+      expires: this.auto.expires,
       seen: this.seen,
       observerMuted: this.observerMuted,
       phase: this.phase,
@@ -60,6 +67,10 @@ class Workspace {
   }
   drain() {
     if (!this.inbox) return;
+    if (this.auto.expired()) {
+      this.auto.set(false);
+      this.record('Disarmed');
+    }
     try {
       const items = fs
         .readdirSync(this.inbox)
@@ -119,6 +130,7 @@ class Workspace {
     this.inbox = null;
   }
   start({ resume = false, powershell = false, observer = true, cols, rows }) {
+    check(!this.batch.locked, '패치 적용 중입니다.');
     check(!this.pty, '이미 핵심 세션이 실행 중입니다.');
     check(this.bin.claude, 'Windows 네이티브 claude.exe가 필요합니다.');
     const id = resume ? this.journal.data.session : randomUUID();
@@ -186,16 +198,17 @@ class Workspace {
     const { cols, rows } = size(dims);
     this.pty?.resize(cols, rows);
   }
-  arm(enabled) {
+  arm(enabled, count = 1) {
     check(
       !enabled || (this.pty && this.seen && this.cap.review),
       '핵심 세션의 Hooks와 최신 Claude Code가 필요합니다.'
     );
     if (enabled) this.drain();
-    this.auto.set(enabled);
+    this.auto.set(enabled, count);
     this.record(enabled ? 'Armed' : 'Disarmed');
   }
   async review(role, request, automatic = false) {
+    check(!this.batch.locked, '패치 적용 중입니다.');
     check(this.cap.review, '현재 Claude Code에서는 제한 모드를 확인하지 못했습니다.');
     check(Object.hasOwn(roleNames, role), '알 수 없는 역할입니다.');
     const current = [...this.helpers.values()];
@@ -279,6 +292,7 @@ class Workspace {
   }
   dispose() {
     this.disposed = true;
+    this.batch.dispose();
     try {
       this.kill();
     } catch {}

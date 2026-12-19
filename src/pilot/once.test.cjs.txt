@@ -1,0 +1,59 @@
+'use strict';
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const createOnce = require('./once.cjs');
+const pause = () => new Promise((resolve) => setImmediate(resolve));
+
+test('same key shares one in-flight operation', async () => {
+  let calls = 0;
+  const run = createOnce(async (key) => {
+    calls++;
+    await pause();
+    return key;
+  });
+  const values = await Promise.all(Array.from({ length: 8 }, () => run('a')));
+  assert.deepEqual(values, Array(8).fill('a'));
+  assert.equal(calls, 1);
+});
+
+test('failure is shared and a later request may retry', async () => {
+  let fail = true, calls = 0;
+  const run = createOnce(async () => {
+    calls++;
+    await pause();
+    if (fail) throw Error('declined');
+    return 42;
+  });
+  const pair = await Promise.allSettled([run('a'),run('a')]);
+  assert(pair.every((v) => v.status === 'rejected' && v.reason.message === 'declined'));
+  assert.equal(calls, 1);
+  fail = false;
+  assert.equal(await run('a'),42);
+  assert.equal(calls, 2);
+});
+
+test('successful falsy results stay cached', async () => {
+  let calls = 0;
+  const run = createOnce(async () => { calls++; return 0; });
+  assert.equal(await run('a'),0);
+  assert.equal(await run('a'),0);
+  assert.equal(calls,1);
+});
+
+test('different keys remain independent', async () => {
+  const seen = [];
+  const run = createOnce(async (key) => { seen.push(key); await pause(); return key; });
+  assert.deepEqual(await Promise.all([run('a'), run('b')]), ['a','b']);
+  assert.deepEqual(seen.sort(), ['a','b']);
+});
+
+test('synchronous exceptions do not poison a key', async () => {
+  let calls = 0;
+  const run = createOnce(() => {
+    if (++calls === 1) throw new Error('offline');
+    return 7;
+  });
+  await assert.rejects(run('a'),/offline/);
+  assert.equal(await run('a'),7);
+  assert.equal(calls,2);
+});

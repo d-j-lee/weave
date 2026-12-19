@@ -13,12 +13,12 @@ if (process.platform === 'linux') app.requestSingleInstanceLock = () => true;
 const timeout = setTimeout(() => {
   console.error('Renderer timed out');
   app.exit(1);
-}, 32000);
+}, 95000);
 app.once('browser-window-created', (_, win) => {
   const js = (expr) => win.webContents.executeJavaScript(expr, true);
   const click = (id) => js('document.querySelector(' + JSON.stringify(id) + ').click()');
   async function until(expr) {
-    for (let i = 0; i < 100; i++) {
+    for (let i = 0; i < 700; i++) {
       if (await js(expr)) return;
       await wait(50);
     }
@@ -31,6 +31,25 @@ app.once('browser-window-created', (_, win) => {
       assert.equal(await js('typeof window.desk.init'), 'function');
       await click('#examples');
       await until("!!document.querySelector('.xterm')");
+      await until("!!document.querySelector('.flow-node.block')");
+      await click('#lab');
+      await until(
+        "document.querySelector('.before .trial-count strong')?.textContent==='4' && document.querySelector('.after .trial-count strong')?.textContent==='1'"
+      );
+      await click('#close');
+      await click('[data-step=audit]');
+      await click('#inspectBody .source-link');
+      await until("!!document.querySelector('.line-focus')");
+      await click('.judge-actions .primary');
+      await click('#actions .primary');
+      await until("document.querySelector('#judgment').innerText.includes('예시 변경안 적용')");
+      await click('.judge-actions .primary');
+      await click('#actions .primary');
+      await until("document.querySelector('#judgment').innerText.includes('적용 되돌리기')");
+      await click('#openTerm');
+      console.log(
+        'PASS DAG, contention lab, review veto, evidence, repair and approved demo apply'
+      );
       assert.equal(await js('document.querySelector("#count").textContent'), '4');
       await click('[data-tab=git]');
       await until("document.querySelector('#patch').textContent.includes('gateway.charge')");
@@ -51,10 +70,30 @@ app.once('browser-window-created', (_, win) => {
       await click('#actions .primary');
       await ready;
       await until("!document.querySelector('#welcome').hidden");
-      dialog.showOpenDialogSync = () => [path.resolve(__dirname, '..')];
+      // Also work from a source archive with no .git metadata and no project selected.
+      const cwd = path.join(dir, 'UI 검증');
+      fs.mkdirSync(cwd);
+      dialog.showOpenDialogSync = () => [cwd];
       dialog.showMessageBoxSync = () => 1;
-      await click('#choose');
-      await until("!document.querySelector('main').hidden");
+      await click('#pilot');
+      await until("document.querySelector('#dialog').innerText.includes('동시 요청 8개')");
+      await click('#actions .primary');
+      await until("!!document.querySelector('.scope-picker input:checked')");
+      assert.equal(
+        await js(
+          "document.querySelector('.scope-picker input:checked').parentElement.innerText.trim()"
+        ),
+        'once.cjs'
+      );
+      await click('#close');
+      console.log('PASS fresh pilot repository, user guide and scoped delegation defaults');
+      dialog.showOpenDialogSync = () => [path.join(cwd, fs.readdirSync(cwd)[0])];
+      await click('#project');
+      await until("document.querySelector('#guide').hidden && !document.querySelector('#board').hidden");
+      await click('#newRun');
+      await until("document.querySelector('#dialog').open && !!document.querySelector('.scope-picker label')");
+      await click('#close');
+      await click('#openTerm');
       await click('#note');
       await js("document.querySelector('#dialog textarea').value='한글 판단 기록 <img src=x>'");
       await click('#actions button');
@@ -90,9 +129,15 @@ app.once('browser-window-created', (_, win) => {
       assert.equal(win.contentView.children.length, 0);
       console.log('PASS isolated HTTPS fixture, no desktop bridge and detach');
       await click('#health');
-      await click('#actions button');
+      await click('#actions button:last-child');
       await until("!document.querySelector('#timeline').innerText.includes('한글 판단 기록')");
       console.log('PASS local IPC, project open, literal text, journal, URL rejection and purge');
+      await click('#health');
+      await click('#actions button:first-child');
+      await click('#actions .primary');
+      await until("document.querySelector('.diagnose')?.textContent.includes('PASS · 변경안')");
+      console.log('PASS integrated offline patch diagnostic through Electron');
+      await click('#close');
       clearTimeout(timeout);
       app.quit();
     } catch (err) {

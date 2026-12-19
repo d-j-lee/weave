@@ -2,6 +2,16 @@
 const { contextBridge, ipcRenderer } = require('electron');
 const api = {};
 for (const method of [
+  'listScope',
+  'delegate',
+  'recheck',
+  'halt',
+  'merge',
+  'saveRun',
+  'recall',
+  'probe',
+  'pilot',
+  'draft',
   'init',
   'open',
   'start',
@@ -28,8 +38,9 @@ for (const method of [
 }
 for (const method of ['input', 'size', 'bounds'])
   api[method] = (arg) => ipcRenderer.send('direct', method, arg);
-for (const type of ['state', 'data', 'location', 'fault'])
+for (const type of ['flow', 'state', 'data', 'location', 'fault'])
   api['on' + type] = (fn) => {
+    ipcRenderer.removeAllListeners(type);
     ipcRenderer.on(type, (_, arg) => fn(arg));
   };
 contextBridge.exposeInMainWorld('desk', api);

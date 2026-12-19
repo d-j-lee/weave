@@ -1,9 +1,13 @@
 // Deliberately project metadata only. Terminal, diff and helper output never enter this text.
 (function (root, build) {
   if (typeof module === 'object')
-    module.exports = build(require('./worklist.js'), require('./criteria.js'));
-  else root.WeaveHandoff = build(root.WeaveWork, root.WeaveCriteria);
-})(globalThis, function (W, C) {
+    module.exports = build(
+      require('./worklist.js'),
+      require('./criteria.js'),
+      require('./oversight.js')
+    );
+  else root.WeaveHandoff = build(root.WeaveWork, root.WeaveCriteria, root.WeaveChecks);
+})(globalThis, function (W, C, O) {
   'use strict';
   const line = (s, n = 300) =>
     String(s || '')
@@ -85,6 +89,17 @@
         : line(repo.branch, 140) + ' · 변경 ' + repo.files.length + '개 파일'
     );
     add('위임 검토', line(review, 30));
+    const check = s.checks?.[0];
+    if (check)
+      add(
+        (example ? '예시 ' : '') + (check.runId ? '변경안 비교' : '작업 트리 검증'),
+        O.summary(check) +
+          ' · ' +
+          check.names.length +
+          '개 파일 · ' +
+          check.target.slice(0, 10) +
+          (O.scope(s) ? ' · ' + O.scope(s) : '')
+      );
     for (const [k, v] of plan(s)) add(k, v);
     add('확인 필요', '화면 표시와 검토 의견은 실제 테스트 결과와 따로 대조하세요.');
     return pieces.join('\n');

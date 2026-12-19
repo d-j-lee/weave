@@ -22,6 +22,9 @@ let diagnosing = false,
   opening = false;
 const origin = 'weave://desk/';
 const assets = {
+  '/oversight.js': ['core/oversight.js', 'text/javascript'],
+  '/verify.js': ['ui/verify.js', 'text/javascript'],
+  '/verify.css': ['ui/verify.css', 'text/css'],
   '/criteria.js': ['core/criteria.js', 'text/javascript'],
   '/criteria-ui.js': ['ui/criteria-ui.js', 'text/javascript'],
   '/handoff.js': ['core/handoff.js', 'text/javascript'],
@@ -249,6 +252,7 @@ async function open(slot, pilot = false) {
     dest.ws = new Workspace({
       cwd,
       base: app.getPath('userData'),
+      cipher: safeStorage,
       bin,
       cap: info,
       coachStore: require('./core/coach.cjs').preferences(
@@ -393,6 +397,59 @@ async function handle(slot, key, arg) {
       ws.coach.clear('AI 브리핑과 예약을 중단했습니다.');
       ws.update();
       return true;
+    case 'limits':
+      check(Number.isInteger(arg?.limit) && typeof arg?.strict === 'boolean');
+      if (
+        !confirm(
+          '이 프로젝트의 자동화 설정을 변경할까요?',
+          '최근 24시간 자동 호출 한도 ' +
+            arg.limit +
+            '회\n비교 검증 통과 필수 ' +
+            (arg.strict ? '사용' : '해제') +
+            '\n기존 예약을 해제합니다. 사용한 호출은 유지합니다. 자동 호출 수는 청구액 상한이 아닙니다.',
+          '변경'
+        )
+      )
+        return false;
+      return ws.setLimits(arg);
+    case 'reference':
+      return require('./core/pilot.cjs').reference(
+        ws,
+        () =>
+          isFront() &&
+          confirm(
+            '참조 변경안을 준비할까요?',
+            '실습용 고정 응답을 사용합니다. 모델 호출과 프로젝트 파일 변경은 없습니다. 기존 위임 검토는 교체됩니다.',
+            '준비'
+          )
+      );
+    case 'validate':
+      return ws.validation.execute(
+        arg,
+        (scope) =>
+          confirm(
+            scope.runId
+              ? '원본과 변경안의 코드를 각각 실행할까요?'
+              : '현재 코드를 복사해 테스트할까요?',
+            'Node.js 24 · node --test --test-isolation=none -- ' +
+              scope.entry +
+              '\n' +
+              scope.names.join('\n') +
+              '\n\n' +
+              scope.bytes +
+              ' bytes · ' +
+              scope.revision.slice(0, 12) +
+              (scope.runId ? ' → ' + scope.target.slice(0, 12) : '') +
+              '\n선택한 추적 파일의 별도 임시 사본에서 각 20초, 출력 1 MiB까지 실행합니다. 결과 집계와 상대 경로, 해시는 이 PC에 저장합니다.\n\n코드를 직접 실행합니다. 운영체제나 네트워크 격리를 제공하지 않습니다. 변경안을 포함해 직접 검토한 신뢰 가능한 코드에만 허용하세요.',
+            '실행'
+          ),
+        isFront
+      );
+    case 'ackValidation':
+      return ws.validation.acknowledge(arg);
+    case 'stopValidation':
+      ws.validation.cancel();
+      return true;
     case 'listScope':
       return [...(await catalog(bin.git, ws.cwd)).keys()];
     case 'delegate': {
@@ -424,6 +481,29 @@ async function handle(slot, key, arg) {
       return;
     case 'recheck':
       return ws.batch.refresh(arg);
+    case 'recover':
+      return ws.recovery.restore(
+        (names) =>
+          confirm(
+            '암호화된 적용 전 원본으로 복원할까요?',
+            names.join('\n') + '\n\n현재 변경안을 되돌리고 해시 일치 확인 후 복구본을 삭제합니다.',
+            '복원'
+          ),
+        isFront
+      );
+    case 'dropRecovery':
+      check(!ws.batch.locked);
+      if (
+        !confirm(
+          '적용 전 복구본만 삭제할까요?',
+          '현재 프로젝트 파일은 유지됩니다. 이 복구본으로는 더 이상 복원할 수 없습니다.',
+          '삭제'
+        )
+      )
+        return false;
+      ws.recovery.remove();
+      ws.update();
+      return true;
     case 'merge':
       return ws.batch.integrate(
         arg.id,
@@ -433,9 +513,13 @@ async function handle(slot, key, arg) {
           confirm(
             arg.reverse ? '적용을 되돌릴까요?' : '검토한 변경안을 파일에 적용할까요?',
             run.diffs.map((f) => f.name).join('\n') +
-              '\n\n작업 트리만 바꿉니다. 테스트는 실행하지 않았습니다. 커밋과 스테이징은 수행하지 않습니다.',
+              '\n\n작업 트리만 바꿉니다. 커밋과 스테이징은 수행하지 않습니다.' +
+              (arg.protect === true && !arg.reverse
+                ? '\n선택한 원본 전체를 이 PC에 암호화하여 보관합니다. 기존 복구본을 교체합니다.'
+                : ''),
             arg.reverse ? '되돌리기' : '패치 적용'
-          )
+          ),
+        arg.protect === true
       );
     case 'saveRun': {
       const r = ws.batch.match(arg);
@@ -474,7 +558,11 @@ async function handle(slot, key, arg) {
       return true;
     }
     case 'git': {
-      const [status] = await Promise.all([git.status(bin.git, ws.cwd), ws.checkCriteria()]);
+      const [status] = await Promise.all([
+        git.status(bin.git, ws.cwd),
+        ws.checkCriteria(),
+        ws.validation.refresh(),
+      ]);
       return status;
     }
     case 'criterionSource':
@@ -571,11 +659,13 @@ async function handle(slot, key, arg) {
       if (
         confirm(
           '이 프로젝트의 Weave 기록을 삭제할까요?',
-          '목표, 완료 기준과 근거, 할 일, 암호화한 변경안, 메모, 최근 세션 연결이 사라집니다. Claude Code 자체 기록과 코드는 유지됩니다.',
+          '목표, 완료 기준과 근거, 검증 기록, 한도, 복구본, 할 일, 암호화한 변경안, 메모, 최근 세션 연결이 사라집니다. Claude Code 자체 기록과 코드는 유지됩니다.',
           '삭제'
         )
       ) {
+        ws.recovery.remove();
         ws.journal.clear();
+        ws.validation.reset();
         ws.coach.end();
         ws.coach.since = 1;
         recall.remove(ws.archive);
@@ -644,7 +734,10 @@ app
     win.on('resize', fitFront);
     win.on('focus', () => {
       const ws = front?.ws;
-      if (ws && !quitting && !ws.batch.locked) void ws.checkCriteria();
+      if (ws && !quitting && !ws.batch.locked) {
+        void ws.checkCriteria();
+        void ws.validation.refresh();
+      }
     });
     ipcMain.handle('weave', async (e, key, arg) => {
       try {

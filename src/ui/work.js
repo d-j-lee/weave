@@ -527,6 +527,8 @@ const workUI = (() => {
         ['pulse', '복귀 요약', recap],
         ['target', '작업 목표 수정', () => edit('goal')],
         ['check', '완료 기준과 근거', criteriaUI.list],
+        ['test', '테스트 검증과 복구', () => go('validation')],
+        ['settings', '프로젝트 자동 호출 한도', verification.limits],
         ['pen', '판단 기록 남기기', () => edit('note')],
         ['terminal', '원본 터미널', () => go('term'), 'Alt 1'],
         ['branch', 'Git 변경 파일', () => go('git'), 'Alt 2'],

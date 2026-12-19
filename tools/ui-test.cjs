@@ -157,6 +157,55 @@ app.once('browser-window-created', (_, win) => {
       );
       await click('#openMonitor');
       const pilotPath = path.join(cwd, fs.readdirSync(cwd)[0]);
+      const pilotOriginal = fs.readFileSync(path.join(pilotPath, 'once.cjs'));
+      await click('#jumpTests');
+      await click('.projectLimit');
+      await click('#enforcePass');
+      await js("document.querySelector('#autoCap').value='3'");
+      await click('#actions .primary');
+      await until(
+        "!document.querySelector('#dialog').open && document.querySelector('.projectLimit').innerText.includes('통과 필수')"
+      );
+      assert.equal((await js('desk.init()')).state.policy.limit, 3);
+      await click('.runCurrent');
+      await until("document.querySelector('#testEntry')?.value==='once.test.cjs'");
+      await click('#actions .primary');
+      await until("document.querySelector('#validation').innerText.includes('실패 · 3/5')");
+      assert.equal((await js('desk.init()')).state.checks[0].result.code, 1);
+      await click('.fullResult');
+      await click('.ackValidation');
+      await until("!document.querySelector('#dialog').open");
+      assert.equal((await js('desk.init()')).state.checks[0].reviewed, true);
+      await click('#validation .pilotReference');
+      await until("!!document.querySelector('#judgment .enforceRun')");
+      assert(await js("document.querySelector('#judgment').textContent.includes('고정 응답')"));
+      await click('#judgment .enforceRun');
+      await until(
+        "!!document.querySelector('#dialog[open] #testEntry') && document.querySelector('#title').innerText.includes('변경안 비교 검증')"
+      );
+      await click('#actions .primary');
+      await until("document.querySelector('#validation').innerText.includes('통과 · 3/5 → 5/5')");
+      assert.deepEqual(fs.readFileSync(path.join(pilotPath, 'once.cjs')), pilotOriginal);
+      assert.equal((await js('desk.init()')).state.testMatch, 'original');
+      await click('#openBoard');
+      await until(
+        "document.querySelector('.judge-actions .primary')?.textContent.includes('변경안 적용')"
+      );
+      await click('.judge-actions .primary');
+      await click('#actions .primary');
+      await until("document.querySelector('#judgment').textContent.includes('적용 되돌리기')");
+      assert.notDeepEqual(fs.readFileSync(path.join(pilotPath, 'once.cjs')), pilotOriginal);
+      assert.equal((await js('desk.init()')).state.testMatch, 'target');
+      await click('.judge-actions .wide');
+      await click('#actions .primary');
+      await until(
+        "document.querySelector('.judge-actions .primary')?.textContent.includes('변경안 적용')"
+      );
+      assert.deepEqual(fs.readFileSync(path.join(pilotPath, 'once.cjs')), pilotOriginal);
+      await click('#openMonitor');
+      console.log(
+        'PASS real Node copies through Electron, project limits, reference comparison, explicit apply and reverse'
+      );
       await click('#goalChecks');
       await click('#actions .primary');
       await js("document.querySelector('.criteriaForm textarea').value='비공개 승인 조건'");
@@ -261,6 +310,12 @@ app.once('browser-window-created', (_, win) => {
       assert(!JSON.stringify(projects).includes('첫 폴더'));
       assert(!JSON.stringify(projects).includes(cwd));
       assert(await js("desk.note('백그라운드 기록').then(()=>false,()=>true)"));
+      assert(await js("desk.validate({}).then(()=>false,e=>e.message.includes('현재 프로젝트'))"));
+      assert(
+        await js(
+          "desk.limits({limit:0,strict:false}).then(()=>false,e=>e.message.includes('현재 프로젝트'))"
+        )
+      );
       assert(await js('desk.switchWork({id:"bad"}).then(()=>false,()=>true)'));
       const hostA = opened.get(fs.realpathSync(pilotPath));
       const hostB = opened.get(fs.realpathSync(second));
@@ -445,7 +500,12 @@ app.once('browser-window-created', (_, win) => {
       await click('#actions button:first-child');
       await click('#actions .primary');
       await until("document.querySelector('.diagnose')?.textContent.includes('PASS · 변경안')");
-      console.log('PASS integrated offline patch diagnostic through Electron');
+      assert(
+        await js("document.querySelector('.diagnose').textContent.includes('PASS · 비교와 복구')")
+      );
+      console.log(
+        'PASS integrated offline patch, comparison and recovery diagnostics through Electron'
+      );
       await click('#close');
       dialog.showOpenDialogSync = () => [second];
       await js('desk.open()');

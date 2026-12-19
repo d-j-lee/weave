@@ -19,6 +19,7 @@ window.makeExample = (index = 0) => {
     ['Stop', '', 2],
   ];
   const state = {
+    ...WeaveChecks.initial(),
     name: 'ledger-api',
     cwd: 'D:\\work\\ledger-api',
     active: true,
@@ -133,6 +134,7 @@ window.makeExample = (index = 0) => {
       push('Closed');
     },
     arm: (x) => {
+      if (x && !WeaveChecks.budget(state).left) throw Error('자동 호출 한도를 확인하세요.');
       state.armed = !!x;
       state.remaining = x || 0;
       state.expires = Date.now() + 30 * 60 * 1000;
@@ -195,7 +197,7 @@ window.makeExample = (index = 0) => {
         api.write('  예시 편집 턴을 마쳤습니다.\r\n');
         if (state.armed && Date.now() < state.expires) {
           state.armed = --state.remaining > 0;
-          api.review({ role: 'review', request: '예약된 검토' });
+          if (charge('review')) api.review({ role: 'review', request: '예약된 검토' });
         }
       } else if (cmd === '/status')
         api.write('  변경 4개 · 병렬 요청 검증 필요 · 행위는 모두 예시입니다.\r\n');
@@ -242,9 +244,29 @@ window.makeExample = (index = 0) => {
     emit();
     return true;
   };
+  const charge = (kind) => {
+    const b = WeaveChecks.budget(state);
+    if (!b.left) return false;
+    state.policy.charges = [...b.charges, { time: Date.now(), kind }];
+    if (b.left === 1) {
+      state.remaining = coach.remaining = 0;
+      state.armed = coach.investigation = false;
+    }
+    return true;
+  };
+  api.limits = async ({ strict, limit }) => {
+    cancel();
+    state.armed = false;
+    state.remaining = 0;
+    state.policy = { ...state.policy, strict, limit };
+    push('Limits');
+    return true;
+  };
   api.reserveCoach = async (a) => {
     const n = a?.n || 0;
     if (n && WeaveCriteria.summary(state).hold) throw Error('완료 기준을 확인한 뒤 예약하세요.');
+    if (n && WeaveChecks.hold(state)) throw Error('테스트 결과를 확인한 뒤 예약하세요.');
+    if (n && !WeaveChecks.budget(state).left) throw Error('자동 호출 한도를 확인하세요.');
     if (secondary && n) throw Error('예약 재생 예시는 ledger-api에서 사용할 수 있습니다.');
     coach.investigation = !!a?.investigation;
     coach.remaining = n;
@@ -253,6 +275,7 @@ window.makeExample = (index = 0) => {
     return true;
   };
   api.briefCoach = async (excerpt, automatic = false) => {
+    if (automatic && (WeaveChecks.hold(state) || !charge('coach'))) return false;
     const ticket = ++reply;
     coach.status = 'working';
     coach.result = null;
@@ -292,7 +315,7 @@ window.makeExample = (index = 0) => {
               .slice(0, 790),
     };
     coach.status = 'done';
-    if (automatic && fail && coach.investigation && send === 'prepare') {
+    if (automatic && fail && coach.investigation && send === 'prepare' && charge('follow')) {
       coach.investigation = false;
       const result = coach.result;
       result.helper = await api.review({
@@ -481,7 +504,26 @@ window.makeExample = (index = 0) => {
   api.listScope = async () => changes.map((x) => x[1]);
   api.criterionSource = async (name) => ({ name, revision: '7d9c3e198c03'.padEnd(64, '0') });
   api.criterion = async (cmd) => {
-    const source = cmd.source ? await api.criterionSource(cmd.source.name) : undefined;
+    const proof = state.checks[0];
+    if (
+      cmd.proof &&
+      (!proof ||
+        proof.id !== cmd.proof ||
+        proof.status !== 'passed' ||
+        (proof.runId && !api.run?.applied))
+    )
+      throw Error('현재 코드가 테스트 통과본과 다릅니다.');
+    const source = cmd.proof
+      ? {
+          id: proof.id,
+          revision: proof.target,
+          names: proof.names,
+          total: proof.result.total,
+          time: proof.time,
+        }
+      : cmd.source
+        ? await api.criterionSource(cmd.source.name)
+        : undefined;
     if (cmd.op === 'verified' && ['approval', 'busy'].includes(state.phase))
       throw Error('세션 입력 대기 후 확인하세요.');
     state.criteria = WeaveCriteria.modify(state, cmd, () => crypto.randomUUID(), source);
@@ -489,10 +531,35 @@ window.makeExample = (index = 0) => {
     push('Criterion', '', '', cmd.op);
     return true;
   };
-  api.changed = () => {
+  api.changed = (applied) => {
+    const x = state.checks?.[0];
+    if (x?.result) {
+      const target = (applied ? 'b' : 'a').repeat(64);
+      state.testMatch = x.target === target ? 'target' : x.revision === target ? 'original' : '';
+      if (!state.testMatch) {
+        x.status = 'stale';
+        x.reviewed = false;
+      }
+    }
     state.criteria = WeaveCriteria.invalidate(state.criteria, 'patch');
     cancel();
     emit();
+  };
+  api.testEvent = (record, panel, kind) => {
+    state.checks = [record, ...state.checks.filter((x) => x.id !== record.id)].slice(0, 8);
+    state.testPanel = panel;
+    state.testMatch = record.result ? (record.runId ? 'original' : 'target') : '';
+    if (WeaveChecks.attention(state)) cancel();
+    if (kind) push(kind);
+    else emit();
+  };
+  api.ackValidation = async ({ id, status }) => {
+    const x = state.checks?.[0];
+    if (x?.id !== id || x.status !== status || !WeaveChecks.attention(state))
+      throw Error('최근 검증을 다시 확인하세요.');
+    x.reviewed = true;
+    push('CheckReviewed');
+    return true;
   };
   api.secondary = secondary;
   api.inspect = () => structuredClone(state);
@@ -516,6 +583,7 @@ window.makeExample = (index = 0) => {
   };
   const resetAll = api.forget;
   api.forget = () => {
+    Object.assign(state, WeaveChecks.initial(), { testPanel: null, testMatch: '' });
     state.tasks = [];
     state.criteria = [];
     api.screen = '';

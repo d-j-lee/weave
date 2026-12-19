@@ -781,6 +781,9 @@ const monitor = (() => {
       c,
       follow?.status,
       state.criteria,
+      state.checks?.[0],
+      state.testMatch,
+      state.policy,
       actionView,
       paused,
       !!fixed,
@@ -822,6 +825,7 @@ const monitor = (() => {
       label((c.override ? '세션' : '전역') + ' · ' + modeLabel[pol.mode], 'setting-label')
     );
     body.append(caption);
+    if (state.checks?.length && a.code !== 'hold') body.append(verification.signal());
     if (fixed)
       body.append(
         node('small', 'notice', '출력은 고정되어 있습니다. 브리핑은 현재 상태를 따릅니다.')
@@ -971,7 +975,10 @@ const monitor = (() => {
       (!ai || r.draft) &&
       !(r && ['wait', 'human'].includes(r.decision))
     ) {
-      const prepared = !gap.hold && (ai ? r.decision === 'prepare' && a.ready : a.auto);
+      const prepared =
+        !WeaveChecks.hold(state) &&
+        !gap.hold &&
+        (ai ? r.decision === 'prepare' && a.ready : a.auto);
       actions.append(
         action(
           prepared ? '준비된 초안 검토' : '전달 초안 작성',
@@ -1106,6 +1113,24 @@ const monitor = (() => {
       'primary'
     );
     const inputs = [hint, area, excerpt];
+    if (state.checks?.length) {
+      const summary = WeaveChecks.excerpt(state);
+      const add = action(
+        '테스트 집계 추가 · 이름과 경로 제외',
+        () => {
+          const next = [area.value, summary].filter(Boolean).join('\n');
+          if (next.length > 1600) {
+            add.textContent = '발췌를 줄인 뒤 다시 눌러 주세요';
+            return;
+          }
+          area.value = next;
+          add.disabled = true;
+        },
+        'tiny addTestSummary',
+        'test'
+      );
+      inputs.push(add);
+    }
     if (state.criteria?.length) {
       const add = action(
         '완료 기준 추가 · 내용과 상태만',
@@ -1182,7 +1207,11 @@ const monitor = (() => {
         repo.files.length
       );
       const gap = WeaveCriteria.summary(state);
-      const eligible = !gap.hold && mode.value === 'prepare' && !L.abstain(proposed);
+      const eligible =
+        WeaveChecks.budget(state).left &&
+        !gap.hold &&
+        mode.value === 'prepare' &&
+        !L.abstain(proposed);
       amount.disabled =
         !eligible ||
         !state.active ||
@@ -1262,6 +1291,13 @@ const monitor = (() => {
           'tiny'
         )
       );
+    const quota = WeaveChecks.budget(state);
+    const projectLimit = action(
+      '프로젝트 한도 · ' + quota.left + ' / ' + quota.limit + '회 남음',
+      verification.limits,
+      'tiny',
+      'bolt'
+    );
     buttons.push(save);
     modal(
       '개입 방향과 범위',
@@ -1275,6 +1311,7 @@ const monitor = (() => {
         row('상주 AI 브리핑', amount),
         extra,
         armNote,
+        projectLimit,
       ],
       buttons
     );

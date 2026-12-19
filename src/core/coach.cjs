@@ -5,6 +5,7 @@ const { check } = require('./policy.cjs');
 const { signal, matches, abstain, policy, defaults, safe } = require('./lens.js');
 const { EVENTS, TOOLS } = require('./hook.cjs');
 const C = require('./criteria.js');
+const O = require('./oversight.js');
 const schema = {
   type: 'object',
   additionalProperties: false,
@@ -169,6 +170,8 @@ class Coach {
       '자동 준비를 선택하고 개입 방향을 확인하세요.'
     );
     check(typeof investigation === 'boolean' && (!investigation || w.cap.review));
+    check(O.budget(w.journal.data).left, '프로젝트의 자동 호출 한도를 확인하세요.');
+    check(!O.hold(w.journal.data), '테스트 검증에서 결과를 확인한 뒤 예약하세요.');
     const gap = C.summary(w.journal.data);
     check(!gap.hold, gap.hold + ' 자동 브리핑을 보류합니다.');
     if (!ask({ goal: w.journal.data.goal, ...this.current, investigation }, n)) return false;
@@ -227,6 +230,11 @@ class Coach {
       w.update();
       return;
     }
+    if (O.hold(w.journal.data)) {
+      this.clear('테스트 검증을 확인한 뒤 다시 예약하세요.');
+      w.update();
+      return;
+    }
     if (C.summary(w.journal.data).hold) {
       this.clear('완료 기준에 따라 AI 예약을 해제했습니다.');
       w.update();
@@ -269,7 +277,7 @@ class Coach {
     this.status = 'working';
     w.update();
     try {
-      if (automatic && w.journal.data.criteria?.some((c) => c.source)) {
+      if (automatic && w.journal.data.criteria?.some((c) => c.source || c.proof)) {
         await w.checkCriteria();
         w.drain();
         if (this.controller !== task || w.disposed) return false;
@@ -284,11 +292,16 @@ class Coach {
           return false;
         }
       }
+      if (automatic && (O.hold(w.journal.data) || (w.consume && !w.consume('coach')))) {
+        this.clear('프로젝트 자동 호출 한도 또는 상태 변경으로 브리핑을 중단했습니다.');
+        w.update();
+        return false;
+      }
       const res = await this.invoke(prompt(input), task.signal);
       if (this.controller !== task || w.disposed) return false;
       const data = report(res.data);
       if (automatic) {
-        if (w.journal.data.criteria?.some((c) => c.source)) await w.checkCriteria();
+        if (w.journal.data.criteria?.some((c) => c.source || c.proof)) await w.checkCriteria();
         w.drain();
         if (this.controller !== task || w.disposed) return false;
       }
@@ -311,6 +324,7 @@ class Coach {
       if (input.allowInvestigation && data.decision === 'prepare' && data.follow !== 'none') {
         const valid = () =>
           !task.signal.aborted &&
+          !O.hold(w.journal.data) &&
           !C.summary(w.journal.data).hold &&
           !w.closing &&
           !w.disposed &&
@@ -322,6 +336,7 @@ class Coach {
           !!sourceTurn &&
           signal(this.events).turn === sourceTurn;
         if (
+          !O.budget(w.journal.data).left ||
           !valid() ||
           [...w.helpers.values()].some((h) => h.status === 'running') ||
           w.batch.active

@@ -21,8 +21,22 @@ jobs:
       - run: npm run smoke:windows
       - run: npm run pack:win
       - run: npm run verify:win
+      - name: Check the unpacked Windows release in a fresh profile
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $archive = Join-Path $PWD 'dist/Weave-Windows-x64.zip'
+          [IO.Compression.ZipFile]::CreateFromDirectory((Join-Path $PWD 'dist/Weave'), $archive, [IO.Compression.CompressionLevel]::Optimal, $true)
+          ./tools/check-window.ps1 -Archive $archive
+          $files = Get-FileHash -Algorithm SHA256 -LiteralPath @($archive, (Join-Path $PWD 'dist/Weave-Preview.html'))
+          $files | ForEach-Object { $_.Hash.ToLowerInvariant() + '  ' + [IO.Path]::GetFileName($_.Path) } | Set-Content ./dist/SHA256SUMS.txt -Encoding ascii
       - uses: actions/upload-artifact@v4
         with:
           name: Weave-unsigned-windows-x64
-          path: dist/Weave/
+          path: |
+            dist/Weave-Windows-x64.zip
+            dist/Weave-Preview.html
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+          compression-level: 0
           retention-days: 7

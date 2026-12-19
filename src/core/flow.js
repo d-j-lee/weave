@@ -240,6 +240,7 @@
       repair = false,
       prior = null,
       feedback = '',
+      reference = null,
       cap = 1,
     }) {
       ensure(!this.running, '이미 실행 중인 작업이 있습니다.');
@@ -275,6 +276,7 @@
         status: 'running',
         controller: new AbortController(),
         started: this.now(),
+        reference: !!reference,
         calls: 0,
         spent: 0,
         unpriced: 0,
@@ -295,17 +297,12 @@
         const n = r.nodes[key];
         n.state = 'running';
         n.begin = this.now();
-        r.calls++;
+        if (!reference) r.calls++;
         this.emit();
         try {
-          const response = await this.call(
-            key,
-            prompt(key, ctx),
-            schema(key),
-            r.controller.signal,
-            cap,
-            ctx
-          );
+          const response = reference
+            ? { data: reference(key), cost: 0 }
+            : await this.call(key, prompt(key, ctx), schema(key), r.controller.signal, cap, ctx);
           guard();
           if (Number.isFinite(response.cost) && response.cost >= 0) {
             n.cost = response.cost;

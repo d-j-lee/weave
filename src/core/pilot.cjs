@@ -63,4 +63,58 @@ async function createPilot(parent, git) {
     throw Error('실습 초기화에 실패했습니다. 생성된 폴더를 확인하세요. ' + cwd);
   }
 }
-module.exports = { createPilot, seed };
+// Reserved for folders created in this session. The same normal review, Git and
+// merge guards run without a model. The comparison must pass before applying.
+async function reference(w, ask) {
+  check(w.pilot, '새로 만든 실습 저장소에서만 사용할 수 있습니다.');
+  const raw = await fs.readFile(path.join(__dirname, '../pilot/once.cjs'), 'utf8');
+  const original = raw.replace(/\r\n/g, '\n');
+  const before =
+    '    const value = await charge(key);\n    results.set(key, value);\n    return value;';
+  const after = [
+    '    const pending = Promise.resolve().then(() => charge(key));',
+    '    results.set(key, pending);',
+    '    try {',
+    '      return await pending;',
+    '    } catch (error) {',
+    '      results.delete(key);',
+    '      throw error;',
+    '    }',
+  ].join('\n');
+  function fixed(key) {
+    if (key === 'plan')
+      return {
+        summary: '실습 · 진행 중인 요청을 같은 키로 공유합니다.',
+        steps: ['호출 전 Promise 보관', '실패한 키 삭제'],
+        criteria: ['같은 키로 동시 요청 8건에서 호출 1회', '실패 후 재시도 가능'],
+      };
+    if (key === 'build')
+      return {
+        summary: '참조 구현 · 결과를 기다리기 전에 Promise를 등록합니다.',
+        edits: [{ file: 'once.cjs', before, after }],
+      };
+    return {
+      summary:
+        key === 'verify'
+          ? '동시 요청과 실패 공유를 테스트하세요.'
+          : '참조 구현 · 단일 프로세스의 메모리에서만 공유합니다.',
+      verdict: 'clear',
+      file: 'once.cjs',
+      line: 9,
+      evidence: '외부 작업이 시작되기 전에 진행 중인 Promise를 저장합니다.',
+      action: '동일한 테스트 5건으로 원본과 변경안을 비교하세요.',
+    };
+  }
+  return w.batch.launch(
+    { ...seed, cap: 0.5 },
+    (snap) => {
+      check(
+        snap.files[0].content === original,
+        '실습 원본이 바뀌었습니다. 참조 구현을 중단합니다.'
+      );
+      return ask();
+    },
+    fixed
+  );
+}
+module.exports = { createPilot, seed, reference };

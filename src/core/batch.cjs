@@ -390,8 +390,8 @@ class Batch {
   snapshot(names) {
     return capture(this.ws.bin.git, this.ws.cwd, names);
   }
-  async launch(req, confirm) {
-    check(!this.active, '실행 중인 위임 작업이 있습니다.');
+  async launch(req, confirm, reference = null) {
+    check(!this.active && !this.ws.validation?.busy, '실행 중인 위임 또는 검증이 있습니다.');
     this.busy = true;
     try {
       const prior = req.previous ? this.match(req.previous) : null;
@@ -411,6 +411,7 @@ class Batch {
       if (!confirm(snap, (repair ? 9 : 5) * cap)) return false;
       const run = this.engine.execute({
         id: randomUUID(),
+        reference,
         goal,
         rules,
         files: snap.files,
@@ -444,7 +445,7 @@ class Batch {
     }
     return !stale;
   }
-  async integrate(id, reverse, ask) {
+  async integrate(id, reverse, ask, protect = false) {
     const r = this.match(id);
     check(
       !this.active &&
@@ -458,6 +459,7 @@ class Batch {
     check(r.verdict === 'clear' && r.applied === reverse, '검토 중인 변경안은 적용할 수 없습니다.');
     check(
       !this.ws.pty &&
+        !this.ws.validation?.busy &&
         !this.ws.coach?.busy &&
         ![...this.ws.helpers.values()].some((h) => h.status === 'running'),
       '실행 중인 세션과 보조 작업을 먼저 종료하세요.'
@@ -466,6 +468,7 @@ class Batch {
     try {
       const original = reverse ? r.after : r.revision;
       const verify = async () => {
+        if (!reverse) await this.ws.validation?.canApply(r);
         const current = await this.snapshot(r.names);
         if (current.revision !== original) {
           r.stale = true;
@@ -473,11 +476,16 @@ class Batch {
           throw Error('선택한 파일이나 Git 기준이 바뀌었습니다. 적용을 중단했습니다.');
         }
         check(!this.ws.disposed && !this.ws.pty, '세션 상태가 바뀌었습니다.');
+        return current;
       };
       await verify();
       await apply(this.ws.bin.git, this.ws.cwd, r.patch, reverse, true);
       if (!ask(r)) return false;
-      await verify();
+      const approved = await verify();
+      if (protect && !reverse) {
+        this.ws.recovery.save(r, approved);
+        await verify();
+      }
       await apply(this.ws.bin.git, this.ws.cwd, r.patch, reverse, false);
       this.ws.invalidateCriteria?.('patch');
       r.applied = !reverse;
@@ -488,6 +496,8 @@ class Batch {
         result.files.every((f, i) => f.hash === hashes[i]),
         '작업 트리에 변경을 반영했지만 사후 검증이 일치하지 않습니다. Git에서 직접 확인하세요.'
       );
+      if (reverse && this.ws.recovery?.info?.target === original) this.ws.recovery.remove();
+      await this.ws.validation?.refresh(true);
       r.after = reverse ? null : result.revision;
       r.stale = false;
       this.ws.record('Note', {
@@ -514,6 +524,7 @@ class Batch {
 module.exports = {
   Batch,
   rehearse,
+  fingerprint,
   capture,
   catalog,
   revisions,

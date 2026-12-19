@@ -1,0 +1,284 @@
+#monitor.no-project #validation,
+#monitor.full-tool[data-tool='validation'] #center .panel:not(#validation) {
+  display: none;
+}
+#monitor.full-tool #validation {
+  overflow: auto;
+}
+#monitor #validation {
+  background: #11171e;
+  border-bottom: 1px solid var(--line);
+}
+#validation .tools {
+  padding: 6px var(--pad);
+  min-height: 46px;
+  gap: 10px;
+}
+#validation .tools > i,
+#validation .runCurrent,
+.vReport .ok,
+.vPrevious .ok,
+#monitor .testSignal.ok {
+  color: var(--accent);
+}
+.vReport .bad,
+.vPrevious .bad,
+#monitor .testSignal.bad,
+.vError {
+  color: #ffab99;
+}
+.vReport .pending,
+.vPrevious .pending,
+#monitor .testSignal.pending {
+  color: var(--amber);
+}
+.vBody {
+  padding: 0 var(--pad) 16px;
+}
+#monitor .vBody p {
+  font-size: 13px;
+  margin: 4px 0 10px;
+  color: #b5c2d1;
+}
+.vReport {
+  padding: 14px 16px;
+  border: 1px solid #313c49;
+  border-radius: 9px;
+  background: #151d26;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.vHeading,
+.vTools {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex-wrap: wrap;
+}
+.vHeading {
+  justify-content: space-between;
+  font-size: 12px;
+  color: #9eafc1;
+}
+.vState {
+  font-size: 16px;
+  letter-spacing: -0.02em;
+}
+.vHeading b {
+  font-weight: 600;
+  color: #d9e4ee;
+}
+.vScores {
+  display: flex;
+  gap: 24px;
+  flex-wrap: wrap;
+  margin-block: 13px 8px;
+}
+.vScore {
+  flex: 1;
+  min-width: 148px;
+}
+.vBar {
+  display: flex;
+  height: 6px;
+  border-radius: 4px;
+  overflow: hidden;
+  background: #11161c;
+  margin: 7px 0;
+}
+.vBar .good {
+  background: #71dcb6;
+}
+.vBar .bad {
+  background: #f79581;
+}
+.vBar .skip {
+  background: #be9a69;
+}
+.vScore small,
+.vEntry,
+.vCase small {
+  color: #96a7b9;
+  font-size: 11px;
+}
+.vEntry {
+  display: block;
+  font-family: var(--mono);
+  margin-block: 8px;
+}
+.vTools {
+  margin-top: 8px;
+  gap: 4px;
+}
+.vTools .tiny {
+  font-size: 12px;
+  padding: 5px 7px;
+}
+.vTools .projectLimit {
+  margin-left: auto;
+}
+.vCases {
+  margin-top: 10px;
+  max-height: 360px;
+  overflow: auto;
+}
+.vCase {
+  border-top: 1px solid #2c3540;
+  padding: 6px 0;
+  font-size: 12px;
+}
+.vCase summary {
+  cursor: pointer;
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+}
+.vCase summary:after {
+  content: '⌄';
+  color: var(--muted);
+  margin-left: auto;
+}
+.vCase[open] summary:after {
+  transform: rotate(180deg);
+}
+.vCase summary b {
+  min-width: 70px;
+  flex: none;
+  font-weight: 550;
+}
+.vCase span {
+  color: #d3dce6;
+  min-width: 0;
+}
+.vError,
+.vScope {
+  display: block;
+  max-height: 24dvh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  font: 12px/1.55 var(--mono);
+}
+.vScope {
+  color: #adc0d5;
+}
+.vError:empty {
+  display: none;
+}
+.vRunning {
+  color: var(--accent);
+}
+#dialog:has(.vForm, .vReport, .vHistory) {
+  width: min(600px, 95vw);
+  max-height: 92dvh;
+  overflow: auto;
+}
+#dialog:has(.pilotReference) .actions {
+  flex-wrap: wrap;
+}
+.vForm,
+.vPick,
+.vHistory {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.vForm p {
+  margin: 0;
+}
+.vForm select,
+.vForm input[type='search'] {
+  width: 100%;
+  min-width: 0;
+}
+.vPick {
+  gap: 3px;
+  max-height: 28dvh;
+  overflow: auto;
+  padding: 8px;
+  border: 1px solid var(--line);
+  background: #111821;
+  border-radius: 7px;
+}
+.testAttach {
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  padding-block: 5px;
+  cursor: pointer;
+}
+.testAttach input {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  accent-color: var(--accent);
+}
+#monitor .testSignal {
+  width: 100%;
+  text-align: left;
+  justify-content: flex-start;
+  font-size: 12px;
+  background: #151f29;
+  border-color: #2b3948;
+  padding: 6px 8px;
+  margin-bottom: 10px;
+  white-space: normal;
+}
+.vPrevious {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 10px;
+  text-align: left;
+}
+.vPrevious span {
+  text-align: right;
+  font-size: 12px;
+}
+.vPrevious small {
+  grid-column: 1/-1;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+#monitor #testScore {
+  color: var(--accent);
+}
+@media (max-width: 1180px) {
+  #monitor #dockBar button[data-tab] {
+    padding-inline: 6px;
+    gap: 5px;
+  }
+}
+@media (max-width: 720px) {
+  #monitor #testScore {
+    display: none;
+  }
+  #monitor #dockBar button[data-tab] {
+    padding-inline: 4px;
+    gap: 4px;
+    font-size: 11px;
+  }
+  #validation .tools {
+    gap: 4px;
+    flex-wrap: wrap;
+    height: auto;
+  }
+  #validation .tools .tiny {
+    font-size: 11px;
+    padding-inline: 3px;
+  }
+  #validation .tools > i {
+    display: none;
+  }
+  .vTools .projectLimit {
+    margin-left: 0;
+  }
+}
+.vMatch {
+  display: block;
+  font-size: 12px;
+  margin-top: 5px;
+}

@@ -18,7 +18,8 @@ async function run() {
   const { selfTest } = fromApp('./src/core/selftest.cjs');
   const report = await selfTest(binaries(), {}, safeStorage);
   console.log(report);
-  assert.equal(report.split('\n').filter((s) => s.startsWith('PASS')).length, 2);
+  assert.equal(report.split('\n').filter((s) => s.startsWith('PASS')).length, 3);
+  assert(report.includes('암호화 복구본 다시 열기') && report.includes('원본 일치'));
 }
 app
   .whenReady()

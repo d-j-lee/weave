@@ -1,9 +1,12 @@
 // The screen is a reading aid only. Neither permission nor tool completion is inferred from text.
 (function (root, build) {
-  const lib = build(typeof module === 'object' ? require('./criteria.js') : root.WeaveCriteria);
+  const lib =
+    typeof module === 'object'
+      ? build(require('./criteria.js'), require('./oversight.js'))
+      : build(root.WeaveCriteria, root.WeaveChecks);
   if (typeof module === 'object' && module.exports) module.exports = lib;
   else root.WeaveLens = lib;
-})(globalThis, (C) => {
+})(globalThis, (C, O) => {
   'use strict';
   const defaults = () => ({ mode: 'suggest', trigger: 'risk', direction: '' });
   const safe = (s, n = 200) =>
@@ -344,7 +347,19 @@
         action = '통과한 테스트가 미확인 기준 중 어디까지 다루는지 실제 입력과 결과로 확인하세요.';
       }
     }
+    const lastTest = s.checks?.[0];
+    const verificationHold = O.hold(s);
+    if (verificationHold && !hold && ready && !hasRisk) {
+      action =
+        lastTest.status === 'failed'
+          ? '실패한 테스트의 입력과 기대값을 비교하고 수정 범위를 먼저 정하세요.'
+          : lastTest.status === 'running'
+            ? '복사본 검증이 끝날 때까지 결과를 기다리세요.'
+            : '검증 대상과 실행 환경을 다시 확인한 뒤 같은 테스트를 실행하세요.';
+      alt = '검증에서 확인하지 못한 항목을 인계문에 남기세요.';
+    }
     const auto =
+      !verificationHold &&
       !gap.hold &&
       p.mode === 'prepare' &&
       !hold &&

@@ -1,9 +1,13 @@
 // Shared deterministic projection. Never pass a workspace or an event payload to other renderers.
 (function (root, build) {
   if (typeof module === 'object')
-    module.exports = build(require('./lens.js'), require('./criteria.js'));
-  else root.WeaveWork = build(root.WeaveLens, root.WeaveCriteria);
-})(globalThis, function (lens, C) {
+    module.exports = build(
+      require('./lens.js'),
+      require('./criteria.js'),
+      require('./oversight.js')
+    );
+  else root.WeaveWork = build(root.WeaveLens, root.WeaveCriteria, root.WeaveChecks);
+})(globalThis, function (lens, C, O) {
   'use strict';
   const limit = 5;
   function attention(s, run) {
@@ -29,9 +33,16 @@
         'monitor',
         '최근 턴에 실패 기록이 있습니다. 출력과 재실행 결과를 대조하세요.'
       );
+    const issue = O.attention(s);
+    if (issue)
+      return result(1, issue, 'validation', '최근 검증 결과와 대상 코드의 상태를 확인하세요.');
+    if (s.checks?.[0]?.status === 'running')
+      return result(4, '검증 중', 'validation', '검증 진행 상황을 확인하세요.');
     if (run?.status === 'ready' && !run.applied) {
       if (run.verdict === 'block' || !run.patchOK)
         return result(1, '적용 차단', 'board', '검토 근거와 적용 조건을 확인하세요.');
+      if (O.gate(s, run))
+        return result(2, '비교 검증 필요', 'board', '같은 테스트로 원본과 변경안을 비교하세요.');
       return result(2, '변경안 검토', 'board', '원본과 변경안을 대조한 뒤 적용 여부를 결정하세요.');
     }
     const gap = C.summary(s);

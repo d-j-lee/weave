@@ -2,12 +2,12 @@
   "name": "weave-cc-win",
   "productName": "Weave",
   "description": "Windows workspace for interactive Claude Code sessions",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "private": true,
   "license": "UNLICENSED",
   "main": "src/main.cjs",
   "engines": {
-    "node": ">=22.12"
+    "node": "24.x"
   },
   "scripts": {
     "start": "electron .",

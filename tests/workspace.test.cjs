@@ -213,6 +213,10 @@ test('observed turn through a real JSON child process to the scoped read-only he
   child.stdout.end(JSON.stringify({ result: 'PRIVATE_HELPER' }));
   child.emit('close', 0);
   assert.equal(desk.helpers.get(desk.coach.result.helper).status, 'done');
+  assert.deepEqual(
+    desk.snapshot().policy.charges.map((c) => c.kind),
+    ['coach', 'follow']
+  );
   assert.equal(proc.written, undefined);
   const log = fs.readFileSync(desk.journal.file, 'utf8');
   assert(!/DO_NOT_SEND_THIS|예외 먼저|DRAFT_ONLY|PRIVATE_HELPER/.test(log));
@@ -263,4 +267,56 @@ test('editing a criterion aborts the in-flight advisor and suppresses late inves
   assert.equal(c.snapshot().result, null);
   assert.equal(c.snapshot().remaining, 0);
   assert.equal(children.length, 0);
+});
+test('concurrent automatic jobs share one remaining call, while manual actions stay independent', async (t) => {
+  const { desk, post, children } = setup(t);
+  desk.start(dims);
+  post({ kind: 'SessionStart' });
+  desk.setLimits({ strict: false, limit: 1 });
+  desk.arm(true, 3);
+  const ids = await Promise.all([
+    desk.review('review', 'one', true),
+    desk.review('test', 'two', true),
+  ]);
+  assert.deepEqual(ids.map((id) => desk.helpers.get(id).status).sort(), ['cancelled', 'running']);
+  assert.equal(children.length, 1);
+  assert.equal(desk.auto.armed, false);
+  assert.throws(() => desk.arm(true), /한도/);
+  children[0].emit('close', 1);
+  assert.deepEqual(
+    desk.snapshot().policy.charges.map((x) => x.kind),
+    ['review']
+  );
+  await desk.review('review', 'manual');
+  assert.equal(children.length, 2);
+  assert.equal(desk.snapshot().policy.charges.length, 1);
+  children[1].emit('close', 1);
+});
+test('changing limits invalidates queued automatic work and negative test evidence holds reserved advice', async (t) => {
+  const { desk, post, children } = setup(t);
+  desk.cap.batch = true;
+  desk.start(dims);
+  post({ kind: 'SessionStart' });
+  const request = desk.review('review', 'one', true);
+  desk.setLimits({ strict: false, limit: 3 });
+  assert.equal(desk.helpers.get(await request).status, 'cancelled');
+  assert.equal(children.length, 0);
+  desk.coach.configure({
+    scope: 'session',
+    policy: { mode: 'prepare', trigger: 'turn', direction: '변경 검토' },
+  });
+  let calls = 0;
+  desk.coach.invoke = async () => {
+    calls++;
+    throw Error('Unexpected');
+  };
+  desk.coach.reserve(1, () => true);
+  desk.journal.set({ checks: [{ id: '1', status: 'failed' }] });
+  post({ kind: 'UserPromptSubmit' });
+  post({ kind: 'Stop' });
+  await tick();
+  assert.equal(calls, 0);
+  assert.equal(desk.coach.arm, null);
+  assert.throws(() => desk.coach.reserve(1, () => true), /검증/);
+  assert.equal(desk.snapshot().policy.charges.length, 0);
 });

@@ -18,7 +18,9 @@ window.attachScenario = function (api) {
     },
     {
       name: test,
-      content: ['describe("authorize", () => {', '  beforeEach(resetGateway);', '});', ''].join('\n'),
+      content: ['describe("authorize", () => {', '  beforeEach(resetGateway);', '});', ''].join(
+        '\n'
+      ),
     },
   ];
   const initial = {
@@ -168,7 +170,7 @@ window.attachScenario = function (api) {
   const id = () => Math.random().toString(16).slice(2, 10);
   api.onflow = (f) => (cb = f);
   api.prepare = async () => {
-    if(engine.current) return view(engine.current);
+    if (engine.current) return view(engine.current);
     quick = true;
     await engine.execute({ ...initial, id: '8a42bc17', revision: '7d9c3e198c03', files });
     quick = false;
@@ -183,7 +185,80 @@ window.attachScenario = function (api) {
     return view(r);
   };
   api.listScope = async () => initial.names;
+  let running = null;
+  api.stopValidation = () => {
+    if (running) running.stop = true;
+  };
+  api.validate = async ({ runId, names, entry }) => {
+    if (running || engine.running) throw Error('기존 실행을 먼저 마치세요.');
+    const r = engine.current,
+      mode = !!runId;
+    if (mode && r?.id !== runId) throw Error('최신 검토를 다시 선택하세요.');
+    const task = (running = {});
+    const success = mode ? r.verdict === 'clear' : !!r?.applied;
+    const item = {
+      id: crypto.randomUUID(),
+      runId,
+      names,
+      entry,
+      time: Date.now(),
+      revision: (!mode && success ? 'b' : 'a').repeat(64),
+      target: (mode || success ? 'b' : 'a').repeat(64),
+      status: 'running',
+    };
+    if (mode) {
+      r.checkId = item.id;
+      engine.emit();
+    }
+    const panel = { id: item.id, phase: mode ? '원본 실행' : '현재 코드 실행', rows: [] };
+    api.testEvent(item, panel, 'CheckStarted');
+    await new Promise((r) => setTimeout(r, 560));
+    if (!task.stop && mode) {
+      panel.phase = '변경안 실행';
+      api.testEvent(item, panel);
+      await new Promise((r) => setTimeout(r, 560));
+    }
+    panel.phase = '';
+    if (task.stop) item.status = 'cancelled';
+    else {
+      const meta = (ok) => ({
+        total: 5,
+        passed: ok ? 5 : 3,
+        failed: ok ? 0 : 2,
+        skipped: 0,
+        node: '24.24.0',
+        elapsed: ok ? 136 : 154,
+        code: ok ? 0 : 1,
+      });
+      if (mode) {
+        item.before = meta(false);
+        item.delta = { fixed: success ? 2 : 0, regressed: 0, missing: 0, added: 0 };
+      }
+      item.result = meta(success);
+      item.status = success ? 'passed' : 'failed';
+      panel.rows = [
+        '동일 키 동시 요청의 승인 횟수',
+        '실패 결과 공유와 재시도',
+        '순차 재호출',
+        '서로 다른 키 처리',
+        '기존 승인값 보존',
+      ].map((name, i) => ({
+        name,
+        line: 42 + i * 5,
+        ms: 20 + i,
+        prior: mode ? (i < 2 ? 'fail' : 'pass') : '',
+        state: success || i >= 2 ? 'pass' : 'fail',
+        reason: !success && i < 2 ? '기대 1회 · 실제 4회' : '',
+        oldReason: mode && i < 2 ? '기대 1회 · 실제 4회' : '',
+      }));
+    }
+    running = null;
+    api.testEvent(item, panel, 'CheckFinished');
+    engine.emit();
+    return true;
+  };
   api.delegate = async (req) => {
+    if (running) throw Error('검증 중입니다.');
     const prior = req.previous ? engine.current : null;
     engine
       .execute({ ...initial, ...req, id: id(), revision: '7d9c3e198c03', files, prior })
@@ -196,8 +271,9 @@ window.attachScenario = function (api) {
     const r = engine.current;
     if (!r || r.status !== 'ready' || r.verdict !== 'clear' || r.stale || r.applied !== reverse)
       return false;
+    if (running || (!reverse && WeaveChecks.gate(api.inspect(), r))) return false;
     r.applied = !reverse;
-    api.changed();
+    api.changed(r.applied);
     engine.emit();
     api.note(
       reverse

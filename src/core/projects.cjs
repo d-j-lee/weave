@@ -31,6 +31,7 @@ function inherit(slots, ws) {
 function suspend(slots) {
   for (const { ws } of slots) {
     if (ws.auto.armed) ws.arm(false);
+    else if (Number.isInteger(ws.generation)) ws.generation++;
     if (ws.coach.arm || ws.coach.busy) {
       ws.coach.clear('전체 예약 해제 · 브리핑을 중단했습니다.');
       ws.update();

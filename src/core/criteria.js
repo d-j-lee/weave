@@ -1,8 +1,8 @@
 // User decisions only. Output, tool success, or the contents of a file cannot confirm a criterion.
 (function (root, build) {
-  if (typeof module === 'object') module.exports = build();
-  else root.WeaveCriteria = build();
-})(globalThis, function () {
+  if (typeof module === 'object') module.exports = build(require('./oversight.js'));
+  else root.WeaveCriteria = build(root.WeaveChecks);
+})(globalThis, function (O) {
   'use strict';
   const limit = 8;
   const labels = { pending: '미확인', blocked: '막힘', verified: '확인', stale: '재확인' };
@@ -20,6 +20,7 @@
     command: '명령 실행 후 변경 범위 미확인',
     patch: '패치 적용 또는 되돌리기',
     goal: '작업 목표 변경',
+    test: '연결한 테스트 또는 코드 변경',
     file: '연결한 파일 또는 Git 기준 변경',
     unavailable: '연결한 파일을 대조할 수 없음',
     blind: 'Hooks 없이 세션 시작',
@@ -60,6 +61,29 @@
       if (c.status === 'stale') {
         ensure(typeof c.reason === 'string' && Object.hasOwn(reasons, c.reason));
         out.reason = c.reason;
+      }
+      if (c.proof !== undefined) {
+        const p = c.proof;
+        ensure(
+          ['verified', 'stale'].includes(c.status) &&
+            !c.source &&
+            p &&
+            typeof p.id === 'string' &&
+            /^[a-z0-9-]{1,64}$/.test(p.id) &&
+            Number.isSafeInteger(p.time) &&
+            p.time > 0 &&
+            Number.isInteger(p.total) &&
+            p.total > 0 &&
+            p.total <= 500 &&
+            O.digest(p.revision)
+        );
+        out.proof = {
+          id: p.id,
+          revision: p.revision,
+          names: O.files(p.names),
+          time: p.time,
+          total: p.total,
+        };
       }
       if (c.source !== undefined) {
         const f = c.source;
@@ -103,6 +127,10 @@
             '파일 기준이 바뀌었습니다. 다시 대조한 뒤 확인하세요.'
           );
           next.source = source;
+        }
+        if (op === 'verified' && cmd.proof != null) {
+          ensure(!cmd.source && source?.id === cmd.proof, '검증 근거가 일치하지 않습니다.');
+          next.proof = source;
         }
         rows[i] = next;
       }

@@ -160,13 +160,13 @@ function settings() {
         const report = node(
           'pre',
           'diagnose',
-          '사용자 프로젝트 대신 임시 Git 저장소에서 작업합니다. 실제 Claude Code를 호출하지 않습니다.'
+          '임시 Git 저장소에서 내장 테스트 5건, 변경안 적용과 복구를 확인합니다. 실제 Claude Code를 호출하지 않습니다.'
         );
         const go = button(
           '검사 시작',
           async () => {
             go.disabled = true;
-            report.textContent = 'ConPTY와 변경안 적용을 검사하고 있습니다…';
+            report.textContent = 'ConPTY, 변경안 적용, 테스트 비교와 복구를 검사하고 있습니다…';
             try {
               report.textContent = await api.probe();
             } catch (err) {
@@ -336,6 +336,12 @@ function agent(h) {
 }
 function describe(e) {
   const kinds = {
+    CheckStarted: ['복사본 검증 시작', 'test'],
+    CheckFinished: ['복사본 검증 종료', 'test'],
+    CheckReviewed: ['검증 결과 검토 표시', 'test'],
+    CheckChanged: ['검증 범위 변경', 'alert', 'note'],
+    Limits: ['프로젝트 자동화 설정 변경', 'settings'],
+    Restored: ['적용 전 원본 복구', 'back'],
     Started: ['터미널 시작', 'terminal'],
     SessionStart: ['세션 연결', 'terminal'],
     UserPromptSubmit: ['요청 전달', 'arrow'],
@@ -507,6 +513,7 @@ function sync(s) {
   const restore = anchorPage();
   state = s;
   criteriaUI.header();
+  verification.update(last);
   monitor.update(last);
   workUI.update(last);
   $('projectName').textContent = workUI.headerLabel();
@@ -696,7 +703,7 @@ const workspace = $('monitor'),
   column = document.querySelector('.lens-center');
 const pageScroller = () => (matchMedia('(max-width:760px)').matches ? workspace : column);
 const focused = () => workspace.classList.contains('full-tool') || tab === 'web';
-const sections = ['term', 'git', 'worker', 'log'];
+const sections = ['term', 'git', 'validation', 'worker', 'log'];
 let savedPlace = null;
 function anchorPage() {
   if (!state || workspace.hidden || focused()) return () => {};
@@ -1057,7 +1064,7 @@ function guide() {
       node(
         'p',
         '',
-        '이 폴더의 PowerShell에서 아래 명령을 실행하면 처음에는 5개 중 2개가 실패합니다.'
+        '무료 참조 실습은 고정된 변경안을 준비합니다. 변경안을 검토하고 원본과 비교하세요. 처음에는 5개 중 2개가 실패합니다. PowerShell에서 직접 실행할 수도 있습니다.'
       ),
       node('p', 'mono', 'node --test once.test.cjs'),
       node(
@@ -1068,6 +1075,7 @@ function guide() {
     ],
     [
       button('경로 복사', () => copy(folder)),
+      button('무료 참조 실습', verification.reference, 'pilotReference'),
       button(
         '실습 설정 열기',
         () => {

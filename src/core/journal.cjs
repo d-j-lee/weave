@@ -5,7 +5,14 @@ const fs = require('node:fs'),
 const { uuid } = require('./policy.cjs'),
   { TOOLS, EVENTS } = require('./hook.cjs');
 const C = require('./criteria.js');
+const O = require('./oversight.js');
 const local = [
+  'CheckStarted',
+  'CheckFinished',
+  'CheckChanged',
+  'CheckReviewed',
+  'Limits',
+  'Restored',
   'Criterion',
   'Started',
   'Closed',
@@ -26,6 +33,7 @@ const initial = () => ({
   events: [],
   tasks: [],
   criteria: [],
+  ...O.initial(),
 });
 function cleanEvent(e) {
   if (!e || ![...EVENTS, ...local].includes(e.kind)) return null;
@@ -68,6 +76,7 @@ class Journal {
         goal: d.goal.slice(0, 300),
         tasks: require('./worklist.js').restore(d.tasks),
         criteria: C.restore(d.criteria, d.seq),
+        ...O.restore(d),
         events: d.events
           .slice(-300)
           .filter(cleanEvent)

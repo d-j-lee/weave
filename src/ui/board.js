@@ -67,6 +67,7 @@ async function boardOpenProject() {
     if (ticket !== boardTicket) return;
     const change = run?.id !== latestRun?.id || run?.round !== latestRun?.round;
     latestRun = boardRun = run;
+    verification.update();
     if (change) {
       boardPage = 'diff';
       chosenFile = 0;
@@ -87,6 +88,7 @@ async function boardOpenProject() {
     }
   }
   if (ticket !== boardTicket) return;
+  verification.update();
   renderVerification();
   // Loading a saved review must not take the user away from their current page.
   if (!$('board').hidden) drawBoard();
@@ -564,7 +566,14 @@ function judge(r) {
     : verdict === 'clear'
       ? decision
       : finding || decision;
-  content.append(elem('div', 'row', pill(verdict), muted(warn || '사용자 판단 대기')));
+  content.append(
+    elem(
+      'div',
+      'row',
+      pill(verdict),
+      muted(warn || (b.reference ? '실습용 고정 응답 · 모델 사용 없음' : '사용자 판단 대기'))
+    )
+  );
   content.append(
     node(
       'h2',
@@ -606,6 +615,39 @@ function judge(r) {
     icon('chevron')
   );
   content.append(proof);
+  const measured = verification.measured(r);
+  const gate = WeaveChecks.gate(state, b);
+  if (!past && !b.archived && b.patchOK) {
+    const testRow = button(
+      '',
+      () =>
+        measured
+          ? verification.report(measured)
+          : b.applied
+            ? verification.toChecks()
+            : verification.setup(b),
+      'review-row runComparison'
+    );
+    testRow.append(
+      icon('test'),
+      node('span', '', b.applied ? '테스트 결과' : '변경안 비교'),
+      flex(),
+      node(
+        'span',
+        'verdict ' + (measured?.status === 'passed' ? 'clear' : 'check'),
+        measured ? WeaveChecks.summary(measured) : b.applied ? '작업으로 이동' : '검증 실행'
+      ),
+      icon('chevron')
+    );
+    content.append(testRow);
+    if (measured && !b.applied && measured.status !== 'running') {
+      content.append(button('다시 비교', () => verification.setup(b), 'tiny'));
+      if (!b.reference && verdict === 'clear' && measured.status !== 'passed')
+        content.append(button('검증 결과로 수정 요청', revisionForm, 'tiny'));
+    }
+    if (measured?.status === 'running')
+      content.append(button('진행 상황과 중단', verification.toChecks, 'tiny'));
+  }
   if (r.syntax) {
     const n = r.syntax.checked.length,
       m = r.syntax.skipped.length;
@@ -648,7 +690,10 @@ function judge(r) {
   const message =
     warn ||
     (r === b && b.patchOK
-      ? (example ? '예시 패치' : 'Git 적용 검사 통과') + ' · 테스트 미실행'
+      ? gate ||
+        (b.reference ? '고정 참조 구현' : example ? '예시 패치' : 'Git 적용 검사 통과') +
+          ' · ' +
+          WeaveChecks.summary(measured)
       : '테스트 미실행');
   footerBox.append(muted(message));
   if (b.archived || past)
@@ -666,6 +711,15 @@ function judge(r) {
   else if (b.stale)
     footerBox.append(button('현재 코드로 새 작업', () => startForm(b), 'primary wide'));
   else if (b.applied) footerBox.append(button('적용 되돌리기', () => mergeDialog(true), 'wide'));
+  else if (verdict === 'clear' && b.patchOK && gate)
+    footerBox.append(
+      glyphBtn(
+        'test',
+        measured?.status === 'running' ? '검증 상황 보기' : '비교 검증 실행',
+        measured?.status === 'running' ? verification.toChecks : () => verification.setup(b),
+        'wide primary enforceRun'
+      )
+    );
   else if (verdict === 'clear' && b.patchOK)
     footerBox.append(
       glyphBtn(
@@ -680,12 +734,24 @@ function judge(r) {
 }
 function mergeDialog(reverse) {
   const r = boardRun;
+  const protect = node('input');
+  protect.type = 'checkbox';
+  protect.id = 'protectApply';
+  const recovery = node('label', 'testAttach');
+  recovery.append(
+    protect,
+    document.createTextNode(
+      '적용 전 원본을 이 PC에 암호화해 보관 · 재시작 후 복원 가능' +
+        (state.recovery ? ' · 이전 복구본 교체' : '')
+    )
+  );
+  recovery.hidden = !!reverse || !state.canProtect;
   const ok = button(
     reverse ? '되돌리기' : '적용',
     async () => {
       ok.disabled = true;
       try {
-        if (await api.merge({ id: r.id, reverse })) {
+        if (await api.merge({ id: r.id, reverse, protect: !reverse && protect.checked })) {
           tell(
             reverse ? '적용을 되돌렸습니다.' : '변경안을 반영했습니다. 테스트 결과를 확인하세요.'
           );
@@ -709,7 +775,8 @@ function mergeDialog(reverse) {
           : '적용 전에 핵심 세션과 보조 작업을 종료하세요. 원본이 바뀌면 적용을 중단합니다. 변경한 내용은 스테이징하지 않습니다.'
       ),
       node('pre', '', r.diffs.map((f) => f.name).join('\n')),
-      node('p', 'amber', '테스트는 실행되지 않았습니다.'),
+      node('p', 'amber', WeaveChecks.summary(verification.measured(r))),
+      recovery,
     ],
     [button('취소', () => $('dialog').close()), ok]
   );
@@ -721,6 +788,13 @@ function revisionForm() {
   a.maxLength = 1200;
   a.value = [
     flowLib.question(b.nodes),
+    ...(verification.measured(b)
+      ? [
+          '복사본 검증 결과 · ' +
+            WeaveChecks.summary(verification.measured(b)) +
+            ' · 검증 범위를 유지하고 원인을 수정하세요.',
+        ]
+      : []),
     ...(b.syntax?.errors || []).map((e) => e.file + ' L' + e.line + ' ' + e.message),
   ]
     .join('\n')
@@ -899,9 +973,11 @@ function renderVerification() {
           ? '기준 변경'
           : r.applied
             ? '적용됨'
-            : r.verdict === 'block' || !r.patchOK
-              ? '적용 차단'
-              : '판단 대기'
+            : r.verdict === 'clear' && r.patchOK && WeaveChecks.gate(state, r)
+              ? '검증 필요'
+              : r.verdict === 'block' || !r.patchOK
+                ? '적용 차단'
+                : '판단 대기'
         : '중단됨';
   stage.textContent = r.archived ? '보관' : text;
   stage.className = text === '적용 차단' ? 'negative' : 'mint';
@@ -947,7 +1023,12 @@ function proofSheet(r) {
         r.syntax.skipped.length +
         '개'
     );
-  line('애플리케이션 테스트', '미실행', 'amber');
+  const record = verification.measured(r);
+  line(
+    '애플리케이션 테스트',
+    record ? WeaveChecks.summary(record) : '미실행',
+    record?.status === 'passed' ? 'mint' : 'amber'
+  );
   box.append(
     node(
       'p',
@@ -995,7 +1076,7 @@ function drawBoard() {
         node(
           'p',
           '',
-          '설계와 구현을 거쳐 두 역할이 독립적으로 검토합니다. 적용 전에는 파일 상태를 다시 확인합니다. 프로그램이 테스트를 실행하지는 않습니다.'
+          '설계와 구현을 거쳐 두 역할이 독립적으로 검토합니다. 적용 전에는 파일 상태를 다시 확인합니다. 테스트는 실행 범위를 확인하고 승인하면 별도 사본에서 실행합니다.'
         ),
         button('위임 시작', () => startForm(), 'primary')
       )

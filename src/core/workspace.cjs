@@ -8,6 +8,8 @@ const { ReviewWindow, Journal } = require('./journal.cjs');
 const { config, EVENTS } = require('./hook.cjs');
 const git = require('./git.cjs');
 const C = require('./criteria.js');
+const O = require('./oversight.js');
+const { Validation } = require('./validation.cjs');
 const { capture, allowed, revisions } = require('./batch.cjs');
 const roleNames = { map: '구조 탐색', review: '코드 검토', test: '테스트 설계' };
 class Workspace {
@@ -21,6 +23,7 @@ class Workspace {
     childFactory = spawn,
     coachStore,
     coachInvoke,
+    cipher,
   }) {
     this.cwd = cwd;
     this.bin = bin;
@@ -34,6 +37,9 @@ class Workspace {
     this.auto = new ReviewWindow();
     this.helpers = new Map();
     this.batch = new (require('./batch.cjs').Batch)(this);
+    this.validation = new Validation(this);
+    this.generation = 0;
+    this.recovery = new (require('./recovery.cjs').Recovery)(this, cipher);
     this.archive = this.journal.file + '.wvr';
     this.pty = null;
     this.inbox = null;
@@ -47,6 +53,7 @@ class Workspace {
   }
   get active() {
     return (
+      this.validation.busy ||
       this.coach.busy ||
       this.batch.active ||
       !!this.pty ||
@@ -59,6 +66,10 @@ class Workspace {
       name: path.basename(this.cwd) || this.cwd,
       pilot: this.pilot,
       ...this.journal.data,
+      recovery: this.recovery.info,
+      canProtect: this.recovery.available,
+      testPanel: this.validation.panel,
+      testMatch: this.validation.match,
       coach: this.coach.snapshot(),
       active: !!this.pty,
       armed: this.auto.armed,
@@ -73,6 +84,49 @@ class Workspace {
   }
   update() {
     if (!this.disposed) this.send('state', this.snapshot());
+  }
+  setLimits({ limit, strict }) {
+    check(
+      O.limits.includes(limit) && typeof strict === 'boolean' && !this.batch.locked,
+      '한도 또는 적용 조건을 확인하세요.'
+    );
+    const charges = O.budget(this.journal.data).charges;
+    this.journal.set({
+      ...require('./journal.cjs').next(this.journal.data, { kind: 'Limits' }),
+      policy: { limit, strict, charges },
+    });
+    this.auto.set(false);
+    this.generation++;
+    this.coach.clear('프로젝트 설정을 변경하여 기존 예약을 해제했습니다.');
+    this.update();
+    return true;
+  }
+  consume(kind) {
+    const b = O.budget(this.journal.data);
+    if (!['review', 'coach', 'follow'].includes(kind) || !b.left || this.disposed || this.closing)
+      return false;
+    try {
+      this.journal.set({
+        policy: {
+          limit: b.limit,
+          strict: b.strict,
+          charges: [...b.charges, { kind, time: Date.now() }],
+        },
+      });
+    } catch {
+      this.auto.set(false);
+      this.coach.arm = null;
+      this.generation++;
+      this.problem = '자동 호출 기록 저장 실패 · 자동 호출을 중단했습니다.';
+      this.update();
+      return false;
+    }
+    if (b.left === 1) {
+      this.auto.set(false);
+      this.coach.arm = null;
+    }
+    this.update();
+    return true;
   }
   setGoal(goal) {
     if (this.journal.data.goal === goal) return;
@@ -91,9 +145,11 @@ class Workspace {
   async criterion(cmd, front = () => true) {
     const before = this.journal.data;
     const source =
-      cmd?.op === 'verified' && cmd.source != null
-        ? await this.criterionSource(cmd.source.name)
-        : undefined;
+      cmd?.op === 'verified' && cmd.proof != null
+        ? await this.validation.proof(cmd.proof)
+        : cmd?.op === 'verified' && cmd.source != null
+          ? await this.criterionSource(cmd.source.name)
+          : undefined;
     this.drain();
     check(
       !this.disposed &&
@@ -133,15 +189,25 @@ class Workspace {
     const names = new Set(
       rows.filter((c) => c.status === 'verified' && c.source).map((c) => c.source.name)
     );
-    if (!names.size || this.disposed) return;
+    const proofs = new Map();
+    for (const c of rows) {
+      if (c.status !== 'verified' || !c.proof || proofs.has(c.proof.id)) continue;
+      try {
+        proofs.set(c.proof.id, (await this.batch.snapshot(c.proof.names)).revision);
+      } catch {
+        proofs.set(c.proof.id, '');
+      }
+    }
+    if ((!names.size && !proofs.size) || this.disposed) return;
     let digests;
     try {
-      digests = await revisions(this.bin.git, this.cwd, [...names]);
+      digests = names.size ? await revisions(this.bin.git, this.cwd, [...names]) : new Map();
     } catch {
       digests = new Map();
     }
     if (this.disposed || rows !== this.journal.data.criteria) return;
     this.invalidateCriteria((c) => {
+      if (c.proof) return proofs.get(c.proof.id) === c.proof.revision ? '' : 'test';
       if (!c.source) return '';
       const current = digests.get(c.source.name);
       return !current ? 'unavailable' : current !== c.source.revision ? 'file' : '';
@@ -261,6 +327,7 @@ class Workspace {
       this.pty.onExit(({ exitCode }) => {
         if (this.disposed) return;
         this.closing = true;
+        this.generation++;
         this.drain();
         this.cleanup();
         this.pty = null;
@@ -288,6 +355,7 @@ class Workspace {
   }
   kill() {
     this.closing = true;
+    this.generation++;
     this.coach.end();
     this.stopped = true;
     this.auto.set(false);
@@ -306,7 +374,10 @@ class Workspace {
       !enabled || (this.pty && this.seen && this.cap.review),
       '핵심 세션의 Hooks와 최신 Claude Code가 필요합니다.'
     );
-    if (enabled) this.drain();
+    if (enabled) {
+      this.drain();
+      check(O.budget(this.journal.data).left, '프로젝트의 자동 호출 한도를 확인하세요.');
+    } else this.generation++;
     this.auto.set(enabled, count);
     this.record(enabled ? 'Armed' : 'Disarmed');
   }
@@ -321,6 +392,7 @@ class Workspace {
     );
     if (current.length >= 8) this.helpers.delete(current.find((h) => h.status !== 'running').id);
     const id = randomUUID();
+    const generation = this.generation;
     const h = {
       id,
       name: roleNames[role],
@@ -358,6 +430,17 @@ class Workspace {
           done('cancelled', '세션 상태가 바뀌어 후속 조사를 취소했습니다.');
           return id;
         }
+      }
+      if (
+        automatic &&
+        (generation !== this.generation ||
+          !this.pty ||
+          this.closing ||
+          this.phase === 'approval' ||
+          !this.consume(valid ? 'follow' : 'review'))
+      ) {
+        done('cancelled', '진행 상태나 자동 호출 한도를 확인하세요.');
+        return id;
       }
       const prompt = reviewPrompt(role, request, files);
       const proc = this.childFactory(this.bin.claude, reviewArgs(), {
@@ -403,6 +486,7 @@ class Workspace {
   }
   dispose() {
     this.disposed = true;
+    this.validation.cancel();
     this.batch.dispose();
     try {
       this.kill();

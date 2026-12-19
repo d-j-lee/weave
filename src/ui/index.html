@@ -14,6 +14,7 @@
     <link rel="stylesheet" href="monitor.css" />
     <link rel="stylesheet" href="work.css" />
     <link rel="stylesheet" href="desk.css" />
+    <link rel="stylesheet" href="verify.css" />
   </head>
   <body>
     <header>
@@ -183,6 +184,7 @@
               <i data-i="code"></i>변경<span id="count" class="num"></span>
             </button>
 
+            <button data-tab="validation" id="jumpTests"><i data-i="test"></i>검증<span class="num" id="testScore"></span></button>
             <button data-tab="log">
               <i data-i="book"></i>기록<span id="logCount" class="num"></span>
             </button>
@@ -284,6 +286,7 @@
                 <div id="files"></div>
                 <pre id="patch" hidden></pre>
               </article>
+              <article id="validation" class="panel" tabindex="-1" aria-label="테스트 검증"></article>
               <article id="web" class="panel" hidden>
                 <div class="tools address">
                   <button id="back" class="icon" title="뒤로"><i data-i="back"></i></button
@@ -392,7 +395,7 @@
       ><button id="returnInfo" hidden></button><span id="signal"><b class="dot"></b> 로컬</span
       ><span id="signalText"></span>
       <div class="space"></div>
-      <span id="cli"></span><span class="mono">Weave 0.7.0</span>
+      <span id="cli"></span><span class="mono">Weave 0.8.0</span>
     </footer>
     <dialog id="dialog">
       <div class="dialog-title">
@@ -409,6 +412,7 @@
     <script src="demo.js"></script>
     <script src="flow.js"></script>
     <script src="scenario.js"></script>
+    <script src="oversight.js"></script>
     <script src="criteria.js"></script>
     <script src="lens.js"></script>
     <script src="story.js"></script>
@@ -416,6 +420,7 @@
     <script src="handoff.js"></script>
     <script src="app.js"></script>
     <script src="criteria-ui.js"></script>
+    <script src="verify.js"></script>
     <script src="monitor.js"></script>
     <script src="work.js"></script>
     <script src="board.js"></script>

@@ -88,6 +88,7 @@ const criteriaUI = (() => {
           C.reasons[c.reason],
           new Date(c.at).toLocaleString('ko-KR', { dateStyle: 'short', timeStyle: 'short' }),
           c.source?.name,
+          c.proof ? '테스트 ' + c.proof.total + '건 · ' + c.proof.revision.slice(0, 10) : '',
         ]
           .filter(Boolean)
           .join(' · ')
@@ -285,6 +286,19 @@ const criteriaUI = (() => {
     const sourceBox = node('div', 'criterionSource');
     const feedback = node('small', 'criterionError');
     feedback.setAttribute('role', 'alert');
+    const proof = state.checks?.[0];
+    const attach = node('input');
+    attach.type = 'checkbox';
+    const link = node('label', 'testAttach');
+    link.append(
+      attach,
+      document.createTextNode(
+        '최근 테스트 ' + (proof?.result?.passed || 0) + '건과 해당 파일 전체 연결'
+      )
+    );
+    attach.onchange = () => {
+      sourceBox.hidden = attach.checked;
+    };
     let source = null,
       reading = false;
     const actions = [button('목록', goBack, 'tiny')];
@@ -300,8 +314,10 @@ const criteriaUI = (() => {
           () => {
             if (op !== 'pending' && !note.value.trim())
               throw Error('확인한 근거나 막힌 이유를 적어 주세요.');
-            if (op === 'verified' && reading)
+            if (op === 'verified' && reading && !attach.checked)
               throw Error('선택한 파일을 먼저 대조하거나 연결을 해제하세요.');
+            if (op === 'verified' && attach.checked)
+              return { op, note: note.value, proof: proof.id };
             return { op, note: note.value, source: op === 'verified' ? source : null };
           },
           actions,
@@ -365,6 +381,17 @@ const criteriaUI = (() => {
     unlink();
     group.append(
       note,
+      ...(proof?.status === 'passed'
+        ? state.testMatch === 'target'
+          ? [link]
+          : [
+              node(
+                'small',
+                '',
+                '최근 통과본과 현재 작업 파일이 일치하는지 확인한 뒤 연결할 수 있습니다.'
+              ),
+            ]
+        : []),
       sourceBox,
       node(
         'small',

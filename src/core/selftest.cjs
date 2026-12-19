@@ -112,14 +112,92 @@ async function fixture(git, node, cipher) {
     await fs.rm(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
   }
 }
+// Exercise the actual validator and, when present, the operating system's encryption.
+// The only workspace is a new, disposable installation of the bundled concurrency example.
+async function pilotProbe(git, node, cipher) {
+  check(git && node, 'Git과 Node.js 24가 필요합니다.');
+  const { Workspace } = require('./workspace.cjs');
+  const { createPilot, seed, reference } = require('./pilot.cjs');
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'Weave 복구 '));
+  let w;
+  try {
+    const cwd = await createPilot(dir, git);
+    let finish;
+    const ready = new Promise((resolve) => {
+      finish = resolve;
+    });
+    const open = () =>
+      new Workspace({
+        base: dir,
+        cwd,
+        bin: { git, node },
+        cap: {},
+        cipher,
+        send: (kind, data) => {
+          if (kind === 'flow' && data.status !== 'running') finish();
+        },
+      });
+    w = open();
+    w.pilot = seed;
+    const file = path.join(cwd, 'once.cjs');
+    const original = await fs.readFile(file);
+    const accept = () => true;
+    check(await reference(w, accept));
+    await ready;
+    const r = w.batch.run;
+    check(r.status === 'ready' && r.calls === 0 && r.reference && r.patchOK);
+    const verify = async (runId = '') => {
+      const input = { names: ['once.cjs', 'once.test.cjs'], entry: 'once.test.cjs', runId };
+      await w.validation.execute(input, accept);
+      return w.snapshot().checks[0];
+    };
+    const compared = await verify(r.id);
+    check(
+      compared.status === 'passed' &&
+        compared.before.passed === 3 &&
+        compared.result.passed === 5 &&
+        compared.delta.fixed === 2 &&
+        compared.delta.regressed === 0 &&
+        original.equals(await fs.readFile(file))
+    );
+    check(await w.batch.integrate(r.id, false, accept, !!cipher));
+    check((await verify()).status === 'passed');
+    if (cipher) {
+      w.dispose();
+      w = open();
+      check(w.snapshot().checks.length === 2 && w.snapshot().recovery?.target);
+      check(await w.recovery.restore(accept));
+      check(!w.snapshot().recovery);
+    } else check(await w.batch.integrate(r.id, true, accept));
+    check(original.equals(await fs.readFile(file)));
+    const restored = await verify();
+    check(
+      restored.status === 'failed' && restored.result.passed === 3 && restored.result.failed === 2
+    );
+    return (
+      'Node.js ' +
+      compared.result.node +
+      ' · 3/5 → 5/5 · 적용 5/5 · ' +
+      (cipher ? '암호화 복구본 다시 열기' : '역패치') +
+      ' · 복원 3/5 · 원본 일치'
+    );
+  } finally {
+    w?.dispose();
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
+  }
+}
 async function selfTest(bin, cap, cipher) {
   const report = [
-    'Weave 0.7.0 / ' + process.platform + ' ' + process.arch + ' ' + os.release(),
+    'Weave 0.8.0 / ' + process.platform + ' ' + process.arch + ' ' + os.release(),
     cap.version || 'Claude Code 버전 미확인',
   ];
   for (const [name, t] of [
     ['터미널', () => consoleProbe()],
     ['변경안', () => fixture(bin.git, bin.node, process.platform === 'win32' ? cipher : null)],
+    [
+      '비교와 복구',
+      () => pilotProbe(bin.git, bin.node, process.platform === 'win32' ? cipher : null),
+    ],
   ]) {
     const start = Date.now();
     try {
@@ -131,10 +209,10 @@ async function selfTest(bin, cap, cipher) {
           ' · ' +
           (name === '터미널'
             ? 'Windows x64 ConPTY 실행 환경 확인'
-            : 'Git·Node.js·로컬 암호화·쓰기 권한 확인')
+            : 'Git·Node.js 24·로컬 암호화·쓰기 권한 확인')
       );
     }
   }
   return report.join('\n');
 }
-module.exports = { fixture, selfTest };
+module.exports = { fixture, pilotProbe, selfTest };

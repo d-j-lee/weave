@@ -30,7 +30,8 @@ const teamUI = (() => {
         ['claude', 'Claude'],
         ['codex', 'Codex'],
       ]) {
-        const view = subscriptions.quota(service);
+        // Keep sample observations on the same clock tick as this report.
+        const view = subscriptions.quota(service, now);
         const fresh =
           view.rows.length &&
           view.rows.every(

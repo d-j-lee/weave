@@ -22,7 +22,7 @@ if (process.platform === 'linux') app.requestSingleInstanceLock = () => true;
 const timeout = setTimeout(() => {
   console.error('Renderer timed out');
   app.exit(1);
-}, 95000);
+}, 125000);
 app.once('browser-window-created', (_, win) => {
   const js = (expr) => win.webContents.executeJavaScript(expr, true);
   const click = (id) => js('document.querySelector(' + JSON.stringify(id) + ').click()');
@@ -736,6 +736,57 @@ app.once('browser-window-created', (_, win) => {
       assert.equal(win.contentView.children.length, 0);
       console.log(
         'PASS close first project with another running, reuse primary view and preserve peer'
+      );
+      const frames = [win.webContents, remaining];
+      let liveFrame = win.webContents;
+      for (let i = 2; i < 5; i++) {
+        const folder = path.join(cwd, '작업 ' + i);
+        fs.mkdirSync(folder);
+        dialog.showOpenDialogSync = () => [folder];
+        await liveFrame.executeJavaScript('desk.open()');
+        liveFrame = win.contentView.children[0].webContents;
+        frames.push(liveFrame);
+      }
+      const ids = [],
+        hosts = [];
+      for (const frame of frames) {
+        const root = await frame.executeJavaScript('desk.init().then(d=>d.state.cwd)');
+        const view = await frame.executeJavaScript('desk.worklist()');
+        assert.equal(view.items.length, 5);
+        ids.push(view.self);
+        hosts.push(opened.get(fs.realpathSync(root)));
+        for (let n = 0; n < 100; n++) {
+          if (await frame.executeJavaScript('!!term?.buffer?.active')) break;
+          await wait(25);
+        }
+      }
+      assert.equal(new Set(ids).size, 5);
+      for (const [i, host] of hosts.entries()) host.send('data', '\r\nBEGIN-' + i + '\r\n');
+      for (let k = 0; k < 4096; k++)
+        for (const host of hosts) host.send('data', k % 64 === 63 ? '끝\r\n' : '가');
+      for (const [i, host] of hosts.entries()) {
+        host.send('data', 'DONE-' + i + '\r\n');
+        host.update();
+      }
+      for (const [i, frame] of frames.entries()) {
+        await liveFrame.executeJavaScript('desk.switchWork({id:' + JSON.stringify(ids[i]) + '})');
+        liveFrame = frame;
+        let tail = '';
+        for (let n = 0; n < 100; n++) {
+          tail = await liveFrame.executeJavaScript(
+            "WeaveLens.screen(term.buffer.active).lines.join('\\n')"
+          );
+          if (tail.includes('DONE-' + i)) break;
+          await wait(25);
+        }
+        assert(tail.includes('BEGIN-' + i));
+        assert(tail.includes('DONE-' + i));
+        assert.equal((tail.match(/DONE-\d/g) || []).length, 1);
+        assert.equal((tail.match(/끝/g) || []).length, 64);
+        assert.equal((tail.match(/가/g) || []).length, 63 * 64);
+      }
+      console.log(
+        'PASS five project views, interleaved Korean output and isolated terminal buffers'
       );
       clearTimeout(timeout);
       app.quit();

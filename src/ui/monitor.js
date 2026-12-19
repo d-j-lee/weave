@@ -12,6 +12,9 @@ const monitor = (() => {
     human: '사람의 판단 필요',
   };
   const idle = () => ({ groups: [], lines: [], type: 'normal', truncated: false });
+  let decode = L.reader(),
+    summarize = WeaveStory.reader(),
+    cost = 24;
   let essential = false;
   let quote = null,
     history = [],
@@ -102,6 +105,15 @@ const monitor = (() => {
   }
   function wipe() {
     deskUI.clear();
+    decode = L.reader();
+    summarize = WeaveStory.reader();
+    cost = 24;
+    lastView = '';
+    searchOrigin = null;
+    queryIndex = new WeakMap();
+    filtered = null;
+    lastNav = null;
+    after = 0;
     history = [];
     expandedRanges.clear();
     turnChoices.clear();
@@ -126,6 +138,7 @@ const monitor = (() => {
     filter = '',
     opened = new Set(),
     page = 50,
+    after = 0,
     query = '',
     busy = false,
     version = 0,
@@ -133,6 +146,7 @@ const monitor = (() => {
     paused = false,
     disposables = [],
     lastView = '',
+    lastActive = null,
     lastNotice = '',
     actionView = 'local',
     pendingJump = false;
@@ -161,13 +175,13 @@ const monitor = (() => {
       p(),
       repo.files.length
     );
-  const clock = () =>
-    new Date().toLocaleTimeString('ko-KR', {
-      hour12: false,
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-    });
+  const clockFormat = new Intl.DateTimeFormat('ko-KR', {
+    hour12: false,
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  });
+  const clock = () => clockFormat.format(Date.now());
   function reset() {
     studio.reset();
     resetList();
@@ -200,7 +214,7 @@ const monitor = (() => {
           timer = null;
           if (t === term && !paused) capture(t);
         },
-        live.lines.length > 1800 ? 300 : 125
+        root.hidden ? 300 : Math.round(Math.max(100, Math.min(350, 5 * cost)))
       );
     };
     disposables.push(
@@ -215,7 +229,19 @@ const monitor = (() => {
     schedule();
   }
   function capture(t) {
+    const started = performance.now();
     const snap = L.screen(t.buffer.active);
+    if (
+      live.at &&
+      snap.type === live.type &&
+      snap.truncated === live.truncated &&
+      snap.offset === live.offset &&
+      snap.lines.length === live.lines.length &&
+      snap.lines.every((line, i) => live.lines[i] === line)
+    ) {
+      remember();
+      return;
+    }
 
     // A redraw or a buffer rollover can reuse line numbers for unrelated commands.
     if (
@@ -225,13 +251,17 @@ const monitor = (() => {
       opened.clear();
       expandedRanges.clear();
     }
-    live = { ...snap, groups: L.digest(snap.lines, snap.type), at: clock() };
+    searchOrigin = null;
+    live = { ...snap, groups: decode(snap.lines, snap.type), at: clock() };
     remember();
     if (!fixed && live.groups.length && pendingJump) {
       pendingJump = false;
       scrollEnd();
     }
     refresh();
+    // Adapt the next sample to measured work. xterm always receives its bytes immediately.
+    const elapsed = performance.now() - started;
+    cost = 0.65 * cost + 0.35 * Math.min(100, elapsed);
   }
   function update(last) {
     if (!state) return;
@@ -281,16 +311,18 @@ const monitor = (() => {
     $('openMonitor').classList.add('picked');
     show($('playTrace'), example && !api.secondary);
     show($('fixTrace'), example && !api.secondary);
-    refresh(true);
+    refresh();
   }
   function terminal(t = 'term') {
     switchTab(t);
   }
   function resetList() {
+    searchOrigin = null;
     essential = false;
     $('essential').setAttribute('aria-pressed', 'false');
     filter = query = '';
     $('findText').value = '';
+    after = 0;
     page = 50;
   }
   function scrollEnd() {
@@ -300,9 +332,21 @@ const monitor = (() => {
   }
   function locate(id) {
     resetList();
-    opened.add(id);
     const groups = data().groups;
-    page = Math.max(50, groups.length - groups.findIndex((g) => g.id === id));
+    const index = groups.findIndex((g) => g.id === id);
+    if (index < 0) {
+      refresh(true);
+      tell('해당 출력이 현재 버퍼에 없습니다.');
+      return;
+    }
+    if (lastView !== data()) opened.clear();
+    opened.add(id);
+    if (groups.length - index > page) {
+      // A distant link must not materialize every group from there to the tail.
+      // Hold just the current reading while the terminal and live briefing continue.
+      fixed = data();
+      after = Math.max(0, groups.length - Math.max(page, index + 25));
+    }
     refresh(true);
     const target = $('event-' + id);
     if (!target) return;
@@ -311,11 +355,13 @@ const monitor = (() => {
     setTimeout(() => target.classList.remove('hit'), 1550);
   }
   function select(key) {
+    searchOrigin = null;
     essential = false;
     $('essential').setAttribute('aria-pressed', 'false');
     filter = key;
     opened.clear();
     page = 50;
+    after = 0;
     query = '';
     $('findText').value = '';
     refresh(true);
@@ -352,9 +398,11 @@ const monitor = (() => {
               : last?.tool
                 ? last.tool + ' 진행'
                 : '작업 중';
-    $('lensStatus').textContent = current;
-    $('playTrace').disabled = $('fixTrace').disabled = busy || !state.active;
-    $('lensSource').textContent = example
+    putText($('lensStatus'), current);
+    const locked = busy || !state.active;
+    if ($('playTrace').disabled !== locked)
+      $('playTrace').disabled = $('fixTrace').disabled = locked;
+    const sourceLabel = example
       ? '예시 세션'
       : !state.active
         ? '로컬'
@@ -363,10 +411,15 @@ const monitor = (() => {
             ? 'Codex 연결'
             : 'Hooks 연결'
           : '출력 기반';
-    $('lensGoal').textContent = state.goal || state.pilot?.goal || '작업 목표와 제약을 입력하세요';
-    $('lensGoal').title = $('lensGoal').textContent;
-    root.dataset.active = state.active ? 'yes' : 'no';
+    putText($('lensSource'), sourceLabel);
+    const goal = state.goal || state.pilot?.goal || '작업 목표와 제약을 입력하세요';
+    if (putText($('lensGoal'), goal)) $('lensGoal').title = goal;
+    const active = state.active ? 'yes' : 'no';
+    if (root.dataset.active !== active) root.dataset.active = active;
     const list = $('lensList');
+    if (lastNav?.source === d && lastNav.filter === filter && lastNav.alt === previousAlt) return;
+    const altChanged = !lastNav || lastNav.alt !== previousAlt;
+    lastNav = { source: d, filter, alt: previousAlt };
     const counts = new Map();
     for (const g of groups) {
       counts.set(g.kind, (counts.get(g.kind) || 0) + 1);
@@ -384,7 +437,8 @@ const monitor = (() => {
       list.replaceChildren(...options.map(([t, k]) => new Option(t, k)));
       list.dataset.key = optionKey;
     }
-    list.value = filter;
+    if (list.value !== filter) list.value = filter;
+    if (!altChanged) return;
     const other = $('lensOther');
     other.replaceChildren();
     if (previousAlt)
@@ -424,14 +478,45 @@ const monitor = (() => {
     expandedRanges = new Set();
   const storyCache = new WeakMap();
   function story(d) {
-    if (!storyCache.has(d)) storyCache.set(d, WeaveStory.build(d.groups));
+    if (!storyCache.has(d)) storyCache.set(d, summarize(d.groups));
     return storyCache.get(d);
+  }
+  // Reconcile nodes in their existing parents. Unchanged sections keep focus,
+  // selection and scroll position even when the last line is rewritten.
+  function reconcile(parent, next) {
+    const keep = new Set(next);
+    for (const child of Array.from(parent.children)) if (!keep.has(child)) child.remove();
+    let anchor = parent.firstElementChild;
+    for (const child of next) {
+      if (anchor === child) anchor = anchor.nextElementSibling;
+      else parent.insertBefore(child, anchor);
+    }
+  }
+  function reuseCard(rows, g, item) {
+    const prior = rows.get(g.lines)?.pop();
+    if (
+      !prior ||
+      prior.expanded !== opened.has(g.id) ||
+      prior.needle !== query ||
+      (prior.expanded &&
+        (prior.g.id !== g.id || prior.files !== repo.files || prior.active !== state.active))
+    ) {
+      return card(g, item);
+    }
+    const row = prior.element;
+    if (prior.g.id !== g.id) row.id = 'event-' + g.id;
+    prior.g = g;
+    prior.item = item;
+    return row;
   }
   function episodes(d, groups) {
     const model = story(d),
       latest = model.turns.at(-1);
     const timeline = [],
       visible = new Map(groups.map((g) => [g.id, g]));
+    const sections = new Map();
+    for (const element of stream.children)
+      if (element.turnKey !== undefined) sections.set(element.turnKey, element);
     const current = new Set(model.turns.map((t) => t.key));
     for (const k of turnChoices.keys()) if (!current.has(k)) turnChoices.delete(k);
     for (const t of model.turns) {
@@ -440,7 +525,20 @@ const monitor = (() => {
       const full =
         !!(query || filter || local.some((i) => opened.has(i.id))) ||
         (turnChoices.get(t.key) ?? t === latest);
-      const section = node('section', 'turn' + (full ? '' : ' compressed'));
+      const section = sections.get(t.key) || node('section', 'turn');
+      section.turnKey = t.key;
+      section.classList.toggle('compressed', !full);
+      const children = [],
+        rowsByText = new Map();
+      if (full) {
+        for (let row = section.lastElementChild; row; row = row.previousElementSibling) {
+          const detail = row.captureRow;
+          if (!detail) continue;
+          const lines = detail.g.lines;
+          if (!rowsByText.has(lines)) rowsByText.set(lines, []);
+          rowsByText.get(lines).push(detail);
+        }
+      }
       const summary = action(
         '',
         () => {
@@ -472,12 +570,12 @@ const monitor = (() => {
         label(t.summary || t.items.length + '개 구간', 'turnStats' + (t.failed ? ' warning' : ''))
       );
       if (!full) summary.title = t.subject;
-      section.append(summary);
+      children.push(summary);
       if (full) {
         const entries = query || filter ? local : WeaveStory.collapse(local, opened);
         for (const entry of entries) {
           if (!entry.bundle) {
-            section.append(card(visible.get(entry.id), entry));
+            children.push(reuseCard(rowsByText, visible.get(entry.id), entry));
             continue;
           }
           const rows = entry.bundle,
@@ -508,18 +606,21 @@ const monitor = (() => {
           );
           wrapper.append(fold);
           if (expanded) for (const row of rows) wrapper.append(card(visible.get(row.id), row));
-          section.append(wrapper);
+          children.push(wrapper);
         }
       }
+      reconcile(section, children);
       timeline.push(section);
     }
     const head = $('storyHead');
     const count = model.turns.filter((t) => t.no).length;
-    $('groupTotal').textContent =
+    putText(
+      $('groupTotal'),
       (count ? count + '턴 · ' : '') +
-      groups.length +
-      (essential && !query && !filter ? ' / ' + d.groups.length : '') +
-      '개 구간';
+        groups.length +
+        (essential && !query && !filter ? ' / ' + d.groups.length : '') +
+        '개 구간'
+    );
     show(
       head,
       !!(query || filter || (latest?.delta && latest.items.some((x) => x.before !== null)))
@@ -559,9 +660,19 @@ const monitor = (() => {
       g.hits ? 'fail' : kind
     );
     container.id = 'event-' + g.id;
+    container.captureRow = {
+      g,
+      item,
+      element: container,
+      expanded: open,
+      needle: query,
+      active: state.active,
+      files: open ? repo.files : null,
+    };
     const b = action(
       '',
       () => {
+        const { g, item } = container.captureRow;
         if (opened.has(g.id)) opened.delete(g.id);
         else opened.add(g.id);
         const next = card(g, item);
@@ -645,34 +756,105 @@ const monitor = (() => {
     $('essential').setAttribute('aria-pressed', String(essential));
     refresh(true);
   });
+  let searchOrigin = null,
+    filtered = null,
+    queryIndex = new WeakMap(),
+    lastNav = null;
   function matches() {
-    const all = data().groups;
-    const groups = essential && !query && !filter ? WeaveFocus.keyEvents(all, story(data())) : all;
-    return groups.filter(
-      (g) => match(g, filter) && (!query || g.lines.some((l) => l.toLowerCase().includes(query)))
-    );
+    const d = data();
+    if (!query && !filter && !essential) {
+      filtered = null;
+      return d.groups;
+    }
+    if (
+      filtered?.source === d &&
+      filtered.query === query &&
+      filtered.filter === filter &&
+      filtered.essential === essential
+    )
+      return filtered.list;
+    const list =
+      essential && !query && !filter
+        ? WeaveFocus.keyEvents(d.groups, story(d))
+        : d.groups.filter((g) => {
+            if (!match(g, filter)) return false;
+            if (!query) return true;
+            let rows = queryIndex.get(g.lines);
+            if (!rows) {
+              rows = g.lines.map((line) => line.toLowerCase());
+              queryIndex.set(g.lines, rows);
+            }
+            return rows.some((l) => l.includes(query));
+          });
+    filtered = { source: d, query, filter, essential, list };
+    return list;
+  }
+  function visibleGroups(list = matches()) {
+    const end = Math.max(0, list.length - after);
+    let start = Math.max(0, end - page);
+    // Matches expand to full text. Keep each step bounded even when a common
+    // word appears in every 120-line group. Never split a group's evidence.
+    if (query) {
+      let budget = 300 * (page / 50),
+        first = end;
+      while (first > start && budget >= list[first - 1].lines.length) {
+        budget -= list[--first].lines.length;
+      }
+      start = first;
+    }
+    return list.slice(start, end);
   }
   function foldLabel() {
-    const list = matches().slice(-page);
+    const list = visibleGroups();
     const all = list.length && list.every((g) => opened.has(g.id));
-    $('foldGroups').textContent = all ? '모두 접기' : '모두 펼치기';
-    $('foldGroups').disabled = !list.length;
+    putText($('foldGroups'), all ? '모두 접기' : '모두 펼치기');
+    if ($('foldGroups').disabled !== !list.length) $('foldGroups').disabled = !list.length;
   }
-  function renderGroups(expandMatches = true) {
+  function streamPosition() {
     const restore = anchorPage();
+    const oldScroll = stream.scrollTop;
+    return {
+      restore,
+      oldScroll,
+      atEnd: stream.scrollHeight - oldScroll - stream.clientHeight < 22,
+    };
+  }
+  function renderGroups(expandMatches = true, position = streamPosition()) {
+    const { restore, atEnd, oldScroll } = position;
     const d = data(),
       list = matches(),
-      groups = list.slice(-page),
-      atEnd = stream.scrollHeight - stream.scrollTop - stream.clientHeight < 22;
-    const oldScroll = stream.scrollTop;
+      groups = visibleGroups(list);
 
     const pieces = [];
     if (d.truncated)
       pieces.push(node('small', 'limit-tip', '화면 용량에 맞춰 최근 출력만 표시합니다.'));
-    if (list.length > page)
+    if (after) {
+      const recent = action(
+        '실시간 복귀',
+        () => {
+          fixed = null;
+          resetList();
+          opened.clear();
+          refresh(true);
+          scrollEnd();
+        },
+        'tiny returnLive'
+      );
+      const next = action(
+        '다음 구간 보기 · ' + after,
+        () => {
+          after = Math.max(0, after - page);
+          renderGroups();
+          stream.scrollTop = 0;
+        },
+        'tiny nextGroups'
+      );
+      pieces.push(el('div', 'row historyWindow', label('이전 근거 고정'), next, recent));
+    }
+    if (list.length > groups.length + after)
       pieces.push(
         action(
-          '이전 그룹 더 보기 · ' + (list.length - page),
+          '이전 그룹 더 보기 · ' + (list.length - groups.length - after),
           () => {
             page += 50;
             renderGroups();
@@ -719,7 +901,7 @@ const monitor = (() => {
       pieces.push(empty);
     }
     if (query && expandMatches) for (const g of groups) opened.add(g.id);
-    stream.replaceChildren(...pieces, ...episodes(d, groups));
+    reconcile(stream, [...pieces, ...episodes(d, groups)]);
     foldLabel();
     if ((atEnd || pendingJump) && !query && !filter && !fixed)
       stream.scrollTop = stream.scrollHeight;
@@ -728,12 +910,13 @@ const monitor = (() => {
   }
   function tail() {
     const d = data(),
-      lines = d.lines
-        .map((v, i) => [v, i + 1])
-        .filter(([v]) => v.trim())
-        .slice(-4);
+      lines = [];
+    for (let i = d.lines.length - 1; i >= 0 && lines.length < 4; i--) {
+      if (d.lines[i].trim()) lines.push([d.lines[i], i + 1]);
+    }
+    lines.reverse();
     $('monitor').classList.toggle('held', !!(paused || fixed));
-    $('tailLight').className = paused || fixed || !state.active ? 'off' : '';
+    $('tailLight').classList.toggle('off', !!(paused || fixed || !state.active));
     $('liveNote').textContent = paused
       ? '수집 중지'
       : fixed
@@ -741,10 +924,12 @@ const monitor = (() => {
         : (d.type === 'alternate' ? '대화형' : '일반') + ' · ' + (d.at || '대기');
     $('freezeTail').textContent = paused ? '다시 관찰' : fixed ? '실시간 복귀' : '화면 고정';
     $('tailLine').textContent = lines.at(-1)?.[0].trim() || '출력 대기';
-    $('tailRows').replaceChildren(...lines.map(([l, i]) => lineNode(l, i)));
+    if (!$('tailRows').hidden)
+      $('tailRows').replaceChildren(...lines.map(([l, i]) => lineNode(l, i)));
   }
   function revealSource(id) {
     fixed = null;
+    after = 0;
     collapseDock();
     if (id != null) locate(id);
     else terminal();
@@ -1236,17 +1421,22 @@ const monitor = (() => {
   function refresh(force = false) {
     if (!state) return;
     const a = assess();
-    $('monFlag').hidden = !['hold', 'risk'].includes(a.code) && !state.coach?.result;
+    show($('monFlag'), ['hold', 'risk'].includes(a.code) || !!state.coach?.result);
     if (root.hidden) return;
+    // Measure once before changing the header, briefing or timeline. Read the
+    // new bounds only after all three sections have been committed.
+    const position =
+      force || data() !== lastView || lastActive !== state.active ? streamPosition() : null;
     nav(a);
-    if (force || data() !== lastView) {
+    if (position) {
       lastView = data();
-      renderGroups();
+      lastActive = state.active;
       tail();
     }
     const priority = studio.sync(a, story(live).turns.at(-1), revealSource, modeLabel[p().mode]);
     deskUI.sync(a, () => live.groups, revealSource);
     renderBrief(a, force, priority);
+    if (position) renderGroups(true, position);
   }
   function draft(initial) {
     const input = node('textarea');
@@ -1585,13 +1775,16 @@ const monitor = (() => {
   on('lensPolicy', settingsDialog);
   on('lensRefresh', () => {
     actionView = 'local';
+    const seen = lastView;
     if (!paused) capture(term);
-    refresh(true);
+    if (lastView === seen) refresh(true);
     tell('현재 상태를 로컬에서 다시 분석했습니다.');
   });
   on('moreTail', () => {
     const rows = $('tailRows');
     show(rows, rows.hidden);
+    if (!rows.hidden) tail();
+    else rows.replaceChildren();
     $('moreTail').setAttribute('aria-expanded', String(!rows.hidden));
   });
   on('frames', historyDialog);
@@ -1602,7 +1795,9 @@ const monitor = (() => {
       turnChoices.clear();
       expandedRanges.clear();
     }
+    searchOrigin = null;
     fixed = fixed ? null : live;
+    after = 0;
     refresh(true);
   });
   on('clearScreen', () => {
@@ -1629,15 +1824,58 @@ const monitor = (() => {
     );
   });
   $('findText').oninput = () => {
-    opened.clear();
+    const next = $('findText').value.trim().toLowerCase();
+    if (next === query) return;
+    const position = streamPosition();
+    // Save at most one ordinary page for the life of a search. Do not
+    // retain a second long history or substitute an obsolete live view.
+    if (
+      !query &&
+      !essential &&
+      !filter &&
+      !fixed &&
+      !paused &&
+      page === 50 &&
+      stream.getElementsByClassName('code-line').length <= 300
+    ) {
+      searchOrigin = {
+        source: data(),
+        active: state.active,
+        files: repo.files,
+        opened,
+        top: position.oldScroll,
+        nodes: Array.from(stream.children),
+      };
+      stream.replaceChildren();
+    }
+    opened = new Set();
     essential = false;
     $('essential').setAttribute('aria-pressed', 'false');
-    query = $('findText').value.trim().toLowerCase();
+    query = next;
+    after = 0;
     page = 50;
-    renderGroups();
+    if (!query && searchOrigin) {
+      const previous = searchOrigin;
+      searchOrigin = null;
+      if (
+        previous.source === data() &&
+        previous.active === state.active &&
+        previous.files === repo.files
+      ) {
+        opened = previous.opened;
+        stream.replaceChildren(...previous.nodes);
+        for (const b of stream.querySelectorAll('.pinEvidence')) b.recheck();
+        foldLabel();
+        stream.scrollTop = previous.top;
+        position.restore();
+        return;
+      }
+    }
+    renderGroups(true, position);
   };
   on('foldGroups', () => {
-    const list = matches().slice(-page);
+    searchOrigin = null;
+    const list = visibleGroups();
     const fold = list.every((g) => opened.has(g.id));
     turnChoices.clear();
     expandedRanges.clear();

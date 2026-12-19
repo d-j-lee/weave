@@ -30,9 +30,8 @@ const subscriptions = (() => {
       ] || 'ChatGPT · 확인 전'
     );
   }
-  function quota(k) {
+  function quota(k, now = Date.now()) {
     if (!example) return k === provider() ? state.flight.view : state.otherQuota;
-    const now = Date.now();
     return WeaveRunway.project(
       {
         windows: {

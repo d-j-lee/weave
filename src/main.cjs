@@ -12,6 +12,7 @@ const {
 const fs = require('node:fs'),
   path = require('node:path');
 const { Workspace } = require('./core/workspace.cjs');
+const { channel } = require('./core/output.cjs');
 const { Reader } = require('./core/browser.cjs');
 const { binaries, capabilities, text, check } = require('./core/policy.cjs');
 const git = require('./core/git.cjs');
@@ -94,10 +95,10 @@ const prefs = () => ({
 });
 const projects = () => [...slots.values()].filter((s) => s.ws && !s.closed);
 function send(slot, name, data) {
-  if (!slot.closed && !slot.wc.isDestroyed()) slot.wc.send(name, data);
+  if (!slot.closed) slot.channel.send(name, data);
 }
 function entries() {
-  return projects().map((s) => work.entry(s.id, s.ws.snapshot(), s.ws.batch.run, s.away));
+  return projects().map((s) => s.ws.entry(s.id, s.away));
 }
 function roster(slot, items = entries()) {
   return { self: slot.id, items };
@@ -107,7 +108,12 @@ function broadcast() {
   rosterTimer = null;
   if (quitting) return;
   const items = entries();
-  for (const s of projects()) send(s, 'roster', roster(s, items));
+  const key = JSON.stringify(items);
+  for (const s of projects()) {
+    if (s.lastRoster === key) continue;
+    s.lastRoster = key;
+    send(s, 'roster', roster(s, items));
+  }
 }
 function schedule() {
   if (!rosterTimer && !quitting) rosterTimer = setTimeout(broadcast, 100);
@@ -152,6 +158,7 @@ function detach(s, crashed = false) {
   const other = projects().find((o) => o !== s);
   if (front === s && other) activate(other);
   s.closed = true;
+  s.channel.close();
   slots.delete(s.wc);
   s.reader.close();
   s.ws?.dispose();
@@ -168,6 +175,9 @@ function detach(s, crashed = false) {
 }
 function register(wc, view = null) {
   const slot = { wc, view, id: randomUUID() };
+  slot.channel = channel((name, data) => {
+    if (!slot.closed && !wc.isDestroyed()) wc.send(name, data);
+  });
   slots.set(wc, slot);
   slot.emit = (name, data) => {
     if (slot.closed) return;
@@ -323,10 +333,7 @@ async function handle(slot, key, arg) {
     check(!opening, '프로젝트를 여는 중입니다.');
     const dest = projects().find((s) => s.id === arg?.id);
     check(dest, '프로젝트가 닫혔습니다.');
-    const target =
-      arg.attention === true
-        ? work.attention(dest.ws.snapshot(), dest.ws.batch.run).target
-        : undefined;
+    const target = arg.attention === true ? dest.ws.entry(dest.id, dest.away).target : undefined;
     activate(dest, target);
     return true;
   }
@@ -852,12 +859,24 @@ app.on('second-instance', () => {
 app
   .whenReady()
   .then(async () => {
-    protocol.handle('weave', (req) => {
+    // The allowlist is finite and contains only bundled, immutable assets.
+    // Share in-flight reads across windows. Never cache project files or HTTPS pages.
+    const resources = new Map();
+    protocol.handle('weave', async (req) => {
       const u = new URL(req.url);
       if (u.host !== 'desk' || !Object.hasOwn(assets, u.pathname))
         return new Response('Missing', { status: 404 });
       const [file, type] = assets[u.pathname];
-      return new Response(fs.readFileSync(path.join(__dirname, file)), {
+      if (!resources.has(file)) {
+        resources.set(
+          file,
+          fs.promises.readFile(path.join(__dirname, file)).catch((err) => {
+            resources.delete(file);
+            throw err;
+          })
+        );
+      }
+      return new Response(await resources.get(file), {
         headers: { 'Content-Type': type + '; charset=utf-8', 'X-Content-Type-Options': 'nosniff' },
       });
     });
@@ -939,6 +958,7 @@ app
       clearTimeout(rosterTimer);
       for (const s of slots.values()) {
         s.closed = true;
+        s.channel.close();
         s.ws?.dispose();
         s.reader.close();
         if (s.view && !s.wc.isDestroyed()) s.wc.close();

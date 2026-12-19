@@ -75,6 +75,16 @@ with sync_playwright() as pw:
     assert "최대 11회" in loc(".costPlan").inner_text()
     assert loc(".quotaAdvice").count() == 2
     assert loc(".teamUsage").inner_text().count("재검토까지 여유 예상") == 2
+    # Simulate a clock tick between checking the two sample providers.
+    assert p.evaluate("""() => {
+      const read=Date.now;
+      let tick=read();
+      try {
+        Date.now=()=>++tick;
+        document.querySelector('#teamChoice').updateQuota();
+        return document.querySelector('.teamUsage').innerText;
+      } finally { Date.now=read }
+    }""").count("재검토까지 여유 예상") == 2
     widths("#dialog", "#body", ".setupGrid")
     p.select_option("#builders", "1")
     assert "최대 9회" in loc(".costPlan").inner_text()
@@ -110,4 +120,94 @@ with sync_playwright() as pw:
     assert not errors, errors
     assert len(requests) == 2 and all(x.startswith("file:") for x in requests), requests
     print("PASS one-builder plan, deadline, navigation, 9-call rework, version comparison, six widths, offline")
+    def wait_visible(expression):
+        for _ in range(100):
+            if p.evaluate(expression):
+                return
+            p.wait_for_timeout(40)
+        raise AssertionError(expression)
+
+    p.reload()
+    loc(".has-fail").first.wait_for()
+    p.evaluate(r"""() => {
+      const groups=Array.from({length:900},(_,i)=>'● Bash(npm test -- history-'+i+')\r\nPASS 1 passed');
+      term.write('\r\n❯ history\r\n● Bash(npm test --old)\r\nFAIL old-target\r\n'+groups.join('\r\n')+
+        '\r\n● Bash(npm test --now)\r\nFAIL retained-evidence\r\n● Read(src/watch.ts)\r\nwaiting-1');
+    }""")
+    wait_visible("document.querySelector('#tailLine').textContent.includes('waiting-1')")
+    p.evaluate(r"""() => {
+      window.priorCard=document.querySelector('#lensStream .has-fail');
+      term.write('\r\x1b[2Kwaiting-2');
+    }""")
+    wait_visible("document.querySelector('#tailLine').textContent.includes('waiting-2')")
+    assert p.evaluate("priorCard.isConnected")
+    c("#lensStream .has-fail .block-head")
+    origin = p.evaluate("""() => {
+      window.beforeSearch=document.querySelector('#lensStream .has-fail');
+      const stream=document.querySelector('#lensStream');
+      stream.scrollTop=120;
+      return stream.scrollTop
+    }""")
+    assert origin > 0
+    p.fill("#findText", "retained-evidence")
+    assert p.evaluate("!beforeSearch.isConnected")
+    c("#lensStream .pinEvidence")
+    p.fill("#findText", "")
+    assert p.evaluate("beforeSearch.isConnected && beforeSearch.classList.contains('expanded')")
+    assert loc("#lensStream .has-fail .pinEvidence").get_attribute("aria-pressed") == "true"
+    assert abs(loc("#lensStream").evaluate("el=>el.scrollTop") - origin) < 2
+    p.fill("#findText", "retained-evidence")
+    p.evaluate(r"term.write('\r\n● Bash(update-while-searching)')")
+    wait_visible("document.querySelector('#tailLine').textContent.includes('update-while-searching')")
+    p.fill("#findText", "")
+    assert p.evaluate("!beforeSearch.isConnected")
+    assert "update-while-searching" in loc("#lensStream").inner_text()
+    p.evaluate("""() => {
+      const read=WeaveLens.digest(WeaveLens.screen(term.buffer.active).lines);
+      studio.go("evidence",read.find(g=>g.fail.includes("old-target")).id)
+    }""")
+    assert "old-target" in loc("#lensStream .expanded").first.inner_text()
+    assert loc("#lensStream .output-block").count() <= 50
+    c(".nextGroups")
+    assert loc("#lensStream .output-block").count() <= 50
+    p.evaluate(r"term.write('\r\nlatest-frozen')")
+    wait_visible("WeaveLens.screen(term.buffer.active).lines.at(-1).includes('latest-frozen')")
+    c(".returnLive")
+    wait_visible("document.querySelector('#tailLine').textContent.includes('latest-frozen')")
+    assert not loc(".historyWindow").count()
+    p.evaluate(r"""() => term.write('\r\n'+Array.from({length:900},(_,i)=>'일괄검색 '+i).join('\r\n'))""")
+    wait_visible("document.querySelector('#tailLine').textContent.includes('일괄검색 899')")
+    p.fill("#findText", "일괄검색")
+    first = loc("#lensStream .code-line").count()
+    assert 0 < first <= 300
+    c("#lensStream .more-rows")
+    assert first < loc("#lensStream .code-line").count() <= 600
+    p.fill("#findText", "")
+    p.evaluate("""() => {
+      const paths=Array.from({length:2000},(_,i)=>({status:' M',name:'src/items/한글-'+i+'.ts'}));
+      repo={branch:'large',files:paths};
+      api.diff=name=>name.endsWith('-1999.ts') ? new Promise(r=>window.releaseDiff=r):Promise.resolve('preview '+name);
+      files(paths[1999].name)
+    }""")
+    assert loc("#files button").count() == 80
+    assert loc("#files button.active").get_attribute("data-name") == "src/items/한글-1999.ts"
+    assert loc("#gitNext").is_disabled()
+    c("#gitPrevious")
+    assert loc("#gitRange").inner_text() == "1841–1920 / 2000"
+    c("#gitNext")
+    assert loc("#gitRange").inner_text() == "1921–2000 / 2000"
+    p.fill("#gitFind", "한글-77.ts")
+    assert loc("#files button").count() == 1
+    c("#files button")
+    p.evaluate("window.releaseDiff('late response from previous selection')")
+    assert loc("#patch").inner_text() == "preview src/items/한글-77.ts"
+    p.fill("#gitFind", "없는 경로")
+    assert not loc("#files button").count()
+    assert loc("#patch").is_hidden()
+    p.fill("#gitFind", "")
+    assert loc("#files button").count() == 80
+    widths("#git", "#gitPager", "#files")
+    assert not errors, errors
+    assert len(requests) == 3 and all(x.startswith("file:") for x in requests), requests
+    print("PASS live row identity, distant evidence, 2,000 paths, late diff rejection and six widths")
     browser.close()

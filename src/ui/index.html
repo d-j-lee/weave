@@ -307,6 +307,12 @@
                   <div class="space"></div>
                   <button id="gitRefresh" class="tiny"><i data-i="refresh"></i>새로고침</button>
                 </div>
+                <div id="gitPager" hidden>
+                  <input type="search" id="gitFind" aria-label="변경 파일 경로 검색" placeholder="변경 파일 검색" maxlength="180" />
+                  <small id="gitRange" aria-live="polite"></small>
+                  <button id="gitPrevious" class="tiny" aria-label="이전 변경 파일" title="이전 80개"><i data-i="right"></i></button>
+                  <button id="gitNext" class="tiny" aria-label="다음 변경 파일" title="다음 80개"><i data-i="right"></i></button>
+                </div>
                 <div id="files"></div>
                 <pre id="patch" hidden></pre>
               </article>
@@ -421,7 +427,7 @@
       ><button id="returnInfo" hidden></button><span id="signal"><b class="dot"></b> 로컬</span
       ><span id="signalText"></span>
       <div class="space"></div>
-      <span id="cli"></span><span class="mono">Weave 0.14.0</span>
+      <span id="cli"></span><span class="mono">Weave 0.15.0</span>
     </footer>
     <dialog id="dialog" aria-labelledby="title">
       <div class="dialog-title">

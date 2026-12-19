@@ -35,13 +35,20 @@ test('hook discards command, output, paths, agent and prompt', () => {
   });
   assert.deepEqual(v, { kind: 'PostToolUse', tool: 'Read', nested: true });
   assert.equal(minimize({ hook_event_name: 'Unsupported' }), null);
-  assert.equal(minimize({ hook_event_name: 'PostToolUse', tool_name: 'mcp__private__id' }).tool, '');
+  assert.equal(
+    minimize({ hook_event_name: 'PostToolUse', tool_name: 'mcp__private__id' }).tool,
+    ''
+  );
 });
 test('external hook reads a real stdin stream, publishes one redacted file and stays silent', (t) => {
   const dir = temp(t);
   const cfg = config(process.execPath, dir).hooks.PostToolUse[0].hooks[0];
   const p = spawnSync(cfg.command, cfg.args, {
-    input: JSON.stringify({ hook_event_name: 'PostToolUse', tool_name: 'Edit', tool_input: 'SECRET' }),
+    input: JSON.stringify({
+      hook_event_name: 'PostToolUse',
+      tool_name: 'Edit',
+      tool_input: 'SECRET',
+    }),
   });
   assert.equal(p.status, 0);
   assert.equal(p.stdout.length, 0);
@@ -202,6 +209,40 @@ test('real git repo with staged and unstaged edits rejects unlisted paths', asyn
   assert(!(await git.diff(exe, dir, 'new.txt')).includes('NEVER_READ'));
   await assert.rejects(git.diff(exe, dir, '../other'));
   await assert.rejects(git.diff(exe, dir, '*.txt'));
+});
+test('Git previews recheck one literal path after rename, stage, restore and delete', async (t) => {
+  const dir = temp(t),
+    exe = binaries().git;
+  const run = (...args) => execFileSync(exe, args, { cwd: dir, stdio: 'ignore' });
+  run('init', '-b', 'main');
+  const original = '첫 파일.txt',
+    name = 'src/-새 이름[3].txt';
+  fs.writeFileSync(path.join(dir, original), 'original\n');
+  run('add', '--', original);
+  run('-c', 'user.name=Test', '-c', 'user.email=t@example.org', 'commit', '-m', 'start');
+  fs.mkdirSync(path.join(dir, 'src'));
+  run('mv', '--', original, name);
+  fs.appendFileSync(path.join(dir, name), 'new line\n');
+  const preview = await git.diff(exe, dir, name);
+  assert.match(preview, /\+original/);
+  assert.match(preview, /\+new line/);
+  for (const n of [
+    'src',
+    'src/*',
+    'src/../' + name,
+    '../unrelated',
+    path.resolve(dir, name),
+    '',
+    null,
+  ]) {
+    await assert.rejects(git.diff(exe, dir, n));
+  }
+  await assert.rejects(git.diff(exe, path.join(dir, 'src'), '-새 이름[3].txt'));
+  run('add', '--', name);
+  run('-c', 'user.name=Test', '-c', 'user.email=t@example.org', 'commit', '-m', 'rename');
+  await assert.rejects(git.diff(exe, dir, name));
+  fs.unlinkSync(path.join(dir, name));
+  assert.match(await git.diff(exe, dir, name), /-new line/);
 });
 test('ambient review counts at most once per edited turn and expires after 30 minutes', () => {
   const gate = new ReviewWindow(),

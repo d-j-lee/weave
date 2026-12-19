@@ -1,10 +1,18 @@
 # Weave
 
-**Windows 네이티브 Claude Code · Codex 작업 환경 · 0.14.0 alpha · 2026-12-19**
+**Windows 네이티브 Claude Code · Codex 작업 환경 · 0.15.0 alpha · 2026-12-19**
 
 **작업실**에서 Claude Code 또는 Codex와 대화하면서 요청별 진행 상황을 읽고, **위임 검토**에서 여러 에이전트가 만든 변경안을 비교하고 적용 여부를 결정한다. 각 프로젝트는 별도의 터미널과 브라우저, 할 일과 검토 상태를 유지한다.
 
-### 0.14에서 먼저 확인할 흐름
+### 0.15에서 긴 작업 이어가기
+
+- **작업 흐름**에서 오래된 근거를 열면 해당 시점의 앞뒤 최대 50개 그룹에 집중할 수 있다. **다음 구간 보기**로 순서대로 읽거나 **실시간 복귀**를 누른다. 읽는 동안에도 원본 터미널과 현재 브리핑은 계속 갱신된다.
+- **Git 변경**에 파일이 13개 이상이면 경로 일부를 입력해 검색할 수 있다. 한 페이지에 최대 80개를 표시한다. 출력에서 파일명 링크를 누르면 검색을 풀고 해당 페이지와 변경 줄을 연다.
+- 여러 프로젝트에서 동시에 출력할 때 터미널 원문은 프로젝트별로 순서를 지킨다. 연속된 도구 성공 기록은 모두 저장하고 화면에는 최신 상태를 보낸다. 권한 요청이나 실패, 한도 이벤트는 바로 반영한다.
+
+측정 조건과 버전 간 비교는 [설계 문서](docs/Weave-Blueprint.ko.md), 회귀 시험과 미검증 범위는 [검증 기록](docs/STATUS.md)에 정리했다.
+
+### 작업실에서 협업 결과까지
 
 1. **작업실 예시 → 확인할 일 → 터미널 단서**에서 중복 승인 실패가 기록된 구간으로 이동한다. 기대 1회와 실제 4회를 대조하고 **근거 담기**를 누른다. 다른 턴에서도 구간을 담을 수 있다.
 2. **작업 흐름 → 근거**에서 원문을 읽고 필요한 항목만 선택해 **인계문에 넣기**를 누른다. 초안을 닫은 뒤 일반 **인계문 작성**을 열어 발췌가 자동으로 붙지 않는지 확인한다.
@@ -106,7 +114,7 @@ HTML 예시에서 **오프라인 상황 실험**을 바꾸며 5시간 또는 7�
 소스 ZIP에는 작업 트리와 이력 복원용 Git 번들이 함께 있다. 이력이 필요하면 ZIP을 푼 위치에서 아래 명령으로 별도 사본을 만든다. 이미 Git으로 복제한 경우 이 단계는 생략한다.
 
 ```powershell
-git clone .\Weave-0.14.0.bundle Weave-dev
+git clone .\Weave-0.15.0.bundle Weave-dev
 Set-Location .\Weave-dev
 ```
 
@@ -135,6 +143,16 @@ Compress-Archive -Path .\dist\Weave -DestinationPath .\Weave-local-x64.zip
 미리보기는 dist/Weave-Preview.html이다. pack:win은 Windows용 Electron 런타임이 준비된 환경에서 실행한다. verify:win은 패키지의 모듈 경로를 대조하고 복사된 코드로 세 가지 자체 진단을 실행한다. GitHub Actions의 Windows 워크플로는 ZIP을 한글 경로에 풀고 새 프로필로 Weave.exe의 창 제목과 정상 종료를 검사한다. 해당 빌드와 미리보기, SHA-256 목록을 7일 보관하도록 구성했다. 공개 릴리스를 생성하지 않는다.
 
 추가로 Python Playwright와 Chromium을 사용할 수 있는 환경에서는 `python tools/preview-test.py`로 오프라인 미리보기 상호작용을 확인한다. 협업 예시는 `python tools/team-test.py`로 검사한다. `python tools/studio-test.py`는 근거 발췌와 입력 보존, 협업 상한 조절, 이전 버전 대조를 여섯 가지 폭에서 확인한다. Codex CLI가 설치된 환경에서 `node tools/team-smoke.cjs`는 임시 프로필의 미로그인 차단과 빈 세션 8개의 실행 조건을 확인한다. 모델 요청은 보내지 않는다. Playwright에 설치된 Chromium을 기본 사용하고 이미 준비된 브라우저는 WEAVE_TEST_CHROMIUM 환경 변수로 경로를 지정할 수 있다.
+
+### 긴 세션과 대형 저장소 측정
+
+```powershell
+npm run preview
+python tools/performance-test.py dist/Weave-Preview.html --samples 12 --rounds 4
+node tools/git-performance.cjs
+```
+
+첫 번째 시험은 오프라인 예시의 실제 터미널에 6,500행을 쓰고 갱신·검색·복귀·변경 파일 목록 표시 시간을 출력한다. HTML 두 개를 이전 판부터 차례로 넘기면 매회 측정 순서를 바꾼다. 두 번째 시험은 임시 Git 저장소에 5,000개 파일을 만들고 마지막 파일의 변경 내용을 대조한 뒤 정리한다. 비교할 때는 `node tools/git-performance.cjs ../Weave-old .`처럼 신뢰하는 소스 폴더 두 개를 지정한다. 각 폴더의 코드가 실행된다. 두 시험 모두 구독 로그인이 필요 없다.
 
 ## 코드를 읽는 순서
 

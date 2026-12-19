@@ -1670,3 +1670,72 @@ header #modes button:hover {
     grid-template-columns: 1fr;
   }
 }
+/* The stream owns its scrollport. A changed terminal line does not affect the
+   intrinsic width of other work sections. */
+#monitor #lensStream,
+#monitor #term #console {
+  contain: layout style;
+}
+#gitPager {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0 var(--pad) 10px;
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+#gitFind {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  background: var(--panel-bg);
+  color: var(--ink);
+  padding: 7px 10px;
+  border: 1px solid var(--rule-color);
+  border-radius: 6px;
+}
+#gitFind:focus {
+  border-color: var(--brand);
+}
+#gitRange {
+  font-size: 12px;
+  color: var(--sub);
+}
+#gitPrevious svg {
+  transform: rotate(180deg);
+}
+#gitPager .tiny {
+  height: 30px;
+  padding-inline: 7px;
+}
+#monitor #files {
+  contain: layout style;
+}
+.historyWindow {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  padding: 6px 8px;
+  background: var(--brand-surface);
+  color: var(--brand-strong);
+  font-size: 12px;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.historyWindow .returnLive {
+  margin-left: auto;
+}
+#lensStream:has(.historyWindow) {
+  scroll-padding-top: 54px;
+}
+#monitor #files button:hover {
+  background: var(--panel-bg);
+}
+#monitor #files button.active {
+  background: var(--brand-surface);
+  box-shadow: inset 3px 0 var(--brand);
+  color: var(--brand-strong);
+}
+#monitor #files button.active b {
+  font-weight: 600;
+}

@@ -70,7 +70,15 @@ function paint(el, name) {
 }
 const icon = (n) => paint(node('i'), n);
 all('[data-i]').forEach((e) => paint(e, e.dataset.i));
-const show = (el, yes = true) => (el.hidden = !yes);
+const show = (el, yes = true) => {
+  if (el.hidden !== !yes) el.hidden = !yes;
+};
+function putText(el, value) {
+  const text = String(value);
+  if (el.textContent === text) return false;
+  el.textContent = text;
+  return true;
+}
 let api,
   info,
   state,
@@ -83,8 +91,12 @@ let api,
   timeout,
   gen = 0,
   loading = false;
-const time = (t) =>
-  new Date(t).toLocaleTimeString('ko-KR', { hour12: false, hour: '2-digit', minute: '2-digit' });
+const timeFormat = new Intl.DateTimeFormat('ko-KR', {
+  hour12: false,
+  hour: '2-digit',
+  minute: '2-digit',
+});
+const time = (t) => (Number.isFinite(+t) ? timeFormat.format(+t) : '');
 const tell = (msg) => {
   clearTimeout(timeout);
   $('toast').textContent = msg;
@@ -584,8 +596,24 @@ function handoff(excerpts = '') {
 }
 on('handoff', handoff);
 
+let agentKey = '',
+  sessionKey = '';
 function showAgents() {
-  $('helperCount').textContent = state.helpers.length;
+  const key = JSON.stringify([
+    state.helpers.map(({ id, role, status, time, name }) => [id, role, status, time, name]),
+    !main.hidden && tab === 'worker' ? selected : '',
+    state.armed,
+    state.remaining,
+    state.expires,
+    state.active,
+    state.seen,
+    state.provider,
+    !!WeaveChecks.budget(state).left,
+    api.secondary,
+  ]);
+  if (agentKey === key) return;
+  agentKey = key;
+  putText($('helperCount'), state.helpers.length);
   $('helpers').replaceChildren(...[...state.helpers].sort((a, b) => b.time - a.time).map(agent));
   $('arm').setAttribute('aria-checked', String(state.armed));
   $('armCount').disabled = state.armed;
@@ -604,7 +632,7 @@ function sync(s) {
   const restore = anchorPage();
   state = s;
   if (!last || last.provider !== s.provider || last.seq > s.seq || s.active)
-    $('term').classList.remove('ended');
+    $('term').classList.toggle('ended', false);
   else if (last.active) $('term').classList.add('ended');
   workspace.classList.toggle('before-session', !s.active && !$('term').classList.contains('ended'));
   learningUI.sync();
@@ -613,10 +641,35 @@ function sync(s) {
   verification.update(last);
   monitor.update(last);
   workUI.update(last);
-  $('projectName').textContent = workUI.headerLabel();
-  $('project').title = s.cwd;
-  $('logCount').textContent = s.seq > s.read ? String(s.seq - s.read) : '';
-  $('problem').textContent = s.problem || '';
+  putText($('projectName'), workUI.headerLabel());
+  if ($('project').title !== s.cwd) $('project').title = s.cwd;
+  putText($('logCount'), s.seq > s.read ? s.seq - s.read : '');
+  const key = JSON.stringify([
+    s.active,
+    s.provider,
+    s.phase,
+    s.seen,
+    s.problem,
+    s.observerMuted,
+    s.session,
+    s.checking,
+    s.account,
+    !!term,
+    $('ps').checked,
+    $('observer').checked,
+    $('term').classList.contains('ended'),
+  ]);
+  if (!last || key !== sessionKey || ($('dialog').open && $('subPanel'))) {
+    sessionKey = key;
+    updateConnection(s, last);
+    requestFit();
+  }
+  showAgents();
+  updateHistory(s, last);
+  restore();
+}
+function updateConnection(s, last) {
+  putText($('problem'), s.problem || '');
   show($('problem'), !!s.problem);
 
   if (term) term.options.disableStdin = example || isCodex() || !s.active;
@@ -657,8 +710,8 @@ function sync(s) {
       : 'ConPTY';
   if ($('term').classList.contains('ended')) $('via').textContent = '종료한 세션 · 읽기 전용';
   subscriptions.sync(last);
-  showAgents();
-
+}
+function updateHistory(s, last) {
   if (!last || last.seq > s.seq) logLimit = 12;
   if (
     !last ||
@@ -677,14 +730,12 @@ function sync(s) {
     JSON.stringify(last.tasks) !== JSON.stringify(s.tasks)
   )
     log();
-  restore();
   if (
     last &&
     last.seq !== s.seq &&
     ['Stop', 'ReviewDone', 'Exited'].includes(s.events.at(-1)?.kind)
   )
     refreshGit();
-  requestAnimationFrame(resize);
 }
 async function refreshGit(requested) {
   const ticket = ++gen;
@@ -705,15 +756,43 @@ async function refreshGit(requested) {
     if (ticket === gen) tell(err.message);
   }
 }
+const gitPageSize = 80;
 let chosenPath = '',
-  diffSeq = 0;
-function files(requested) {
+  diffSeq = 0,
+  gitPage = 0;
+function browseFiles(delta) {
+  gitPage = delta ? Math.max(0, gitPage + delta) : 0;
+  chosenPath = '';
+  files('', true);
+}
+$('gitFind').oninput = () => browseFiles(0);
+on('gitPrevious', () => browseFiles(-1));
+on('gitNext', () => browseFiles(1));
+function files(requested, browsing = false) {
   const patch = $('patch'),
     list = $('files');
   const release = anchorPage();
   const current = gen;
-  const position = list.scrollTop;
+  const position = browsing ? 0 : list.scrollTop;
   const last = requested || chosenPath;
+  const find = $('gitFind');
+  const showFilter = repo.files.length > 12;
+  show($('gitPager'), showFilter);
+  if (!showFilter || requested) find.value = '';
+  const needle = find.value.trim().toLowerCase();
+  const hits = needle
+    ? repo.files.filter((f) => f.name.toLowerCase().includes(needle))
+    : repo.files;
+  const selected = last ? hits.findIndex((f) => f.name === last) : -1;
+  const lastPage = Math.max(0, Math.ceil(hits.length / gitPageSize) - 1);
+  gitPage = selected >= 0 ? Math.floor(selected / gitPageSize) : Math.min(gitPage, lastPage);
+  const from = gitPage * gitPageSize,
+    to = Math.min(from + gitPageSize, hits.length);
+  putText($('gitRange'), hits.length ? from + 1 + '–' + to + ' / ' + hits.length : '0건');
+  $('gitPrevious').disabled = gitPage === 0;
+  $('gitNext').disabled = gitPage === lastPage;
+  show($('gitPrevious'), lastPage > 0);
+  show($('gitNext'), lastPage > 0);
   const previousScroll = requested ? 0 : patch.scrollTop;
   chosenPath = '';
   ++diffSeq;
@@ -721,16 +800,29 @@ function files(requested) {
   patch.replaceChildren();
   list.replaceChildren();
   $('fileSummary').textContent = repo.info ? '' : repo.files.length + '개 파일';
-  if (!repo.files.length) list.append(node('p', '', repo.info || '현재 변경 사항이 없습니다.'));
-  for (const f of repo.files) {
+  if (!hits.length)
+    list.append(
+      node(
+        'p',
+        '',
+        needle ? '일치하는 변경 파일이 없습니다.' : repo.info || '현재 변경 사항이 없습니다.'
+      )
+    );
+  let active = null;
+  for (const f of hits.slice(from, to)) {
     const b = button('', async () => {
       if (current !== gen) return;
       const seq = ++diffSeq;
       const fromBefore = chosenPath;
       chosenPath = chosenPath === f.name ? '' : f.name;
-      for (const el of list.querySelectorAll('button')) {
-        el.classList.toggle('active', el === b && !!chosenPath);
-        el.setAttribute('aria-expanded', String(el.classList.contains('active')));
+      if (active) {
+        active.classList.remove('active');
+        active.setAttribute('aria-expanded', 'false');
+      }
+      active = chosenPath ? b : null;
+      if (active) {
+        active.classList.add('active');
+        active.setAttribute('aria-expanded', 'true');
       }
       show(patch, !!chosenPath);
       if (!chosenPath) {
@@ -783,7 +875,8 @@ function files(requested) {
     again.click();
     if (requested)
       list.scrollTop += again.getBoundingClientRect().top - list.getBoundingClientRect().top;
-  } else if (example && !last) list.querySelector('button')?.click();
+  } else if (example && !last && !browsing && !needle && !gitPage)
+    list.querySelector('button')?.click();
   release();
 }
 
@@ -791,10 +884,21 @@ function bounds() {
   const { x, y, width, height } = $('surface').getBoundingClientRect();
   return { x, y, width, height };
 }
+let fitFrame = 0,
+  sentSize = '';
+function requestFit() {
+  if (!fitFrame) fitFrame = requestAnimationFrame(resize);
+}
 function resize() {
+  if (fitFrame) cancelAnimationFrame(fitFrame);
+  fitFrame = 0;
   if (term && $('console').clientWidth > 60 && $('console').clientHeight > 40) {
     fit.fit();
-    if (state?.active) api.size({ cols: term.cols, rows: term.rows });
+    const key = state?.active
+      ? JSON.stringify([state.provider, state.session, term.cols, term.rows])
+      : '';
+    if (key && key !== sentSize) api.size({ cols: term.cols, rows: term.rows });
+    sentSize = key;
   }
   if (tab === 'web' && !workspace.hidden && !main.hidden && !$('dialog').open) api.bounds(bounds());
 }
@@ -808,8 +912,9 @@ const sections = ['term', 'git', 'validation', 'worker', 'log'];
 let savedPlace = null;
 function anchorPage() {
   if (!state || workspace.hidden || focused()) return () => {};
-  const scroller = pageScroller(),
-    top = scroller.getBoundingClientRect().top + $('dockBar').offsetHeight;
+  const scroller = pageScroller();
+  if (!scroller.scrollTop && !$('term').contains(document.activeElement)) return () => {};
+  const top = scroller.getBoundingClientRect().top + $('dockBar').offsetHeight;
   let target = sections
     .map($)
     .filter((e) => e.offsetHeight && e.getBoundingClientRect().top <= top + 1)
@@ -894,7 +999,7 @@ function collapseDock(restore = false) {
   if (restore && savedPlace) $('lensStream').scrollTop = savedPlace.line;
   savedPlace = null;
   syncLinks();
-  requestAnimationFrame(resize);
+  requestFit();
 }
 function jumpTo(t) {
   const el =
@@ -1003,7 +1108,7 @@ function setupDock() {
     }
     workspace.classList.toggle('full-tool');
     dockControls();
-    requestAnimationFrame(resize);
+    requestFit();
   });
   on('growStory', () => {
     const open = workspace.classList.toggle('long-story');
@@ -1016,6 +1121,7 @@ function setupDock() {
 setupDock();
 
 function openTerm() {
+  sentSize = '';
   term?.dispose();
   $('console').replaceChildren();
   term = new Terminal({
@@ -1064,6 +1170,7 @@ async function copy(s) {
 }
 function project(s) {
   latestRun = boardRun = null;
+  agentKey = sessionKey = '';
   monitor.reset();
   $('jumpTerminal').disabled = $('goalLine').disabled = false;
   show($('welcome'), false);
@@ -1075,6 +1182,9 @@ function project(s) {
   $('tailRows').hidden = true;
   $('moreTail').setAttribute('aria-expanded', 'false');
   chosenPath = selected = '';
+  gitPage = 0;
+  $('gitFind').value = '';
+  show($('gitPager'), false);
   tab = 'term';
   savedPlace = null;
   $('worker').replaceChildren();
@@ -1300,6 +1410,6 @@ document.addEventListener('keydown', (e) => {
     $('focus').click();
   }
 });
-const observer = new ResizeObserver(() => requestAnimationFrame(resize));
+const observer = new ResizeObserver(requestFit);
 observer.observe($('surface'));
 observer.observe($('console'));

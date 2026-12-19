@@ -35,7 +35,7 @@
       return line;
     return '';
   }
-  function summarize(g, previous) {
+  function summarize(g) {
     const lines = g.lines.map(clean).filter(Boolean),
       cmd = command(g);
     const title = clean(g.title);
@@ -107,10 +107,6 @@
         }
       }
       if (g.values) measure = '기대 ' + g.values.expected + ' / 실제 ' + g.values.received;
-      if (previous?.mark && mark && previous.mark !== mark) {
-        change = previous.mark === 'bad' ? '실패 → 통과 표시' : '통과 → 실패 표시';
-        before = previous.id;
-      }
     } else if (g.kind === 'reply' || g.kind === 'screen') {
       main = lines[0] || title;
       sub =
@@ -171,7 +167,13 @@
       paths,
     };
   }
-  function build(groups) {
+  // Shared lines come only from a verified exact match in one session's reader.
+  // The ordering of repeated commands must still be recomputed after a rollover.
+  function reader() {
+    const summaries = new WeakMap();
+    return (groups) => build(groups, summaries);
+  }
+  function build(groups, summaries) {
     const turns = [],
       byId = new Map(),
       prior = new Map();
@@ -192,8 +194,24 @@
         };
         turns.push(turn);
       }
-      const cmd = command(g);
-      const item = summarize(g, cmd ? prior.get(cmd) : null);
+      let base = summaries?.get(g.lines);
+      if (!base || base.kind !== g.kind) {
+        base = summarize(g);
+        summaries?.set(g.lines, base);
+      }
+      const cmd = base.cmd;
+      const previous = cmd && prior.get(cmd);
+      const item =
+        previous?.mark && base.mark && previous.mark !== base.mark
+          ? {
+              ...base,
+              id: g.id,
+              change: previous.mark === 'bad' ? '실패 → 통과 표시' : '통과 → 실패 표시',
+              before: previous.id,
+            }
+          : base.id === g.id
+            ? base
+            : { ...base, id: g.id };
       if (cmd && item.mark) prior.set(cmd, item);
       if (item.change) turn.delta = item.change;
       if (g.kind === 'edit') turn.edit += Math.max(1, item.paths.length);
@@ -258,5 +276,5 @@
       )
       .map((f) => f.name);
   }
-  return { build, collapse, relatedFiles };
+  return { build, reader, collapse, relatedFiles };
 });

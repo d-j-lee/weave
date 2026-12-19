@@ -7,6 +7,7 @@ const { check, size, uuid, launch, reviewPrompt, reviewArgs } = require('./polic
 const { ReviewWindow, Journal } = require('./journal.cjs');
 const { config, EVENTS } = require('./hook.cjs');
 const git = require('./git.cjs');
+const work = require('./worklist.js');
 const C = require('./criteria.js');
 const O = require('./oversight.js');
 const { Validation } = require('./validation.cjs');
@@ -159,6 +160,30 @@ class Workspace {
       [...this.helpers.values()].some((h) => h.status === 'running')
     );
   }
+  // Roster updates need only a small attention projection. Avoid deriving
+  // archive availability, the inactive provider and learning panels for peers.
+  entry(id, away) {
+    const f = this.flight;
+    const flight = { ...f.activity(), view: f.enabled ? f.view() : null };
+    return work.entry(
+      id,
+      {
+        ...this.journal.data,
+        name: path.basename(this.cwd) || this.cwd,
+        phase: this.phase,
+        problem: this.problem,
+        active: !!this.pty,
+        seen: this.seen,
+        observerMuted: this.observerMuted,
+        remaining: this.auto.remaining,
+        helpers: [...this.helpers.values()],
+        coach: this.coach.snapshot(),
+        flight,
+      },
+      this.batch.run,
+      away
+    );
+  }
   snapshot() {
     const { alternate, ...current } = this.journal.data;
     return {
@@ -192,6 +217,7 @@ class Workspace {
     };
   }
   update() {
+    this.pendingState = false;
     if (!this.disposed) this.send('state', this.snapshot());
   }
   setLimits({ limit, strict }) {
@@ -333,7 +359,7 @@ class Workspace {
       return !current ? 'unavailable' : current !== c.source.revision ? 'file' : '';
     });
   }
-  record(kind, fields = {}) {
+  record(kind, fields = {}, defer = false) {
     if (this.disposed) return;
     const before = this.journal.data.criteria;
     try {
@@ -345,7 +371,8 @@ class Workspace {
         this.invalidateCriteria(C.reasonFor({ ...fields, kind }));
       this.problem = '로컬 기록을 저장할 수 없습니다. 디스크 상태를 확인하세요.';
     }
-    this.update();
+    if (defer && !this.problem) this.pendingState = true;
+    else this.update();
   }
   drain() {
     if (!this.inbox) return;
@@ -411,7 +438,13 @@ class Workspace {
               SessionEnd: 'ending',
             }[e.kind] || this.phase;
         const trigger = this.auto.observe(e);
-        this.record(e.kind, e);
+        // Persist and evaluate every hook. Consecutive tool completions need
+        // only the latest UI snapshot. Permission and lifecycle events are immediate.
+        this.record(
+          e.kind,
+          e,
+          e.kind === 'PostToolUse' && !e.ticket && !e.limited && !this.flight.armed
+        );
         const output = this.flight.observe(e);
         if (output?.decision === 'block') {
           this.phase = 'busy';
@@ -434,6 +467,8 @@ class Workspace {
       this.flight.cancel('Hooks 처리 오류');
       this.problem = 'Hooks 기록 폴더를 확인하세요.';
       this.update();
+    } finally {
+      if (this.pendingState) this.update();
     }
   }
   cleanup() {

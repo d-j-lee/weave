@@ -61,20 +61,24 @@ const learningUI = (() => {
   function sync() {
     const p = profile(),
       btn = $('learning');
-    btn.replaceChildren(
-      icon('pulse'),
-      node(
-        'span',
-        '',
-        p.m.mode === 'off'
-          ? '학습 꺼짐'
-          : p.m.mode === 'observe'
-            ? '관찰 중'
-            : '학습' + (p.active ? ' 적용 ' + p.active : '')
-      )
-    );
-    btn.dataset.live = String(p.active > 0);
-    btn.title = '프로젝트 학습 · 관측 ' + p.samples + '건 · 적용 ' + p.active + '건';
+    const stamp = [p.m.mode, p.active, p.samples].join('/');
+    if (btn.dataset.progress !== stamp) {
+      btn.dataset.progress = stamp;
+      btn.replaceChildren(
+        icon('pulse'),
+        node(
+          'span',
+          '',
+          p.m.mode === 'off'
+            ? '학습 꺼짐'
+            : p.m.mode === 'observe'
+              ? '관찰 중'
+              : '학습' + (p.active ? ' 적용 ' + p.active : '')
+        )
+      );
+      btn.dataset.live = String(p.active > 0);
+      btn.title = '프로젝트 학습 · 관측 ' + p.samples + '건 · 적용 ' + p.active + '건';
+    }
     if ($('dialog').open && $('learnPanel') && rerender) rerender();
   }
   function rating(h) {

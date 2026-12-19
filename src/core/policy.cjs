@@ -54,8 +54,11 @@ async function capabilities(bin) {
   if (!bin.claude) return { version: null, review: false, hooks: false };
   try {
     const opts = { timeout: 8000, windowsHide: true };
-    const { stdout } = await run(bin.claude, ['--help'], opts);
-    const version = (await run(bin.claude, ['--version'], opts)).stdout.trim().slice(0, 70);
+    const [{ stdout }, versionInfo] = await Promise.all([
+      run(bin.claude, ['--help'], opts),
+      run(bin.claude, ['--version'], opts),
+    ]);
+    const version = versionInfo.stdout.trim().slice(0, 70);
     const hooks = /--settings\b/.test(stdout) && !!bin.node;
     const review = [
       '--restricted',

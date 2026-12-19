@@ -320,3 +320,76 @@ test('changing limits invalidates queued automatic work and negative test eviden
   assert.throws(() => desk.coach.reserve(1, () => true), /검증/);
   assert.equal(desk.snapshot().policy.charges.length, 0);
 });
+
+test('batched hook notifications keep every journal entry and expose an immediate approval before the next burst', (t) => {
+  const { desk, messages } = setup(t);
+  desk.start(dims);
+  const events = [
+    ...Array(24).fill('PostToolUse'),
+    'PermissionRequest',
+    ...Array(48).fill('PostToolUse'),
+  ];
+  const before = desk.journal.data.seq;
+  messages.length = 0;
+  events.forEach((kind, i) =>
+    fs.writeFileSync(
+      path.join(desk.inbox, 1700000000000 + i + '-' + crypto.randomUUID() + '.json'),
+      JSON.stringify({ kind, tool: 'Read' })
+    )
+  );
+  desk.drain();
+  assert.equal(desk.journal.data.seq, before + events.length);
+  const states = messages.filter(([k]) => k === 'state').map(([, v]) => v);
+  assert.deepEqual(
+    states.map((s) => s.phase),
+    ['approval', 'busy']
+  );
+  assert.equal(states[0].seq, before + 25);
+  assert.equal(states[1].seq, before + 73);
+  assert.deepEqual(
+    JSON.parse(fs.readFileSync(desk.journal.file))
+      .events.slice(-73)
+      .map((e) => e.kind),
+    events
+  );
+});
+test('lightweight roster agrees with full workspace state across approvals, quotas, helpers, active runs and away counts', (t) => {
+  const { desk, post } = setup(t);
+  const work = require('../src/core/worklist.js');
+  function same() {
+    const run = desk.batch.run;
+    const expected = work.entry('id', desk.snapshot(), run, 0);
+    const result = desk.entry('id', 0);
+    assert.deepEqual(result, expected);
+    assert(!JSON.stringify(result).includes('private'));
+  }
+  same();
+  desk.start(dims);
+  post({ kind: 'SessionStart' });
+  same();
+  post({ kind: 'PermissionRequest' });
+  same();
+  post({ kind: 'PostToolUseFailure', tool: 'Read' });
+  same();
+  post({ kind: 'UserPromptSubmit' });
+  same();
+  desk.helpers.set('one', { status: 'running', result: 'private' });
+  same();
+  desk.helpers.clear();
+  desk.flight.enabled = true;
+  desk.flight.meter.rateLimit(Date.now());
+  same();
+  desk.flight.enabled = false;
+  desk.batch.engine.current = { status: 'running', team: true, awaiting: true, goal: 'private' };
+  same();
+  desk.batch.engine.current = { status: 'ready', verdict: 'block', patchOK: true };
+  same();
+  desk.batch.engine.current = null;
+  desk.recovery.cipher = {
+    isEncryptionAvailable() {
+      throw Error('probed encrypted archive');
+    },
+  };
+  assert.doesNotThrow(() => desk.entry('id', 0));
+  desk.recovery.cipher = null;
+});

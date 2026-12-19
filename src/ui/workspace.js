@@ -131,8 +131,9 @@ const studio = (() => {
     const projection = WeaveFocus.project(state, turn, latestRun, repo, a);
     latest = { ...projection, analysis: a };
     const { links, index, waiting, failed } = projection;
-    $('policyBadge').textContent = mode;
-    workspace.dataset.phase = waiting ? 'approval' : state.phase;
+    putText($('policyBadge'), mode);
+    const phase = waiting ? 'approval' : state.phase;
+    if (workspace.dataset.phase !== phase) workspace.dataset.phase = phase;
     activity();
     const sig = JSON.stringify([links, index, waiting, failed, projection.reason, state.name]);
     if (sig !== stamp) {

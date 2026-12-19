@@ -255,23 +255,55 @@
     }
     return null;
   }
-  function digest(lines, type = 'normal') {
+  // A reader owns just the preceding frame. Buffer line numbers are not stable across
+  // scrollback rotation, resize or a cursor rewrite. Match text, never position.
+  function reader() {
+    let prior;
+    return (lines, type = 'normal') => {
+      const cache = {
+        prior: prior?.type === type ? prior : null,
+        rows: new Map(),
+        groups: new Map(),
+      };
+      const result = digest(lines, type, cache);
+      prior = { type, rows: cache.rows, groups: cache.groups };
+      return result;
+    };
+  }
+  function token(raw) {
+    const text = raw.replace(/[\u202a-\u202e\u2066-\u2069]/g, '');
+    if (!text.trim()) return { text: '' };
+    const summary = totals(text);
+    const kind = summary ? 'test' : classify(text);
+    const tone = shade(text, summary);
+    return {
+      text,
+      summary,
+      kind,
+      tone,
+      echo: kind === 'ask' && /^>\s+/.test(text.trim()),
+      positive: kind === 'test' && passed(text),
+    };
+  }
+  function digest(lines, type = 'normal', cache = null) {
     const out = [];
     let g = null,
       turn = 0;
     for (let i = 0; i < lines.length; i++) {
-      const l = lines[i].replace(/[\u202a-\u202e\u2066-\u2069]/g, '');
-      if (!l.trim()) {
+      const raw = lines[i];
+      const fact = cache?.prior?.rows.get(raw) || cache?.rows.get(raw) || token(raw);
+      cache?.rows.set(raw, fact);
+      const { text: l, summary, tone } = fact;
+      if (!l) {
         if (g && g.lines.at(-1)?.trim()) g.lines.push('');
         continue;
       }
-      const summary = totals(l);
-      let k = summary ? (['test', 'run', 'fail'].includes(g?.kind) ? '' : 'test') : classify(l);
+      let k = summary && ['test', 'run', 'fail'].includes(g?.kind) ? '' : fact.kind;
       // npm script echoes start with > inside the command output.
-      if (k === 'ask' && /^>\s+/.test(l.trim()) && ['test', 'run'].includes(g?.kind)) k = '';
+      if (fact.echo && ['test', 'run'].includes(g?.kind)) k = '';
       if (k === 'ask') turn++;
       if (k === 'fail' && ['test', 'run', 'fail'].includes(g?.kind)) k = '';
-      if (k === 'test' && passed(l) && g?.kind === 'test') k = '';
+      if (k === 'test' && fact.positive && g?.kind === 'test') k = '';
       if (!k && !g) k = type === 'alternate' ? 'screen' : 'reply';
       const same = k && g?.kind === k && ['read', 'edit'].includes(k);
       if ((k && !same) || g.lines.length >= 120) {
@@ -290,7 +322,6 @@
         out.push(g);
       }
       g.lines.push(l);
-      const tone = shade(l, summary);
       if (summary && (!g.totals || tone === 'neg' || (!g.totals.failed && !g.totals.errors)))
         g.totals = summary;
       if (tone === 'neg') {
@@ -301,8 +332,22 @@
       if (tone === 'add') g.add++;
       if (tone === 'del') g.del++;
     }
-    for (const el of out) {
+    for (let i = 0; i < out.length; i++) {
+      const el = out[i];
       if (!el.lines.at(-1)) el.lines.pop();
+      if (cache) {
+        // Match the entire group and kind. The same heading may conceal changed
+        // assertions, timestamps or code. Rebuild ids and turn links on every pass.
+        const key = el.kind + JSON.stringify(el.lines);
+        const old = cache.prior?.groups.get(key) || cache.groups.get(key);
+        if (old) {
+          out[i] =
+            old.id === el.id && old.turn === el.turn ? old : { ...old, id: el.id, turn: el.turn };
+          cache.groups.set(key, out[i]);
+          continue;
+        }
+        cache.groups.set(key, el);
+      }
       if (el.kind === 'test' || el.kind === 'run') {
         const stats = nodeTotals(el.lines);
         if (stats) {
@@ -519,6 +564,7 @@
     types,
     screen,
     digest,
+    reader,
     assess,
     shade,
     safe,

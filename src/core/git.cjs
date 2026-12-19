@@ -39,13 +39,13 @@ async function git(exe, cwd, args) {
     )
   ).stdout;
 }
-async function status(exe, cwd) {
+async function status(exe, cwd, pathspec = null) {
   try {
     const root = (await git(exe, cwd, ['rev-parse', '--show-prefix'])).trim();
     if (root) return { branch: '', files: [], info: 'Git 루트 폴더를 열어 주세요.' };
-    return parse(
-      await git(exe, cwd, ['status', '--porcelain=v1', '--branch', '-z', '--untracked-files=normal'])
-    );
+    const args = ['status', '--porcelain=v1', '--branch', '-z', '--untracked-files=normal'];
+    if (pathspec !== null) args.push('--', pathspec);
+    return parse(await git(exe, cwd, args));
   } catch {
     return {
       branch: '',
@@ -55,7 +55,17 @@ async function status(exe, cwd) {
   }
 }
 async function diff(exe, cwd, name) {
-  const files = (await status(exe, cwd)).files;
+  // Recheck just this literal path against the live index. The renderer may be
+  // stale and the full work tree may contain thousands of unrelated changes.
+  check(
+    typeof name === 'string' &&
+      name.length > 0 &&
+      !/^(?:[a-z]:|[\\/])/i.test(name) &&
+      !/(?:^|[\\/])\.\.?(?:[\\/]|$)/.test(name) &&
+      !name.includes('\0'),
+    '변경 목록을 새로 고치세요.'
+  );
+  const files = (await status(exe, cwd, name)).files;
   const f = files.find((x) => x.name === name);
   check(f, '변경 목록을 새로 고치세요.');
   if (f.status === '??') return '추적하지 않는 파일입니다. 내용은 자동으로 열지 않습니다.';

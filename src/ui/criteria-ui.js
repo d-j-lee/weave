@@ -8,13 +8,16 @@ const criteriaUI = (() => {
     const a = C.summary(state),
       b = $('goalChecks');
     show(b);
-    b.replaceChildren(
-      icon('target'),
-      document.createTextNode('완료 기준 ' + (a.total ? a.verified + '/' + a.total : '추가'))
-    );
-    if (a.blocked || a.stale)
-      b.append(node('span', '', a.blocked ? '막힘 ' + a.blocked : '재확인 ' + a.stale));
-    b.title = a.total ? a.text : '목표 달성을 판단할 조건을 추가하세요.';
+    if (b.dataset.progress !== a.text) {
+      b.dataset.progress = a.text;
+      b.replaceChildren(
+        icon('target'),
+        document.createTextNode('완료 기준 ' + (a.total ? a.verified + '/' + a.total : '추가'))
+      );
+      if (a.blocked || a.stale)
+        b.append(node('span', '', a.blocked ? '막힘 ' + a.blocked : '재확인 ' + a.stale));
+      b.title = a.total ? a.text : '목표 달성을 판단할 조건을 추가하세요.';
+    }
     if ($('dialog').open) {
       const listBox = document.querySelector('.criteriaList');
       if (listBox && listBox.dataset.version !== JSON.stringify([state.goal, state.criteria]))

@@ -132,7 +132,7 @@ const deskUI = (() => {
               new CustomEvent('preset', { detail: Number(height.value) })
             );
             dismiss();
-            requestAnimationFrame(resize);
+            requestFit();
           },
           'primary'
         ),

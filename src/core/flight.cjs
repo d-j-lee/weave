@@ -106,16 +106,21 @@ class Flight {
   view() {
     return this.meter.view(this.config.reserve, this.clock(), this.forecast());
   }
-  snapshot() {
-    const x = this.point;
+  activity() {
     return {
       enabled: this.enabled,
       armed: this.armed,
       status: this.status,
-      note: this.note,
-      config: this.config,
       remaining: this.grant?.left || 0,
       wakesLeft: this.grant && this.config.wake ? this.config.cycles - this.grant.wakes : 0,
+    };
+  }
+  snapshot() {
+    const x = this.point;
+    return {
+      ...this.activity(),
+      note: this.note,
+      config: this.config,
       until: this.grant?.until || 0,
       wakeAt: this.wakeAt,
       view: this.view(),

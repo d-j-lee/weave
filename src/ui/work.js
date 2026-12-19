@@ -41,7 +41,7 @@ const workUI = (() => {
     else if (!workspace.hidden && !main.hidden && tab === 'web') api.reveal?.(bounds());
     if (!example && latestRun?.status === 'ready') safe(() => api.recheck(latestRun.id))();
     safe(refreshGit)();
-    requestAnimationFrame(resize);
+    requestFit();
   }
   function mock() {
     if (!demos) {

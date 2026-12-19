@@ -87,18 +87,58 @@ const workUI = (() => {
   }
   function mock() {
     if (!demos) {
-      demos = [
-        window.attachScenario(window.makeExample()),
-        window.makeExample(1),
-        window.makeExample(2),
-      ];
+      // One page models one desktop. Refresh the visible project when a hidden
+      // project spends from the same subscription, without copying its journal.
+      const meters = new Map();
+      let queued = false;
+      const pool = {
+        meters,
+        changed() {
+          if (queued) return;
+          queued = true;
+          queueMicrotask(() => {
+            queued = false;
+            const visible = activeDemo;
+            if (api !== visible || !visible?.cb) return;
+            const fresh = visible.inspect();
+            const usage = (s) => JSON.stringify([s?.flight?.view?.rows, s?.otherQuota?.rows]);
+            if (usage(state) !== usage(fresh)) visible.cb(fresh);
+          });
+        },
+      };
+      const project = (index, fork) => window.makeExample(index, fork, pool);
+      demos = [window.attachScenario(project(0)), project(1), project(2)];
       activeDemo = demos[0];
+      let trial;
       function connect(a, i) {
+        a.isCurrent = () => activeDemo === a;
+        a.tryDirector = async () => {
+          if (a !== activeDemo) return false;
+          // Never replace an existing demo project, unsent input or approval.
+          if (!trial) {
+            if (demos.length >= W.limit)
+              throw Error('프로젝트가 5개 열려 있습니다. 기존 Claude 프로젝트에서 방향을 설정하세요.');
+            const index = demos.length;
+            const child = project(index, { label: 'guide-links', provider: 'claude' });
+            child.trial = true;
+            connect(child, index);
+            const goal = '사용 안내의 링크를 확인한다.';
+            await child.seedDirector(
+              goal,
+              goal +
+                '\n내부 링크와 대상 파일을 한 단계씩 확인해 줘. 외부 주소는 직접 열지 말고 목록으로 남겨 줘.'
+            );
+            demos.push(child);
+            trial = child;
+          }
+          if (a !== trial) await a.switchWork({ id: trial.id });
+          return true;
+        };
         a.id = 'demo-' + i;
         a.forkWork = async ({ label, provider }) => {
           if (a !== activeDemo || demos.length >= W.limit) throw Error('열린 세션을 확인하세요.');
           const index = demos.length;
-          const child = window.makeExample(index, { label, provider, routing: a.inspect().routing });
+          const child = project(index, { label, provider, routing: a.inspect().routing });
           connect(child, index);
           demos.push(child);
           await a.switchWork({ id: child.id });

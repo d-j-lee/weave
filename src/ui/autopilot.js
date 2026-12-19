@@ -50,10 +50,43 @@ const flightUI = (() => {
   let refresh,
     stamp = '',
     demoNow;
+  function projectUsage(view, reserve) {
+    return R.project(
+      {
+        windows: Object.fromEntries(
+          view.rows.map(({ at, used, reset, minutes }, i) => [
+            R.keys[i],
+            at ? { at, used, reset, minutes } : undefined,
+          ])
+        ),
+        limited: view.level === 'limited',
+        provider: state.provider,
+        single: view.rows.length === 1,
+        unverified: view.unverified,
+        pending: view.rows.map((x) => x.pending || 0),
+        held: view.rows.map((x) => x.held || 0),
+        holdReserve: view.holdReserve,
+        peak: view.actions
+          .find((a) => a.kind === 'short')
+          .estimate.map((x, i) => (x > R.costs.short[i] ? x : 0)),
+      },
+      reserve,
+      Date.now(),
+      learningUI.profile().normal
+    );
+  }
   const sample = (step, cfg) => {
+    if (step === 0)
+      return {
+        enabled: true,
+        config: cfg,
+        view: projectUsage(state.flight.view, cfg.reserve),
+        armed: false,
+        status: 'off',
+        note: '',
+      };
     const now = demoNow;
     const [a, b, end] = [
-      [32, 50, 75],
       [79, 50, 36],
       [91, 60, 14],
       [91, 60, -1],
@@ -63,20 +96,20 @@ const flightUI = (() => {
       [74, 51, 95],
       [5, 48, 299],
       [65, 50, 75],
-    ][step];
+    ][step - 1];
     const view = R.project(
       {
         provider: state.provider,
         ...(step === 9 ? { held: [8, 2], holdReserve: 20 } : {}),
         windows: {
           five_hour: {
-            used: isCodex() && !step ? 19 : a,
+            used: a,
             minutes: 300,
             reset: now + end * 60000,
             at: now,
           },
           seven_day: {
-            used: isCodex() && !step ? 38 : b,
+            used: b,
             minutes: 10080,
             reset: now + 26 * 3600000,
             at: now,
@@ -90,9 +123,8 @@ const flightUI = (() => {
     return { enabled: true, config: cfg, view, armed: false, status: 'off', note: '' };
   };
   function live() {
-    if (!example) return state.flight;
-    if (!demoNow) demoNow = Date.now();
-    return sample(0, R.defaults());
+    if (example && !demoNow) demoNow = Date.now();
+    return state.flight;
   }
   function sync() {
     const f = live(),
@@ -148,6 +180,7 @@ const flightUI = (() => {
               ' · 안전 여유 ' +
               v.reserve +
               '%' +
+              (r.pending ? ' · 미반영 ' + Number(r.pending.toFixed(2)) + '%p 차감' : '') +
               (r.held ? ' · 협업 보호분 ' + Number(r.held.toFixed(2)) + '%p 차감' : '');
             const reset = node('small', 'quotaReset', when(r.reset) + ' 초기화 예정');
             reading.append(reset);
@@ -242,7 +275,7 @@ const flightUI = (() => {
     panel.append(horizon);
     const scenario = select(
       [
-        '여유 있음',
+        '현재 예시 사용량',
         '안전 여유에 근접',
         '5시간 한도 임박',
         '초기화 시각 경과',
@@ -366,31 +399,7 @@ const flightUI = (() => {
         days: Number(days.value),
       };
       const current = example ? sample(+scenario.value, plan) : liveState;
-      const view = example
-        ? current.view
-        : R.project(
-            {
-              windows: Object.fromEntries(
-                current.view.rows.map(({ at, used, reset, minutes }, i) => [
-                  R.keys[i],
-                  at ? { at, used, reset, minutes } : undefined,
-                ])
-              ),
-              limited: current.view.level === 'limited',
-              provider: state.provider,
-              single: current.view.rows.length === 1,
-              unverified: current.view.unverified,
-              pending: current.view.rows.map((x) => x.pending || 0),
-              held: current.view.rows.map((x) => x.held || 0),
-              holdReserve: current.view.holdReserve,
-              peak: current.view.actions
-                .find((a) => a.kind === 'short')
-                .estimate.map((x, i) => (x > R.costs.short[i] ? x : 0)),
-            },
-            plan.reserve,
-            Date.now(),
-            learningUI.profile().normal
-          );
+      const view = example ? current.view : projectUsage(current.view, plan.reserve);
       const failed = example && +scenario.value === 6;
       if (example) current.intent = { failed };
       const projection = continuityUI.forecast(

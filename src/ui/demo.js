@@ -1,5 +1,5 @@
 // In-memory example only. No IPC, network calls, disk access or CLI commands.
-window.makeExample = (index = 0, fork) => {
+window.makeExample = (index = 0, fork, pool) => {
   const start = Date.now(),
     stamp = (n) => start - n * 60000;
   const inputs = [
@@ -127,8 +127,22 @@ window.makeExample = (index = 0, fork) => {
     review: true,
     version: 'Claude Code · 예시',
   };
-  const director = WeaveDirectorDemo.create();
-  const inspect = () => structuredClone({ ...state, director: director.snapshot(state, api.run) });
+  let director;
+  // The displayed lock is a snapshot. Check the live work again before changing accounts.
+  const routeLocked = () =>
+    !!(
+      state.active ||
+      state.armed ||
+      director.active ||
+      director.running ||
+      state.coach.until ||
+      state.coach.status === 'working' ||
+      state.checks[0]?.status === 'running' ||
+      state.helpers.some((h) => h.status === 'running') ||
+      api.run?.status === 'running'
+    );
+  const routeSnapshot = () => ({ ...state.routing, locked: routeLocked() });
+  const inspect = () => structuredClone({ ...director.snapshot(), routing: routeSnapshot() });
   const emit = () => api.cb?.(inspect());
   function push(kind, message = '', tool = '', action) {
     const why = WeaveCriteria.reasonFor({ kind, tool });
@@ -171,8 +185,14 @@ window.makeExample = (index = 0, fork) => {
       return true;
     },
     init: async () => ({ info, state: inspect() }),
-    routeProbe: async () => structuredClone(state.routing),
+    routeProbe: async () => routeSnapshot(),
     routeSave: async ({ scope, domain, profile }) => {
+      if (routeLocked()) throw Error('세션과 예약을 종료하고 업무 범위를 변경하세요.');
+      if (
+        !['personal', 'work', 'unset'].includes(scope) ||
+        !['keep', 'default', 'choose'].includes(profile)
+      )
+        throw Error('업무 구분과 로그인 설정을 확인하세요.');
       const site = domain.trim().toLowerCase();
       if (
         site &&
@@ -181,8 +201,13 @@ window.makeExample = (index = 0, fork) => {
         throw Error('회사 이메일 도메인을 입력하세요.');
       const custom = profile === 'choose' || (profile === 'keep' && state.routing.custom);
       const kind = custom ? (site ? 'company' : 'unknown') : 'personal';
-      if (scope !== 'personal' && state.provider === 'codex' && state.active)
-        throw Error('Codex 세션을 먼저 종료하세요.');
+      if (
+        scope === state.routing.scope &&
+        site === state.routing.domain &&
+        custom === state.routing.custom &&
+        profile !== 'choose'
+      )
+        return routeSnapshot();
       state.routing = {
         epoch: state.routing.epoch + 1,
         privateClaude:
@@ -196,8 +221,20 @@ window.makeExample = (index = 0, fork) => {
         reason: !custom ? 'gmail' : site ? 'domain' : 'unmatched',
         locked: false,
       };
+      // Match Workspace.replaceClaudeMeter, including when Claude is inactive.
+      // The project journal, tests, criteria and unsent drafts stay with the project.
+      const empty = { session: null, helpers: [], learning: WeaveAdapt.empty() };
+      if (state.provider === 'claude') Object.assign(state, empty);
+      else {
+        alt = empty;
+        state.otherSession = false;
+      }
+      cancel();
+      coach.override = null;
+      coach.since = state.seq + 1;
+      director.rebind();
       emit();
-      return structuredClone(state.routing);
+      return routeSnapshot();
     },
     onstate: (f) => (api.cb = f),
 
@@ -222,24 +259,38 @@ window.makeExample = (index = 0, fork) => {
       emit();
     },
     note: (m) => push('Note', m),
-    start({ resume } = {}) {
+    start({ resume, observer, protect } = {}) {
+      if (state.active) throw Error('이미 연결된 세션입니다.');
       if (state.provider === 'claude' && !state.routing.privateClaude)
         throw Error('업무에 맞는 Claude 프로필을 확인하세요.');
       if (state.provider === 'codex' && state.routing.scope !== 'personal')
         throw Error('개인 업무에서만 Codex를 직접 시작할 수 있습니다.');
-      if (!resume) state.session = state.provider + '-demo-' + index;
+      if (resume && !state.session) throw Error('이어갈 대화가 없습니다.');
+      director.manual({ observer, protect });
+      if (!resume) state.session = crypto.randomUUID();
       state.active = true;
-      state.seen = true;
+      state.seen = !state.observerMuted;
       state.phase = 'ready';
       push('SessionStart');
+      api.write(
+        '\r\n  ' +
+          (state.provider === 'claude' ? 'Claude Code' : 'Codex') +
+          ' · ' +
+          (resume ? '대화 재개' : '새 세션') +
+          ' · 오프라인 예시\r\n  요청을 입력하세요. 실제 명령이나 모델 호출은 실행되지 않습니다.\r\n'
+      );
+      // Replay the original payment example only on its own fresh manual session.
+      if (!secondary && !resume && state.provider === 'claude') api.trace(false);
     },
     stop() {
       state.active = false;
+      state.seen = false;
       state.armed = false;
       state.phase = 'idle';
       push('Closed');
     },
     arm: (x) => {
+      if (x && director.active) throw Error('프로젝트 오토파일럿을 먼저 중지하세요.');
       if (x && !WeaveChecks.budget(state).left) throw Error('자동 호출 한도를 확인하세요.');
       state.armed = !!x;
       state.remaining = x || 0;
@@ -364,11 +415,13 @@ window.makeExample = (index = 0, fork) => {
     state.armed = false;
     state.remaining = 0;
     state.policy = { ...state.policy, strict, limit };
+    director.changed('프로젝트 한도 변경');
     push('Limits');
     return true;
   };
   api.reserveCoach = async (a) => {
     const n = a?.n || 0;
+    if (n && director.active) throw Error('프로젝트 오토파일럿을 먼저 중지하세요.');
     if (n && WeaveCriteria.summary(state).hold) throw Error('완료 기준을 확인한 뒤 예약하세요.');
     if (n && WeaveChecks.hold(state)) throw Error('테스트 결과를 확인한 뒤 예약하세요.');
     if (n && !WeaveChecks.budget(state).left) throw Error('자동 호출 한도를 확인하세요.');
@@ -438,7 +491,8 @@ window.makeExample = (index = 0, fork) => {
     replay++;
     cancel();
     coach.override = null;
-    if (director.snapshot(state, api.run).armed) director.command({ op: 'stop' }, state, api.run);
+    director.stop('직접 종료');
+    director.interrupt();
     oldStop();
   };
   api.forget = () => {
@@ -450,7 +504,7 @@ window.makeExample = (index = 0, fork) => {
   api.goal = (g) => {
     cancel();
     if (g !== state.goal) state.criteria = WeaveCriteria.invalidate(state.criteria, 'goal');
-    director.command({ op: 'save', ...director.snapshot(state, api.run), goal: g }, state, api.run);
+    if (g !== state.goal) director.changed('목표 변경');
     oldGoal(g);
   };
   const mint = '\x1b[38;2;135;228;192m',
@@ -502,7 +556,7 @@ window.makeExample = (index = 0, fork) => {
     const id = ++replay;
     clearBrief();
     if (!play) {
-      state.events.splice(-1, 1);
+      if (state.events.at(-1)?.kind === 'Stop') state.events.pop();
       state.events.push(
         {
           provider: state.provider,
@@ -661,6 +715,7 @@ window.makeExample = (index = 0, fork) => {
     if (cmd.op === 'verified' && ['approval', 'busy'].includes(state.phase))
       throw Error('세션 입력 대기 후 확인하세요.');
     state.criteria = WeaveCriteria.modify(state, cmd, () => crypto.randomUUID(), source);
+    director.changed('완료 기준 변경');
     cancel();
     push('Criterion', '', '', cmd.op);
     return true;
@@ -698,15 +753,19 @@ window.makeExample = (index = 0, fork) => {
   };
   api.secondary = secondary;
   api.inspect = inspect;
-  api.director = async (req) => {
-    const result = director.command(req, state, api.run);
-    if (['save', 'accept'].includes(req.op)) cancel();
-    emit();
-    return structuredClone(result);
+  api.director = async (req) => structuredClone(await director.command(req));
+  api.seedDirector = (goal, direction) => director.seed(goal, direction);
+  api.previewScenario = (value) => director.scenario(value);
+  api.previewStep = () => director.step();
+  api.autopilot = async (input) => {
+    if (input !== false) throw Error('예시 위임은 프로젝트 오토파일럿에서 설정하세요.');
+    director.stop('세션 자동 진행 해제');
+    return true;
   };
   api.task = async (cmd) => {
     const { tasks, message } = WeaveWork.modify(state, cmd, () => crypto.randomUUID());
     state.tasks = tasks;
+    if (director.active) director.changed('등록한 업무 변경');
     if (message) push('Note', message);
     else emit();
     return true;
@@ -714,16 +773,23 @@ window.makeExample = (index = 0, fork) => {
   const oldConfigure = api.configureCoach;
   api.inherit = (policy) => {
     coach.global = policy;
-    if (!coach.override) cancel();
+    if (!coach.override) {
+      cancel();
+      director.changed('전역 방향 변경');
+    }
     emit();
   };
   api.configureCoach = async (input) => {
     const result = await oldConfigure(input);
+    director.changed('개입 정책 변경');
+    emit();
     if (['reset', 'global'].includes(input.scope)) api.share?.(coach.global);
     return result;
   };
   const resetAll = api.forget;
   api.forget = () => {
+    director.stop('프로젝트 기록 삭제');
+    director.interrupt();
     Object.assign(state, WeaveChecks.initial(), { testPanel: null, testMatch: '' });
     state.tasks = [];
     state.criteria = [];
@@ -749,13 +815,6 @@ window.makeExample = (index = 0, fork) => {
       );
     api.arm = (x) => {
       if (x) throw Error('예약 재생 예시는 ledger-api에서 사용할 수 있습니다.');
-    };
-    api.input = (q) => {
-      if (q.trim() === '/deny' && state.phase === 'approval') {
-        state.phase = 'ready';
-        push('Stop');
-        api.write('  예시 요청 거절 · 현재 읽은 코드만 근거로 사용합니다.\r\n');
-      } else api.write('  로컬 예시 · 실제 입력은 전송하지 않습니다.\r\n');
     };
     api.review = async ({ role, request }) => {
       const h = {
@@ -803,14 +862,15 @@ window.makeExample = (index = 0, fork) => {
   let alt = { session: null, helpers: [], learning: WeaveAdapt.empty() };
   api.provider = async (provider) => {
     if (provider === state.provider) return;
-    if (state.active) throw Error('먼저 세션을 종료하세요.');
+    if (state.active || director.active) throw Error('먼저 세션과 예약을 종료하세요.');
     const { session, helpers, learning } = state;
     Object.assign(state, alt, { provider, otherSession: !!session, seen: false });
     alt = { session, helpers, learning };
+    director.rebind();
     api.screen = '';
     emit();
   };
-  api.refreshAccount = async () => emit();
+  api.refreshAccount = async () => director.refreshAccount();
   api.codexSend = async ({ message }) => {
     if (!state.active || state.provider !== 'codex') return;
     push('UserPromptSubmit');
@@ -821,6 +881,39 @@ window.makeExample = (index = 0, fork) => {
     );
     push('Stop');
   };
+  const special = api.input;
+  api.input = (q) => {
+    if (!state.active) return;
+    const cmd = q.trim();
+    if (q === '\x1b') {
+      director.stop('직접 입력');
+      if (!director.interrupt()) special(q);
+      return;
+    }
+    if (state.provider !== 'claude') return;
+    if (state.phase === 'approval') {
+      if (cmd === '/deny') {
+        director.deny();
+      } else api.write('  권한 확인 대기 · /deny 를 입력하면 거절합니다.\r\n');
+      return;
+    }
+    if (!routingAllowed()) throw Error('업무에 맞는 Claude 계정을 확인하세요.');
+    if (director.running) throw Error('진행 중인 예시 턴을 먼저 확인하세요.');
+    if (cmd === '/status' && secondary)
+      return api.write(
+        '  ' +
+          (state.phase === 'ready' ? '요청 대기' : '상태 확인') +
+          ' · 예시 프로젝트 · 자동 개입 ' +
+          (director.active ? '켜짐' : '꺼짐') +
+          '\r\n'
+      );
+    if (cmd === '/help' || cmd === '/status' || (cmd === '/edit' && !director.active))
+      return special(q);
+    if (cmd) director.user(cmd);
+  };
+  function routingAllowed() {
+    return state.routing.privateClaude;
+  }
   const trace = api.trace;
   api.trace = async (play, repair) => {
     if (fork)
@@ -831,10 +924,18 @@ window.makeExample = (index = 0, fork) => {
       return api.write(
         'Codex · ChatGPT Plus · 오프라인 예시\r\n❯ 지금 남은 검증은?\r\n● PowerShell(npm test)\r\n  PASS  8건 통과\r\n● 병렬 요청의 중복 승인을 확인했습니다. 운영 환경 검증은 남아 있습니다.\r\n'
       );
+    if (play && (director.active || director.running))
+      throw Error('자동 개입과 진행 중인 예시 턴을 먼저 중지하세요.');
     if (play && !repair) api.screen = '';
     return trace(play, repair);
   };
-  api.restoreScreen = () => (api.screen ? display?.(api.screen) : api.trace(false));
+  director = WeaveDirectorDemo.create({ state, api, push, emit, cancel, charge, pool });
+  let restored = false;
+  api.restoreScreen = () => {
+    if (api.screen) display?.(api.screen);
+    else if (!restored && state.active) api.trace(false);
+    restored = true;
+  };
 
   return api;
 };

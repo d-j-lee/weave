@@ -1,7 +1,7 @@
 # Weave
 
 [![Windows verification](https://github.com/d-j-lee/weave/actions/workflows/windows.yml/badge.svg?branch=main)](https://github.com/d-j-lee/weave/actions/workflows/windows.yml?query=branch%3Amain)
-**Windows x64 · 0.23.0 alpha · 2026-12-20** · [한국어 안내](README.ko.md) · [Try the offline demo](https://github.com/d-j-lee/weave/archive/refs/heads/preview.zip) · [Contribute](CONTRIBUTING.md)
+**Windows x64 · 0.23.1 alpha · 2026-12-20** · [한국어 안내](README.ko.md) · [Try the offline demo](https://github.com/d-j-lee/weave/archive/refs/heads/preview.zip) · [Contribute](CONTRIBUTING.md)
 
 **A Windows workspace for Claude Code and Codex.** Run two sessions side by side, follow a failed test back to its output, and review a proposed patch before it reaches your working tree.
 
@@ -17,7 +17,9 @@ Open **오토파일럿** beside the project goal. Write the outcome and the cond
 
 ![Project autopilot showing a saved direction, autonomy slider, progress, proposed goal, decision and history](docs/media/director.png)
 
-**Try it offline.** Press **Alt+8** and create a Claude example. Enter a goal such as “Check links in the user guide” and put the same goal on the first line of the direction. Add “Check one document at a time” on the next line. Save at level 3 and request delegation. Inspect why a new session needs your decision. Choose level 4, save and try again with five calls. The simulated assessment and start leave three calls. Switch projects and stop all reservations.
+**Try it offline.** Choose **▶ 체험** next to **오토파일럿**, or **예시 · Tour → English → Try autopilot**. A separate project opens with a goal and direction. Keep the default five calls and choose **자동 개입 켜기 → 위임 시작**. Follow the assessment, launch and two follow-up turns. Open **선택과 개입 기록** for decisions and **터미널 확인** for the four internal links checked and the one external link left open. The fifth call stays unused.
+
+Reload the page to start over. Choose **한도 대기** before approving, then switch to **정상 진행** and watch the quota check release the first request. Try **권한 요청** to see control return to you. The browser shares the project decision engine, consent text and usage calculations with Windows. Model replies, terminal events and usage observations are scripted. Autopilots using the same simulated login share a usage meter. Each project keeps its own approvals, history and call cap.
 
 **On Windows**, level 4 is the default preference. Execution requires a separate approval for up to 60 minutes and 1–10 calls, including assessments and automated session turns. The matching Claude account, recent usage readings, project budget and local encryption must be available. Weave can open or resume a protected session. An existing idle terminal waits for your next request. The host checks fresh evidence at each turn boundary. Permission prompts stay with you. The project director never forwards private work to personal Codex. The separate session controls still support both providers.
 
@@ -63,7 +65,7 @@ Weave excludes Claude’s private instructions, plan text and prior feedback fro
 
 ## Try it in 90 seconds
 
-[Download the demo ZIP](https://github.com/d-j-lee/weave/archive/refs/heads/preview.zip), extract it and open **Weave-Preview.html** in a desktop browser. No install, sign-in or API key is needed. This is an offline simulation with three sample projects. The desktop UI is in Korean. Choose **예시 · Tour → English** for the walkthrough. In narrow windows use **Ctrl+Shift+P** and search for `Tour`.
+[Download the demo ZIP](https://github.com/d-j-lee/weave/archive/refs/heads/preview.zip), extract it and open **Weave-Preview.html** in a desktop browser. No install, sign-in or API key is needed. The offline simulation starts with three sample projects. The desktop UI is in Korean. Choose **예시 · Tour → English** for the walkthrough. In narrow windows use **Ctrl+Shift+P** and search for `Tour`.
 
 | Try this | What to look for |
 | --- | --- |

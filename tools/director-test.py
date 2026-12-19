@@ -38,6 +38,18 @@ with sync_playwright() as pw:
             expect(item).to_be_visible()
             assert item.inner_text().strip(), field
 
+    def authorize(operation):
+        before = js("state.director.revision")
+        charges = js("state.policy.charges.length")
+        click("#director" + operation)
+        expect(loc("#directorConsent")).to_be_visible()
+        assert js("state.policy.charges.length") == charges
+        click("#directorConfirm")
+        expect(loc("#directorConsent")).to_have_count(0)
+        page.wait_for_function(
+            "(rev) => state.director.revision > rev && !state.director.busy", arg=before
+        )
+
     def new_project(name):
         click("#openSessions")
         assert "rule-marker" not in loc("#sessionDesk").text_content()
@@ -91,7 +103,7 @@ with sync_playwright() as pw:
     expect(level).to_have_value("0")
     level.press("End")
     click("#directorSave")
-    click("#directorArm")
+    authorize("Arm")
     assert js("state.director.decision.consensus && !state.director.decision.auto")
     assert not js("state.director.armed")
     click("#directorDefer")
@@ -130,7 +142,25 @@ with sync_playwright() as pw:
     plan = "검색 인덱스 생성 시간 단축\n정확도에 영향이 있다면 중단하고 알려 줘."
     direction.fill(plan)
     click("#directorSave")
+    # Declining or closing a pending confirmation must never launch or charge.
     click("#directorBrief")
+    expect(loc("#directorConsent")).to_be_visible()
+    click("#directorDecline")
+    expect(loc("#directorConsent")).to_have_count(0)
+    assert not js("state.active || state.director.armed || state.policy.charges.length")
+    assert js("state.director.history[0].actor") == "user"
+    page.wait_for_function("() => state.director.history[0].choice === '실행 승인 취소'")
+    click("#directorArm")
+    expect(loc("#directorConsent")).to_be_visible()
+    before_cancel = js("state.director.revision")
+    page.keyboard.press("Escape")
+    expect(loc("#directorConsent")).to_have_count(0)
+    page.wait_for_function("rev => state.director.revision > rev", arg=before_cancel)
+    if not panel.is_visible():
+        open_director()
+    assert not js("state.active || state.director.armed || state.policy.charges.length")
+    authorize("Brief")
+    assert js("state.policy.charges.map(c => c.kind)") == ["coach"]
     proposal = loc("#directorProposal")
     expect(proposal).to_be_visible()
     assert not js("state.active || state.session || state.goal")
@@ -140,14 +170,14 @@ with sync_playwright() as pw:
     first_goal = "검색 응답 시간 개선"
     goal.fill(first_goal)
     click("#directorSave")
-    click("#directorBrief")
+    authorize("Brief")
     expect(proposal).to_be_visible()
     expect(goal).to_have_value(first_goal)
     expect(loc("#directorStart")).to_be_disabled()
     # Only the signal identifier reaches another project. Navigation reopens the owning decision.
     click("#close")
     page.keyboard.press("Alt+7")
-    item=loc('#inboxRows .issue[data-issue="director"]')
+    item = loc('#inboxRows .issue[data-issue="director"]')
     expect(item).to_have_count(1)
     assert first_goal not in loc("#inboxRows").inner_text()
     item.first.click()
@@ -162,16 +192,22 @@ with sync_playwright() as pw:
     assert not js("state.active || state.session || state.director.armed")
     assert js("state.director.history.some(h => h.actor === 'pilot')")
     expect(loc("#directorStart")).to_be_enabled()
-    click("#directorStart")
+    authorize("Start")
     page.wait_for_function("() => state.active && !!state.session")
     expect(loc("#directorStart")).not_to_be_visible()
     assert js("state.events.filter(e => e.kind === 'SessionStart').length") == 1
+    assert js("state.policy.charges.map(c => c.kind)") == ["coach", "coach", "turn"]
+    # A one-off start waits for the real turn boundary before another delegation.
+    expect(loc("#directorStep")).to_be_enabled()
+    click("#directorStep")
+    page.wait_for_function("() => !state.preview.running && state.phase === 'ready'")
+    assert js("state.events.some(e => e.kind === 'Stop') && !state.director.armed")
     page.select_option("#directorLimit", "2")
-    click("#directorArm")
+    authorize("Arm")
     assert js("state.director.armed && state.director.left === 1")
     click("#directorStop")
     assert js("state.active && !state.director.armed")
-    click("#directorArm")
+    authorize("Arm")
     click("#close")
     click("#directorQuickStop")
     expect(loc("#directorQuickStop")).not_to_be_visible()
@@ -198,18 +234,20 @@ with sync_playwright() as pw:
     level.press("ArrowLeft")
     expect(level).to_have_value("3")
     click("#directorSave")
-    click("#directorArm")
+    authorize("Arm")
     assert js("!state.active && state.director.decision.consensus && !state.director.decision.auto")
     level.press("End")
     click("#directorSave")
     assert not js("state.active || state.director.armed")
     # A single call covers the briefing only, leaving no grant to open a session.
     page.select_option("#directorLimit", "1")
-    click("#directorArm")
+    authorize("Arm")
     assert not js("state.active || state.director.armed || state.director.left")
     page.select_option("#directorLimit", "5")
-    click("#directorArm")
+    authorize("Arm")
     assert js("state.active && state.director.armed && state.director.left === 3")
+    assert js("state.flight.armed && state.preview.running && state.phase === 'busy'")
+    assert js("state.policy.charges.map(c => c.kind)") == ["coach", "coach", "coach", "turn"]
     assert js("state.events.filter(e => e.kind === 'SessionStart').length") == 1
     click("#close")
 
@@ -235,7 +273,9 @@ with sync_playwright() as pw:
     click("#close")
     click("#openSessions")
     rows.filter(has_text="문서-검증").locator(".sessionSwitch").click()
-    assert js("state.active && !state.director.armed")
+    assert js("state.active && !state.director.armed && !state.flight.armed")
+    page.wait_for_function("() => !state.preview.running && state.phase === 'ready'")
+    assert js("state.policy.charges.length") == 4
     expect(loc("#directorQuickStop")).not_to_be_visible()
     click("#openSessions")
     rows.filter(has_text="ledger-api").locator(".sessionSwitch").click()
@@ -247,12 +287,15 @@ with sync_playwright() as pw:
     click("#close")
 
     # Moving personal Claude to company scope drops the previous grant and history.
+    click("#stop")
     click("#subscriptions")
     click("#openRouting")
     page.select_option("#routeScope", "work")
     page.fill("#routeDomain", "company.example")
     click("#routeSave")
     page.wait_for_function("() => state.routing.scope === 'work' && !state.routing.privateClaude")
+    assert not js("state.session")
+    expect(prompt).to_have_value(draft)
     click("#close")
     open_director()
     expect(direction).to_have_value("")
@@ -260,6 +303,12 @@ with sync_playwright() as pw:
     assert "rule-marker" not in panel.text_content()
     expect(loc("#directorBrief")).to_be_disabled()
     expect(loc("#directorArm")).not_to_be_visible()
+    click("#close")
+    # Returning to the same profile restores intent and history but no authority.
+    js("api.routeSave({scope:'personal',domain:'',profile:'default'})")
+    open_director()
+    expect(direction).to_have_value(rules)
+    assert js("state.director.history.length && !state.director.armed && !state.session")
     assert page.context.pages == [page]
     assert requests == [url] and not errors, (requests, errors)
     print("PASS resident briefing, consent, starts, cross-project stop, privacy, history and five widths")

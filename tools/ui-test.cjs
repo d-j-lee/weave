@@ -187,6 +187,32 @@ app.once('browser-window-created', (_, win) => {
       console.log(
         'PASS offline Claude allocation gate, concurrent Codex workers, independent reviews and one revision'
       );
+      // Keep the desktop's rehearsal in lockstep with the standalone HTML.
+      // A real preload exists here, but a rehearsal must never open a real project.
+      await click('#tryDirector');
+      await until("!!document.getElementById('directorPanel') && api.trial");
+      assert(await js('!state.session && !state.director.armed && !state.policy.charges.length'));
+      await click('#directorArm');
+      await until("document.getElementById('directorConsent')?.open");
+      assert(await js('!state.session && !state.policy.charges.length'));
+      await click('#directorConfirm');
+      await until('state.preview.running && state.director.left === 3');
+      await js(`(() => {
+        for (let i = 0; i < 12 && state.preview.running; i++)
+          document.getElementById('directorStep').click();
+      })()`);
+      await until('!state.preview.running && !state.director.armed');
+      assert(await js("state.policy.charges.map(c=>c.kind).join() === 'coach,turn,turn,turn'"));
+      assert(
+        await js("state.events.filter(e=>e.kind==='Stop').length===3 && state.director.needsReview")
+      );
+      assert(
+        await js("document.getElementById('directorLast').textContent.includes('외부 링크 1개 미검증')")
+      );
+      assert.equal((await js('desk.init()')).state, null);
+      await click('#directorFollow');
+      await until("document.querySelector('#lensStream').textContent.includes('외부 링크 1개 미검증')");
+      console.log('PASS sandboxed autopilot rehearsal, consent, three turns and no desktop project');
       await click('#demoLabel');
       const ready = new Promise((r) => win.webContents.once('did-finish-load', r));
       await click('#actions .primary');
@@ -474,7 +500,9 @@ app.once('browser-window-created', (_, win) => {
         const before = (await js('desk.init()')).state;
         const goal = '동시 요청을 한 번만 처리하기';
         const direction = '비공개 기준을 우선해 줘.\n<b id="privateRule">운영 배포 금지</b>';
+        assert(await js("document.getElementById('tryDirector').hidden"));
         await click('#director');
+        assert(await js("document.getElementById('directorPreview').hidden"));
         assert.equal(await js('typeof desk.director'), 'function');
         for (const [field, value] of Object.entries({ Goal: goal, Direction: direction, Level: '0' }))
           await js(

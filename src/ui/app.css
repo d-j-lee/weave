@@ -858,3 +858,42 @@
     margin: 0;
   }
 }
+
+/* An offline entry point beside the project controls, even when the sidebar is hidden. */
+#tryDirector,
+#dialog #tourDirector {
+  background: var(--brand-surface);
+  color: var(--brand);
+  border-color: transparent;
+  font-weight: 650;
+}
+#tryDirector {
+  flex: none;
+  min-height: 31px;
+  padding: 5px 9px;
+  gap: 5px;
+  font-size: 12px;
+}
+#tryDirector svg {
+  width: 14px;
+  height: 14px;
+}
+#tryDirector:hover,
+#dialog #tourDirector:hover {
+  border-color: var(--brand);
+}
+@container (max-width: 900px) {
+  #director:has(~ #tryDirector:not([hidden])) b span {
+    display: none;
+  }
+}
+/* Keep replay controls clear of the goal on small screens. */
+#monitor .lens-overline:has(#playTrace:not([hidden])) {
+  height: auto;
+  min-height: 27px;
+}
+@media (max-width: 365px) {
+  #monitor .lens-overline:has(#playTrace:not([hidden])) #inbox span {
+    display: none;
+  }
+}

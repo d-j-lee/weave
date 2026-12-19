@@ -777,6 +777,7 @@ function sync(s) {
     s.observerMuted,
     s.session,
     s.checking,
+    !!(s.director?.armed || s.director?.busy),
     s.account,
     s.routing,
     !!term,
@@ -835,6 +836,10 @@ function updateConnection(s, last) {
       : 'ConPTY';
   if ($('term').classList.contains('ended')) $('via').textContent = '종료한 세션 · 읽기 전용';
   subscriptions.sync(last);
+  if (!s.active && (s.director?.armed || s.director?.busy)) {
+    $('start').disabled = $('resume').disabled = true;
+    $('runText').textContent = '직접 연결하려면 목표 옆 오토파일럿에서 자동 개입을 먼저 중지하세요.';
+  }
 }
 function updateHistory(s, last) {
   if (!last || last.seq > s.seq) logLimit = 12;
@@ -1345,6 +1350,8 @@ async function openFolder() {
 }
 async function begin(resume) {
   if (loading) return;
+  if (state.director?.armed || state.director?.busy)
+    return tell('프로젝트 오토파일럿을 먼저 중지하세요.');
   if (!isCodex() && !routingUI.privateClaude()) return routingUI.open();
   loading = true;
   try {
@@ -1360,7 +1367,6 @@ async function begin(resume) {
       cols: term.cols,
       rows: term.rows,
     });
-    if (example) api.trace(false);
     if (isCodex()) $('demoInput').focus();
     else term.focus();
   } finally {
@@ -1418,6 +1424,18 @@ async function boot(simulated) {
 on('health', settings);
 // These shortcuts only navigate the in-memory examples. Never dispatch a CLI command.
 let tourEnglish = false;
+let openingExample = false;
+async function openDirectorExample() {
+  if (!example || !state || openingExample) return;
+  openingExample = true;
+  try {
+    $('dialog').close();
+    if ((await api.tryDirector()) !== false && example) directorUI.open();
+  } finally {
+    openingExample = false;
+  }
+}
+on('tryDirector', openDirectorExample);
 function demoTour(en = tourEnglish) {
   if (!example || !state) return;
   tourEnglish = en === true;
@@ -1492,7 +1510,10 @@ function demoTour(en = tourEnglish) {
     b.append(icon(mark), label, icon('right'));
     steps.append(b);
   }
-  const actions = [language, button(choose('환경 및 기록', 'Settings'), settings)];
+  const trial = button(choose('오토파일럿 체험', 'Try autopilot'), openDirectorExample);
+  trial.id = 'tourDirector';
+  trial.setAttribute('aria-haspopup', 'dialog');
+  const actions = [language, trial, button(choose('환경 및 기록', 'Settings'), settings)];
   if (window.desk)
     actions.push(button(choose('예시 종료', 'Exit demo'), () => location.reload(), 'primary'));
   modal(choose('예시 둘러보기', 'Weave tour'), [hero, steps], actions);

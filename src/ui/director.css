@@ -162,6 +162,71 @@
   font-weight: 650;
   color: var(--brand);
 }
+#directorPreview {
+  background: var(--panel-bg);
+  padding: 8px 10px;
+  border-top: 1px solid var(--rule-color);
+}
+#directorPreview > #directorTry,
+#directorPreview > #directorStep {
+  color: var(--brand);
+  border-color: var(--keyline);
+}
+#directorPreview > #directorTry {
+  margin-right: 6px;
+}
+#directorPreview > label,
+#directorPreview > select {
+  font-size: 12px;
+}
+#directorPreview > select {
+  background: var(--surface);
+  width: auto;
+  padding: 5px;
+}
+#directorUsage {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+#directorLast,
+#directorPreviewHint {
+  flex-basis: 100%;
+}
+#directorPanel #directorLast {
+  color: var(--ink);
+}
+#directorConsent[open] {
+  width: min(530px, 94vw);
+  max-height: 92dvh;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  padding: 0;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+#directorConsent > div {
+  padding: 14px clamp(14px, 3vw, 22px);
+}
+#directorConsentTitle {
+  font-size: 17px;
+}
+#directorSimulation {
+  margin: 6px 0 0;
+  color: var(--brand);
+  line-height: 1.5;
+}
+#directorConsentDetail {
+  white-space: pre-wrap;
+  font-size: 13px;
+  line-height: 1.55;
+  border-block: 1px solid var(--rule-color);
+  background: var(--panel-bg);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+#directorConsent > .directorRow {
+  justify-content: end;
+}
 .directorColumns {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
@@ -366,6 +431,17 @@
   margin-bottom: 8px;
 }
 @media (max-width: 740px) {
+  #directorPreview {
+    padding-inline: 6px;
+    gap: 6px;
+  }
+  #directorPreview > #directorTry {
+    margin-right: auto;
+  }
+  #directorUsage {
+    margin-left: 0;
+    flex: 1 0 180px;
+  }
   .directorColumns {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -389,5 +465,21 @@
   }
   #directorControls :is(select, button) {
     padding: 6px 8px;
+  }
+}
+@media (max-width: 420px) {
+  #directorTry[hidden] ~ #directorStep {
+    padding-inline: 6px;
+    margin-left: auto;
+  }
+  #directorTry[hidden] ~ small {
+    order: 1;
+  }
+  #directorTry:not([hidden]) + label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
 }

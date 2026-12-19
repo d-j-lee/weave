@@ -322,8 +322,14 @@ window.attachScenario = function (api) {
       bytes: files.reduce((n, f) => n + new TextEncoder().encode(f.content).length, 0),
     };
   };
+  function delegationRoute() {
+    const { director, routing, provider } = api.inspect();
+    if (director?.armed || director?.busy) throw Error('프로젝트 오토파일럿을 먼저 중지하세요.');
+    if (provider !== 'claude') throw Error('핵심 세션을 Claude Code로 전환하세요.');
+    return routing;
+  }
   api.delegate = async (req) => {
-    const route = api.inspect().routing;
+    const route = delegationRoute();
     if (!req.team && !route.privateClaude) throw Error('업무에 맞는 Claude 프로필을 확인하세요.');
     if (req.team && route.scope !== 'personal') {
       if (
@@ -349,7 +355,10 @@ window.attachScenario = function (api) {
       .catch((e) => console.error(e.message));
     return true;
   };
-  api.continueTeam = (id) => engine.release(id);
+  api.continueTeam = (id) => {
+    delegationRoute();
+    return engine.release(id);
+  };
   api.halt = () => engine.stop();
   api.recheck = async () => true;
   api.merge = async ({ reverse }) => {

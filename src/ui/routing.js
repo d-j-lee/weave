@@ -172,16 +172,18 @@ const routingUI = (() => {
       putText(directRule, type.value === 'personal' ? '개인 계정 확인 후 허용' : '차단');
       putText(teamRule, teamText(type.value, known));
       domain.setAttribute('aria-invalid', String(invalid));
-      putText(
-        help,
-        invalid
-          ? '회사 이메일에서 @ 뒤의 도메인만 입력하세요. Gmail은 개인 계정입니다.'
-          : profile.value === 'choose'
-            ? example
-              ? '예시 프로필을 사용하며 실제 폴더를 열지 않습니다.'
-              : '저장할 때 프로젝트 밖에서 해당 계정으로 로그인한 Claude 설정 폴더를 선택하세요.'
-            : '회사 계정은 도메인이 정확히 일치할 때만 구분합니다. 이메일 주소는 입력하지 마세요.'
-      );
+      const guidance = invalid
+        ? '회사 이메일에서 @ 뒤의 도메인만 입력하세요. Gmail은 개인 계정입니다.'
+        : profile.value === 'choose'
+          ? example
+            ? '예시 프로필을 사용하며 실제 폴더를 열지 않습니다.'
+            : '저장할 때 프로젝트 밖에서 해당 계정으로 로그인한 Claude 설정 폴더를 선택하세요.'
+          : '회사 계정은 도메인이 정확히 일치할 때만 구분합니다. 이메일 주소는 입력하지 마세요.';
+      const notice =
+        example && dirty && !invalid
+          ? ' 변경하면 이전 Claude 대화 이어가기가 해제되고 검토 결과와 학습이 초기화됩니다. 프로젝트 기록과 작성 중인 입력은 유지됩니다.'
+          : '';
+      putText(help, guidance + notice);
       show(lock, !!saved.locked);
       probe.disabled = pending || dirty || stale || !owner.routeProbe;
       save.disabled = pending || blocked || invalid || !dirty || !owner.routeSave;
@@ -244,7 +246,14 @@ const routingUI = (() => {
       note.textContent = '';
       refresh();
     };
-    load(state.routing || { scope: 'unset', kind: 'unknown', reason: 'unchecked', locked: true });
+    load(
+      (example ? owner.inspect().routing : state.routing) || {
+        scope: 'unset',
+        kind: 'unknown',
+        reason: 'unchecked',
+        locked: true,
+      }
+    );
     refresh();
     panel.append(
       group('routeHeader', deskName, badge),

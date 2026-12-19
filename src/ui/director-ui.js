@@ -21,6 +21,13 @@ const directorUI = (() => {
     coach: ['턴 개입 설정', '#lensPolicy'],
     tasks: ['할 일 확인', '#workTasks .workTask'],
   };
+  // A new step may be possible even though the last delegation handed back
+  // control. Show the handback first, leaving the host's policy unchanged.
+  const handedBack = (d) =>
+    !d.armed && !d.busy && d.needsReview && ['continue', 'investigate'].includes(d.decision.action);
+  const destination = () =>
+    destinations[snapshot.decision.target] ||
+    ((handedBack(snapshot) || (example && api.trial)) && state.active && destinations.terminal);
   const put = (id, value) => putText($(id), value ?? '');
   const editing = () => $('dialog').open && !!$('directorPanel');
   const fields = ['Goal', 'Direction', 'Level'];
@@ -31,7 +38,7 @@ const directorUI = (() => {
     minute: '2-digit',
     hour12: false,
   });
-  let owner, scope, snapshot, original, dirty, pending, error, historyStamp;
+  let owner, scope, snapshot, original, dirty, pending, error, historyStamp, consent;
   const saved = () => [state.goal || '', snapshot.direction, String(snapshot.level)];
   const changed = (values) => fields.some((field, i) => $(`director${field}`).value !== values[i]);
   function reset() {
@@ -44,20 +51,23 @@ const directorUI = (() => {
   function status(d) {
     if (d.busy) return '판단 중';
     if (d.armed) return (d.level <= 2 ? 'AI 관찰' : '자동 개입') + ' · ' + d.left + '회 남음';
+    if (d.needsReview || (d.decision.consensus && d.direction)) return '확인 필요';
     return d.enabled ? '로컬 관찰' : '로컬 전용';
   }
   function renderLauncher() {
     const d = snapshot;
     show($('director'), !!d);
+    show($('tryDirector'), !!(example && !api.secondary && d && !d.direction && !d.armed && !d.busy));
     show($('directorQuickStop'), !!(d?.armed || d?.busy));
     if (!d) return;
-    const badge = !d.armed && !d.busy && d.decision.consensus && d.direction ? '확인 필요' : status(d);
-    const summary = d.direction ? d.decision.reason : '목표와 작업 방향 설정';
+    const badge = status(d);
+    const summary =
+      handedBack(d) && d.note ? d.note : d.direction ? d.decision.reason : '목표와 작업 방향 설정';
     put('directorState', badge);
     put('directorSummary', summary);
     const mode = d.busy || d.armed ? 'active' : badge === '확인 필요' ? 'ask' : 'local';
     if ($('director').dataset.mode !== mode) $('director').dataset.mode = mode;
-    const title = ['프로젝트 오토파일럿', status(d), summary].join(' · ');
+    const title = ['프로젝트 오토파일럿', badge, summary].join(' · ');
     if ($('director').title !== title) $('director').title = title;
     $('directorQuickStop').disabled = pending?.op === 'stop';
   }
@@ -118,7 +128,15 @@ const directorUI = (() => {
 
   function renderDecision() {
     const d = snapshot;
-    const decision = d.decision;
+    const decision = handedBack(d)
+      ? {
+          ...d.decision,
+          label: '결과 확인',
+          reason: d.note || '자동 개입이 종료됐습니다.',
+          next: '터미널 출력과 개입 기록을 확인한 뒤 다음 작업을 결정하세요.',
+          auto: false,
+        }
+      : d.decision;
     put('directorStatus', status(d) + (d.armed && d.until ? ' · ' + time(d.until) + '까지' : ''));
     put('directorProject', state.name);
     put(
@@ -148,11 +166,53 @@ const directorUI = (() => {
     put('directorProposedGoal', proposed);
     put('directorGoalNote', example ? '' : '반영하면 목표를 평문으로 저장하고 이전 위임을 해제합니다.');
     put('directorNote', [decision.next, decision.reason].includes(d.note) ? '' : d.note);
-    const link = destinations[decision.target];
+    const link = destination();
     show($('directorFollow'), !!link);
     if (link) put('directorFollow', link[0]);
     renderHistory(d.history);
     controls();
+  }
+
+  function previewHint(preview) {
+    if (state.phase === 'approval' && state.provider === 'claude')
+      return preview.last ? '' : '터미널에 /deny 를 입력하면 예시 권한 요청을 거절합니다.';
+    if (preview.running)
+      return preview.last ? '' : '예시 턴 진행 중 · 다음 이벤트가 자동으로 표시됩니다.';
+    if (preview.waiting && ['cold', 'limited'].includes(preview.scenario))
+      return '예시 상황을 ‘정상 진행’으로 바꾸면 한도를 다시 확인합니다.';
+    if (!api.trial || !snapshot.enabled || snapshot.busy) return '';
+    if ((snapshot.armed || !preview.last) && state.phase === 'ready')
+      return '터미널에 요청을 입력하면 예시 턴이 시작됩니다.';
+    if (state.active && state.phase === 'ready')
+      return '다른 상황을 선택하고 터미널에 요청을 입력하세요. 세션을 종료하면 시작 단계부터 다시 체험할 수 있습니다.';
+    return '';
+  }
+
+  function previewControls(locked) {
+    const preview = state.preview;
+    show($('directorPreview'), example && !!preview);
+    if (!example || !preview) return;
+    const scenario = $('directorScenario');
+    if (scenario.value !== preview.scenario) scenario.value = preview.scenario;
+    scenario.disabled =
+      locked || preview.running || (snapshot.armed && !preview.waiting) || !snapshot.enabled;
+    show($('directorTry'), !api.trial);
+    $('directorTry').disabled = locked || dirty;
+    show($('directorStep'), !!preview.running);
+    $('directorStep').disabled = locked;
+    const budget = WeaveChecks.budget(state);
+    const usage = (state.flight?.view?.rows || []).map(
+      (r) => r.label + ' ' + (r.status === 'fresh' ? Math.floor(r.left * 10) / 10 + '%' : '미확인')
+    );
+    put(
+      'directorUsage',
+      ['호출 잔여 ' + budget.left + '/' + budget.limit + '회', ...usage].join(' · ')
+    );
+    put('directorLast', preview.last ? '최근 출력 · ' + preview.last : '');
+    show($('directorLast'), !!preview.last);
+    const hint = previewHint(preview);
+    put('directorPreviewHint', hint);
+    show($('directorPreviewHint'), !!hint);
   }
 
   function controls() {
@@ -172,10 +232,10 @@ const directorUI = (() => {
       (coach && WeaveLens.abstain(coach));
     const blocked = locked || dirty || !editable || !d.enabled || waiting || watch || !d.direction;
     const meter = state.flight?.view?.level;
-    const connect = !example && !state.active && d.enabled && level > 0 && meter !== 'normal';
+    const connect = !state.active && d.enabled && level > 0 && meter !== 'normal';
     const noBudget =
-      !example &&
-      (meter !== 'normal' || state.flight?.view?.unverified || !WeaveChecks.budget(state).left);
+      meter !== 'normal' || state.flight?.view?.unverified || !WeaveChecks.budget(state).left;
+    previewControls(locked);
     put('directorLevelName', WeaveDirector.levels[level]);
     $('directorLevel').setAttribute('aria-valuetext', WeaveDirector.levels[level]);
     put('directorLevelHint', levelHints[level]);
@@ -249,6 +309,34 @@ const directorUI = (() => {
     put('directorTerms', terms);
   }
 
+  // Only the in-memory example asks here. A desktop request always goes through the native dialog.
+  function confirm(title, detail, label) {
+    if (!example || !editing() || owner !== api || consent) return Promise.resolve(false);
+    const panel = $('directorPanel');
+    const source = owner;
+    const key = () =>
+      [state.session, state.phase, state.seq, state.preview?.scenario, snapshot?.revision].join('/');
+    const before = key();
+    const current = () =>
+      example && source === api && editing() && panel.isConnected && key() === before;
+    const box = $('directorConsentTemplate').content.firstElementChild.cloneNode(true);
+    document.body.append(box);
+    put('directorConsentTitle', title);
+    put('directorConsentDetail', detail);
+    put('directorConfirm', label);
+    on('directorDecline', () => box.close());
+    on('directorConfirm', () => box.close('accept'));
+    consent = { current, cancel: () => box.close() };
+    box.showModal();
+    return new Promise((resolve) => {
+      box.onclose = () => {
+        consent = null;
+        box.remove();
+        resolve(box.returnValue === 'accept' && current());
+      };
+    });
+  }
+
   function sync() {
     const current = JSON.stringify([
       state.cwd,
@@ -264,6 +352,7 @@ const directorUI = (() => {
       pending = null;
     }
     snapshot = state.director?.decision ? state.director : null;
+    if (consent && !consent.current()) consent.cancel();
     renderLauncher();
     if (!editing()) return;
     if (!dirty && changed(saved())) reset();
@@ -327,14 +416,38 @@ const directorUI = (() => {
       reset();
       controls();
     });
+    if (example) {
+      on('directorTry', async () => {
+        const button = $('directorTry');
+        button.disabled = true;
+        try {
+          if ((await api.tryDirector()) !== false) open();
+        } catch (e) {
+          if (!button.isConnected) throw e;
+          error = e.message || String(e);
+        } finally {
+          if (button.isConnected) controls();
+        }
+      });
+      $('directorScenario').onchange = safe((e) => {
+        try {
+          error = '';
+          api.previewScenario(e.currentTarget.value);
+        } catch (e) {
+          error = e.message || String(e);
+          controls();
+        }
+      });
+      on('directorStep', () => api.previewStep());
+    }
     on('directorFlight', flightUI.open);
     on('directorCoach', () => $('lensPolicy').click());
     on('directorFollow', () => {
-      const link = destinations[snapshot.decision.target];
-      const destination = link && document.querySelector(link[1]);
-      if (!destination) return;
+      const link = destination();
+      const target = link && document.querySelector(link[1]);
+      if (!target) return;
       $('dialog').close();
-      destination.click();
+      target.click();
     });
     renderDecision();
     $('body').scrollTop = 0;
@@ -342,11 +455,12 @@ const directorUI = (() => {
 
   on('director', open);
   $('dialog').addEventListener('close', () => {
+    if (consent && !consent.current()) consent.cancel();
     if ($('dialog').open || !$('directorPanel')) return;
     $('body').replaceChildren();
     $('actions').replaceChildren();
     original = null;
   });
   on('directorQuickStop', () => command('stop'));
-  return { sync, open };
+  return { sync, open, confirm };
 })();

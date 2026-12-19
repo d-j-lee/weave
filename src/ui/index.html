@@ -144,6 +144,7 @@
                   <span id="directorSummary"></span><i data-i="right"></i>
                 </button>
                 <button id="directorQuickStop" aria-label="프로젝트 자동 개입 중지" title="프로젝트 자동 개입 중지" hidden><i data-i="stop"></i>중지</button>
+                <button id="tryDirector" aria-label="오토파일럿 체험" aria-haspopup="dialog" title="오토파일럿 체험 · 오프라인 예시에서 목표와 개입 범위 설정하기" hidden><i data-i="play"></i>체험</button>
               </div>
               <nav aria-label="목표부터 인계까지" id="journey"></nav>
               <button id="returnStrip" hidden aria-haspopup="dialog">
@@ -470,7 +471,7 @@
       ><button id="returnInfo" hidden></button><span id="signal"><b class="dot"></b> 로컬</span
       ><span id="signalText"></span>
       <div class="space"></div>
-      <span id="cli"></span><span class="mono">Weave 0.23.0</span>
+      <span id="cli"></span><span class="mono">Weave 0.23.1</span>
     </footer>
     <template id="directorTemplate">
       <section id="directorPanel">
@@ -478,6 +479,22 @@
           <strong id="directorProject"></strong>
           <span id="directorScope"></span>
           <span id="directorStatus" role="status"></span>
+        </div>
+        <div id="directorPreview" class="directorRow" hidden>
+          <button id="directorTry" title="목표와 방향이 준비된 새 예시 프로젝트 열기"><i data-i="plus"></i>새 작업 체험</button>
+          <label for="directorScenario">예시 상황</label>
+          <select id="directorScenario">
+            <option value="normal">정상 진행</option>
+            <option value="cold">사용률 미수신</option>
+            <option value="limited">한도 대기</option>
+            <option value="approval">권한 요청</option>
+            <option value="failure">도구 실패</option>
+            <option value="stalled">진행 근거 없음</option>
+          </select>
+          <small id="directorUsage"></small>
+          <button id="directorStep" hidden><i data-i="right"></i>다음 이벤트</button>
+          <small id="directorLast" role="status" hidden></small>
+          <small id="directorPreviewHint" role="status" hidden></small>
         </div>
         <div class="directorColumns">
           <section class="directorMission" aria-label="목표와 개입 범위">
@@ -564,6 +581,19 @@
         </div>
       </div>
     </template>
+    <template id="directorConsentTemplate">
+      <dialog id="directorConsent" aria-labelledby="directorConsentTitle" aria-describedby="directorSimulation">
+        <div>
+          <h2 id="directorConsentTitle"></h2>
+          <p id="directorSimulation">오프라인 예시입니다. 아래 승인 절차를 체험해도 실제 전송이나 파일 변경, 과금은 발생하지 않습니다.</p>
+        </div>
+        <div id="directorConsentDetail" tabindex="0" role="region" aria-label="승인 범위"></div>
+        <div class="directorRow">
+          <button id="directorDecline" autofocus>취소</button>
+          <button id="directorConfirm" class="primary"></button>
+        </div>
+      </dialog>
+    </template>
     <dialog id="dialog" aria-labelledby="title">
       <div class="dialog-title">
         <h2 id="title"></h2>
@@ -590,12 +620,16 @@
     <script src="desk.js"></script>
     <script src="runway.js"></script>
     <script src="director.js"></script>
-    <script src="director-demo.js"></script>
     <script src="adapt.js"></script>
     <script src="handbook.js"></script>
     <script src="app.js"></script>
     <script src="handbook-ui.js"></script>
     <script src="clearance.js"></script>
+    <script src="director-engine.js"></script>
+    <script src="meter.js"></script>
+    <script src="preview-meter.js"></script>
+    <script src="preview-turns.js"></script>
+    <script src="director-demo.js"></script>
     <script src="routing.js"></script>
     <script src="subscriptions.js"></script>
     <script src="learning.js"></script>

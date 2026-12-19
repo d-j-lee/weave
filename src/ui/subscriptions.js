@@ -31,18 +31,11 @@ const subscriptions = (() => {
     );
   }
   function quota(k, now = Date.now()) {
-    if (!example) return k === provider() ? state.flight.view : state.otherQuota;
-    return WeaveRunway.project(
-      {
-        windows: {
-          five_hour: { used: k === 'codex' ? 19 : 32, reset: now + 75 * 60000, at: now },
-          seven_day: { used: k === 'codex' ? 38 : 50, reset: now + 26 * 3600000, at: now },
-        },
-      },
-      15,
-      now
-    );
+    // Dashboard, team planner and project autopilot share one pair of readings.
+    const measured = k === provider() ? state.flight?.view : state.otherQuota;
+    return measured || WeaveRunway.project({ provider: k }, 15, now);
   }
+  const directing = () => state.director?.armed || state.director?.busy;
   // The displayed balance has already deducted the undispatched stages.
   // Keep this separate from requests already sent but not yet observed.
   function holdText(view) {
@@ -69,7 +62,9 @@ const subscriptions = (() => {
         'small',
         '',
         fresh
-          ? fmt(r.reset) + ' 초기화 예정' + (r.pending ? ' · 미반영 요청 차감' : '')
+          ? fmt(r.reset) +
+              ' 초기화 예정' +
+              (r.pending ? ' · 미반영 ' + Number(r.pending.toFixed(2)) + '%p 차감' : '')
           : '새 관측값 대기'
       )
     );
@@ -118,6 +113,7 @@ const subscriptions = (() => {
         state.active ||
         state.checking ||
         state.flight?.armed ||
+        directing() ||
         state.coach?.status === 'working'
       );
       actions.append(pick);
@@ -147,7 +143,7 @@ const subscriptions = (() => {
     const panel = $('subPanel');
     if (!panel) return;
     const old = document.activeElement.id;
-    const block = state.flight?.armed || state.active;
+    const block = directing() || state.flight?.armed || state.active;
     const intro = group(
       'subHead',
       node('strong', '', state.name),
@@ -161,7 +157,11 @@ const subscriptions = (() => {
         node(
           'strong',
           '',
-          block ? '세션을 종료하면 구독을 바꿀 수 있습니다.' : '목표와 검증 근거는 프로젝트에 남습니다.'
+          directing()
+            ? '자동 개입을 중지하고 세션을 종료하면 구독을 바꿀 수 있습니다.'
+            : block
+              ? '세션을 종료하면 구독을 바꿀 수 있습니다.'
+              : '목표와 검증 근거는 프로젝트에 남습니다.'
         ),
         node(
           'p',
@@ -205,9 +205,13 @@ const subscriptions = (() => {
           handoff();
         })
       );
-    if (state.flight?.armed) actions.push(button('자동 진행 해제', () => api.autopilot(false)));
+    if (directing())
+      actions.push(
+        button('자동 개입 중지', () => api.director({ op: 'stop', revision: state.director.revision }))
+      );
+    else if (state.flight?.armed) actions.push(button('자동 진행 해제', () => api.autopilot(false)));
     else if (state.active) actions.push(button('세션 종료', () => api.stop()));
-    if (!state.active && !state.flight?.armed) {
+    if (!block) {
       for (const resume of state.session ? [true, false] : [false]) {
         const go = button(
           resume ? '최근 대화 이어가기' : '새 세션 시작',

@@ -1,7 +1,7 @@
 # Weave
 
 [![Windows verification](https://github.com/d-j-lee/weave/actions/workflows/windows.yml/badge.svg?branch=main)](https://github.com/d-j-lee/weave/actions/workflows/windows.yml?query=branch%3Amain)
-**Windows x64 · 0.20.0 alpha** · [한국어 안내](README.ko.md) · [Try the offline demo](https://github.com/d-j-lee/weave/archive/refs/heads/preview.zip) · [Contribute](CONTRIBUTING.md)
+**Windows x64 · 0.21.0 alpha · 2026-12-20** · [한국어 안내](README.ko.md) · [Try the offline demo](https://github.com/d-j-lee/weave/archive/refs/heads/preview.zip) · [Contribute](CONTRIBUTING.md)
 
 **A Windows workspace for Claude Code and Codex.** Run two sessions side by side, follow a failed test back to its output, and review a proposed patch before it reaches your working tree.
 
@@ -10,6 +10,36 @@
 ![Weave desktop showing a payment test that expected one approval and received four, the live terminal, and a linked decision panel](docs/media/workspace.png)
 
 *Offline example · Four concurrent requests produced four approvals. The failed test, original output and incomplete acceptance criteria stay visible together.*
+
+## One Claude lead, two account contexts
+
+Open the subscription menu → **계정과 범위**. A new folder starts unclassified. Select personal or work, choose a signed-in Claude profile, save and check the detected account. Use pre-authorized profiles outside the project with Claude Code 2.1.268 or later. The CLI manages credentials. Weave encrypts the routing settings per folder. A parallel worktree created here inherits the settings, never an approval.
+
+| Project | Direct Codex session | Claude-led team |
+| --- | --- | --- |
+| Unclassified | Blocked | Blocked |
+| Personal | Personal ChatGPT only | Personal Gmail Claude |
+| Work | Blocked | One explicitly cleared unit with a recognized Claude account |
+
+Gmail and Googlemail count as personal. A company login must match the configured non-Gmail domain exactly. Unknown Claude accounts cannot start a team. All Codex paths check ChatGPT account type and individual plan. These signals cannot prove who pays the bill. [Set up separate Claude profiles on Windows](docs/WINDOWS.md#profiles) using [Claude Code’s account instructions](https://code.claude.com/docs/en/authentication#log-in-with-multiple-accounts).
+
+![Preview of a work unit before sharing selected files and a public brief with personal Codex](docs/media/clearance.png)
+
+Keep sensitive work with an organization-approved Claude profile. To delegate an independently shareable task, write a separate **Codex 공개 지시**, inspect the full files and paths in **전송 범위 미리보기**, then approve the request and Claude’s assignment separately.
+
+```mermaid
+flowchart TD
+  A["Internal goal and rules"] --> B["Claude plans"]
+  C["Approved brief and selected files"] --> B
+  B -->|"Approved file assignments only"| D["1–2 Codex builders"]
+  C -->|"Brief and assigned files"| D
+  C -->|"Brief and all selected files"| E["Two independent Codex reviews"]
+  D -->|"Proposed edits"| E
+  E --> F["Claude decides"]
+  B --> F
+```
+
+Weave excludes Claude’s private instructions, plan text and prior feedback from these Codex requests. Work units cannot auto-repair or reuse approval. Pattern checks catch some likely secrets. A person must check business sensitivity and permission to share with **each** account, including personal Claude. Weave does not enforce device-wide data loss prevention.
 
 ## Try it in 90 seconds
 
@@ -33,11 +63,11 @@
 
 ## Work on one repository in parallel
 
-In 0.20, Claude Code can work on a fix while you use Codex to write a regression test in a separate Git worktree. Open **병렬 세션** in the sidebar, press **Alt+8** outside the terminal and text fields, or choose **Ctrl+Shift+P → 병렬 세션 관리**. The offline demo lets you add two simulated sessions and try a sample comparison without touching Git.
+On a personal project, Claude Code can work on a fix while you use Codex to write a regression test in a separate Git worktree. Open **병렬 세션** in the sidebar, press **Alt+8** outside the terminal and text fields, or choose **Ctrl+Shift+P → 병렬 세션 관리**. The offline demo lets you add two simulated sessions and try a sample comparison without touching Git.
 
 ![Parallel sessions with a comparison of changed paths between two worktrees](docs/media/sessions.png)
 
-1. In the Windows app, open a trusted local Git root. Enter a label, choose a provider and click **병렬 세션 만들기**. Check the commit, sibling folder and new branch in the Windows confirmation dialog. The worktree starts at `HEAD` without uncommitted edits. Start the model yourself.
+1. In the Windows app, open a trusted personal Git root and select **개인 업무** under **계정과 범위**. Enter a label, choose a provider and click **병렬 세션 만들기**. Check the commit, sibling folder and new branch in the Windows confirmation dialog. The worktree starts at `HEAD` without uncommitted edits. Start the model yourself.
 2. Keep up to five projects open. Choose **별도 창** on one additional project to see both terminals. **창 합치기** or the second window’s **×** brings the session back to the main window.
 3. Click **변경 비교** on the other worktree to see commits ahead and behind, plus how many changed paths overlap. Counts include local edits and untracked files. Check both diffs before merging. Weave keeps the worktree and branch when you close the project.
 
@@ -59,7 +89,7 @@ The preview estimates follow-up turns from the current readings. It holds back u
 ## Work with real projects
 
 1. Use Windows 11 x64, Git for Windows, Node.js 24 and a provider CLI you have signed in to. Use Windows-native Claude Code or Codex with ChatGPT sign-in. PowerShell 7 is optional.
-2. Open a trusted folder. Start the session yourself. **Ctrl+K** switches projects, **Ctrl+Shift+P** works inside the terminal, and **Alt+6** opens the in-app guide.
+2. Open a trusted folder and check the project scope and account. Start the session yourself. **Ctrl+K** switches projects, **Ctrl+Shift+P** works inside the terminal, and **Alt+6** opens the in-app guide.
 3. For delegated work, select the files and review the assignment. In team mode Claude coordinates one or two Codex implementation sessions, two independent reviews and the final assessment. Applying a change requires a separate confirmation.
 
 **Windows build** · From a [successful main run](https://github.com/d-j-lee/weave/actions/workflows/windows.yml?query=branch%3Amain), download **Weave-unsigned-windows-x64**. GitHub sign-in is required and artifacts expire after seven days. Extract the outer ZIP, compare the inner ZIP with `SHA256SUMS.txt`, then extract it and run `Weave\Weave.exe`. The build is unsigned. Follow your organization's software policy.

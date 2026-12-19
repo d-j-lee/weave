@@ -18,9 +18,7 @@ window.attachScenario = function (api) {
     },
     {
       name: test,
-      content: ['describe("authorize", () => {', '  beforeEach(resetGateway);', '});', ''].join(
-        '\n'
-      ),
+      content: ['describe("authorize", () => {', '  beforeEach(resetGateway);', '});', ''].join('\n'),
     },
   ];
   const initial = {
@@ -149,6 +147,7 @@ window.attachScenario = function (api) {
     cb = () => {},
     saved = null;
   const engine = new Flow({
+    screen: (payload) => WeaveClearance.checkPayload(payload, api.inspect().routing?.domain),
     now: () => (quick ? 1700000000000 + (step += 1700) : Date.now()),
     call: async (key, p, s, signal, cap, ctx) => {
       ctx.dispatched?.();
@@ -303,7 +302,44 @@ window.attachScenario = function (api) {
     engine.emit();
     return true;
   };
+  let permit;
+  api.unitPreview = async ({ names, brief }) => {
+    const r = api.inspect().routing;
+    if (
+      r.scope !== 'work' ||
+      r.kind === 'unknown' ||
+      !brief.trim() ||
+      brief.length > 600 ||
+      JSON.stringify(names) !== JSON.stringify(initial.names)
+    )
+      throw Error('예시 파일과 공유 지시를 확인하세요.');
+    WeaveClearance.checkUnit({ brief, files, domain: r.domain });
+    const ticket = crypto.randomUUID();
+    permit = { ticket, brief, route: JSON.stringify(r) };
+    return {
+      ticket,
+      files: structuredClone(files),
+      bytes: files.reduce((n, f) => n + new TextEncoder().encode(f.content).length, 0),
+    };
+  };
   api.delegate = async (req) => {
+    const route = api.inspect().routing;
+    if (req.team && route.scope !== 'personal') {
+      if (
+        req.unit !== 'shared' ||
+        route.scope !== 'work' ||
+        !permit ||
+        permit.ticket !== req.ticket ||
+        req.brief !== permit.brief ||
+        permit.route !== JSON.stringify(route) ||
+        !req.checkpoint ||
+        req.repair ||
+        req.previous ||
+        req.feedback
+      )
+        throw Error('공유할 작업을 다시 검토하세요.');
+      permit = null;
+    }
     if (running || engine.running) throw Error('다른 작업이 진행 중입니다.');
     const prior = req.previous ? engine.current : null;
     engine

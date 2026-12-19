@@ -9,6 +9,7 @@ const { EventEmitter, once } = require('node:events'),
 const { randomUUID } = require('node:crypto');
 const { Workspace } = require('../src/core/workspace.cjs');
 const { Meter } = require('../src/core/meter.cjs');
+const { Routing } = require('../src/core/routing.cjs');
 const { accountInfo, usage } = require('../src/core/codex-usage.cjs');
 const { CodexRPC } = require('../src/core/codex-rpc.cjs');
 const { verifyThread, decision, clean } = require('../src/core/codex.cjs');
@@ -165,10 +166,35 @@ function setup(t) {
   return ctx;
 }
 test('account mode and plan are allowlisted, no personal fields leave the host', () => {
-  assert.deepEqual(accountInfo(acct()), { state: 'connected', plan: 'plus' });
+  for (const plan of ['free', 'go', 'plus', 'pro', 'prolite', 'promax']) {
+    const raw = acct();
+    raw.account.planType = plan;
+    assert.deepEqual(accountInfo(raw), { state: 'connected', plan });
+    raw.userId = null;
+    assert.deepEqual(accountInfo(raw), { state: 'connected', plan });
+  }
   assert.equal(accountInfo({ account: { type: 'apiKey' } }).state, 'unsupported');
-  assert.equal(accountInfo({ account: { type: 'chatgpt', planType: 'secret' } }).plan, 'ChatGPT');
   assert.equal(accountInfo({ account: null }).state, 'login');
+  for (const plan of [
+    'team',
+    'self_serve_business_prolite',
+    'business',
+    'enterprise',
+    'edu',
+    'unknown',
+    'newplan',
+    null,
+  ]) {
+    const raw = acct();
+    raw.account.planType = plan;
+    assert.deepEqual(accountInfo(raw), { state: 'unsupported' });
+  }
+  for (const field of [{ type: undefined }, { planType: undefined }, { workspaceName: 3 }])
+    assert.deepEqual(accountInfo({ ...acct(), account: { ...acct().account, ...field } }), {
+      state: 'unsupported',
+    });
+  for (const requiresOpenaiAuth of [false, null, 'true'])
+    assert.deepEqual(accountInfo({ ...acct(), requiresOpenaiAuth }), { state: 'unsupported' });
 });
 test('dynamic windows, unrelated buckets, depleted credits and absent affirmations', () => {
   const n = Date.now(),
@@ -663,4 +689,185 @@ test('sparse limit signal cancels immediately, cross-account notification closes
   x.push('account/updated', { authMode: 'apikey' });
   assert(!w.pty);
   assert.equal(w.account.state, 'changed');
+});
+
+// A routed desktop workspace can lose its direct-Codex authorization while an
+// account request or a human decision is outstanding. Exercise the RPC boundary.
+function route(x, scope = 'personal') {
+  const routing = (x.w.routing ??= new Routing({ cwd: x.w.cwd, base: x.w.base, cipher }));
+  routing.reset({ ...routing.settings, scope });
+}
+function permission(x, id) {
+  const item = { type: 'commandExecution', id: 'command', command: 'npm test', cwd: x.w.cwd };
+  x.push('item/started', { item });
+  x.push(
+    'item/commandExecution/requestApproval',
+    { itemId: item.id, cwd: item.cwd, command: item.command },
+    id
+  );
+}
+test('unsupported personal identity cannot be sent to thread/start or overridden by consent', async (t) => {
+  for (const change of [
+    (x) => (x.account.account.planType = 'team'),
+    (x) => (x.account.account.planType = 'enterprise'),
+    (x) => (x.account.account.planType = 'unknown'),
+    (x) => (x.account.userId = '  '),
+    (x) => (x.account.userId = {}),
+    (x) => {
+      x.account.userId = null;
+      x.account.account.email = null;
+    },
+    (x) => {
+      x.account.userId = null;
+      x.account.account.email = 'not-an-email';
+    },
+    (x) => (x.limits.accountId = {}),
+    (x) => (x.limits.rateLimits.planType = 'business'),
+  ]) {
+    const x = setup(t);
+    route(x);
+    x.w.codexConfirm = () => assert.fail('no cost override for invalid identity');
+    change(x);
+    await assert.rejects(x.start(), /계정/);
+    assert.equal(x.w.meters.codex.owner, undefined);
+    assert(!x.calls.some((m) => m.method?.startsWith('thread/')));
+    assert(!JSON.stringify(x.calls).includes(x.w.cwd));
+  }
+});
+test('a personal project can open only the original pinned user and workspace', async (t) => {
+  const a = setup(t),
+    b = setup(t);
+  b.w.meters.codex = a.w.meters.codex;
+  b.w.bindProvider();
+  route(a);
+  route(b);
+  await a.start();
+  const owner = a.w.meters.codex.owner;
+  b.limits.accountId = 'different';
+  await assert.rejects(b.start(), /계정/);
+  assert.equal(b.w.meters.codex.owner, owner);
+  assert(!b.calls.some((m) => m.method?.startsWith('thread/')));
+  assert(!JSON.stringify(b.w.snapshot()).includes(owner));
+});
+test('account-only query remains local to the provider with direct mode blocked', async (t) => {
+  const x = setup(t);
+  route(x, 'work');
+  await x.w.refreshAccount();
+  assert.equal(x.w.account.state, 'connected');
+  assert.throws(x.start, /개인 프로젝트/);
+  x.w.journal.set({ session: x.thread.thread.id });
+  assert.throws(() => x.w.start({ resume: true }), /개인 프로젝트/);
+  assert.equal(x.children.length, 1);
+  assert(!JSON.stringify(x.calls).includes(x.w.cwd));
+});
+test('switch to protected project during handshake or submit stops at the account read', async (t) => {
+  const x = setup(t);
+  route(x);
+  const pending = x.start();
+  route(x, 'work');
+  await assert.rejects(pending, /개인 프로젝트/);
+  assert(!x.calls.some((m) => m.method?.startsWith('thread/')));
+  route(x);
+  await x.start();
+  const request = x.w.pty.submit('private');
+  route(x, 'work');
+  await assert.rejects(request, /개인 프로젝트/);
+  assert.equal(x.prompts().length, 0);
+  assert(!x.logs.includes('private'));
+});
+test('permission to spend cannot override a changed account, project or hard hold', async (t) => {
+  for (const change of ['owner', 'route', 'limit', 'none']) {
+    const x = setup(t);
+    route(x);
+    await x.start();
+    x.limits.ordinaryUsageAllowed = null;
+    x.w.codexConfirm = () => {
+      if (change === 'owner') x.account.userId = 'other';
+      if (change === 'route') route(x, 'work');
+      if (change === 'limit') x.limits.ordinaryUsageAllowed = false;
+      return true;
+    };
+    const sending = x.w.pty.submit('dispatch');
+    if (change === 'none') await sending;
+    else await assert.rejects(sending, /계정|개인 프로젝트|한도/);
+    assert.deepEqual(x.prompts(), change === 'none' ? ['dispatch'] : []);
+  }
+});
+test('recheck account and project after native permission, with one-use and expiry preserved', async (t) => {
+  for (const change of ['owner', 'route', 'expired', 'withdrawn', 'none']) {
+    const x = setup(t);
+    route(x);
+    await x.start();
+    await x.w.pty.submit('run');
+    x.w.isForeground = () => false;
+    permission(x, 907);
+    const ticket = x.w.snapshot().pendingPermissionId;
+    x.w.isForeground = () => true;
+    x.w.codexConfirm = () => {
+      if (change === 'owner') x.account.userId = 'other';
+      return true;
+    };
+    assert(x.w.pty.reviewPending(ticket));
+    assert(!x.w.pty.reviewPending(ticket));
+    if (change === 'route') route(x, 'work');
+    if (change === 'expired') x.now += 120000;
+    if (change === 'withdrawn') x.push('serverRequest/resolved', { requestId: 907 });
+    await until(() => !x.w.snapshot().pendingPermission);
+    await wait();
+    const decisions = x.calls.filter((m) => m.id === 907).map((m) => m.result.decision);
+    assert.deepEqual(
+      decisions,
+      change === 'withdrawn' ? [] : [change === 'none' ? 'accept' : 'decline']
+    );
+  }
+});
+test('same-owner routing notification cannot silently change to a business plan', async (t) => {
+  const x = setup(t);
+  route(x);
+  await x.start();
+  const note = { reason: 'workspaceRoutingReady', authMode: 'chatgpt' };
+  x.push('account/updated', { ...note, planType: 'plus' });
+  assert(x.w.pty);
+  x.push('account/updated', { ...note, planType: 'business' });
+  assert.equal(x.w.pty, null);
+  assert.equal(x.w.account.state, 'changed');
+});
+test('routing discovery during the initial account read must agree with its result', async (t) => {
+  for (const planType of ['plus', 'business']) {
+    const x = setup(t);
+    route(x);
+    const open = x.start();
+    await until(() => x.calls.some((c) => c.method === 'account/read'));
+    x.push('account/updated', { reason: 'workspaceRoutingReady', authMode: 'chatgpt', planType });
+    if (planType === 'plus') {
+      await open;
+      x.push('account/rateLimits/updated', { rateLimits: { limitId: 'codex', planType: 'business' } });
+      assert.equal(x.w.pty, null);
+      assert.equal(x.w.account.state, 'changed');
+    } else {
+      await assert.rejects(open, /계정/);
+      assert(!x.calls.some((m) => m.method?.startsWith('thread/')));
+    }
+  }
+});
+test('a protected project does not wake or debit an old direct Codex reservation', async (t) => {
+  const x = await parked(t);
+  route(x, 'work');
+  x.w.flight.tick();
+  assert.equal(x.children.length, 1);
+  assert.equal(x.prompts().length, 1);
+  assert.equal(x.w.journal.data.policy.charges.length, 0);
+  assert(!x.w.flight.armed);
+});
+test('automatic follow-up stops before debit after the project becomes protected', async (t) => {
+  const x = setup(t);
+  route(x);
+  await x.start();
+  x.arm();
+  await x.w.pty.submit('first');
+  route(x, 'work');
+  await x.done();
+  assert.equal(x.prompts().length, 1);
+  assert.equal(x.w.journal.data.policy.charges.length, 0);
+  assert(!x.w.flight.armed);
 });

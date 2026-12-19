@@ -25,7 +25,7 @@ const subscriptions = (() => {
     if (a?.state === 'connected')
       return !a.plan || a.plan === 'ChatGPT' ? 'ChatGPT · 로그인됨' : 'ChatGPT · ' + a.plan;
     return (
-      { login: 'ChatGPT 로그인 필요', unsupported: '로그인 방식 확인', changed: '계정 변경됨' }[
+      { login: 'ChatGPT 로그인 필요', unsupported: '개인 ChatGPT 계정 확인', changed: '계정 변경됨' }[
         a?.state
       ] || 'ChatGPT · 확인 전'
     );
@@ -59,19 +59,28 @@ const subscriptions = (() => {
       node(
         'small',
         '',
-        fresh
-          ? fmt(r.reset) + ' 초기화 예정' + (r.pending ? ' · 예약분 반영' : '')
-          : '새 관측값 대기'
+        fresh ? fmt(r.reset) + ' 초기화 예정' + (r.pending ? ' · 예약분 반영' : '') : '새 관측값 대기'
       )
     );
   }
   function card(k) {
     const codex = k === 'codex',
-      current = k === provider();
+      current = k === provider(),
+      restricted = codex && !routingUI.direct();
     const title = group(
       'subLine',
       node('strong', '', names[k]),
-      node('span', 'subTag', current ? '선택됨' : state.otherSession ? '이어가기 가능' : '새 대화')
+      node(
+        'span',
+        'subTag',
+        restricted
+          ? '핵심 세션 차단'
+          : current
+            ? '선택됨'
+            : state.otherSession
+              ? '이어가기 가능'
+              : '새 대화'
+      )
     );
     const selected = node('section', 'subCard');
     selected.dataset.selected = current;
@@ -139,9 +148,7 @@ const subscriptions = (() => {
         node(
           'strong',
           '',
-          block
-            ? '세션을 종료하면 구독을 바꿀 수 있습니다.'
-            : '목표와 검증 근거는 프로젝트에 남습니다.'
+          block ? '세션을 종료하면 구독을 바꿀 수 있습니다.' : '목표와 검증 근거는 프로젝트에 남습니다.'
         ),
         node(
           'p',
@@ -150,10 +157,16 @@ const subscriptions = (() => {
         )
       )
     );
-    panel.replaceChildren(intro, group('subGrid', card('claude'), card('codex')), guide);
+    panel.replaceChildren(
+      intro,
+      routingUI.summary(),
+      group('subGrid', card('claude'), card('codex')),
+      guide
+    );
     if (isCodex()) {
-      const text =
-        state.account?.state === 'connected'
+      const text = !routingUI.direct()
+        ? '핵심 세션은 개인 업무에서만 가능합니다. 회사 업무에서는 Claude Code를 선택하고 위임 검토에서 공유할 단위를 확인하세요.'
+        : state.account?.state === 'connected'
           ? 'Codex는 ChatGPT 로그인으로 실행됩니다. 모델과 계정 설정에 따라 크레딧을 사용할 수 있습니다. 협업을 지휘하려면 Claude Code를 선택하고 위임 검토에서 새 작업을 여세요.'
           : 'PowerShell에서 codex login을 실행하고 ChatGPT로 로그인한 뒤 구독 확인을 누르세요. CLI를 새로 설치했다면 Weave를 다시 시작하세요.';
       panel.append(node('p', 'subFoot', text));
@@ -163,7 +176,7 @@ const subscriptions = (() => {
         node(
           'p',
           'subFoot',
-          '한도 보호를 켠 Claude 세션에서 사용량을 확인하세요. 위임 검토에서 멀티 세션 협업을 선택하면 Claude가 Codex에 작업을 배정합니다.'
+          '한도 보호를 켠 Claude 세션에서 사용량을 확인하세요. 협업은 위임 검토에서 시작합니다. 민감한 작업은 Claude 단독으로 진행하세요.'
         )
       );
     const actions = [];
@@ -187,7 +200,7 @@ const subscriptions = (() => {
           },
           resume || !state.session ? 'primary' : ''
         );
-        go.disabled = !!state.checking || !info[provider()];
+        go.disabled = !!state.checking || !info[provider()] || (isCodex() && !routingUI.direct());
         actions.push(go);
       }
     } else actions.push(button('작업실로 돌아가기', hide, 'primary'));
@@ -208,6 +221,7 @@ const subscriptions = (() => {
     return !!result;
   }
   function sync(last) {
+    routingUI.sync();
     const codex = isCodex(),
       name = names[provider()];
     if (last && last.provider !== state.provider) {
@@ -218,11 +232,14 @@ const subscriptions = (() => {
     }
     document.body.classList.toggle('codex-mode', codex);
     show($('subscriptions'));
-    $('currentProvider').textContent = name;
+    $('currentProvider').textContent = codex
+      ? name
+      : { personal: 'Claude · Gmail', company: 'Claude · 회사' }[state.routing?.kind] || name;
+    $('subscriptions').dataset.scope = state.routing?.scope || 'unset';
     $('terminalProvider').textContent = name;
     $('term').setAttribute('aria-label', name + ' 터미널');
     $('cli').textContent = codex ? account() : info.version || 'CLI 미연결';
-    $('demoSubmit').disabled = codex && state.phase !== 'ready';
+    $('demoSubmit').disabled = codex && (state.phase !== 'ready' || !routingUI.direct());
     $('demoSubmit').title = codex ? 'Codex에 보내기' : '예시 명령 실행';
     $('demoInput').placeholder = codex
       ? 'Codex에 요청  ·  Enter 전송  /  Shift+Enter 줄바꿈'
@@ -231,14 +248,17 @@ const subscriptions = (() => {
     $('newHelper').title = codex ? '독립 검토는 Claude Code 전용입니다.' : '독립 검토 요청';
     if (codex) {
       show($('prompt'), state.active);
-      $('start').disabled = !info.codex || state.checking;
+      const restricted = !routingUI.direct();
+      $('start').disabled = restricted || !info.codex || state.checking;
       show($('resume'), !!state.session && info.codex);
-      $('resume').disabled = !!state.checking;
+      $('resume').disabled = restricted || !!state.checking;
       $('runTitle').textContent = 'Codex · ' + account();
-      $('runText').textContent = !info.codex
-        ? 'Windows용 Codex CLI 설치 후 다시 여세요.'
-        : state.problem ||
-          'ChatGPT로 로그인한 Codex CLI에 연결합니다. 한도 보호가 자동으로 적용됩니다.';
+      $('runText').textContent = restricted
+        ? '개인 업무에서만 Codex 핵심 세션을 시작할 수 있습니다. 구독 선택에서 계정과 업무 범위를 확인하세요.'
+        : !info.codex
+          ? 'Windows용 Codex CLI 설치 후 다시 여세요.'
+          : state.problem ||
+            'ChatGPT로 로그인한 Codex CLI에 연결합니다. 한도 보호가 자동으로 적용됩니다.';
       $('via').textContent = example ? 'ChatGPT · 예시' : state.active ? account() : '연결 전';
       $('signalText').textContent = example
         ? '로컬 시뮬레이션 · 실제 실행 없음'

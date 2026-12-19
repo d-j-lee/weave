@@ -97,7 +97,7 @@ const workUI = (() => {
         a.forkWork = async ({ label, provider }) => {
           if (a !== activeDemo || demos.length >= W.limit) throw Error('열린 세션을 확인하세요.');
           const index = demos.length;
-          const child = window.makeExample(index, { label, provider });
+          const child = window.makeExample(index, { label, provider, routing: a.inspect().routing });
           connect(child, index);
           demos.push(child);
           await a.switchWork({ id: child.id });
@@ -189,8 +189,7 @@ const workUI = (() => {
   }
   function displayName(p) {
     const duplicate =
-      snapshot.items.filter((other) => other.name.toLowerCase() === p.name.toLowerCase()).length >
-      1;
+      snapshot.items.filter((other) => other.name.toLowerCase() === p.name.toLowerCase()).length > 1;
     return duplicate ? '[' + p.id.slice(0, 6) + '] ' + p.name : p.name;
   }
   function headerLabel() {
@@ -215,6 +214,7 @@ const workUI = (() => {
       'span',
       'workStatus',
       (p.id === snapshot.detached ? '별도 창 · ' : '') +
+        (p.scope === 'work' ? '회사 · ' : p.scope === 'personal' ? '개인 · ' : '') +
         (p.provider === 'codex' ? 'Codex · ' : '') +
         p.label
     );
@@ -222,8 +222,7 @@ const workUI = (() => {
     t.prepend(node('b'));
     return t;
   }
-  const queue = () =>
-    [...(state?.tasks || [])].sort((a, b) => Number(a.waiting) - Number(b.waiting));
+  const queue = () => [...(state?.tasks || [])].sort((a, b) => Number(a.waiting) - Number(b.waiting));
   function render(list) {
     snapshot = list;
     if (!state || !list.items.length) return;
@@ -259,7 +258,7 @@ const workUI = (() => {
           ' · ' +
           (here ? '확인할 위치로' : '이전 화면으로') +
           ' · ' +
-          (p.provider === 'codex' ? 'Codex' : 'Claude') +
+          (routingUI.label(p.scope, p.actor, p.provider) || 'Claude') +
           ' · ' +
           p.detail;
         if (here) b.setAttribute('aria-current', 'true');
@@ -432,11 +431,7 @@ const workUI = (() => {
       state.name + ' · 이어 할 일',
       [
         box,
-        node(
-          'small',
-          '',
-          '완료 기록은 내 판단을 남깁니다. 실제 실행이나 검증은 별도로 확인하세요.'
-        ),
+        node('small', '', '완료 기록은 내 판단을 남깁니다. 실제 실행이나 검증은 별도로 확인하세요.'),
       ],
       [button('할 일 추가', () => taskForm(), 'primary')]
     );

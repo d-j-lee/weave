@@ -3,31 +3,46 @@ const { createHmac, randomBytes } = require('node:crypto');
 const R = require('./runway.js');
 
 const secret = randomBytes(32);
-const plans = new Set(
-  'free go plus pro prolite promax team business enterprise ent26 edu edu_plus edu_pro sci sci_plus self_serve_business_prolite self_serve_business_usage_based enterprise_cbp_automation enterprise_cbp_usage_based'.split(
-    ' '
-  )
-);
+// Exact app-server PlanType values only. A future tier must be classified
+// before a thread can receive a project or an approved delegation.
+const personal = new Set(['free', 'go', 'plus', 'pro', 'prolite', 'promax']);
+const identifier = (s) =>
+  typeof s === 'string' && s.length > 0 && s.length <= 512 && !/[\s\x00-\x1f\x7f-\x9f]/.test(s);
 function accountInfo(raw) {
   const a = raw?.account;
   if (!a) return { state: 'login' };
-  if (a.type !== 'chatgpt' || raw.requiresOpenaiAuth === false) return { state: 'unsupported' };
-  return { state: 'connected', plan: plans.has(a.planType) ? a.planType : 'ChatGPT' };
+  if (
+    a.type !== 'chatgpt' ||
+    (raw.requiresOpenaiAuth !== undefined && raw.requiresOpenaiAuth !== true) ||
+    !personal.has(a.planType) ||
+    (raw.userId == null
+      ? !identifier(a.email) || !/^[^@]+@[^@]+$/.test(a.email)
+      : !identifier(raw.userId)) ||
+    (a.workspaceName != null && typeof a.workspaceName !== 'string')
+  )
+    return { state: 'unsupported' };
+  return { state: 'connected', plan: a.planType };
 }
 // Never persist or publish identifiers. A restart clears all shared account observations.
 function fingerprint(raw, limits) {
-  const user = raw?.userId || raw?.account?.email;
-  if (!user) return null;
+  if (accountInfo(raw).state !== 'connected') return null;
+  if (limits?.accountId != null && !identifier(limits.accountId)) return null;
+  if (!matchesPlan(limits, raw.account.planType)) return null;
+  const user = raw.userId == null ? ['email', raw.account.email] : ['user', raw.userId];
   return createHmac('sha256', secret)
-    .update(
-      JSON.stringify([user, raw.account.workspaceName, raw.account.planType, limits?.accountId])
-    )
+    .update(JSON.stringify([user, raw.account.workspaceName, raw.account.planType, limits?.accountId]))
     .digest('hex');
 }
 function bucket(data) {
   const map = data?.rateLimitsByLimitId;
   const b = map && Object.keys(map).length ? map.codex : data?.rateLimits;
   return b && (!b.limitId || b.limitId === 'codex') ? b : null;
+}
+// The account and usage endpoints can straddle a workspace switch. The
+// snapshot's optional PlanType must agree whenever it is supplied.
+function matchesPlan(data, plan) {
+  const observed = bucket(data)?.planType;
+  return observed == null || (personal.has(observed) && observed === plan);
 }
 function blocked(b) {
   return !!(
@@ -84,23 +99,23 @@ function update(w, raw, data, session, meter = w.flight.meter) {
     throw Error(
       account.state === 'login'
         ? 'PowerShell에서 codex login을 실행하고 ChatGPT로 로그인하세요.'
-        : 'ChatGPT 로그인 전용입니다. codex login으로 인증 방식을 확인하세요.'
+        : '개인 ChatGPT 계정만 사용할 수 있습니다. 로그인 방식과 개인 요금제를 확인하세요.'
     );
   }
   const owner = fingerprint(raw, data);
-  if (meter.owner && owner !== meter.owner) {
+  if (!owner || (meter.owner && owner !== meter.owner)) {
     w.account = { state: 'changed' };
     meter.unverified = true;
     meter.notify();
     throw Error('Codex 계정이나 작업 공간이 바뀌었습니다. Weave를 다시 시작하세요.');
   }
-  if (owner) meter.owner = owner;
+  meter.owner = owner;
   const u = usage(data, now);
   w.account.allowed = u.allowed;
   // An explicit null secondary on a full read is a single window. Never shed a
   // still-current constraint that has already been observed during this process.
   meter.single = u.single && !(meter.windows.seven_day?.reset > now);
-  meter.unverified = !owner || !u.verified || u.limited || (u.single && !meter.single);
+  meter.unverified = !u.verified || u.limited || (u.single && !meter.single);
   if (u.limited) meter.rateLimit(now);
   // Keep conservative reservations across partial or delayed responses. An older reading
   // can never satisfy an automatic continuation gate by itself.
@@ -121,4 +136,4 @@ function update(w, raw, data, session, meter = w.flight.meter) {
   meter.notify();
   return u;
 }
-module.exports = { usage, accountInfo, update, partial, blocked, bucket };
+module.exports = { usage, accountInfo, update, partial, blocked, bucket, matchesPlan };

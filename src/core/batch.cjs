@@ -117,9 +117,7 @@ async function readTracked(cwd, name, tracked) {
   };
 }
 function fingerprint(base, files) {
-  return sum(
-    JSON.stringify([base.commit, base.branch, files.map((f) => [f.name, f.hash, f.index])])
-  );
+  return sum(JSON.stringify([base.commit, base.branch, files.map((f) => [f.name, f.hash, f.index])]));
 }
 async function capture(exe, cwd, names) {
   const base = await gitBase(exe, cwd, names);
@@ -218,9 +216,7 @@ function apply(exe, cwd, patch, reverse = false, dry = true, env) {
 // hooks, scripts or proposed code is executed. Both directions must be byte-exact.
 async function rehearse(exe, files, patch, expected) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'weave-trial-'));
-  const env = Object.fromEntries(
-    Object.entries(process.env).filter(([key]) => !/^GIT_/i.test(key))
-  );
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/i.test(key)));
   env.GIT_CONFIG_NOSYSTEM = '1';
   env.GIT_CONFIG_GLOBAL = path.join(dir, '.git', 'no-global');
   env.GIT_ATTR_NOSYSTEM = '1';
@@ -232,9 +228,7 @@ async function rehearse(exe, files, patch, expected) {
     reverse: false,
   };
   try {
-    check(
-      files.length > 0 && expected.length === files.length && files.every((f) => allowed(f.name))
-    );
+    check(files.length > 0 && expected.length === files.length && files.every((f) => allowed(f.name)));
     await command(exe, dir, ['init', '--template=', '-b', 'main'], { env });
     for (const f of files) {
       const p = path.join(dir, f.name);
@@ -330,9 +324,7 @@ function execute(exe, params, input, signal, factory = spawn, deadline = 180000)
         if (code || r.is_error || !r.structured_output) throw Error();
         finish(null, { data: r.structured_output, cost: r.total_cost_usd });
       } catch {
-        finish(
-          Error('구조화 응답이 없습니다. 로그인, 조직 정책, CLI 버전 또는 예산을 확인하세요.')
-        );
+        finish(Error('구조화 응답이 없습니다. 로그인, 조직 정책, CLI 버전 또는 예산을 확인하세요.'));
       }
     });
     child.stdin.on('error', () => {});
@@ -346,6 +338,14 @@ class Batch {
     this.locked = false;
     this.teams = new WeakMap();
     this.engine = new Flow({
+      screen: (payload) => {
+        if (!ws.routing) return;
+        const { files, ...details } = payload;
+        const { domain } = ws.routing.settings;
+        const clearance = require('./clearance.cjs');
+        clearance.checkUnit({ brief: '협업', files, domain });
+        clearance.checkPayload(details, domain);
+      },
       beforeRound: (plan, signal) => this.teams.get(signal).round(plan),
       call: async (key, input, schema, signal, cap, ctx) => {
         if (ctx.team) {
@@ -354,6 +354,7 @@ class Batch {
             const t = new (require('./team.cjs').Team)(ws, signal, run.revision, () =>
               this.snapshot(run.names)
             );
+            t.authority = this.authority;
             this.teams.set(signal, t);
             t.onDisconnect = (reason) => {
               if (this.run === run && run.awaiting && this.engine.running)
@@ -368,7 +369,15 @@ class Batch {
           }
           const team = this.teams.get(signal);
           if (key === 'decide') await team.decide();
-          if (key !== 'plan' && key !== 'decide') return team.work(input, schema, ctx.dispatched);
+          if (key !== 'plan' && key !== 'decide') {
+            if (team.authority?.unit === 'shared') {
+              check(
+                ctx.unit === 'shared' && ctx.brief === team.authority.brief,
+                '공유 지시가 바뀌었습니다.'
+              );
+            }
+            return team.work(input, schema, ctx.dispatched);
+          }
           team.live();
           ctx.dispatched();
           const result = await execute(
@@ -377,15 +386,7 @@ class Batch {
             input,
             team.coordinator.signal,
             (exe, params, options) => {
-              const env = { ...process.env };
-              for (const k of Object.keys(env)) {
-                if (
-                  /^(ANTHROPIC_.*|CLAUDE_CODE_USE_(BEDROCK|VERTEX|FOUNDRY)|OPENAI_.*|CODEX_API_KEY|ELECTRON_RUN_AS_NODE)$/i.test(
-                    k
-                  )
-                )
-                  delete env[k];
-              }
+              const env = ws.routing?.env() ?? require('./identity.cjs').workerEnv();
               return ws.childFactory(exe, params, { ...options, cwd: team.cwd, env });
             }
           ).finally(() => team.live());
@@ -399,7 +400,16 @@ class Batch {
         ws.flight?.guard('delegate');
         return invoke
           ? invoke(key, input, schema, signal, cap, ctx)
-          : execute(ws.bin.claude, args(schema, cap), input, signal);
+          : execute(
+              ws.bin.claude,
+              args(schema, cap),
+              input,
+              signal,
+              ws.routing
+                ? (exe, params, options) =>
+                    ws.childFactory(exe, params, { ...options, env: ws.routing.env() })
+                : undefined
+            );
       },
       inspect: async (run, output) => {
         // A successful write must still satisfy the same constraints used by capture() and undo.
@@ -489,8 +499,13 @@ class Batch {
         maxBuilders,
         left: team ? require('./oversight.js').budget(this.ws.journal.data).left : Infinity,
       });
+      const authority = await this.ws.routing?.authorize(req, snap, prior);
+      check(!this.ws.disposed);
       if (
         !confirm(snap, claude * cap, {
+          unit: authority?.unit,
+          brief: authority?.brief,
+          actor: authority?.pin?.kind,
           team,
           builders,
           claude,
@@ -502,7 +517,11 @@ class Batch {
         })
       )
         return false;
+      if (team) this.ws.routing?.assert(authority);
+      this.authority = authority;
       const run = this.engine.execute({
+        unit: authority?.unit,
+        brief: authority?.brief,
         id: randomUUID(),
         reference,
         goal,
@@ -522,11 +541,13 @@ class Batch {
         .finally(() => {
           this.teams.get(signal)?.close();
           this.teams.delete(signal);
+          if (!ws.disposed && ws.routing) ws.update();
         })
         .catch(() => {});
       return true;
     } finally {
       this.busy = false;
+      this.authority = null;
     }
   }
   match(id) {

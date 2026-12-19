@@ -1,0 +1,305 @@
+'use strict';
+// A routing decision belongs to one host workspace. Only the preview ticket
+// crosses IPC. The live identity and the authority to dispatch never do.
+const fs = require('node:fs/promises');
+const paths = require('node:path');
+const { createHash, randomUUID } = require('node:crypto');
+const identity = require('./identity.cjs');
+const { check, text } = require('./policy.cjs');
+const changed = 'Claude 계정 또는 업무 범위가 달라져 협업을 중지했습니다. 계정을 다시 확인하세요.';
+const again = '공유 내용이나 계정이 바뀌었거나 확인 시간이 지났습니다. 다시 미리 보세요.';
+const initial = () => ({ scope: 'unset', domain: '', profile: '' });
+const unknown = () => Object.freeze({ kind: 'unknown', reason: 'unchecked' });
+const lifetime = 5 * 60 * 1000;
+const lower = (str) => (process.platform === 'win32' ? str.toLowerCase() : str);
+const key = (str) => createHash('sha256').update(str).digest('hex');
+const local = (dir) =>
+  typeof dir === 'string' &&
+  paths.isAbsolute(dir) &&
+  !/^[\\/]{2}|[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/.test(dir);
+function options({ scope, domain, profile }) {
+  check(['personal', 'work', 'unset'].includes(scope), '업무 범위를 선택하세요.');
+  check(profile === '' || local(profile), '로컬 Claude 설정 폴더를 선택하세요.');
+  return Object.freeze({ scope, domain: identity.normalizeDomain(domain), profile });
+}
+async function bindFolder(cwd) {
+  const real = await fs.realpath(cwd);
+  const info = await fs.stat(real, { bigint: true });
+  check(info.isDirectory() && local(real), '프로젝트 경로를 확인하세요.');
+  return key(JSON.stringify([lower(real), String(info.dev), String(info.ino)]));
+}
+async function crypt(cipher, input) {
+  check(await cipher?.isAsyncEncryptionAvailable?.(), 'Windows 로컬 암호화를 사용할 수 없습니다.');
+  if (process.platform === 'linux' && cipher.getSelectedStorageBackend)
+    check(!['unknown', 'basic_text'].includes(cipher.getSelectedStorageBackend()));
+  return typeof input === 'string'
+    ? cipher.encryptStringAsync(input)
+    : (await cipher.decryptStringAsync(input)).result;
+}
+
+class Routing {
+  constructor({
+    base,
+    cwd,
+    exe,
+    cipher,
+    clock = Date.now,
+    probe = identity.probe,
+    same = identity.same,
+  }) {
+    this.base = base;
+    this.cwd = cwd;
+    this.exe = exe;
+    this.cipher = cipher;
+    this.probe = probe;
+    this.same = same;
+    this.clock = clock;
+    this.settings = options(initial());
+    this.actor = unknown();
+    this.epoch = 0;
+    this.serial = 0;
+    this.previewVersion = 0;
+    this.busy = false;
+    this.pending = null;
+    this.grants = new WeakSet();
+  }
+  async load(source) {
+    this.folder = await bindFolder(this.cwd);
+    this.file = paths.join(this.base, 'routes', this.folder + '.enc');
+    const stat = await fs.lstat(this.file).catch((e) => {
+      if (e.code !== 'ENOENT') throw Error('계정 설정 파일을 확인하세요.');
+    });
+    if (source) {
+      check(
+        !stat && !source.busy && !source.broken,
+        '원본 설정이 바뀌었습니다. 작업 폴더를 다시 확인하세요.'
+      );
+      const setting = source.settings;
+      if (setting.scope !== 'unset' || setting.profile || setting.domain) await this.save(setting);
+    } else if (stat) {
+      try {
+        check(stat.isFile() && stat.size > 0 && stat.size <= 262144);
+        const saved = JSON.parse(await crypt(this.cipher, await fs.readFile(this.file)));
+        check(saved.v === 1 && saved.folder === this.folder);
+        const restored = options(saved);
+        if (restored.profile) {
+          const dir = await fs.realpath(restored.profile);
+          check(!paths.relative(dir, restored.profile) && (await fs.stat(dir)).isDirectory());
+        }
+        this.settings = restored;
+      } catch {
+        // Do not silently reopen a configured work project with the default account.
+        this.broken = true;
+      }
+    }
+    return this;
+  }
+  async save(raw) {
+    const setting = options(raw);
+    check(this.file && this.folder === (await bindFolder(this.cwd)), '프로젝트 폴더가 바뀌었습니다.');
+    if (setting.profile) {
+      const real = await fs.realpath(setting.profile).catch(() => null);
+      check(
+        real &&
+          local(real) &&
+          !paths.relative(real, setting.profile) &&
+          (await fs.stat(real)).isDirectory(),
+        '선택한 Claude 설정 폴더의 위치를 확인하세요.'
+      );
+      const root = await fs.realpath(this.cwd);
+      const rel = paths.relative(root, real);
+      check(
+        rel === '..' || rel.startsWith('..' + paths.sep) || paths.isAbsolute(rel),
+        '프로젝트 밖에 있는 Claude 설정 폴더를 사용하세요.'
+      );
+    }
+    const bytes = JSON.stringify({ v: 1, folder: this.folder, ...setting });
+    const tmp = this.file + '.' + randomUUID() + '.tmp';
+    try {
+      const encrypted = await crypt(this.cipher, bytes);
+      check(
+        Buffer.isBuffer(encrypted) &&
+          encrypted.length > 0 &&
+          encrypted.length <= 262144 &&
+          !encrypted.equals(Buffer.from(bytes)) &&
+          (await crypt(this.cipher, encrypted)) === bytes
+      );
+      await fs.mkdir(paths.dirname(this.file), { recursive: true, mode: 0o700 });
+      await fs.writeFile(tmp, encrypted, { flag: 'wx', mode: 0o600, flush: true });
+      await fs.rename(tmp, this.file);
+    } catch {
+      await fs.rm(tmp, { force: true }).catch(() => {});
+      throw Error('계정 설정을 암호화해 저장할 수 없습니다. 기존 설정을 유지했습니다.');
+    }
+    this.reset(setting);
+  }
+  reset(next) {
+    this.pending = null;
+    this.serial++;
+    this.epoch++;
+    this.settings = next;
+    this.actor = unknown();
+    this.broken = false;
+  }
+  async forget() {
+    await fs.rm(this.file, { force: true });
+    this.reset(options(initial()));
+  }
+  snapshot(locked = false) {
+    const { scope, domain, profile } = this.settings;
+    return {
+      scope,
+      domain,
+      custom: !!profile,
+      kind: this.actor.kind,
+      reason: this.broken ? 'profile' : this.actor.reason,
+      locked: locked || this.busy,
+    };
+  }
+  env(base = process.env) {
+    check(
+      !this.broken,
+      '암호화된 계정 설정을 복원하지 못했습니다. 업무 범위와 계정을 다시 지정하세요.'
+    );
+    return identity.workerEnv(base, this.settings.profile);
+  }
+  meterKey() {
+    const home =
+      this.settings.profile ||
+      process.env.CLAUDE_CONFIG_DIR ||
+      paths.join(require('node:os').homedir(), '.claude');
+    return key(lower(paths.resolve(home)));
+  }
+  assertDirect() {
+    check(
+      !this.busy && !this.broken && this.settings.scope === 'personal',
+      '개인 프로젝트에서만 Codex 직접 대화를 열 수 있습니다. 회사 업무는 Claude 지휘 아래 공유 가능한 작업만 따로 지정하세요.'
+    );
+  }
+  async refresh() {
+    const before = this.settings;
+    check(!this.broken, '계정 설정을 복원할 수 없습니다. 다시 지정하세요.');
+    const sequence = ++this.serial;
+    const next = await this.probe(this.exe, before.domain, before.profile);
+    check(this.settings === before && sequence === this.serial, changed);
+    if (!this.same(this.actor, next)) {
+      this.epoch++;
+      this.pending = null;
+    }
+    this.actor = next;
+    return next;
+  }
+  known() {
+    check(
+      !this.busy && !this.broken && this.actor.kind !== 'unknown' && this.settings.scope !== 'unset',
+      '구독 설정에서 프로젝트 범위와 Claude 로그인 계정을 먼저 확인하세요.'
+    );
+  }
+  async preview({ names, brief }, capture) {
+    this.known();
+    check(this.settings.scope === 'work', '회사 프로젝트에서 공유 단위를 지정하세요.');
+    this.pending = null;
+    const actor = this.actor,
+      epoch = this.epoch,
+      version = ++this.previewVersion;
+    const snap = await capture(names);
+    check(
+      version === this.previewVersion && epoch === this.epoch && this.same(actor, this.actor),
+      again
+    );
+    const instruction = text(brief, 600);
+    require('./clearance.cjs').checkUnit({
+      brief: instruction,
+      files: snap.files,
+      domain: this.settings.domain,
+    });
+    const ticket = randomUUID();
+    this.pending = { ticket, epoch, revision: snap.revision, brief: instruction, at: this.clock() };
+    return {
+      ticket,
+      bytes: snap.bytes,
+      files: snap.files.map(({ name, content }) => ({ name, content })),
+    };
+  }
+  async authorize(req, snap, prior) {
+    const { unit } = req;
+    check(!this.broken && !this.busy, '계정 설정을 먼저 확인하세요.');
+    if (!req.team) {
+      check(unit === undefined || unit === 'private', 'Claude 단독 작업은 비공개로 시작하세요.');
+      return { unit: 'private' };
+    }
+    this.known();
+    const { scope, domain } = this.settings;
+    const pin = this.actor,
+      epoch = this.epoch;
+    let brief;
+    if (scope === 'work') {
+      this.previewVersion++;
+      const grant = this.pending;
+      this.pending = null;
+      check(
+        unit === 'shared' && req.checkpoint === true && req.repair === false && !prior && !req.feedback,
+        '회사 업무에서 Codex는 공유를 확인한 독립 작업만 맡습니다. 재시도는 새 작업으로 검토하세요.'
+      );
+      brief = text(req.brief, 600);
+      check(
+        grant &&
+          grant.ticket === req.ticket &&
+          grant.epoch === epoch &&
+          grant.revision === snap.revision &&
+          grant.brief === brief &&
+          this.clock() >= grant.at &&
+          this.clock() - grant.at < lifetime,
+        again
+      );
+      require('./clearance.cjs').checkUnit({ brief, files: snap.files, domain });
+    } else {
+      check(
+        scope === 'personal' &&
+          unit === 'personal' &&
+          (!prior || prior.unit === 'personal') &&
+          !req.ticket &&
+          !req.brief,
+        '개인 협업으로 확인한 작업만 보낼 수 있습니다.'
+      );
+      const screen = require('./clearance.cjs');
+      screen.checkUnit({ brief: '일반 협업', files: snap.files, domain });
+      screen.checkPayload({ goal: req.goal, rules: req.rules, feedback: req.feedback }, domain);
+      check(
+        pin.kind === 'personal',
+        '회사 Claude 계정은 회사 프로젝트에서 공유 범위를 확인한 뒤 사용하세요.'
+      );
+    }
+    const authority = Object.freeze({ unit, brief, pin, epoch, scope, revision: snap.revision });
+    this.grants.add(authority);
+    await this.verify(authority);
+    return authority;
+  }
+  assert(grant) {
+    this.known();
+    check(
+      this.grants.has(grant) &&
+        this.epoch === grant.epoch &&
+        this.settings.scope === grant.scope &&
+        this.same(grant.pin, this.actor) &&
+        (grant.unit === 'shared'
+          ? grant.scope === 'work'
+          : grant.unit === 'personal' && grant.scope === 'personal'),
+      changed
+    );
+  }
+  async verify(grant) {
+    this.assert(grant);
+    // Parallel builders may probe concurrently. A single mismatch invalidates
+    // the entire run, even if a different probe later sees the old account.
+    const account = await this.probe(this.exe, this.settings.domain, this.settings.profile);
+    if (!this.same(grant.pin, account) && grant.epoch === this.epoch) {
+      this.actor = unknown();
+      this.pending = null;
+      this.epoch++;
+      this.serial++;
+    }
+    this.assert(grant);
+  }
+}
+module.exports = { Routing };

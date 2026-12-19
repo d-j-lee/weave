@@ -1,11 +1,7 @@
 // Shared deterministic projection. Never pass a workspace or an event payload to other renderers.
 (function (root, build) {
   if (typeof module === 'object')
-    module.exports = build(
-      require('./lens.js'),
-      require('./criteria.js'),
-      require('./oversight.js')
-    );
+    module.exports = build(require('./lens.js'), require('./criteria.js'), require('./oversight.js'));
   else root.WeaveWork = build(root.WeaveLens, root.WeaveCriteria, root.WeaveChecks);
 })(globalThis, function (lens, C, O) {
   'use strict';
@@ -103,8 +99,7 @@
       );
     if (s.tasks?.some((t) => !t.waiting))
       return result(3, '이어 할 일', 'tasks', '남겨 둔 다음 행동을 확인하세요.');
-    if (s.tasks?.length)
-      return result(5, '응답 대기', 'tasks', '대기 조건과 후속 업무를 확인하세요.');
+    if (s.tasks?.length) return result(5, '응답 대기', 'tasks', '대기 조건과 후속 업무를 확인하세요.');
     return s.active
       ? result(5, '입력 대기', 'term', '핵심 세션에서 계속하세요.')
       : result(6, '세션 대기', 'term', '세션을 시작하거나 기존 작업을 이어가세요.');
@@ -213,6 +208,10 @@
       id,
       name: s.name,
       ...(s.provider === 'codex' ? { provider: 'codex' } : {}),
+      ...(['work', 'personal', 'unset'].includes(s.routing?.scope) ? { scope: s.routing.scope } : {}),
+      ...(['company', 'personal', 'unknown'].includes(s.routing?.kind)
+        ? { actor: s.routing.kind }
+        : {}),
       ...attention(s, run, f),
       ...(ids.length ? { signals: ids } : {}),
       pulse: pulse(s, run, away),
@@ -436,11 +435,7 @@
     };
   }
   function restore(rows = []) {
-    if (
-      !Array.isArray(rows) ||
-      rows.length > 24 ||
-      new Set(rows.map((i) => i.id)).size !== rows.length
-    )
+    if (!Array.isArray(rows) || rows.length > 24 || new Set(rows.map((i) => i.id)).size !== rows.length)
       throw Error('업무 기록을 확인하세요.');
     return rows.map(clean);
   }
@@ -449,8 +444,7 @@
     const { op, id } = command;
     const i = tasks.findIndex((t) => t.id === id);
     if (op === 'add') {
-      if (tasks.length >= 24)
-        throw Error('업무를 완료하거나 정리한 뒤 추가하세요. 최대 24건입니다.');
+      if (tasks.length >= 24) throw Error('업무를 완료하거나 정리한 뒤 추가하세요. 최대 24건입니다.');
       tasks.unshift(clean({ ...command, id: createId(), seq: s.seq, at: now }));
     } else {
       if (i < 0) throw Error('이미 변경된 항목입니다. 목록을 다시 확인하세요.');

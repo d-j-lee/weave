@@ -1,6 +1,27 @@
 'use strict';
 const teamUI = (() => {
-  function mode(initial, change) {
+  // UI hints only. The host independently checks the active account, route
+  // and reviewed bytes before accepting a delegation.
+  function route() {
+    const r = state.routing || {};
+    const personal = r.scope === 'personal',
+      work = r.scope === 'work',
+      known = ['personal', 'company'].includes(r.kind);
+    return {
+      personal,
+      work,
+      ready: (personal && r.kind === 'personal') || (work && known),
+      mismatch: personal && r.kind === 'company',
+      stamp: JSON.stringify([r.scope, r.kind, r.domain, r.custom]),
+      scope: work ? '회사 업무' : personal ? '개인 업무' : '업무 미분류',
+      account: known
+        ? r.kind === 'personal'
+          ? '개인 Claude · Gmail'
+          : '회사 Claude'
+        : 'Claude 계정 미확인',
+    };
+  }
+  function mode(initial, change, policy, configure) {
     const el = elem('div', 'teamChoice'),
       line = elem('div', 'teamSwitch'),
       description = node('small', 'muted');
@@ -12,7 +33,8 @@ const teamUI = (() => {
     const gate = elem('label', 'teamGate', box, 'Claude 배정안을 확인한 뒤 Codex에 전송');
     let team = initial,
       original = '';
-    const solo = button('Claude Code', () => pick(false));
+    const solo = button('Claude 단독', () => pick(false));
+    solo.id = 'soloMode';
     const multi = button('멀티 세션 협업', () => pick(true));
     multi.id = 'teamMode';
     multi.prepend(icon('route'));
@@ -65,25 +87,65 @@ const teamUI = (() => {
       usage.replaceChildren();
       for (const { name, label, note, low } of descriptions) {
         const status = node('span', low ? 'amber' : '', note);
-        usage.append(
-          elem('div', 'quotaAdvice', node('b', '', name), node('span', '', label), status)
-        );
+        usage.append(elem('div', 'quotaAdvice', node('b', '', name), node('span', '', label), status));
       }
     }
-    el.updateQuota = () => report(selectedPlan);
-    el.append(line, gate, usage);
+    const settings = button('계정·업무 설정', configure, 'tiny');
+    settings.id = 'unitRouting';
+    const destination = node('span');
+    const context = elem(
+      'div',
+      'unitContext',
+      node('strong', '', policy.scope),
+      node('span', '', policy.account),
+      destination,
+      settings
+    );
+    let lastRoute = policy.stamp;
+    el.updateQuota = () => {
+      const stamp = route().stamp;
+      if (lastRoute !== stamp || el.previewExpired?.()) {
+        lastRoute = stamp;
+        change();
+      } else report(selectedPlan);
+    };
+    el.append(context, line, gate, usage);
     function paint() {
       multi.setAttribute('aria-pressed', String(team));
       solo.setAttribute('aria-pressed', String(!team));
-      show(gate, team);
-      show(usage, team);
+      show(gate, team && policy.ready);
+      show(usage, team && policy.ready);
+      box.disabled = policy.work;
+      if (policy.work) box.checked = true;
+      destination.textContent = !team
+        ? 'Codex 전송 없음'
+        : !policy.ready
+          ? '협업 보류'
+          : policy.work
+            ? '개인 Codex · 검토한 범위만'
+            : '개인 Codex';
+      description.className = 'muted';
+      if (team && !policy.ready) {
+        description.className = 'amber';
+        description.textContent = policy.mismatch
+          ? '회사 Claude로 협업하려면 회사 업무로 설정하고 공유할 범위를 따로 확인하세요.'
+          : '협업하려면 계정·업무 설정에서 업무 구분과 Claude 계정을 먼저 확인하세요.';
+        return;
+      }
+      if (policy.work) {
+        description.textContent = team
+          ? '민감한 업무는 Claude 단독으로 분리하세요. 아래 목표와 제약은 Claude에만 보냅니다. 개인 계정 사용이 허용되는지도 확인하세요.'
+          : '목표, 제약과 파일을 현재 Claude 계정에 보내도 되는지 확인하세요. 외부 공유가 허용된 작업만 멀티 세션 협업을 선택하세요.';
+        return;
+      }
       description.textContent = team
         ? example
           ? 'Claude가 배정과 종합을, Codex가 구현과 두 독립 검토를 맡는 예시입니다.'
-          : 'Claude가 배정과 종합을, Codex가 구현과 두 독립 검토를 맡습니다. 선택한 파일 전체와 변경안이 두 서비스에 전달됩니다.'
+          : 'Claude가 배정과 종합을, Codex가 구현과 두 독립 검토를 맡습니다. 목표, 제약, 선택한 파일과 변경안이 두 서비스에 전달됩니다.'
         : original;
     }
     function pick(on) {
+      if (on === team) return;
       team = on;
       paint();
       change();
@@ -100,8 +162,169 @@ const teamUI = (() => {
         return team;
       },
       get checkpoint() {
-        return team && box.checked;
+        return team && (policy.work || box.checked);
       },
+      get shared() {
+        return team && policy.work;
+      },
+      get unit() {
+        return !team ? 'private' : policy.work ? 'shared' : 'personal';
+      },
+    };
+  }
+  // A ticket belongs to one foreground form. Never persist it, put it in
+  // the DOM, reuse it across projects, or display a late preview response.
+  function clearance(owner, selection, current, change) {
+    const el = node('section', 'unitClearance'),
+      share = node('input'),
+      brief = node('textarea'),
+      manifest = node('section'),
+      approval = node('input'),
+      warning = node('small', 'amber');
+    el.id = 'unitClearance';
+    share.type = approval.type = 'checkbox';
+    share.id = 'unitShare';
+    brief.id = 'unitBrief';
+    brief.maxLength = 600;
+    brief.rows = 2;
+    brief.placeholder = '예) 중복 요청이 들어와도 결과가 한 번만 저장되는지 검증해 주세요.';
+    manifest.id = 'unitManifest';
+    approval.id = 'unitApprove';
+    warning.setAttribute('role', 'alert');
+    const approve = elem(
+      'label',
+      'teamGate',
+      approval,
+      '지시와 파일의 이름·내용을 검토했습니다. 민감 정보가 없고 개인 Codex 전송이 허용됩니다.'
+    );
+    let epoch = 0,
+      busy = false,
+      ticket = null,
+      expires = 0,
+      signature = '';
+    const request = () => ({ names: [...selection()], brief: brief.value.trim() });
+    const expired = () => !!ticket && Date.now() >= expires;
+    const matches = () =>
+      !!ticket && !expired() && share.checked && signature === JSON.stringify(request());
+    function reset() {
+      epoch++;
+      busy = false;
+      ticket = null;
+      signature = '';
+      approval.checked = false;
+      manifest.replaceChildren();
+      show(manifest, false);
+      warning.textContent = '';
+    }
+    function clear() {
+      reset();
+      share.checked = false;
+    }
+    const preview = button(
+      '전송 범위 미리보기',
+      async () => {
+        if (!current() || preview.disabled || busy) return;
+        reset();
+        const id = epoch,
+          req = request();
+        busy = true;
+        change();
+        try {
+          const result = await owner.unitPreview(req);
+          if (id !== epoch || !current() || JSON.stringify(req) !== JSON.stringify(request())) return;
+          if (
+            !result?.ticket ||
+            !Array.isArray(result.files) ||
+            result.files.length !== req.names.length ||
+            !req.names.every((n) =>
+              result.files.some((f) => f.name === n && typeof f.content === 'string')
+            )
+          )
+            throw Error('선택한 파일과 미리보기가 일치하지 않습니다. 다시 확인하세요.');
+          // The host enforces its own deadline and rechecks the file bytes.
+          expires = Date.now() + 5 * 60 * 1000;
+          const timer = node('span', 'deadline mono', '남은 시간 5:00');
+          timer.dataset.until = String(expires);
+          manifest.append(
+            node(
+              'strong',
+              '',
+              '개인 Codex · ' +
+                result.files.length +
+                '개 파일 · ' +
+                result.bytes.toLocaleString('ko-KR') +
+                ' B'
+            ),
+            timer,
+            node('pre', 'unitBriefText', req.brief)
+          );
+          for (const f of result.files) {
+            const text = node('pre', 'mono', f.content);
+            text.tabIndex = 0;
+            text.setAttribute('aria-label', f.name + ' 원문');
+            const details = elem('details', '', node('summary', 'mono', f.name), text);
+            details.open = true;
+            manifest.append(details);
+          }
+          manifest.append(
+            muted(
+              '각 구현자는 배정된 파일만 받습니다. 두 검토자는 선택한 파일 전체의 변경 결과와 수정 전후 내역을 받습니다. Claude의 계획 문장은 전달하지 않습니다. 자동 수정과 재전송은 꺼집니다.'
+            ),
+            approve
+          );
+          ticket = result.ticket;
+          signature = JSON.stringify(req);
+          show(manifest);
+          manifest.scrollIntoView({ block: 'start' });
+        } catch (err) {
+          if (id === epoch && current()) warning.textContent = err.message;
+        } finally {
+          if (id === epoch && current()) {
+            busy = false;
+            change();
+          }
+        }
+      },
+      'tiny'
+    );
+    preview.id = 'unitPreview';
+    el.append(
+      elem('label', 'teamGate', share, '회사에서 외부 공유를 허용한 독립 작업입니다.'),
+      elem('label', 'setupLabel', node('b', '', 'Codex 공개 지시'), brief),
+      muted(
+        '회사명, 고객 정보, 내부 도메인, 비밀값을 제거하세요. 선택한 파일의 경로와 원문도 전송 대상입니다.'
+      ),
+      elem('div', 'unitPreviewRow', preview, muted('미리보기는 모델을 호출하지 않습니다.')),
+      warning,
+      manifest
+    );
+    share.onchange = brief.oninput = () => {
+      reset();
+      change();
+    };
+    approval.onchange = change;
+    reset();
+    return {
+      el,
+      reset,
+      clear,
+      expired,
+      update(enabled, pending) {
+        show(el, enabled);
+        if (!enabled) return;
+        if (expired()) {
+          reset();
+          warning.textContent = '전송 범위 확인이 만료됐습니다. 다시 미리 보세요.';
+        } else if (ticket && !matches()) reset();
+        share.disabled = pending;
+        brief.disabled = !share.checked || pending;
+        preview.disabled =
+          pending || busy || !share.checked || !brief.value.trim() || !selection().size;
+        preview.textContent = busy ? '확인 중…' : ticket ? '미리보기 갱신' : '전송 범위 미리보기';
+        approval.disabled = pending;
+      },
+      approved: () => matches() && approval.checked && current(),
+      request: () => ({ brief: brief.value.trim(), ticket }),
     };
   }
   function rows(d) {
@@ -113,6 +336,10 @@ const teamUI = (() => {
   }
   function assignments(parent, r) {
     const d = r.nodes.plan.data;
+    if (boardRun.unit === 'shared')
+      parent.append(
+        muted('Claude의 내부 배정안입니다. Codex에는 역할별 파일 범위와 확인한 공개 지시만 전달됩니다.')
+      );
     const grid = elem('div', 'teamTasks');
     for (const [name, task, files] of rows(d)) {
       const card = elem('div', 'teamTask', node('b', '', name), node('span', '', task));
@@ -146,8 +373,22 @@ const teamUI = (() => {
     );
     const list = node('ul', 'teamCriteria');
     for (const s of d.criteria) list.append(node('li', '', s));
+    content.append(list);
+    if (b.unit === 'shared') {
+      content.append(
+        elem(
+          'section',
+          'unitReview',
+          node('b', '', '개인 Codex · 공개 지시'),
+          node('p', '', b.brief),
+          node('small', 'mono', b.names.join(' · ')),
+          muted(
+            '구현은 배정된 파일로, 검토는 선택한 전체 변경안으로 제한합니다. 목표와 제약, Claude의 배정 문장은 포함되지 않습니다.'
+          )
+        )
+      );
+    }
     content.append(
-      list,
       node(
         'p',
         '',
@@ -160,8 +401,25 @@ const teamUI = (() => {
     remain.dataset.until = String(b.approveBy);
     content.append(remain);
     deskUI.tick();
-    const go = glyphBtn('play', '배정 승인 후 진행', () => api.continueTeam(b.id), 'primary wide');
+    function canRelease() {
+      const policy = route();
+      return policy.ready && b.unit === (policy.work ? 'shared' : 'personal');
+    }
+    const go = glyphBtn(
+      'play',
+      '배정 승인 후 진행',
+      () => {
+        if (b.id === boardRun?.id && boardRun.awaiting && canRelease()) return api.continueTeam(b.id);
+        drawBoard();
+      },
+      'primary wide'
+    );
     go.id = 'releaseTeam';
+    go.disabled = !canRelease();
+    if (go.disabled)
+      content.append(
+        muted('현재 계정과 업무 범위에서 이 배정을 사용할 수 없습니다. 중단한 뒤 새 작업을 시작하세요.')
+      );
     box.append(
       elem(
         'div',
@@ -304,5 +562,5 @@ const teamUI = (() => {
       )
     );
   }
-  return { mode, chart, assignments, sessions, review };
+  return { mode, chart, assignments, sessions, review, clearance, route };
 })();

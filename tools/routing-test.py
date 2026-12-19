@@ -1,0 +1,82 @@
+"""Walk through one work unit with no provider access. Run after npm run preview."""
+import os
+from pathlib import Path
+from playwright.sync_api import expect, sync_playwright
+
+with sync_playwright() as pw:
+    browser = pw.chromium.launch(executable_path=os.environ.get("WEAVE_TEST_CHROMIUM"))
+    page = browser.new_page(viewport={"width": 1440, "height": 980}, offline=True)
+    page.set_default_timeout(6500)
+    errors, requests = [], []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
+    page.on("request", lambda req: requests.append(req.url))
+    url = (Path(__file__).resolve().parents[1] / "dist" / "Weave-Preview.html").as_uri()
+    page.goto(url)
+    loc, click, js = page.locator, page.click, page.evaluate
+    loc("#lensStream .has-fail").first.wait_for()
+    unsent = "작성 중인 요청은 단위 작업에 포함하지 않습니다."
+    page.fill("#demoInput", unsent)
+    click("#openBoard")
+    click("#newRun")
+    click("#unitRouting")
+    page.select_option("#routeScope", "work")
+    page.fill("#routeDomain", "gmail.com")
+    expect(loc("#routeSave")).to_be_disabled()
+    page.fill("#routeDomain", "company.example")
+    click("#routeSave")
+    page.wait_for_function("() => state.routing.scope==='work' && state.routing.kind==='personal'")
+    click("#routeBack")
+    expect(loc("#soloMode")).to_have_attribute("aria-pressed", "true")
+    expect(loc("#unitGoal")).to_have_value("")
+    expect(loc("#unitRules")).to_have_value("")
+    click("#teamMode")
+    expect(loc("#teamGate")).to_be_checked()
+    expect(loc("#teamGate")).to_be_disabled()
+    expect(loc("#unitSubmit")).to_be_disabled()
+    page.fill("#unitGoal", "중복 요청의 동시 실행 검증")
+    page.fill("#unitRules", "승인 결과와 장애 시 복구 정책을 검토합니다.")
+    loc("#unitShare").check()
+    page.fill("#unitBrief", "https://billing.company.example/")
+    click("#unitPreview")
+    expect(loc("#unitClearance")).to_contain_text("차단")
+    expect(loc("#unitSubmit")).to_be_disabled()
+    public = "같은 키로 요청이 겹쳐도 외부 호출이 한 번만 실행되도록 테스트를 설계하세요."
+    page.fill("#unitBrief", public)
+    click("#unitPreview")
+    manifest = loc("#unitManifest")
+    expect(manifest.locator("details")).to_have_count(2)
+    expect(manifest).to_contain_text(public)
+    for value in ["중복 요청의 동시 실행 검증", "승인 결과와 장애 시 복구 정책을 검토합니다.", unsent, "company.example"]:
+        assert value not in manifest.inner_text()
+    loc("#unitApprove").check()
+    expect(loc("#unitSubmit")).to_be_enabled()
+    page.fill("#unitBrief", public + " 경계 조건도 포함하세요.")
+    expect(manifest).not_to_be_visible()
+    expect(loc("#unitSubmit")).to_be_disabled()
+    click("#unitPreview")
+    loc("#unitApprove").check()
+    for width in [1440, 1014, 760, 390]:
+        page.set_viewport_size({"width": width, "height": 910})
+        for selector in ["#dialog","#body","#actions","#unitManifest"]:
+            assert loc(selector).evaluate("e=>e.scrollWidth-e.clientWidth<=2"), (width,selector)
+    page.set_viewport_size({"width":1440,"height":980})
+    click("#unitSubmit")
+    loc("#releaseTeam").wait_for()
+    assert js("boardRun.counts") == {"claude": 1,"codex": 0}
+    assert js("boardRun.unit==='shared' && !boardRun.repair")
+    expect(loc("#judgment")).to_contain_text(public)
+    click("#releaseTeam")
+    page.wait_for_function("() => boardRun.status==='ready'")
+    assert js("boardRun.counts") == {"claude":2, "codex":4}
+    assert js("boardRun.round===1")
+    click("#openMonitor")
+    expect(loc("#demoInput")).to_have_value(unsent)
+    click("#subscriptions")
+    click("#openRouting")
+    page.select_option("#routeProfile", "choose")
+    click("#routeSave")
+    page.wait_for_function("() => state.routing.kind==='company' && state.routing.custom")
+    assert not errors and requests==[url], (errors,requests)
+    print("PASS account classification, scope, local screening, fresh consent, Claude-led handoff and 4 widths")
+    browser.close()

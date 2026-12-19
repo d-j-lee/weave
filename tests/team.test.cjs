@@ -9,7 +9,8 @@ const { randomUUID } = require('node:crypto');
 const { PassThrough } = require('node:stream');
 const { EventEmitter } = require('node:events');
 const { Workspace } = require('../src/core/workspace.cjs');
-const { validateTeam } = require('../src/core/flow.js');
+const { validateTeam, roles } = require('../src/core/flow.js');
+const { Routing } = require('../src/core/routing.cjs');
 const { budget } = require('../src/core/oversight.js');
 const git = require('../src/core/policy.cjs').binaries().git;
 const names = ['app.js', '결제.test.js'];
@@ -53,7 +54,18 @@ function setup(t, opts = {}) {
   for (const f of files) fs.writeFileSync(path.join(cwd, f.name), f.content);
   run('add', '.');
   run('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.org', 'commit', '-m', 'initial');
-  const x = { claude: [], codex: [], threads: [], cancelled: [], round: 1, flow: [] };
+  const x = { claude: [], codex: [], rpc: [], threads: [], cancelled: [], round: 1, flow: [] };
+  if (opts.routed) {
+    x.actor = Object.freeze({ kind: 'personal', reason: 'gmail' });
+    x.routing = new Routing({
+      base,
+      cwd,
+      exe: 'claude.exe',
+      probe: async () => x.actor,
+      // Object identity simulates the private account fingerprint, not its label.
+      same: (a, b) => a?.kind !== 'unknown' && a === b,
+    });
+  }
   const queue = [];
   function factory(exe, args, options) {
     const c = new EventEmitter();
@@ -66,9 +78,21 @@ function setup(t, opts = {}) {
       c.stdin.once('data', (chunk) => {
         const data = parse(chunk.toString());
         x.claude.push({ data, args, options, input: chunk.toString() });
-        const output = data.independentReviews
-          ? { ...finding, next: opts.next || (opts.veto && x.round === 1 ? 'revise' : 'accept') }
-          : opts.plan || plan;
+        let output = opts.plan || plan;
+        if (data.independentReviews) {
+          output = {
+            ...finding,
+            next: opts.next || (opts.veto && x.round === 1 ? 'revise' : 'accept'),
+          };
+        } else if (data.proposedEdits) output = finding;
+        else if (data.plan) {
+          // A private unit runs all five stages through Claude.
+          const { name, content } = data.files[0];
+          output = {
+            summary: name,
+            edits: [{ file: name, before: content.trim(), after: content.trim().replace('0;', '1;') }],
+          };
+        }
         if (data.independentReviews) x.round++;
         setImmediate(() => {
           c.stdout.write(JSON.stringify({ structured_output: output, total_cost_usd: 0.02 }));
@@ -84,6 +108,7 @@ function setup(t, opts = {}) {
     const notify = (method, params) => send({ method, params });
     x.notify = notify;
     c.stdin.on('data', (chunk) => {
+      x.rpc.push(chunk.toString());
       const q = JSON.parse(chunk.toString());
       if (q.method === 'turn/interrupt') {
         x.cancelled.push(q.params);
@@ -160,7 +185,7 @@ function setup(t, opts = {}) {
               turnId = randomUUID();
             const role = data.assignment
               ? 'build'
-              : input.includes('plan.audit')
+              : input.includes(roles.audit.task)
                 ? 'audit'
                 : 'verify';
             x.codex.push({ p, data, role, round: x.round });
@@ -177,7 +202,7 @@ function setup(t, opts = {}) {
                         {
                           file: opts.wrong ? names[1] : f.name,
                           before: f.content.trim(),
-                          after: f.content.trim().replace('0;', x.round + ';'),
+                          after: opts.generated || f.content.trim().replace('0;', x.round + ';'),
                         },
                       ],
                     }
@@ -203,7 +228,7 @@ function setup(t, opts = {}) {
               });
               notify('turn/completed', { threadId, turn: { id: turnId, status: 'completed' } });
             };
-            if (role === 'build' && data.plan.assignments.length === 1) return end();
+            if (role === 'build' && (opts.plan || plan).assignments.length === 1) return end();
             queue.push(end);
             if (queue.length === 2) {
               queue.pop()();
@@ -223,6 +248,7 @@ function setup(t, opts = {}) {
     base,
     bin: { git, claude: 'claude.exe', codex: 'codex.exe' },
     cap: { batch: true },
+    routing: x.routing,
     childFactory: factory,
     send: (k, r) => {
       if (k === 'flow') x.flow.push(r);
@@ -610,6 +636,211 @@ test('selected implementation cap cannot be exceeded or forged before dispatch',
   const r = await x.start({ maxBuilders: 1 });
   assert.equal(r.status, 'failed');
   assert.equal(r.calls, 1);
+  assert.equal(x.threads.length, 0);
+  x.clean();
+});
+
+// These cases keep the actual Git capture, authorization, workspace, DAG and
+// app-server protocol. No user profile, logged-in CLI or network is involved.
+const publicBrief = '두 상수의 초기값을 1로 바꾸세요.';
+const shared = {
+  unit: 'shared',
+  repair: false,
+  brief: publicBrief,
+  goal: 'PRIVATE_GOAL at billing.office.example',
+  rules: 'PRIVATE_RULES',
+};
+async function routed(t, scope = 'work', opts = {}) {
+  const x = setup(t, { ...opts, routed: true });
+  const routing = await x.routing.load();
+  routing.reset(Object.freeze({ scope, domain: 'office.example', profile: '' }));
+  await routing.refresh();
+  x.preview = () => routing.preview({ names, brief: publicBrief }, (paths) => x.batch.snapshot(paths));
+  return x;
+}
+
+test('unclassified work and unknown Claude identity cannot start either team transport', async (t) => {
+  const x = await routed(t, 'unset');
+  let confirmations = 0;
+  const deny = () => {
+    confirmations++;
+    return false;
+  };
+  await assert.rejects(x.batch.launch({ ...request, unit: 'personal' }, deny));
+  x.routing.reset(Object.freeze({ scope: 'work', domain: 'office.example', profile: '' }));
+  x.actor = Object.freeze({ kind: 'unknown', reason: 'unmatched' });
+  await x.routing.refresh();
+  await assert.rejects(x.preview());
+  await assert.rejects(x.batch.launch({ ...request, ...shared, ticket: randomUUID() }, deny));
+  assert.equal(confirmations, 0);
+  assert.equal(x.server, undefined);
+  assert.equal(x.claude.length, 0);
+  assert.equal(budget(x.w.journal.data).charges.length, 0);
+});
+
+test('work units need a matching preview, fresh consent and a mandatory Claude assignment gate', async (t) => {
+  const x = await routed(t);
+  const req = { ...request, ...shared };
+  for (const invalid of [{}, { ticket: randomUUID() }, { unit: 'personal' }, { unit: 'private' }])
+    await assert.rejects(x.batch.launch({ ...req, ...invalid }, yes));
+  for (const changed of [
+    { checkpoint: false },
+    { repair: true },
+    { feedback: 'private' },
+    { brief: 'another brief' },
+  ]) {
+    const { ticket } = await x.preview();
+    await assert.rejects(x.batch.launch({ ...req, ticket, ...changed }, yes));
+  }
+  const { ticket } = await x.preview();
+  assert.equal(await x.batch.launch({ ...req, ticket }, () => false), false);
+  await assert.rejects(x.batch.launch({ ...req, ticket }, yes));
+  const stale = await x.preview();
+  fs.appendFileSync(path.join(x.w.cwd, names[0]), '// changed after preview\n');
+  await assert.rejects(x.batch.launch({ ...req, ticket: stale.ticket }, yes));
+  assert.equal(x.server, undefined);
+  assert.equal(x.claude.length, 0);
+  assert.equal(budget(x.w.journal.data).charges.length, 0);
+});
+
+test('Gmail Claude orchestrates work without leaking internal context to any Codex RPC', async (t) => {
+  const x = await routed(t, 'work', {
+    plan: {
+      summary: 'PRIVATE_SUMMARY',
+      steps: ['PRIVATE_PLAN'],
+      criteria: ['PRIVATE_CRITERIA'],
+      audit: 'PRIVATE_AUDIT',
+      verify: 'PRIVATE_VERIFY',
+      assignments: names.map((name) => ({ files: [name], task: 'PRIVATE_TASK ' + name })),
+    },
+  });
+  x.w.journal.set({ goal: 'PRIVATE_PROJECT' });
+  x.w.record('Note', { message: 'PRIVATE_NOTE' });
+  const preview = await x.preview();
+  assert.deepEqual(preview.files, files);
+  const r = await x.start({ ...shared, ticket: preview.ticket });
+  assert(r.awaiting, r.error);
+  assert.equal(x.approval.actor, 'personal');
+  assert.equal(x.approval.brief, publicBrief);
+  assert.equal(x.claude[0].data.goal, shared.goal);
+  assert.equal(x.claude[0].data.rules, shared.rules);
+  assert.equal(x.threads.length, 0);
+  assert(!x.rpc.join('').includes(publicBrief));
+  assert.equal(x.batch.engine.release(r.id), true);
+  await x.done();
+  assert.equal(r.status, 'ready', r.error);
+  assert.equal(r.verdict, 'clear');
+  assert.equal(r.patchOK, true);
+  assert.deepEqual(r.counts, { claude: 2, codex: 4 });
+  assert.equal(x.claude[1].data.plan.summary, 'PRIVATE_SUMMARY');
+  assert.equal(x.claude[1].data.workerReports.length, 2);
+  assert.deepEqual(x.codex.map(({ role }) => role).sort(), ['audit', 'build', 'build', 'verify']);
+  for (const s of x.rpc) {
+    assert.doesNotMatch(s, /PRIVATE_|office\.example/);
+    assert(!s.includes(preview.ticket));
+    assert(!s.includes(r.revision));
+  }
+  const turns = x.rpc.map((s) => JSON.parse(s)).filter((q) => q.method === 'turn/start');
+  assert.equal(turns.length, 4);
+  for (const q of turns) {
+    assert.equal(q.params.input.length, 1);
+    const body = parse(q.params.input[0].text);
+    assert.equal(body.goal, publicBrief);
+    if (body.assignment) {
+      assert.deepEqual(Object.keys(body).sort(), ['assignment', 'files', 'goal']);
+      assert.deepEqual(Object.keys(body.assignment).sort(), ['files', 'slot']);
+      assert.deepEqual(body.files, [files[body.assignment.slot - 1]]);
+    } else {
+      assert.deepEqual(Object.keys(body).sort(), ['files', 'goal', 'proposedEdits', 'reviewScope']);
+      assert.deepEqual(
+        body.files.map((f) => f.name),
+        names
+      );
+      assert.equal(body.proposedEdits.length, 2);
+    }
+  }
+  x.clean();
+});
+
+for (const stage of ['approval', 'worker initialization']) {
+  test(
+    'another Gmail login at ' + stage + ' invalidates delegation before Codex gets a prompt',
+    async (t) => {
+      const change = (x) => {
+        x.actor = Object.freeze({ ...x.actor });
+      };
+      const x = await routed(t, 'work', {
+        onThread: stage === 'worker initialization' ? change : undefined,
+      });
+      const { ticket } = await x.preview();
+      const r = await x.start({ ...shared, ticket });
+      assert(r.awaiting, r.error);
+      if (stage === 'approval') change(x);
+      x.batch.engine.release(r.id);
+      await x.done();
+      assert.equal(r.status, 'failed');
+      assert.equal(x.routing.snapshot().kind, 'unknown');
+      assert.equal(x.server.killed, true);
+      assert.deepEqual(r.counts, { claude: 1, codex: 0 });
+      assert(!x.rpc.some((s) => JSON.parse(s).method === 'turn/start'));
+      assert.equal(budget(x.w.journal.data).charges.length, 1);
+      x.clean();
+    }
+  );
+}
+
+test('sensitive generated edits are stopped before the shared audit and test threads', async (t) => {
+  const x = await routed(t, 'work', { generated: '// PRIVATE_RETURN at finance.office.example' });
+  const { ticket } = await x.preview();
+  const r = await x.start({ ...shared, ticket });
+  assert(r.awaiting, r.error);
+  x.batch.engine.release(r.id);
+  await x.done();
+  assert.equal(r.status, 'failed');
+  assert.deepEqual(r.counts, { claude: 1, codex: 2 });
+  assert.equal(x.threads.length, 2);
+  assert(!x.rpc.join('').includes('PRIVATE_RETURN'));
+  assert(!r.error.includes('PRIVATE_RETURN'));
+  x.clean();
+});
+
+test('a private company unit stays with Claude through build, both reviews and final decision', async (t) => {
+  const x = await routed(t);
+  x.actor = Object.freeze({ kind: 'company', reason: 'domain' });
+  await x.routing.refresh();
+  fs.appendFileSync(path.join(x.w.cwd, names[1]), '// confidential · billing.office.example\n');
+  await assert.rejects(x.preview());
+  const r = await x.start({ team: false, unit: 'private', repair: false, goal: shared.goal });
+  assert.equal(r.status, 'ready', r.error);
+  assert.equal(r.patchOK, true);
+  assert.equal(x.claude.length, 5);
+  assert.equal(x.server, undefined);
+  assert(x.claude.every((c) => c.input.includes(shared.goal)));
+});
+
+test('personal Gmail teams keep their normal plan while configured corporate indicators prevent dispatch', async (t) => {
+  const x = await routed(t, 'personal');
+  await assert.rejects(
+    x.batch.launch({ ...request, unit: 'personal', rules: 'billing.office.example' }, yes)
+  );
+  assert.equal(x.server, undefined);
+  assert.equal(x.claude.length, 0);
+  const r = await x.start({ unit: 'personal', checkpoint: false, repair: false });
+  assert.equal(r.status, 'ready', r.error);
+  assert.deepEqual(r.counts, { claude: 2, codex: 4 });
+  assert(x.codex.every((c) => c.data.plan.summary === plan.summary && c.data.goal === request.goal));
+  x.clean();
+});
+
+test('personal teams screen generated Claude instructions before the first Codex turn', async (t) => {
+  const x = await routed(t, 'personal', {
+    plan: { ...plan, summary: 'see docs.office.example for the design' },
+  });
+  const r = await x.start({ unit: 'personal', checkpoint: false, repair: false });
+  assert.equal(r.status, 'failed');
+  assert.deepEqual(r.counts, { claude: 1, codex: 0 });
+  assert.match(r.error, /회사 도메인/);
+  assert(!x.rpc.join('').includes('docs.office.example'));
   assert.equal(x.threads.length, 0);
   x.clean();
 });

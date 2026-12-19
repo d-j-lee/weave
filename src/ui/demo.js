@@ -20,6 +20,14 @@ window.makeExample = (index = 0, fork) => {
   ];
   const state = {
     provider: 'claude',
+    routing: {
+      scope: 'personal',
+      kind: 'personal',
+      reason: 'gmail',
+      locked: false,
+      custom: false,
+      domain: '',
+    },
     otherSession: false,
     account: { state: 'connected', plan: 'Plus · 예시' },
     ...WeaveChecks.initial(),
@@ -159,6 +167,29 @@ window.makeExample = (index = 0, fork) => {
       return true;
     },
     init: async () => ({ info, state: structuredClone(state) }),
+    routeProbe: async () => structuredClone(state.routing),
+    routeSave: async ({ scope, domain, profile }) => {
+      const site = domain.trim().toLowerCase();
+      if (
+        site &&
+        (!/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(site) || ['gmail.com', 'googlemail.com'].includes(site))
+      )
+        throw Error('회사 이메일 도메인을 입력하세요.');
+      const custom = profile === 'choose' || (profile === 'keep' && state.routing.custom);
+      const kind = custom ? (site ? 'company' : 'unknown') : 'personal';
+      if (scope !== 'personal' && state.provider === 'codex' && state.active)
+        throw Error('Codex 세션을 먼저 종료하세요.');
+      state.routing = {
+        scope,
+        domain: site,
+        custom,
+        kind,
+        reason: !custom ? 'gmail' : site ? 'domain' : 'unmatched',
+        locked: false,
+      };
+      emit();
+      return structuredClone(state.routing);
+    },
     onstate: (f) => (api.cb = f),
 
     onfault() {},
@@ -183,6 +214,8 @@ window.makeExample = (index = 0, fork) => {
     },
     note: (m) => push('Note', m),
     start({ resume } = {}) {
+      if (state.provider === 'codex' && state.routing.scope !== 'personal')
+        throw Error('개인 업무에서만 Codex를 직접 시작할 수 있습니다.');
       if (!resume) state.session = state.provider + '-demo-' + index;
       state.active = true;
       state.seen = true;
@@ -251,9 +284,7 @@ window.makeExample = (index = 0, fork) => {
         return;
       }
       const cmd = q.trim();
-      api.write(
-        '\r\n\x1b[38;2;135;228;192m❯ \x1b[0m' + cmd.replace(/[\x00-\x1f\x7f]/g, '') + '\r\n'
-      );
+      api.write('\r\n\x1b[38;2;135;228;192m❯ \x1b[0m' + cmd.replace(/[\x00-\x1f\x7f]/g, '') + '\r\n');
       if (cmd === '/edit') {
         push('PostToolUse', '', 'Edit');
         push('Stop');
@@ -549,6 +580,7 @@ window.makeExample = (index = 0, fork) => {
       ]);
   }
   if (fork) {
+    if (fork.routing) state.routing = structuredClone(fork.routing);
     Object.assign(state, {
       provider: fork.provider,
       session: null,

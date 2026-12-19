@@ -73,9 +73,7 @@ class CodexSession {
   }
   get live() {
     return (
-      !this.rpc.closed &&
-      !this.w.disposed &&
-      (this.probe ? this.w.probe === this : this.w.pty === this)
+      !this.rpc.closed && !this.w.disposed && (this.probe ? this.w.probe === this : this.w.pty === this)
     );
   }
   get busy() {
@@ -92,25 +90,52 @@ class CodexSession {
     w.update();
     return result;
   }
-  async measure() {
+  assertDirect() {
+    const w = this.w;
+    w.routing?.assertDirect();
+    check(
+      this.live &&
+        this.owner &&
+        this.owner === w.flight.meter.owner &&
+        w.account?.state === 'connected',
+      authFailure
+    );
+  }
+  canReview() {
+    try {
+      this.assertDirect();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  async measure(record = true, current = () => true) {
+    this.readStarted = true;
     const raw = await this.rpc.request('account/read', { refreshToken: false });
+    check(this.live && current());
     let data = null;
     if (usage.accountInfo(raw).state === 'connected') {
       try {
         data = await this.rpc.request('account/rateLimits/read', {}, 10000);
       } catch {}
     }
-    check(this.live);
+    check(this.live && current());
+    if (!this.owner && this.routingPlan != null && this.routingPlan !== usage.accountInfo(raw).plan) {
+      this.w.account = { state: 'changed' };
+      this.w.flight.meter.unverified = true;
+      this.w.flight.meter.notify();
+      throw Error(authFailure);
+    }
     if (!data && usage.accountInfo(raw).state === 'connected') {
       const m = this.w.flight.meter;
       m.unverified = true;
       this.w.account = { ...usage.accountInfo(raw), at: this.w.flight.clock(), allowed: false };
       m.notify();
-      throw Error(
-        'Codex 구독 한도를 읽지 못했습니다. 연결과 CLI 버전을 확인한 후 다시 시도하세요.'
-      );
+      throw Error('Codex 구독 한도를 읽지 못했습니다. 연결과 CLI 버전을 확인한 후 다시 시도하세요.');
     }
-    return usage.update(this.w, raw, data, this.id);
+    const result = usage.update(this.w, raw, data, record ? this.id : null);
+    this.owner ??= this.w.flight.meter.owner;
+    return result;
   }
   async open(resume, wakePrompt) {
     const w = this.w,
@@ -130,12 +155,13 @@ class CodexSession {
         approvalsReviewer: 'user',
         sandbox: 'workspace-write',
       };
+      this.assertDirect();
       const r = await this.rpc.request(
         resume ? 'thread/resume' : 'thread/start',
         resume ? { ...opts, threadId: id, excludeTurns: true } : opts,
         45000
       );
-      check(this.live);
+      this.assertDirect();
       this.id = verifyThread(r, w.cwd, id);
       w.journal.set({ session: this.id });
       w.seen = true;
@@ -161,6 +187,7 @@ class CodexSession {
   async submit(message, waking = false) {
     const w = this.w,
       f = w.flight;
+    w.routing?.assertDirect();
     const prompt = text(message, 32000);
     const current = () =>
       this.live && !w.closing && this.id === w.journal.data.session && (waking || w.isCurrent());
@@ -175,6 +202,7 @@ class CodexSession {
     try {
       const u = await this.measure();
       check(current() && !this.interrupted, '세션 전환 또는 중단으로 요청을 보내지 않았습니다.');
+      this.assertDirect();
       check(
         !f.meter.limited && !u.limited,
         'Codex 사용 한도에 도달했습니다. 초기화 후 다시 확인하세요.'
@@ -191,8 +219,15 @@ class CodexSession {
             ),
           '구독 사용 가능 여부를 확인하세요.'
         );
+        // The modal may have held the event loop while the active workspace
+        // changed. Permission to cover the cost is scoped to this owner.
+        check(current() && !this.interrupted, '세션 전환 또는 중단으로 요청을 보내지 않았습니다.');
+        this.assertDirect();
+        const latest = await this.measure(false);
+        check(!f.meter.limited && !latest.limited, 'Codex 사용 한도에 도달했습니다.');
       }
       check(current() && !this.interrupted, '세션 전환 또는 중단으로 요청을 보내지 않았습니다.');
+      this.assertDirect();
       if (waking) {
         check(
           f.status === 'waking' &&
@@ -236,6 +271,7 @@ class CodexSession {
     });
     this.w.phase = 'busy';
     this.w.update();
+    this.assertDirect();
     const res = await this.rpc.request(
       'turn/start',
       { threadId: this.id, input: [{ type: 'text', text: prompt, text_elements: [] }] },
@@ -297,6 +333,8 @@ class CodexSession {
       if (!this.live) return;
       this.turn = null;
       w.phase = 'ready';
+      // Stop before Flight debits an automatic follow-up if the route expired.
+      if (f.armed) this.assertDirect();
       const background = t.background || !!t.items.size;
       const next = this.event('Stop', {
         chain: t.chain,
@@ -324,6 +362,7 @@ class CodexSession {
   answer({ id, method }, allow = false) {
     if (!this.live) return;
     try {
+      if (allow && !this.canReview()) allow = false;
       this.rpc.write(
         supported.includes(method)
           ? { id, result: { decision: allow ? 'accept' : 'decline' } }
@@ -357,6 +396,7 @@ class CodexSession {
       const age = w.flight.clock() - req.at;
       return (
         this.live &&
+        this.canReview() &&
         this.permission === req &&
         !w.closing &&
         w.phase === 'approval' &&
@@ -383,9 +423,23 @@ class CodexSession {
       allow = w.codexConfirm?.('Codex에 이번 작업을 허용할까요?', detail, '한 번 허용') === true;
     } finally {
       // The native dialog may outlive the item, foreground slot, or deadline.
-      this.finishPermission(req, allow && valid());
+      const approved = allow && valid();
+      if (approved && w.routing) void this.confirmPermission(req, valid);
+      else this.finishPermission(req, approved);
     }
     return true;
+  }
+  async confirmPermission(req, valid) {
+    // Keep the one-use ticket and its original timeout while rechecking the
+    // account. Never promote a delayed result to a replacement request.
+    let allow = false;
+    try {
+      const u = await this.measure(false, valid);
+      allow = !u.limited && !this.w.flight.meter.limited && valid();
+    } catch {
+      // A failed or mismatched identity read can only decline.
+    }
+    this.finishPermission(req, allow);
   }
   requestPermission(method, p, id) {
     const t = this.turn,
@@ -397,6 +451,7 @@ class CodexSession {
       t.finished ||
       t.interrupt ||
       w.closing ||
+      !this.canReview() ||
       this.permission ||
       p.threadId !== this.id ||
       p.turnId !== t.id
@@ -438,8 +493,19 @@ class CodexSession {
     if (id != null) return this.requestPermission(method, p, id);
     if (
       method === 'account/updated' &&
-      this.id &&
-      !(p.reason === 'workspaceRoutingReady' && p.authMode === 'chatgpt')
+      this.readStarted &&
+      p.reason === 'workspaceRoutingReady' &&
+      p.authMode === 'chatgpt'
+    ) {
+      // Same-owner routing discovery can finish while account/read is pending.
+      // Verify its plan against the first full read before opening a thread.
+      if (!this.owner && this.routingPlan == null) this.routingPlan = p.planType;
+      if (p.planType == null || p.planType === (this.owner ? w.account?.plan : this.routingPlan))
+        return;
+    }
+    if (
+      (method === 'account/updated' && this.readStarted) ||
+      (method === 'account/rateLimits/updated' && this.owner && !usage.matchesPlan(p, w.account?.plan))
     ) {
       w.account = { state: 'changed' };
       f.meter.unverified = true;
@@ -592,6 +658,14 @@ function start(w, resume, wakePrompt, probe = false) {
     !w.probe && !w.pty && w.provider === 'codex' && (!resume || uuid(w.journal.data.session)),
     '연결 상태를 확인하세요.'
   );
+  if (!probe) {
+    try {
+      w.routing?.assertDirect();
+    } catch (err) {
+      if (wakePrompt) return w.flight.cancel('개인 프로젝트 확인 필요 · 자동 복귀 취소');
+      throw err;
+    }
+  }
   if (!wakePrompt) w.flight.cancel('수동 연결');
   w.problem = '';
   w.closing = false;

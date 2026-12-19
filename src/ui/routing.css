@@ -1,0 +1,243 @@
+/* The policy summary and its editor share the subscription dialog. */
+#dialog[open]:has(#routingDesk, #subPanel) {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  width: min(674px, 96vw);
+  max-height: min(93dvh, 880px);
+}
+#dialog:has(#routingDesk, #subPanel) > #body {
+  min-width: 0;
+  overflow: auto;
+}
+#dialog:has(#routingDesk, #subPanel) > #actions {
+  flex-wrap: wrap;
+  margin-top: 14px;
+  gap: 8px;
+}
+#dialog #subPanel {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 11px;
+}
+#dialog #openRouting {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+  line-height: 1.55;
+  padding: 10px 13px;
+  font-size: 13px;
+  white-space: normal;
+  word-break: keep-all;
+  color: var(--brand-strong);
+  border: 1px solid transparent;
+  background: var(--brand-surface);
+  border-radius: 10px;
+}
+#dialog #openRouting:hover {
+  border-color: var(--brand);
+}
+.routeSummary {
+  display: grid;
+  gap: 1px;
+}
+.routeSummary span {
+  font-size: 12px;
+  color: var(--sub);
+}
+.routeEdit {
+  font-weight: 600;
+}
+#routingDesk {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 13px;
+  color: var(--ink);
+  line-height: 1.5;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+  word-break: keep-all;
+}
+#routingDesk .routeHeader,
+#routingDesk .routeAccount,
+#routingDesk .routeRules > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.routeHeader > strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.routeHeader > span {
+  flex-shrink: 0;
+  border-radius: 5px;
+  padding: 3px 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--sub);
+  background: var(--raised);
+}
+.routeAccount {
+  background: var(--rail-bg);
+  color: var(--rail-fg);
+  border-radius: 10px;
+  padding: 15px;
+}
+#routeIdentity {
+  display: block;
+  color: var(--rail-signal);
+}
+.routeAccount small {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+  color: #d6e3ec;
+}
+#dialog #routeProbe {
+  flex-shrink: 0;
+  background: transparent;
+  color: var(--rail-fg);
+  border-color: #698097;
+  font-size: 13px;
+  gap: 6px;
+  min-height: 33px;
+}
+#dialog #routeProbe:hover:not(:disabled) {
+  background: #ffffff12;
+  border-color: var(--rail-signal);
+}
+.routeFields {
+  display: grid;
+  grid-template-columns: 0.85fr 1.22fr 1fr;
+  align-items: end;
+  gap: 10px;
+}
+.routeField {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+}
+#dialog .routeField label {
+  display: block;
+  color: var(--sub);
+  font-weight: 600;
+}
+#dialog .routeField :is(input, select) {
+  min-width: 0;
+  width: 100%;
+  padding: 6px 9px;
+  height: 36px;
+  font-size: 13px;
+  border-radius: 7px;
+  outline-offset: -2px;
+}
+#routingDesk:has(#routeDomain[aria-invalid='true']) .routeHelp {
+  color: var(--danger);
+}
+.routeHelp {
+  font-size: 12px;
+  color: var(--sub);
+  margin-top: -6px;
+}
+.routeRules {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  padding: 13px 15px;
+  border: 1px solid var(--rule-color);
+  background: var(--panel-bg);
+  border-radius: 10px;
+  font-size: 13px;
+}
+.routeRules strong {
+  margin-bottom: 6px;
+  color: var(--brand-strong);
+}
+.routeRules > div {
+  padding: 7px 0;
+  color: var(--sub);
+}
+.routeRules div + div {
+  border-top: 1px solid var(--rule-color);
+}
+.routeRules b {
+  text-align: right;
+  color: var(--ink);
+  font-weight: 600;
+}
+.routeRules div:last-child {
+  padding-bottom: 0;
+}
+.routeRules div:last-child b {
+  color: var(--ochre);
+}
+.routeLock,
+#routeNote {
+  font-size: 13px;
+}
+.routeLock {
+  color: var(--ochre);
+}
+#routeNote {
+  color: var(--positive);
+}
+#routeNote:empty {
+  display: none;
+}
+#routeNote[data-tone='error'] {
+  color: var(--danger);
+}
+@media (max-width: 600px) {
+  #dialog[open]:has(#routingDesk, #subPanel) {
+    padding: 14px;
+  }
+  #dialog:has(#routingDesk, #subPanel) .dialog-title {
+    margin-bottom: 12px;
+  }
+  #dialog:has(#routingDesk, #subPanel) > #actions button {
+    font-size: 13px;
+    padding: 6px 10px;
+  }
+  #dialog #openRouting {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 5px;
+    padding: 10px;
+  }
+  #dialog #openRouting i {
+    display: none;
+  }
+  .routeFields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  #routingDesk {
+    gap: 10px;
+  }
+  .routeAccount,
+  .routeRules {
+    padding: 11px;
+  }
+  #dialog #routeProbe {
+    min-height: 31px;
+    font-size: 12px;
+    padding-inline: 8px;
+  }
+  #dialog #routeProbe i {
+    display: none;
+  }
+  .routeRules div {
+    font-size: 12px;
+  }
+}
+#subscriptions[data-scope='work'] {
+  border-color: var(--brand);
+  color: var(--brand);
+}
+@media (min-width: 1210px) {
+  #subscriptions[data-scope='work']::before {
+    content: '회사 업무';
+    font-weight: 700;
+  }
+}

@@ -65,10 +65,7 @@ app.once('browser-window-created', (_, win) => {
         )
       );
       await click('[data-topic=autopilot]');
-      assert.equal(
-        await js("document.querySelector('#handbook .hb-result').dataset.kind"),
-        'short'
-      );
+      assert.equal(await js("document.querySelector('#handbook .hb-result').dataset.kind"), 'short');
       await click('#hbReturn');
       assert(
         await js(
@@ -94,9 +91,7 @@ app.once('browser-window-created', (_, win) => {
       await click('#handoff');
       assert(await js("document.querySelector('#dialog textarea').value.includes('이어 할 일')"));
       await click('#close');
-      console.log(
-        'PASS single continuous work page, startup launcher, active terminal and handoff'
-      );
+      console.log('PASS single continuous work page, startup launcher, active terminal and handoff');
       await click('#inbox');
       assert.equal(await js("document.querySelectorAll('.issue').length"), 3);
       await click('[data-issue=terminal]');
@@ -152,9 +147,7 @@ app.once('browser-window-created', (_, win) => {
       await until("document.querySelector('#judgment').innerText.includes('적용 되돌리기')");
       await click('#openMonitor');
       await click('#openTerm');
-      console.log(
-        'PASS DAG, contention lab, review veto, evidence, repair and approved demo apply'
-      );
+      console.log('PASS DAG, contention lab, review veto, evidence, repair and approved demo apply');
       assert.equal(await js('document.querySelector("#count").textContent'), '4');
       await click('[data-tab=git]');
       await until("document.querySelector('#patch').textContent.includes('gateway.charge')");
@@ -188,9 +181,7 @@ app.once('browser-window-created', (_, win) => {
       assert(await js("document.querySelector('#mapFoot').innerText.includes('8회')"));
       await click('#compareRounds');
       assert.equal(await js("document.querySelectorAll('.shift').length"), 3);
-      assert(
-        await js("document.querySelector('.revisionCode .after').innerText.includes('runOnce')")
-      );
+      assert(await js("document.querySelector('.revisionCode .after').innerText.includes('runOnce')"));
       await click('#close');
       await click('#openMonitor');
       console.log(
@@ -237,10 +228,57 @@ app.once('browser-window-created', (_, win) => {
       await click('#openMonitor');
       const pilotPath = path.join(cwd, fs.readdirSync(cwd)[0]);
       const pilotOriginal = fs.readFileSync(path.join(pilotPath, 'once.cjs'));
+      const pilotWorkspace = opened.get(fs.realpathSync(pilotPath));
+      const routing = pilotWorkspace.routing;
+      assert.equal((await js('desk.init()')).state.routing.scope, 'unset');
+      assert.throws(() => routing.assertDirect());
+      const actor = Object.freeze({ kind: 'personal', reason: 'gmail' });
+      routing.probe = async () => actor;
+      routing.same = (a, b) => a === b && a === actor;
+      if (process.platform === 'linux') {
+        routing.cipher = {
+          isAsyncEncryptionAvailable: async () => true,
+          encryptStringAsync: async (s) => Buffer.from(Buffer.from(s).toString('base64')),
+          decryptStringAsync: async (b) => ({ result: Buffer.from(b.toString(), 'base64').toString() }),
+        };
+      }
+      await click('#subscriptions');
+      await click('#openRouting');
+      await until("!!document.querySelector('#routeScope')");
+      await js(
+        "const scopeField=document.querySelector('#routeScope');scopeField.value='work'; scopeField.dispatchEvent(new Event('input',{bubbles:true}));"
+      );
+      await click('#routeSave');
+      await until("state.routing.scope==='work'&&state.routing.kind==='personal'");
+      assert.throws(() => routing.assertDirect());
+      assert(
+        await js(
+          "desk.routeSave({scope:'personal',domain:'',profile:'keep',path:'wrong'}).then(()=>false,()=>true)"
+        )
+      );
+      const unit = await js("desk.unitPreview({names:['once.cjs'],brief:'간단한 중복 요청 방지'})");
+      assert.deepEqual(
+        unit.files.map((f) => f.name),
+        ['once.cjs']
+      );
+      assert(!JSON.stringify(unit).includes('private@example'));
+      assert(
+        await js(
+          "desk.unitPreview({names:['once.cjs'],brief:'user@internal.example'}).then(()=>false,()=>true)"
+        )
+      );
+      assert.equal(
+        (await js("desk.routeSave({scope:'personal',domain:'',profile:'keep'})")).scope,
+        'personal'
+      );
+      await until("state.routing.scope==='personal'");
+      if (await js("document.querySelector('#dialog').open")) await click('#close');
+      console.log(
+        'PASS encrypted project classification, private-by-default access, scoped unit preview and local rejection'
+      );
       await click('#subscriptions');
       await click('#choose-codex');
       await until("state.provider==='codex'&&!!document.querySelector('#choose-claude')");
-      const pilotWorkspace = opened.get(fs.realpathSync(pilotPath));
       const { bin, childFactory } = pilotWorkspace;
       try {
         assert.equal(
@@ -320,9 +358,7 @@ app.once('browser-window-created', (_, win) => {
         );
         assert(!JSON.stringify((await js('desk.init()')).state).includes('private@example.test'));
         assert(await js("desk.provider('claude').then(()=>false,()=>true)"));
-        assert(
-          await js("desk.codexSend({session:'wrong',message:'bad'}).then(()=>false,()=>true)")
-        );
+        assert(await js("desk.codexSend({session:'wrong',message:'bad'}).then(()=>false,()=>true)"));
         await js(
           "document.querySelector('#demoInput').value='한글 작업 요청';document.querySelector('#demoSubmit').click()"
         );
@@ -429,9 +465,7 @@ app.once('browser-window-created', (_, win) => {
       await js(
         "const pickFile=document.querySelector('.criterionSource select');pickFile.value='once.cjs';pickFile.dispatchEvent(new Event('change'))"
       );
-      await until(
-        "document.querySelector('.sourceDigest')?.textContent.includes('저장 전 재대조')"
-      );
+      await until("document.querySelector('.sourceDigest')?.textContent.includes('저장 전 재대조')");
       await click('[data-judgment=verified]');
       await until("document.querySelector('.criteriaList')?.textContent.includes('1/1 확인')");
       await click('#close');
@@ -556,10 +590,7 @@ app.once('browser-window-created', (_, win) => {
       assert.equal(pending.label, '권한 확인');
       assert.equal(pending.delta, 1);
       await until("term.buffer.active.getLine(0).translateToString(true)==='private-A'");
-      assert.equal(
-        await childJS('term.buffer.active.getLine(0).translateToString(true)'),
-        'private-B'
-      );
+      assert.equal(await childJS('term.buffer.active.getLine(0).translateToString(true)'), 'private-B');
       await childJS("document.querySelector('[data-tab=log]').click()");
       assert(
         await childJS(
@@ -746,10 +777,7 @@ app.once('browser-window-created', (_, win) => {
       assert.equal(win.contentView.children.length, 0);
       await js('desk.open()');
       const fresh = win.contentView.children[0].webContents;
-      assert.equal(
-        (await fresh.executeJavaScript('desk.init()')).state.tasks[0].title,
-        '검토 요청'
-      );
+      assert.equal((await fresh.executeJavaScript('desk.init()')).state.tasks[0].title, '검토 요청');
       await closeAndObserve(fresh);
       await until("document.querySelectorAll('#workList button').length===1");
       console.log(
@@ -918,9 +946,7 @@ app.once('browser-window-created', (_, win) => {
         assert.equal((tail.match(/끝/g) || []).length, 64);
         assert.equal((tail.match(/가/g) || []).length, 63 * 64);
       }
-      console.log(
-        'PASS five project views, interleaved Korean output and isolated terminal buffers'
-      );
+      console.log('PASS five project views, interleaved Korean output and isolated terminal buffers');
       clearTimeout(timeout);
       app.quit();
     } catch (err) {

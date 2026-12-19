@@ -2,6 +2,9 @@
 const { contextBridge, ipcRenderer } = require('electron');
 const api = {};
 for (const method of [
+  'routeProbe',
+  'routeSave',
+  'unitPreview',
   'provider',
   'refreshAccount',
   'codexSend',

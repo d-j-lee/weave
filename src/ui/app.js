@@ -767,6 +767,7 @@ function sync(s) {
     s.session,
     s.checking,
     s.account,
+    s.routing,
     !!term,
     $('ps').checked,
     $('observer').checked,

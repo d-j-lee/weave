@@ -11,22 +11,11 @@ class CodexRPC {
     this.pending = new Map();
     const env = { ...process.env };
     for (const k of Object.keys(env))
-      if (
-        /^(OPENAI_.*|CODEX_API_KEY|ANTHROPIC_.*|CLAUDE_CODE_OAUTH_TOKEN|ELECTRON_RUN_AS_NODE)$/i.test(
-          k
-        )
-      )
+      if (/^(OPENAI_.*|CODEX_API_KEY|ANTHROPIC_.*|CLAUDE_.*|ELECTRON_RUN_AS_NODE)$/i.test(k))
         delete env[k];
     this.child = launch(
       exe,
-      [
-        'app-server',
-        '--listen',
-        'stdio://',
-        '-c',
-        'model_provider="openai"',
-        ...(worker?.flags || []),
-      ],
+      ['app-server', '--listen', 'stdio://', '-c', 'model_provider="openai"', ...(worker?.flags || [])],
       {
         cwd: worker?.cwd || os.homedir(),
         env,
@@ -69,9 +58,7 @@ class CodexRPC {
       }
     });
     for (const src of [this.child, this.child.stdin, this.child.stdout])
-      src.once('error', () =>
-        this.close('Codex 연결에 실패했습니다. CLI 설치 및 버전을 확인하세요.')
-      );
+      src.once('error', () => this.close('Codex 연결에 실패했습니다. CLI 설치 및 버전을 확인하세요.'));
     this.child.once('close', () => this.close('Codex 연결이 끊겼습니다.'));
   }
   write(message) {

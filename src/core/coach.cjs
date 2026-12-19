@@ -81,7 +81,18 @@ class Coach {
     this.store = store;
     this.since = ws.journal.data.seq + 1;
     this.invoke =
-      invoke || ((input, abort) => execute(ws.bin.claude, args(schema, 1), input, abort));
+      invoke ||
+      ((input, abort) =>
+        execute(
+          ws.bin.claude,
+          args(schema, 1),
+          input,
+          abort,
+          ws.routing
+            ? (exe, params, options) =>
+                ws.childFactory(exe, params, { ...options, env: ws.routing.env() })
+            : undefined
+        ));
     this.global = defaults();
     this.override = null;
     this.note = '';

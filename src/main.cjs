@@ -25,7 +25,13 @@ const { selfTest } = require('./core/selftest.cjs');
 let recents,
   diagnosing = false,
   opening = false;
-const meter = new (require('./core/meter.cjs').Meter)();
+const { Routing } = require('./core/routing.cjs');
+const profileMeters = new Map();
+function meterFor(route) {
+  const id = route.meterKey();
+  if (!profileMeters.has(id)) profileMeters.set(id, new (require('./core/meter.cjs').Meter)());
+  return profileMeters.get(id);
+}
 const codexMeter = new (require('./core/meter.cjs').Meter)('codex');
 const origin = 'weave://desk/';
 const assets = {
@@ -38,8 +44,11 @@ const assets = {
   '/studio.css': ['ui/studio.css', 'text/css'],
   '/team.js': ['ui/team.js', 'text/javascript'],
   '/team.css': ['ui/team.css', 'text/css'],
+  '/clearance.js': ['core/clearance.cjs', 'text/javascript'],
+  '/routing.js': ['ui/routing.js', 'text/javascript'],
   '/subscriptions.js': ['ui/subscriptions.js', 'text/javascript'],
   '/subscriptions.css': ['ui/subscriptions.css', 'text/css'],
+  '/routing.css': ['ui/routing.css', 'text/css'],
   '/adapt.js': ['core/adapt.js', 'text/javascript'],
   '/learning.js': ['ui/learning.js', 'text/javascript'],
   '/learning.css': ['ui/learning.css', 'text/css'],
@@ -418,11 +427,19 @@ async function open(slot, pilot, saved, fork) {
     }
   }
   try {
+    const routing = await new Routing({
+      base: app.getPath('userData'),
+      cwd,
+      exe: bin.claude,
+      cipher: safeStorage,
+    }).load(fork ? ws.routing : null);
+    check(!quitting && !dest.closed && foreground(slot), '프로젝트 창이 달라졌습니다.');
     dest.ws = new Workspace({
       cwd,
       base: app.getPath('userData'),
       cipher: safeStorage,
-      meter,
+      routing,
+      meter: meterFor(routing),
       codexMeter,
       isCurrent: () => foreground(dest),
       isForeground: () => foreground(dest) && owner(dest).isFocused(),
@@ -443,6 +460,15 @@ async function open(slot, pilot, saved, fork) {
     if (fork) {
       dest.ws.selectProvider(fork.provider);
       dest.lineage = slot.lineage ??= Symbol();
+    }
+    if (!routing.broken && routing.settings.scope !== 'unset') {
+      const target = dest.ws;
+      void routing
+        .refresh()
+        .catch(() => {})
+        .finally(() => {
+          if (!target.disposed) target.update();
+        });
     }
     const data = dest.ws.journal.data;
     if (data.read < data.seq) dest.unseen = data.read;
@@ -481,6 +507,10 @@ async function handle(slot, key, arg) {
     '현재 프로젝트에서 다시 요청하세요.'
   );
   if (key === 'worklist') return roster(slot);
+  check(
+    !ws?.routing.busy || ['init', 'hide', 'git', 'diff', 'recheck', 'recall'].includes(key),
+    '계정 설정을 처리하는 중입니다.'
+  );
   if (key === 'floatWork' || key === 'compareWork') {
     check(ws && uuid(arg?.id) && Object.keys(arg).length === 1 && !opening, '세션을 다시 선택하세요.');
     const dest = projects().find((s) => s.id === arg.id);
@@ -504,6 +534,7 @@ async function handle(slot, key, arg) {
     }
   }
   if (key === 'forkWork') {
+    check(!ws?.routing.broken, '원본의 계정 설정을 먼저 복구하세요.');
     check(
       ws && !opening && !ws.batch.locked && projects().length < work.limit,
       '기존 작업 준비를 마치고 열린 세션 수를 확인하세요.'
@@ -572,10 +603,7 @@ async function handle(slot, key, arg) {
     return true;
   }
   if (key === 'closeWork') {
-    check(
-      ws && !opening && !ws.batch.locked,
-      '프로젝트 열기 또는 패치 적용이 끝날 때까지 기다리세요.'
-    );
+    check(ws && !opening && !ws.batch.locked, '프로젝트 열기 또는 패치 적용이 끝날 때까지 기다리세요.');
     if (
       !ask(
         '현재 프로젝트를 닫을까요?',
@@ -651,6 +679,76 @@ async function handle(slot, key, arg) {
   )
     throw Error('진행 중인 협업을 마친 후 다시 시도하세요.');
   switch (key) {
+    case 'routeProbe': {
+      check(arg === undefined);
+      await ws.routing.refresh();
+      check(!ws.disposed);
+      ws.update();
+      return ws.routing.snapshot(ws.active || !!ws.coach.arm || !!ws.auto.armed);
+    }
+    case 'routeSave': {
+      check(
+        !opening && !ws.active && !ws.auto.armed && !ws.coach.arm,
+        '세션과 예약을 종료하고 업무 범위를 변경하세요.'
+      );
+      check(
+        arg &&
+          Object.keys(arg).length === 3 &&
+          ['personal', 'work', 'unset'].includes(arg.scope) &&
+          ['default', 'keep', 'choose'].includes(arg.profile),
+        '업무 범위와 로그인 설정을 확인하세요.'
+      );
+      const route = ws.routing;
+      const domain = require('./core/identity.cjs').normalizeDomain(arg.domain);
+      const was = route.meterKey();
+      let profile = arg.profile === 'keep' ? route.settings.profile : '';
+      check(!route.broken || arg.profile !== 'keep', '사용할 Claude 설정 폴더를 다시 선택하세요.');
+      if (arg.profile === 'choose') {
+        const result = dialog.showOpenDialogSync(owner(slot), {
+          title: '이미 로그인한 Claude 설정 폴더 선택',
+          properties: ['openDirectory'],
+        });
+        if (!result) return null;
+        check(!/^[\\/]{2}/.test(result[0]), '로컬 설정 폴더를 선택하세요.');
+        try {
+          profile = fs.realpathSync.native(result[0]);
+        } catch {
+          throw Error('Claude 설정 폴더를 열 수 없습니다.');
+        }
+      }
+      const personal = arg.scope === 'personal';
+      const scope = { personal: '개인 프로젝트', work: '회사 프로젝트', unset: '미지정' }[arg.scope];
+      const detail = [
+        ws.cwd,
+        scope,
+        'Claude · ' + (profile || '기본 설정 폴더'),
+        '회사 도메인 · ' + (domain || '미지정'),
+        personal
+          ? '개인 Codex에서 프로젝트 전체를 열고 직접 대화할 수 있습니다. 회사 자료가 포함된 폴더는 개인으로 지정하지 마세요.'
+          : arg.scope === 'work'
+            ? 'Codex 직접 대화를 차단합니다. 공유를 검토한 독립 작업만 Claude의 배정 확인 후 전달합니다.'
+            : 'Codex 직접 대화와 협업을 보류합니다.',
+        'Claude 설정 폴더 변경 시 이전 Claude 대화의 이어가기를 해제합니다. 업무 범위, 설정 폴더와 도메인을 이 PC에 암호화해 저장합니다.',
+      ].join('\n\n');
+      if (!ask('이 프로젝트의 계정 설정을 저장할까요?', detail, '설정 저장')) return null;
+      check(isFront() && !ws.active && !opening);
+      route.busy = opening = true;
+      try {
+        await route.save({ scope: arg.scope, domain, profile });
+        if (was !== route.meterKey()) ws.replaceClaudeMeter(meterFor(route));
+        await route.refresh();
+      } finally {
+        opening = route.busy = false;
+        ws.update();
+      }
+      return route.snapshot(ws.active || !!ws.coach.arm || !!ws.auto.armed);
+    }
+    case 'unitPreview': {
+      check(ws.provider === 'claude' && !ws.batch.active && arg && Object.keys(arg).length === 2);
+      const result = await ws.routing.preview(arg, (names) => ws.batch.snapshot(names));
+      check(isFront() && !ws.disposed, '현재 세션에서 다시 확인하세요.');
+      return result;
+    }
     case 'provider':
       return ws.selectProvider(arg);
     case 'refreshAccount':
@@ -853,10 +951,19 @@ async function handle(slot, key, arg) {
             ? ask(
                 'Claude Code 지휘로 Codex 협업을 시작할까요?',
                 [
+                  plan.unit === 'shared'
+                    ? '회사 업무 · 독립 작업만 공유합니다.'
+                    : '개인 프로젝트 · 일반 협업',
+                  'Claude 계정 · ' + (plan.actor === 'company' ? '회사' : '개인 Gmail'),
                   '목표 · ' + plan.goal,
+                  '제약 · ' + (plan.rules || '없음'),
+                  ...(plan.feedback ? ['추가 지시 · ' + plan.feedback] : []),
+                  ...(plan.unit === 'shared' ? ['Codex 공개 지시 · ' + plan.brief] : []),
                   snap.files.map((f) => f.name).join('\n'),
                   snap.bytes +
-                    ' bytes · 선택한 파일 전체와 목표, 제약, 수정 지시를 두 서비스에 전송합니다. 각 서비스에 다른 서비스의 결과와 변경안도 전달됩니다. 조직의 반출 정책과 기밀을 확인하세요.',
+                    (plan.unit === 'shared'
+                      ? ' bytes · Claude에는 목표와 제약, 공개 지시, 파일을 보냅니다. 개인 Codex에는 공개 지시와 선택한 파일만 보냅니다. 검토자는 전체 변경 파일과 편집을 봅니다. 승인되지 않은 회사 정보가 있으면 취소하세요.'
+                      : ' bytes · 선택한 파일 전체와 목표, 제약, 수정 지시를 두 서비스에 전송합니다. 각 서비스에 다른 서비스의 결과와 변경안도 전달됩니다. 조직의 반출 정책과 기밀을 확인하세요.'),
                   'Codex 구현 최대 ' + plan.builders + '세션 · 코드 검토 1세션 · 테스트 검토 1세션',
                   'Claude Code 최대 ' +
                     plan.claude +
@@ -874,7 +981,12 @@ async function handle(slot, key, arg) {
               )
             : ask(
                 '선택한 코드와 목표를 Claude Code에 전송할까요?',
-                snap.files.map((f) => f.name).join('\n') +
+                'Claude 단독 · ' +
+                  { company: '회사 계정', personal: '개인 Gmail', unknown: '계정 미확인' }[
+                    ws.routing.actor.kind
+                  ] +
+                  ' · Codex 전송 없음\n승인받은 계정에만 업무 자료를 보내세요.\n\n' +
+                  snap.files.map((f) => f.name).join('\n') +
                   '\n\n' +
                   snap.bytes +
                   ' bytes · 총 ' +
@@ -889,13 +1001,24 @@ async function handle(slot, key, arg) {
     case 'continueTeam': {
       const run = ws.batch.match(arg);
       check(run.team && run.awaiting && isFront(), '현재 프로젝트의 배정안을 확인하세요.');
+      const bound = ws.batch.teams.get(run.controller.signal);
+      check(bound, '현재 협업 계정을 다시 확인하세요.');
+      await ws.routing.verify(bound.authority).catch((err) => {
+        bound.fail(err.message);
+        ws.update();
+        throw err;
+      });
+      check(isFront() && ws.batch.run === run && run.awaiting, '배정 승인이 끝났습니다.');
       const list = run.nodes.plan.data.assignments.map(
         (a) => '구현 ' + a.slot + ' · ' + a.files.join(', ') + '\n' + a.task
       );
       if (
         !ask(
           '확인한 배정으로 Codex 세션을 시작할까요?',
-          list.join('\n\n') +
+          (run.unit === 'shared'
+            ? '아래 Claude 배정문은 지휘자에게만 남습니다. 개인 Codex 공개 지시 · ' + run.brief + '\n\n'
+            : '') +
+            list.join('\n\n') +
             '\n\n독립 검토 세션은 전체 변경안을 봅니다. 파일과 구독 한도를 다시 확인하고 전송합니다.',
           '배정 승인'
         )
@@ -1002,10 +1125,7 @@ async function handle(slot, key, arg) {
     case 'diff':
       return git.diff(bin.git, ws.cwd, text(arg, 2048));
     case 'start':
-      check(
-        process.platform === 'win32' && process.arch === 'x64',
-        'Windows x64 환경이 필요합니다.'
-      );
+      check(process.platform === 'win32' && process.arch === 'x64', 'Windows x64 환경이 필요합니다.');
       return ws.start(arg);
     case 'stop':
       if (
@@ -1095,11 +1215,18 @@ async function handle(slot, key, arg) {
       if (
         ask(
           '이 프로젝트의 Weave 기록을 삭제할까요?',
-          '목표, 완료 기준과 근거, 검증 및 학습 기록, 진행 지점, 한도, 복구본, 할 일, 암호화한 변경안, 메모, 최근 세션 연결과 최근 목록의 경로가 사라집니다. Claude Code와 Codex 자체 기록과 코드는 유지됩니다.',
+          '계정 연결 설정, 목표, 완료 기준과 근거, 검증 및 학습 기록, 진행 지점, 한도, 복구본, 할 일, 암호화한 변경안, 메모, 최근 세션 연결과 최근 목록의 경로가 사라집니다. Claude Code와 Codex 자체 기록과 코드는 유지됩니다.',
           '삭제'
         )
       ) {
         slot.away = slot.unseen = undefined;
+        ws.routing.busy = true;
+        try {
+          await ws.routing.forget();
+        } finally {
+          ws.routing.busy = false;
+        }
+        ws.meters.claude = meterFor(ws.routing);
         ws.forgetProfiles();
         ws.recovery.remove();
         ws.validation.reset();

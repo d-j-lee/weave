@@ -193,7 +193,7 @@ const sessionUI = (() => {
       const phase = node(
         'div',
         'sessionPhase',
-        (p.provider === 'codex' ? 'Codex' : 'Claude Code') +
+        (routingUI.label(p.scope, p.actor, p.provider) || 'Claude Code') +
           ' · ' +
           (p.active ? phases[x.phase] : x.phase === 'failed' ? '오류' : '연결 전')
       );
@@ -294,6 +294,10 @@ const sessionUI = (() => {
     } else {
       note.textContent = guidance;
       create.append(node('strong', '', '현재 저장소에서 병렬 작업'), form, note);
+    }
+    if (!routingUI.direct()) {
+      note.textContent +=
+        ' 업무 범위와 계정 설정을 이어받습니다. 직접 Codex 대화는 개인 업무로 확인한 폴더에서만 열립니다.';
     }
     const initialNote = note.textContent;
     input.oninput = () => (note.textContent = initialNote);

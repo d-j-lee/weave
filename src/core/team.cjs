@@ -135,6 +135,7 @@ class Team {
   }
   live() {
     this.signal.throwIfAborted();
+    this.ws.routing?.assert(this.authority);
     check(
       !this.closed && !this.ws.disposed && !this.rpc?.closed,
       this.error || '협업 연결이 종료되었습니다.'
@@ -182,6 +183,15 @@ class Team {
   async verify() {
     this.live();
     const snap = await this.checkSource();
+    if (this.ws.routing) {
+      try {
+        await this.ws.routing.verify(this.authority);
+      } catch (error) {
+        this.fail(error.message);
+        this.ws.update();
+        throw error;
+      }
+    }
     this.live();
     eligible(this.ws);
     check(
@@ -218,8 +228,7 @@ class Team {
     await this.verify();
     const fits = capacity(this.ws, 'codex', 3);
     capacity(this.ws, 'claude', 2);
-    this.maxBuilders =
-      maxBuilders === 2 && budget(this.ws.journal.data).left >= 6 && fits(4) ? 2 : 1;
+    this.maxBuilders = maxBuilders === 2 && budget(this.ws.journal.data).left >= 6 && fits(4) ? 2 : 1;
     this.reserve('claude', 5);
   }
   async round(plan) {
@@ -299,7 +308,11 @@ class Team {
     if (
       method === 'account/updated' &&
       this.checked &&
-      !(p.reason === 'workspaceRoutingReady' && p.authMode === 'chatgpt')
+      !(
+        p.reason === 'workspaceRoutingReady' &&
+        p.authMode === 'chatgpt' &&
+        (!p.planType || p.planType === this.ws.account?.plan)
+      )
     ) {
       this.ws.account = { state: 'changed' };
       this.ws.meters.codex.unverified = true;
@@ -308,6 +321,8 @@ class Team {
       return this.fail('계정이 바뀌어 협업을 멈췄습니다.');
     }
     if (method === 'account/rateLimits/updated') {
+      if (this.checked && !usage.matchesPlan(p, this.ws.account?.plan))
+        return this.fail('Codex 구독 정보가 달라져 협업을 중지했습니다.');
       if (usage.partial(this.ws.meters.codex, p, this.ws.flight.clock()))
         this.fail('Codex 구독 사용 제한으로 협업을 중지했습니다.');
       return;
@@ -325,16 +340,10 @@ class Team {
     if (method === 'item/started' || method === 'item/completed') {
       const item = p.item;
       if (
-        !['userMessage', 'agentMessage', 'reasoning', 'plan', 'contextCompaction'].includes(
-          item?.type
-        )
+        !['userMessage', 'agentMessage', 'reasoning', 'plan', 'contextCompaction'].includes(item?.type)
       )
         return this.fail('허용하지 않은 Codex 도구 사용을 감지했습니다.');
-      if (
-        method === 'item/completed' &&
-        item.type === 'agentMessage' &&
-        item.phase !== 'commentary'
-      ) {
+      if (method === 'item/completed' && item.type === 'agentMessage' && item.phase !== 'commentary') {
         if (t.answer !== undefined || typeof item.text !== 'string' || item.text.length > 300000)
           return this.fail('Codex 최종 응답이 중복되거나 크기 제한을 초과했습니다.');
         t.answer = item.text;

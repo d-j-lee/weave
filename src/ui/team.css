@@ -232,3 +232,149 @@
   stroke: var(--muted-ink);
   opacity: 0.65;
 }
+
+/* Keep disclosure and assignment in the existing delegation sheet. */
+#dialog .unitContext,
+#dialog .unitPreviewRow {
+  display: flex;
+  align-items: center;
+  gap: 6px 12px;
+  flex-wrap: wrap;
+  color: var(--sub);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+#dialog .unitContext strong {
+  color: var(--ink);
+  font-size: 13px;
+}
+#dialog .unitContext > span:last-of-type {
+  color: var(--brand-strong);
+  font-weight: 600;
+}
+#dialog #unitRouting {
+  margin-left: auto;
+  padding: 4px 7px;
+}
+#dialog #unitClearance,
+.unitReview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  padding: 13px 15px;
+  gap: 8px;
+  border-radius: 10px;
+  background: var(--panel-bg);
+  border: 1px solid var(--rule-color);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+#dialog #unitClearance label.teamGate {
+  color: var(--ink);
+  align-items: flex-start;
+  font-weight: 600;
+}
+#dialog #unitClearance input {
+  margin-top: 3px;
+  flex-shrink: 0;
+}
+#dialog #unitClearance .setupLabel {
+  gap: 4px;
+}
+#dialog #unitClearance textarea {
+  min-width: 0;
+  min-height: 65px;
+  background: var(--surface);
+}
+#dialog #unitClearance :is(small, .muted),
+.unitReview small {
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--sub);
+}
+#dialog #unitClearance small.amber {
+  color: var(--ochre);
+}
+#dialog #unitClearance small:empty {
+  display: none;
+}
+#dialog #unitPreview {
+  background: var(--brand-surface);
+  color: var(--brand-strong);
+  min-height: 32px;
+  font-weight: 600;
+  padding: 4px 10px;
+  font-size: 13px;
+}
+#dialog #unitPreview:hover:not(:disabled) {
+  border-color: var(--brand);
+}
+#unitManifest {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  scroll-margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--keyline);
+}
+#unitManifest > strong,
+.unitReview b {
+  font-size: 13px;
+  color: var(--brand-strong);
+}
+#unitManifest summary {
+  font-size: 12px;
+  cursor: pointer;
+  padding: 4px;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+}
+#dialog #unitManifest pre {
+  margin: 0;
+  padding: 9px 11px;
+  max-height: min(200px, 30vh);
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--rule-color);
+  background: var(--surface);
+  color: var(--ink);
+  border-radius: 7px;
+  font-size: 12px;
+  line-height: 1.6;
+  user-select: text;
+}
+#dialog #unitManifest .unitBriefText {
+  font-family: inherit;
+  font-size: 13px;
+}
+#dialog #unitManifest .teamGate {
+  background: var(--brand-surface);
+  padding: 9px;
+  border-radius: 8px;
+}
+#judgment .unitReview {
+  margin: 10px 0;
+  padding: 10px;
+  max-width: 100%;
+  min-width: 0;
+}
+#judgment .unitReview p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 0;
+  color: var(--ink);
+  font-size: 13px;
+}
+@media (max-width: 570px) {
+  #dialog #unitClearance {
+    padding: 11px;
+  }
+  #dialog .unitContext {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    column-gap: 6px;
+  }
+  #dialog .unitContext span:first-of-type {
+    text-align: right;
+  }
+}

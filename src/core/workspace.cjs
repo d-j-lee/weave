@@ -28,11 +28,13 @@ class Workspace {
     meter,
     codexMeter,
     codexConfirm,
+    routing,
     isForeground = () => true,
     isCurrent = () => true,
     clock,
   }) {
     this.cwd = cwd;
+    this.routing = routing;
     this.bin = bin;
     this.cap = cap;
     this.send = send;
@@ -125,6 +127,18 @@ class Workspace {
     this.phase = 'idle';
     this.update();
   }
+  replaceClaudeMeter(meter) {
+    check(!this.active);
+    const journal = this.journal.data;
+    const empty = { session: null, learning: require('./adapt.js').empty() };
+    this.journal.set(this.provider === 'claude' ? empty : { alternate: empty });
+    this.meters.claude = meter;
+    this.generation++;
+    this.helpers.clear();
+    this.coach.end();
+    this.coach.since = journal.seq + 1;
+    if (this.provider === 'claude') this.bindProvider();
+  }
   forgetProfiles() {
     this.flight.forget();
     for (const suffix of ['.flight', '.codex.flight'])
@@ -175,6 +189,7 @@ class Workspace {
       {
         ...this.journal.data,
         name: path.basename(this.cwd) || this.cwd,
+        routing: this.routing?.snapshot(),
         phase: this.phase,
         problem: this.problem,
         active: !!this.pty,
@@ -195,6 +210,7 @@ class Workspace {
       this.provider === 'codex' ? (this.pty?.pendingPermissionId ?? null) : null;
     return {
       checking: !!this.probe,
+      routing: this.routing?.snapshot(this.active || !!this.coach.arm || !!this.auto.armed),
       pendingPermission: !!pendingPermissionId,
       pendingPermissionId,
       pendingPermissionUntil: pendingPermissionId ? (this.pty.pendingPermissionUntil ?? null) : null,
@@ -248,11 +264,9 @@ class Workspace {
     return true;
   }
   consume(kind, team) {
-    if (team !== undefined && (kind !== 'turn' || !['claude', 'codex'].includes(team)))
-      return false;
+    if (team !== undefined && (kind !== 'turn' || !['claude', 'codex'].includes(team))) return false;
     const b = O.budget(this.journal.data);
-    if (kind !== 'turn' && !this.flight.willFit(kind === 'coach' ? 'coach' : 'review'))
-      return false;
+    if (kind !== 'turn' && !this.flight.willFit(kind === 'coach' ? 'coach' : 'review')) return false;
     if (
       !['review', 'coach', 'follow', 'turn'].includes(kind) ||
       !b.left ||
@@ -308,10 +322,7 @@ class Workspace {
           : undefined;
     this.drain();
     check(
-      !this.disposed &&
-        front() &&
-        !this.batch.locked &&
-        before.criteria === this.journal.data.criteria,
+      !this.disposed && front() && !this.batch.locked && before.criteria === this.journal.data.criteria,
       '작업 상태가 바뀌었습니다. 기준을 다시 열어 주세요.'
     );
     check(
@@ -335,8 +346,7 @@ class Workspace {
     } catch {
       // Even when storage fails, never keep the old positive decision active.
       this.journal.data = { ...this.journal.data, criteria };
-      this.problem =
-        '완료 기준 변경을 저장하지 못했습니다. 다시 열기 전에 디스크 상태를 확인하세요.';
+      this.problem = '완료 기준 변경을 저장하지 못했습니다. 다시 열기 전에 디스크 상태를 확인하세요.';
     }
     this.update();
   }
@@ -377,8 +387,7 @@ class Workspace {
       if (before !== this.journal.data.criteria)
         this.coach.clear('근거 재확인 필요 · AI 예약과 이전 결과를 초기화했습니다.');
     } catch {
-      if (C.reasonFor({ ...fields, kind }))
-        this.invalidateCriteria(C.reasonFor({ ...fields, kind }));
+      if (C.reasonFor({ ...fields, kind })) this.invalidateCriteria(C.reasonFor({ ...fields, kind }));
       this.problem = '로컬 기록을 저장할 수 없습니다. 디스크 상태를 확인하세요.';
     }
     if (defer && !this.problem) this.pendingState = true;
@@ -539,7 +548,7 @@ class Workspace {
       }
       const { exe, args, env } = launch(this.bin, id, resume, settings, powershell, wakePrompt);
       this.pty = this.ptyFactory(exe, args, {
-        env,
+        env: this.routing?.env(env) ?? env,
         cwd: this.cwd,
         ...dims,
         useConpty: true,
@@ -698,7 +707,7 @@ class Workspace {
         cwd: this.cwd,
         windowsHide: true,
         shell: false,
-        env: { ...process.env },
+        env: this.routing?.env() ?? { ...process.env },
         stdio: ['pipe', 'pipe', 'ignore'],
       });
       h.proc = proc;

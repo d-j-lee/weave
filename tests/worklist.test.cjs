@@ -39,6 +39,7 @@ test('project list has an explicit field boundary and permits no user payload ex
     ...base(),
     cwd: 'D:\\secret',
     goal: 'secret',
+    routing: { scope: 'work', kind: 'company', domain: 'secret', profile: 'secret' },
     tasks: [{ title: 'secret' }],
     coach: { result: { draft: 'secret' }, remaining: 2, investigation: true },
     helpers: [{ result: 'secret' }],
@@ -48,6 +49,8 @@ test('project list has an explicit field boundary and permits no user payload ex
   };
   const r = entry('id', s, { status: 'failed', patch: 'secret' }, 3);
   assert(!JSON.stringify(r).includes('secret'));
+  assert.equal(r.scope, 'work');
+  assert.equal(r.actor, 'company');
   assert.equal(r.reserved, 4);
   assert.equal(r.delta, 2);
   assert.equal(r.target, 'board');

@@ -1,6 +1,6 @@
 // Use the actual preload and packaged renderer. No Claude or network calls.
 'use strict';
-const { app, dialog } = require('electron');
+const { app, dialog, Menu } = require('electron');
 const assert = require('node:assert/strict'),
   path = require('node:path'),
   fs = require('node:fs'),
@@ -31,6 +31,21 @@ app.once('browser-window-created', (_, win) => {
       assert.equal(await js('typeof window.desk.init'), 'function');
       await click('#examples');
       await until("!!document.querySelector('.xterm')");
+      await until("!!document.querySelector('#lensStream .has-fail.expanded')");
+      assert.equal(await js("document.querySelectorAll('.output-block').length"), 6);
+      await click('#freezeTail');
+      await click('#fixTrace');
+      await until("document.querySelector('#lensBrief').textContent.includes('성공 표시')");
+      assert.equal(await js("document.querySelectorAll('.output-block').length"), 6);
+      await click('#freezeTail');
+      await until("document.querySelectorAll('.output-block').length===10");
+      await click('#lensActions .primary');
+      await click('#actions .primary');
+      await until("document.querySelector('#lensBrief').innerText.includes('고정 응답')");
+      console.log(
+        'PASS terminal grouping, live guidance, pinned view, second turn and simulated briefing'
+      );
+      await click('#openBoard');
       await until("!!document.querySelector('.flow-node.block')");
       await click('#lab');
       await until(
@@ -86,12 +101,23 @@ app.once('browser-window-created', (_, win) => {
         'once.cjs'
       );
       await click('#close');
+      await click('#openMonitor');
+      await click('#lensPolicy');
+      await js("document.querySelector('#dialog textarea').value='검토 먼저'");
+      await click('#actions .primary');
+      await until("document.querySelector('#lensBrief').textContent.includes('검토 먼저')");
+      await click('#openBoard');
+      console.log('PASS session preference via sandboxed preload');
       console.log('PASS fresh pilot repository, user guide and scoped delegation defaults');
       dialog.showOpenDialogSync = () => [path.join(cwd, fs.readdirSync(cwd)[0])];
       await click('#project');
-      await until("document.querySelector('#guide').hidden && !document.querySelector('#board').hidden");
+      await until(
+        "document.querySelector('#guide').hidden && !document.querySelector('#board').hidden"
+      );
       await click('#newRun');
-      await until("document.querySelector('#dialog').open && !!document.querySelector('.scope-picker label')");
+      await until(
+        "document.querySelector('#dialog').open && !!document.querySelector('.scope-picker label')"
+      );
       await click('#close');
       await click('#openTerm');
       await click('#note');
@@ -124,6 +150,37 @@ app.once('browser-window-created', (_, win) => {
       assert.equal(await wc.executeJavaScript('typeof window.desk'), 'undefined');
       assert.equal(await wc.executeJavaScript('typeof window.require'), 'undefined');
       assert.notEqual(win.webContents.session, wc.session);
+      let items;
+      const originalMenu = Menu.buildFromTemplate;
+      try {
+        Menu.buildFromTemplate = (tpl) => ({
+          popup: () => {
+            items = tpl;
+          },
+        });
+        wc.emit('context-menu', {}, { selectionText: '<img src=x> 근거', frameURL: wc.getURL() });
+        assert(items);
+        items.at(-1).click();
+        await until(
+          "document.querySelector('#dialog').open && !!document.querySelector('.reference-quote')"
+        );
+        assert.equal(
+          await js("document.querySelector('.reference-quote').textContent"),
+          '<img src=x> 근거'
+        );
+        assert.equal(await js("!!document.querySelector('.reference-quote img')"), false);
+        await click('#actions .primary');
+        await until(
+          "document.querySelector('#dialog textarea')?.value.includes('https://docs.weave.invalid')"
+        );
+        await click('#close');
+        console.log(
+          'PASS explicit browser selection, literal quote, domain attribution and optional excerpt'
+        );
+      } finally {
+        Menu.buildFromTemplate = originalMenu;
+      }
+      await click('#openTerm');
       await click('[data-tab=term]');
       for (let n = 0; n < 75 && win.contentView.children.length !== 0; n++) await wait(40);
       assert.equal(win.contentView.children.length, 0);

@@ -157,3 +157,67 @@ test('terminal-only fallback does not inject any settings or arm a review', (t) 
   assert(!desk.inbox);
   assert.throws(() => desk.arm(true));
 });
+test('observed turn through a real JSON child process to the scoped read-only helper, no PTY injection', async (t) => {
+  const { desk, proc, post, children } = setup(t);
+  desk.cap.batch = true;
+  desk.start(dims);
+  post({ kind: 'SessionStart' });
+  proc.data('DO_NOT_SEND_THIS');
+  desk.journal.set({ goal: '확인할 목표' });
+  const { execute } = require('../src/core/batch.cjs');
+  const data = {
+    decision: 'prepare',
+    summary: '미확인 변경',
+    risk: '검증 누락',
+    action: '검토 요청',
+    alternative: '다음 턴 대기',
+    draft: 'DRAFT_ONLY',
+    follow: 'test',
+  };
+  let observed = '';
+  desk.coach.invoke = (input, signal) => {
+    observed = input;
+    return execute(
+      process.execPath,
+      [
+        '-e',
+        "process.stdin.resume();process.stdin.on('end',()=>console.log(JSON.stringify({structured_output:" +
+          JSON.stringify(data) +
+          '})))',
+      ],
+      input,
+      signal
+    );
+  };
+  desk.coach.configure({
+    scope: 'session',
+    policy: { mode: 'prepare', trigger: 'edit', direction: '예외 먼저' },
+  });
+  desk.coach.reserve(1, () => true, Date.now(), true);
+  post({ kind: 'UserPromptSubmit' });
+  post({ kind: 'PostToolUse', tool: 'Edit' });
+  post({ kind: 'Stop' });
+  for (let n = 0; n < 250 && desk.coach.busy; n++) await new Promise((r) => setTimeout(r, 20));
+  assert.equal(desk.coach.status, 'done', desk.coach.note);
+  assert(
+    observed.includes('확인할 목표') &&
+      observed.includes('예외 먼저') &&
+      !observed.includes('DO_NOT_SEND_THIS')
+  );
+  assert.equal(children.length, 1);
+  const child = children[0];
+  assert.equal(child.opts.shell, false);
+  assert(child.args.includes('Read,Glob,Grep'));
+  const sent = child.stdin.read().toString();
+  assert(sent.includes('예외 먼저') && !sent.includes('DRAFT_ONLY'));
+  child.stdout.end(JSON.stringify({ result: 'PRIVATE_HELPER' }));
+  child.emit('close', 0);
+  assert.equal(desk.helpers.get(desk.coach.result.helper).status, 'done');
+  assert.equal(proc.written, undefined);
+  const log = fs.readFileSync(desk.journal.file, 'utf8');
+  assert(!/DO_NOT_SEND_THIS|예외 먼저|DRAFT_ONLY|PRIVATE_HELPER/.test(log));
+  post({ kind: 'UserPromptSubmit' });
+  assert(!desk.coach.result);
+  desk.kill();
+  assert.equal(desk.coach.override, null);
+});

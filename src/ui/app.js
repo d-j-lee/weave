@@ -470,6 +470,7 @@ function sync(s) {
   if (!s) return;
   const last = state;
   state = s;
+  monitor.update(last);
   $('projectName').textContent = s.name;
   $('project').title = s.cwd;
   $('editGoal').textContent = s.goal || '이 작업에서 지켜야 할 목표를 적어 두세요.';
@@ -534,6 +535,7 @@ async function refreshGit() {
     const res = await api.git();
     if (gen !== ticket) return;
     repo = res;
+    monitor.refresh();
     $('branch').replaceChildren();
     if (res.branch) $('branch').append(icon('branch'), document.createTextNode(res.branch));
     $('count').textContent = res.files.length || '';
@@ -594,37 +596,6 @@ function switchTab(t) {
     if (t === 'term' && !example && state.active) term.focus();
   });
 }
-function sampleText() {
-  const mint = '\x1b[38;2;135;228;192m',
-    dim = '\x1b[38;2;145;158;171m',
-    clear = '\x1b[0m',
-    peach = '\x1b[38;2;239;166;126m',
-    bold = '\x1b[1m';
-  const lines = [
-    peach + '  ▐▛███▜▌   ' + clear + bold + 'Claude Code' + clear + dim + '  /  interactive',
-    peach + '  ▝▜█████▛▘  ' + clear + dim + 'D:\\work\\ledger-api',
-    peach + '    ▘▘ ▝▝',
-    '',
-    clear + '❯ 결제 재시도 시 중복 승인을 막아 줘.',
-    '',
-    mint + '● ' + clear + '기존 승인 경로와 테스트를 확인했습니다.',
-    '',
-    mint + '● ' + clear + bold + 'Read' + clear + '(src/payments/authorize.ts)',
-    mint + '● ' + clear + bold + 'Update' + clear + '(src/payments/authorize.ts)',
-    dim + '  └  ' + mint + '+  const existing = await keys.find(request.key);',
-    mint + '     +  if (existing) return existing;',
-    '',
-    mint + '● ' + clear + bold + 'Bash' + clear + '(npm test -- authorize)',
-    dim + '  └  ' + mint + 'PASS' + dim + '   8 passed  ·  1.42s',
-    '',
-    mint + '● ' + clear + '중복 요청 처리와 회귀 테스트를 추가했습니다.',
-    clear + '  동시 요청에서 발생할 수 있는 경합은 별도 검증이 필요합니다.',
-    '',
-    dim + '  4 files changed   ' + mint + '+38  ' + peach + '−7' + clear,
-    '',
-  ];
-  term.write(lines.map((s) => s + clear).join('\r\n'));
-}
 function openTerm() {
   term?.dispose();
   $('console').replaceChildren();
@@ -655,12 +626,16 @@ function openTerm() {
       safe(() => copy(term.getSelection()))();
       return false;
     }
-    if (e.altKey && ['Digit0', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'KeyF'].includes(e.code))
+    if (
+      e.altKey &&
+      ['Digit0', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'KeyF'].includes(e.code)
+    )
       return false;
     return true;
   });
   resize();
-  if (example) sampleText();
+  monitor.bind(term);
+  if (example) api.trace(false);
 }
 async function copy(s) {
   if (!s) return tell('복사할 영역을 선택하세요.');
@@ -668,6 +643,7 @@ async function copy(s) {
   tell('복사했습니다.');
 }
 function project(s) {
+  monitor.reset();
   show($('welcome'), false);
   show($('guide'), !!s.pilot);
   show(main);
@@ -697,7 +673,7 @@ async function begin(resume) {
       cols: term.cols,
       rows: term.rows,
     });
-    if (example) sampleText();
+    if (example) api.trace(false);
     term.focus();
   } finally {
     loading = false;
@@ -713,6 +689,7 @@ async function boot(simulated) {
   api = example ? window.attachScenario(window.makeExample()) : window.desk;
   api.ondata((chunk) => term?.write(chunk));
   api.onstate(sync);
+  api.onreference?.(monitor.reference);
   api.onfault(tell);
   api.onlocation((address) => ($('url').value = address));
   const data = await api.init();
@@ -827,6 +804,10 @@ document.addEventListener('keydown', (e) => {
     boardMode(false);
     e.preventDefault();
     switchTab(page);
+  }
+  if (e.code === 'Digit5') {
+    e.preventDefault();
+    monitor.open();
   }
   if (e.code === 'KeyF') $('focus').click();
 });

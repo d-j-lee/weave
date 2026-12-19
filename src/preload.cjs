@@ -10,6 +10,10 @@ for (const method of [
   'saveRun',
   'recall',
   'probe',
+  'configureCoach',
+  'briefCoach',
+  'reserveCoach',
+  'cancelCoach',
   'pilot',
   'draft',
   'init',
@@ -38,7 +42,7 @@ for (const method of [
 }
 for (const method of ['input', 'size', 'bounds'])
   api[method] = (arg) => ipcRenderer.send('direct', method, arg);
-for (const type of ['flow', 'state', 'data', 'location', 'fault'])
+for (const type of ['flow', 'state', 'data', 'location', 'fault', 'reference'])
   api['on' + type] = (fn) => {
     ipcRenderer.removeAllListeners(type);
     ipcRenderer.on(type, (_, arg) => fn(arg));

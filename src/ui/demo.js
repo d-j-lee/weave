@@ -178,7 +178,9 @@ window.makeExample = () => {
         return;
       }
       const cmd = q.trim();
-      api.write('\r\n\x1b[38;2;135;228;192m❯ \x1b[0m' + cmd.replace(/[\x00-\x1f\x7f]/g, '') + '\r\n');
+      api.write(
+        '\r\n\x1b[38;2;135;228;192m❯ \x1b[0m' + cmd.replace(/[\x00-\x1f\x7f]/g, '') + '\r\n'
+      );
       if (cmd === '/edit') {
         push('PostToolUse', '', 'Edit');
         push('Stop');
@@ -195,5 +197,206 @@ window.makeExample = () => {
         );
     },
   };
+  // This scenario uses the same PTY renderer as the live app. All replies are fixed.
+  const coach = (state.coach = {
+    global: WeaveLens.defaults(),
+    override: null,
+    remaining: 0,
+    until: 0,
+    status: 'idle',
+    since: 1,
+  });
+  let replay = 0,
+    reply = 0;
+  const policy = () => coach.override || coach.global;
+  const clearBrief = () => {
+    reply++;
+    coach.result = null;
+    coach.status = 'idle';
+    coach.note = '';
+  };
+  const cancel = () => {
+    clearBrief();
+    coach.investigation = false;
+    coach.remaining = 0;
+    coach.until = 0;
+  };
+  api.configureCoach = async ({ scope, policy: p }) => {
+    cancel();
+    if (scope === 'global') coach.global = p;
+    if (scope === 'reset') coach.global = WeaveLens.defaults();
+    coach.override = scope === 'session' ? p : null;
+    emit();
+    return true;
+  };
+  api.cancelCoach = async () => {
+    cancel();
+    emit();
+    return true;
+  };
+  api.reserveCoach = async (a) => {
+    const n = a?.n || 0;
+    coach.investigation = !!a?.investigation;
+    coach.remaining = n;
+    coach.until = n ? Date.now() + 1800000 : 0;
+    emit();
+    return true;
+  };
+  api.briefCoach = async (excerpt, automatic = false) => {
+    const ticket = ++reply;
+    coach.status = 'working';
+    coach.result = null;
+    emit();
+    await new Promise((r) => setTimeout(r, 720));
+    if (ticket !== reply) return false;
+    const p = policy(),
+      send =
+        WeaveLens.abstain(p) || p.mode === 'watch'
+          ? 'wait'
+          : p.mode === 'prepare'
+            ? 'prepare'
+            : 'suggest';
+    const fail = WeaveLens.signal(state.events).failures > 0;
+    coach.result = {
+      time: Date.now(),
+      decision: send,
+      automatic,
+      cost: 0,
+      summary: fail
+        ? '동시 요청 검증에서 실패 신호가 관찰됐습니다.'
+        : '최근 턴이 끝났습니다. 저장소 수준의 검증이 남았습니다.',
+      risk: '실제 다중 인스턴스와 결제사 재시도는 확인되지 않았습니다.',
+      action: fail
+        ? '키를 먼저 선점한 뒤 동일 키 요청을 동시에 실행해 보세요.'
+        : '두 인스턴스의 동시 요청에서도 승인 함수를 한 번만 호출하는지 확인하세요.',
+      alternative: '코드를 더 바꾸기 전에 실패 재현 조건과 저장 계약만 합의하세요.',
+      draft:
+        send === 'wait'
+          ? ''
+          : [
+              p.direction,
+              '동일한 키의 성공과 실패가 어떻게 공유되는지 재현하고 호출 횟수로 검증해 주세요.',
+            ]
+              .join(' ')
+              .trim()
+              .slice(0, 790),
+    };
+    coach.status = 'done';
+    if (automatic && fail && coach.investigation && send === 'prepare') {
+      coach.investigation = false;
+      const result = coach.result;
+      result.helper = await api.review({
+        role: 'test',
+        request: '상주 AI가 실패 신호를 확인해 요청한 독립 테스트 검토',
+      });
+    }
+    emit();
+    return true;
+  };
+  const oldStop = api.stop,
+    oldForget = api.forget,
+    oldGoal = api.goal;
+  api.stop = () => {
+    replay++;
+    cancel();
+    coach.override = null;
+    oldStop();
+  };
+  api.forget = () => {
+    replay++;
+    cancel();
+    coach.override = null;
+    return oldForget();
+  };
+  api.goal = (g) => {
+    cancel();
+    oldGoal(g);
+  };
+  const mint = '\x1b[38;2;135;228;192m',
+    reset = '\x1b[0m',
+    red = '\x1b[38;2;255;155;140m';
+  const first = [
+    ['UserPromptSubmit', '', '❯ 결제 재시도 시 중복 승인을 막아 줘.'],
+    [
+      'PostToolUse',
+      'Read',
+      '● Read(src/payments/authorize.ts)\n  └  승인 경로와 저장 순서 확인\n● Read(src/payments/keys.ts)\n  └  키 보관 기간 24시간',
+    ],
+    [
+      'PostToolUse',
+      'Edit',
+      '● Update(src/payments/authorize.ts)\n  − return gateway.charge(input);\n  + const saved = await payments.get(key);\n  + if (saved) return saved;\n  + const result = await gateway.charge(input);\n  + return payments.set(key, result);',
+    ],
+    ['PostToolUse', 'Bash', '● Bash(npm test -- authorize)\n  PASS  8 passed  ·  1.42s'],
+    [
+      'PostToolUseFailure',
+      'Bash',
+      '● Bash(npm test -- concurrency)\n  FAIL  동일 키 요청 4개에서 승인 함수가 4회 호출됨\n  Expected  1\n  Received  4\n  at tests/authorize.spec.ts:42',
+    ],
+    [
+      'Stop',
+      '',
+      '● 요청이 동시에 도착하면 중복 승인이 발생합니다.\n  승인 전에 요청 키를 선점하는 방식이 필요합니다.',
+    ],
+  ];
+  const fixed = [
+    ['UserPromptSubmit', '', '❯ 키를 먼저 선점하고 같은 테스트를 다시 실행해 줘.'],
+    [
+      'PostToolUse',
+      'Edit',
+      '● Update(src/payments/authorize.ts)\n  − const result = await gateway.charge(input);\n  + return payments.runOnce(key, () => gateway.charge(input));',
+    ],
+    [
+      'PostToolUse',
+      'Bash',
+      '● Bash(npm test -- concurrency)\n  PASS  9 passed  ·  1.36s\n  Expected  1\n  Received  1',
+    ],
+    [
+      'Stop',
+      '',
+      '● 단일 프로세스의 동시 요청 검증을 마쳤습니다.\n  여러 인스턴스가 같은 저장소를 쓸 때의 동작은 확인이 필요합니다.',
+    ],
+  ];
+  api.trace = async (play, repair = false) => {
+    const id = ++replay;
+    clearBrief();
+    if (!play) {
+      state.events.splice(-1, 1);
+      state.events.push(
+        { kind: 'PostToolUseFailure', tool: 'Bash', time: stamp(3), seq: ++state.seq },
+        { kind: 'Stop', tool: '', time: stamp(2), seq: ++state.seq }
+      );
+      emit();
+    }
+    for (const [kind, tool, s] of repair ? fixed : first) {
+      if (play) await new Promise((r) => setTimeout(r, kind === 'UserPromptSubmit' ? 30 : 850));
+      if (id !== replay) return;
+      if (play && tool === 'Bash') {
+        api.write('  검사 실행 중…');
+        await new Promise((r) => setTimeout(r, 430));
+        if (id !== replay) return;
+        api.write('\r\x1b[2K');
+      }
+      const out = s
+        .split('\n')
+        .map((l) => (l.includes('FAIL') ? red : /^●|^❯|PASS|\+ /.test(l) ? mint : '') + l + reset)
+        .join('\r\n');
+      api.write(out + '\r\n');
+      if (play) {
+        state.phase = kind === 'Stop' ? 'ready' : 'busy';
+        push(kind, '', tool);
+      }
+    }
+    if (
+      play &&
+      coach.remaining &&
+      Date.now() < coach.until &&
+      WeaveLens.matches(policy(), WeaveLens.signal(state.events))
+    ) {
+      coach.remaining--;
+      api.briefCoach('', true);
+    }
+  };
+
   return api;
 };

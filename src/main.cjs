@@ -14,6 +14,9 @@ let diagnosing = false,
 const origin = 'weave://desk/';
 const assets = {
   '/': ['ui/index.html', 'text/html'],
+  '/lens.js': ['core/lens.js', 'text/javascript'],
+  '/monitor.js': ['ui/monitor.js', 'text/javascript'],
+  '/monitor.css': ['ui/monitor.css', 'text/css'],
   '/flow.js': ['core/flow.js', 'text/javascript'],
   '/board.js': ['ui/board.js', 'text/javascript'],
   '/board.css': ['ui/board.css', 'text/css'],
@@ -99,6 +102,10 @@ async function open(pilot = false) {
     base: app.getPath('userData'),
     bin,
     cap: info,
+    coachStore: require('./core/coach.cjs').preferences(
+      path.join(app.getPath('userData'), 'direction.wvr'),
+      safeStorage
+    ),
     send,
     ptyFactory: (...args) => require('node-pty').spawn(...args),
   });
@@ -126,6 +133,64 @@ async function handle(key, arg) {
   }
   check(ws, '먼저 프로젝트를 여세요.');
   switch (key) {
+    case 'configureCoach':
+      if (
+        ['global', 'reset'].includes(arg.scope) &&
+        !confirm(
+          '전역 개입 설정을 변경할까요?',
+          arg.scope === 'reset'
+            ? '저장한 전역 방향과 현재 세션 설정을 지웁니다.'
+            : '이 PC의 모든 프로젝트에 사용할 방향을 암호화해 저장합니다. 현재 설정도 교체됩니다. AI 호출은 별도로 승인합니다.',
+          '확인'
+        )
+      )
+        return false;
+      return ws.coach.configure(arg);
+    case 'reserveCoach':
+      if (arg === 0) return ws.coach.reserve(0);
+      check(
+        process.platform === 'win32' && process.arch === 'x64' && info.batch,
+        'Windows용 제한 모드가 필요합니다.'
+      );
+      ws.drain();
+      return ws.coach.reserve(
+        arg.n,
+        (settings, n) =>
+          confirm(
+            '30분 동안 조건을 만족하는 턴에 AI 브리핑을 요청할까요?',
+            '브리핑 최대 ' +
+              n +
+              '회 · 최근 Hooks 종류와 도구명, 세션 단계, 아래 목표와 설정을 전송합니다. 터미널 원문은 제외합니다.\n\n' +
+              (settings.investigation
+                ? '추가 독립 조사 최대 1회도 허용합니다. 이 호출은 프로젝트의 파일을 읽고 모델에 전송할 수 있습니다.\n\n'
+                : '') +
+              '호출당 CLI 예산 옵션 USD 1 · 합계 USD ' +
+              (n + Number(settings.investigation)) +
+              '. 실제 청구 한도는 다를 수 있습니다.\n\n' +
+              JSON.stringify(settings),
+            '예약'
+          ),
+        Date.now(),
+        arg.investigation
+      );
+    case 'briefCoach':
+      check(
+        process.platform === 'win32' && process.arch === 'x64' && info.batch,
+        'Windows용 제한 모드와 구조화 출력이 필요합니다.'
+      );
+      ws.drain();
+      return ws.coach.run(arg, (input) =>
+        confirm(
+          'AI 브리핑을 한 번 요청할까요?',
+          '아래 정보를 Claude Code에 전송합니다. 도구 없이 1회 호출하며 CLI 예산 옵션은 USD 1입니다. 실제 청구 한도는 다를 수 있습니다.\n\n' +
+            JSON.stringify(input),
+          '전송'
+        )
+      );
+    case 'cancelCoach':
+      ws.coach.clear('AI 브리핑과 예약을 중단했습니다.');
+      ws.update();
+      return true;
     case 'listScope':
       return [...(await catalog(bin.git, ws.cwd)).keys()];
     case 'delegate': {
@@ -179,6 +244,8 @@ async function handle(key, arg) {
     case 'recall':
       return recall.load(ws.archive, safeStorage);
     case 'draft': {
+      ws.drain();
+      const before = ws.journal.data.seq;
       const draft = text(arg, 800).replace(/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, ' ');
       check(ws.pty && ws.phase === 'ready' && draft, '핵심 세션에서 입력 대기 상태를 확인하세요.');
       if (
@@ -189,6 +256,11 @@ async function handle(key, arg) {
         )
       )
         return false;
+      ws.drain();
+      check(
+        ws.phase === 'ready' && ws.journal.data.seq === before && !ws.closing,
+        '세션 상태가 변했습니다. 다시 확인하세요.'
+      );
       ws.input('검토 메모 · ' + draft);
       return true;
     }
@@ -251,6 +323,7 @@ async function handle(key, arg) {
     }
     case 'goal':
       ws.journal.set({ goal: text(arg, 300) });
+      ws.coach.clear('목표 변경 · 기존 AI 예약과 결과를 초기화했습니다.');
       ws.update();
       break;
     case 'read':
@@ -267,6 +340,8 @@ async function handle(key, arg) {
         )
       ) {
         ws.journal.clear();
+        ws.coach.end();
+        ws.coach.since = 1;
         recall.remove(ws.archive);
         ws.batch.engine.current = null;
         send('flow', null);

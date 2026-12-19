@@ -41,6 +41,7 @@ const fmtDuration = (ms) =>
       : Math.floor(ms / 60000) + 'm ' + Math.round((ms % 60000) / 1000) + 's';
 const money = (cost) => (Number.isFinite(cost) ? '$' + cost.toFixed(2) : '—');
 function boardMode(yes) {
+  monitor.hide();
   if (!state) return;
   if (yes && tab === 'web') api.hide();
   if (yes && latestRun?.status === 'ready' && !example) safe(() => api.recheck(latestRun.id))();
@@ -86,7 +87,8 @@ async function boardOpenProject() {
     }
   }
   if (ticket !== boardTicket) return;
-  boardMode(true);
+  if (example) monitor.open();
+  else boardMode(true);
 }
 function tabDetails(key) {
   chosenRole = key;
@@ -180,13 +182,24 @@ function chart(r) {
     const b = button(
       '',
       () => tabDetails(key),
-      'flow-node ' + key + ' ' + n.state + ' ' + (flag || '') + (chosenRole === key ? ' picked' : '')
+      'flow-node ' +
+        key +
+        ' ' +
+        n.state +
+        ' ' +
+        (flag || '') +
+        (chosenRole === key ? ' picked' : '')
     );
     b.dataset.step = key;
     b.title = n.data?.summary || flowLib.roles[key].task;
     b.style.left = x + '%';
     b.style.top = y + '%';
-    const unit = elem('div', 'node-name', icon(roleIcon[key]), node('b', '', flowLib.roles[key].name));
+    const unit = elem(
+      'div',
+      'node-name',
+      icon(roleIcon[key]),
+      node('b', '', flowLib.roles[key].name)
+    );
     const status = flag ? verdictLabels[flag] : stateLabels[n.state];
     const line = elem(
       'div',
@@ -260,7 +273,11 @@ function drawInspect(r) {
   if (boardPage === 'diff') {
     if (!r.diffs.length) {
       body.append(
-        node('p', 'muted padded', boardRun.error || '구현 단계가 끝나면 변경할 줄이 여기에 표시됩니다.')
+        node(
+          'p',
+          'muted padded',
+          boardRun.error || '구현 단계가 끝나면 변경할 줄이 여기에 표시됩니다.'
+        )
       );
       return;
     }
@@ -279,7 +296,11 @@ function drawInspect(r) {
       files.append(b);
     });
     const [plus, minus] = totals(r.diffs);
-    files.append(flex(), node('span', 'mono mint', '+' + plus), node('span', 'mono red', '−' + minus));
+    files.append(
+      flex(),
+      node('span', 'mono mint', '+' + plus),
+      node('span', 'mono red', '−' + minus)
+    );
     body.append(files);
     const f = r.diffs[chosenFile] || r.diffs[0];
     const code = node('div', 'delta');
@@ -383,7 +404,11 @@ function drawInspect(r) {
     box.append(row);
   }
   box.append(
-    node('p', '', '선택 파일 기준  ' + r.revision.slice(0, 12) + '  ·  ' + boardRun.names.join('  ·  '))
+    node(
+      'p',
+      '',
+      '선택 파일 기준  ' + r.revision.slice(0, 12) + '  ·  ' + boardRun.names.join('  ·  ')
+    )
   );
 }
 function evidence(d, r) {
@@ -416,7 +441,9 @@ function draftText() {
     ...['decide', 'audit', 'verify']
       .map((k) => {
         const d = r.nodes[k].data;
-        return d ? flowLib.roles[k].name + ' · ' + d.action + ' (' + d.file + ' L' + d.line + ')' : '';
+        return d
+          ? flowLib.roles[k].name + ' · ' + d.action + ' (' + d.file + ' L' + d.line + ')'
+          : '';
       })
       .filter(Boolean),
   ]
@@ -619,7 +646,8 @@ function judge(r) {
         'wide'
       )
     );
-  else if (b.stale) footerBox.append(button('현재 코드로 새 작업', () => startForm(b), 'primary wide'));
+  else if (b.stale)
+    footerBox.append(button('현재 코드로 새 작업', () => startForm(b), 'primary wide'));
   else if (b.applied) footerBox.append(button('적용 되돌리기', () => mergeDialog(true), 'wide'));
   else if (verdict === 'clear' && b.patchOK)
     footerBox.append(
@@ -641,7 +669,9 @@ function mergeDialog(reverse) {
       ok.disabled = true;
       try {
         if (await api.merge({ id: r.id, reverse })) {
-          tell(reverse ? '적용을 되돌렸습니다.' : '변경안을 반영했습니다. 테스트 결과를 확인하세요.');
+          tell(
+            reverse ? '적용을 되돌렸습니다.' : '변경안을 반영했습니다. 테스트 결과를 확인하세요.'
+          );
           refreshGit();
         }
       } finally {
@@ -777,8 +807,10 @@ async function startForm(seed) {
     summary.textContent =
       (example
         ? '예시 응답 사용 · 과금 없음'
-        : '전체 파일 내용 전송 · 최대 ' + calls + '회 · CLI 예산 합계 $' + Number(cap.value) * calls) +
-      ' · 적용 전 승인';
+        : '전체 파일 내용 전송 · 최대 ' +
+          calls +
+          '회 · CLI 예산 합계 $' +
+          Number(cap.value) * calls) + ' · 적용 전 승인';
     submit.disabled = !select.size || !goal.value.trim() || (!example && !info.batch);
   }
   function render() {
@@ -853,7 +885,12 @@ function drawBoard() {
 
     for (const key of flowLib.order)
       $('flowmap').append(
-        elem('div', 'empty-stage ' + key, icon(roleIcon[key]), node('b', '', flowLib.roles[key].name))
+        elem(
+          'div',
+          'empty-stage ' + key,
+          icon(roleIcon[key]),
+          node('b', '', flowLib.roles[key].name)
+        )
       );
     $('inspectNav').replaceChildren(node('strong', '', '위임 범위'));
     $('inspectBody').replaceChildren(
@@ -930,7 +967,9 @@ on('archive', async () => {
 });
 on('saveRun', async () => {
   if (await api.saveRun(boardRun.id))
-    tell(example ? '예시 기록을 메모리에 보관했습니다.' : '이 PC에 검토 기록을 암호화해 보관했습니다.');
+    tell(
+      example ? '예시 기록을 메모리에 보관했습니다.' : '이 PC에 검토 기록을 암호화해 보관했습니다.'
+    );
 });
 window.addEventListener(
   'focus',
@@ -980,7 +1019,8 @@ async function lab() {
             node('time', '', 'R' + (row + 1)),
             node('span', 'read', '조회')
           );
-          if (events.some((x) => x.key === 'shared')) track.append(node('span', 'shared', '결과 공유'));
+          if (events.some((x) => x.key === 'shared'))
+            track.append(node('span', 'shared', '결과 공유'));
           else track.append(node('span', 'charge', '승인 호출'));
           track.style.animationDelay = row * 46 + 'ms';
           col.append(track);

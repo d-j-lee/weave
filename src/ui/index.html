@@ -11,6 +11,7 @@
     <link rel="stylesheet" href="terminal.css" />
     <link rel="stylesheet" href="app.css" />
     <link rel="stylesheet" href="board.css" />
+    <link rel="stylesheet" href="monitor.css" />
   </head>
   <body>
     <header>
@@ -28,11 +29,15 @@
       </div>
       <b class="vr"></b>
       <button id="project" class="plain" title="다른 프로젝트 열기">
-        <i data-i="folder"></i><strong id="projectName">프로젝트 열기</strong><i data-i="chevron"></i>
+        <i data-i="folder"></i><strong id="projectName">프로젝트 열기</strong
+        ><i data-i="chevron"></i>
       </button>
       <span id="branch" class="mono muted"></span>
       <div class="space"></div>
       <div id="modes" hidden>
+        <button id="openMonitor" title="세션 흐름 (Alt + 5)">
+          <i data-i="pulse"></i>세션 흐름<span id="monFlag" hidden></span>
+        </button>
         <button id="openBoard"><i data-i="route"></i>에이전트 <span id="alertDot"></span></button>
         <button id="openTerm"><i data-i="terminal"></i>작업 공간</button>
       </div>
@@ -48,21 +53,104 @@
         <div class="eyebrow">WEAVE &nbsp; / &nbsp; WINDOWS</div>
         <h1>프로젝트를 열고<br />Claude Code로 시작하세요.</h1>
         <p>
-          목표와 파일을 지정하면 설계부터 병렬 검토까지 진행합니다.<br />변경안을 비교하고 적용 여부를
-          결정하세요.
+          목표와 파일을 지정하면 설계부터 병렬 검토까지 진행합니다.<br />변경안을 비교하고 적용
+          여부를 결정하세요.
         </p>
         <div class="row">
           <button id="choose" class="primary"><i data-i="folder"></i>프로젝트 열기</button
           ><button id="examples">예시 둘러보기</button>
         </div>
-        <button id="pilot" class="plain" style="margin-top:16px"><i data-i="test"></i>실습 저장소 만들기</button>
+        <button id="pilot" class="plain" style="margin-top: 16px">
+          <i data-i="test"></i>실습 저장소 만들기
+        </button>
       </div>
       <div class="system">
         <h3>실행 환경</h3>
         <div id="checks"></div>
         <small
-          >신뢰하는 로컬 폴더를 선택하세요. 오른쪽 위 설정에서 자체 진단을 실행할 수 있습니다.</small
+          >신뢰하는 로컬 폴더를 선택하세요. 오른쪽 위 설정에서 자체 진단을 실행할 수
+          있습니다.</small
         >
+      </div>
+    </section>
+    <section id="monitor" hidden>
+      <div class="lens-heading">
+        <div class="lens-title">
+          <div class="lens-overline">
+            <span class="signal-live"></span><span id="lensStatus"></span
+            ><span id="lensSource"></span>
+          </div>
+          <h1 id="lensGoal"></h1>
+        </div>
+        <div class="row lens-controls">
+          <button id="playTrace"><i data-i="play"></i>흐름 재생</button>
+          <button id="fixTrace"><i data-i="cycle"></i>수정 턴 재생</button>
+          <button id="lensTerminal"><i data-i="terminal"></i>원본 터미널</button>
+          <button id="lensPolicy"><i data-i="settings"></i>개입 설정</button>
+        </div>
+      </div>
+      <div class="lens-layout">
+        <aside class="lens-index">
+          <div class="lens-label"><i data-i="route"></i>진행 위치</div>
+          <div id="lensPath"></div>
+          <div class="lens-separator"></div>
+          <div class="lens-label"><i data-i="stack"></i>출력 분류</div>
+          <div id="lensList"></div>
+          <div id="lensOther"></div>
+        </aside>
+        <section class="lens-center">
+          <div class="lens-tools">
+            <strong>구조화 출력</strong><span id="groupTotal"></span>
+            <div class="space"></div>
+            <div class="lens-search">
+              <i data-i="search"></i
+              ><input
+                id="findText"
+                type="search"
+                placeholder="출력에서 검색"
+                aria-label="출력에서 검색"
+              />
+            </div>
+            <button id="foldGroups" class="tiny">모두 펼치기</button>
+          </div>
+          <div id="lensRibbon"></div>
+          <div id="lensStream" tabindex="0" aria-label="터미널 출력 그룹"></div>
+          <div class="lens-tail">
+            <div class="row">
+              <b id="tailLight"></b><strong>최근 출력</strong><span id="liveNote"></span>
+              <div class="space"></div>
+              <button id="frames" class="tiny" title="메모리에 남은 최근 화면">
+                <i data-i="clock"></i>이전 화면
+              </button>
+              <button id="freezeTail" class="tiny">화면 고정</button>
+              <button
+                id="clearScreen"
+                class="icon"
+                title="재구성 화면 비우기"
+                aria-label="재구성 화면 비우기"
+              >
+                <i data-i="x"></i>
+              </button>
+            </div>
+            <div id="tailRows" class="mono"></div>
+          </div>
+        </section>
+        <aside class="lens-insight">
+          <div class="lens-tools">
+            <i data-i="pulse"></i><strong>현시점 브리핑</strong>
+            <div class="space"></div>
+            <button
+              id="lensRefresh"
+              title="로컬 브리핑 갱신"
+              aria-label="로컬 브리핑 갱신"
+              class="icon"
+            >
+              <i data-i="refresh"></i>
+            </button>
+          </div>
+          <div id="lensBrief"></div>
+          <div id="lensActions"></div>
+        </aside>
       </div>
     </section>
     <section id="board" hidden>
@@ -163,11 +251,11 @@
           </div>
           <div id="prompt" hidden>
             <span>❯</span
-            ><input id="demoInput" placeholder="예시 명령 입력  ·  /help" autocomplete="off" /><button
-              id="demoSubmit"
-              class="icon"
-              title="예시 명령 실행"
-            >
+            ><input
+              id="demoInput"
+              placeholder="예시 명령 입력  ·  /help"
+              autocomplete="off"
+            /><button id="demoSubmit" class="icon" title="예시 명령 실행">
               <i data-i="arrow"></i>
             </button>
           </div>
@@ -197,7 +285,8 @@
               <h2>독립 브라우저</h2>
               <p id="browserHint">
                 HTTPS 주소를 입력하고 열기를 누르세요.<br />터미널과 분리된 임시 세션이며 파일
-                다운로드와 팝업은 차단됩니다.
+                다운로드와 팝업은 차단됩니다. 문서의 텍스트를 선택하고 우클릭하면 세션 흐름으로
+                가져올 수 있습니다.
               </p>
             </div>
           </div>
@@ -212,6 +301,9 @@
           <span id="live"></span>
         </div>
         <section id="brief"></section>
+        <button id="briefJump" hidden>
+          <i data-i="pulse"></i><span id="briefLabel"></span><i data-i="chevron"></i>
+        </button>
         <div class="sidehead">
           <span>최근 이벤트</span><button class="text" id="all">전체 보기</button>
         </div>
@@ -222,7 +314,7 @@
     <footer>
       <span id="signal"><b class="dot"></b> 로컬</span><span id="signalText"></span>
       <div class="space"></div>
-      <span id="cli"></span><span class="mono">Weave 0.2.0</span>
+      <span id="cli"></span><span class="mono">Weave 0.3.0</span>
     </footer>
     <dialog id="dialog">
       <div class="dialog-title">
@@ -239,7 +331,9 @@
     <script src="demo.js"></script>
     <script src="flow.js"></script>
     <script src="scenario.js"></script>
+    <script src="lens.js"></script>
     <script src="app.js"></script>
+    <script src="monitor.js"></script>
     <script src="board.js"></script>
   </body>
 </html>

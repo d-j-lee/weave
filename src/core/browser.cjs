@@ -1,5 +1,5 @@
 'use strict';
-const { WebContentsView, session } = require('electron');
+const { WebContentsView, session, Menu } = require('electron');
 const { url, check } = require('./policy.cjs');
 class Reader {
   constructor(win, send) {
@@ -34,6 +34,42 @@ class Reader {
       },
     });
     const wc = this.view.webContents;
+    wc.on('context-menu', (_event, params) => {
+      if (
+        !this.visible ||
+        this.view?.webContents !== wc ||
+        params.isEditable ||
+        !params.selectionText?.trim()
+      )
+        return;
+      const page = wc.getURL();
+      if (params.frameURL && params.frameURL !== page) return;
+      let origin;
+      try {
+        origin = new URL(url(page)).origin;
+      } catch {
+        return;
+      }
+      const quote = require('./lens.js').safe(params.selectionText, 1200);
+      if (!quote) return;
+      Menu.buildFromTemplate([
+        { role: 'copy' },
+        { type: 'separator' },
+        {
+          label: '세션 흐름에 선택문 가져오기',
+          click: () => {
+            if (
+              !this.visible ||
+              this.view?.webContents !== wc ||
+              wc.isDestroyed() ||
+              wc.getURL() !== page
+            )
+              return;
+            this.send('reference', { origin, quote });
+          },
+        },
+      ]).popup({ window: this.win });
+    });
     wc.setWindowOpenHandler(() => ({ action: 'deny' }));
     const allowed = (event, target) => {
       try {

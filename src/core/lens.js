@@ -1,0 +1,350 @@
+// The screen is a reading aid only. Neither permission nor tool completion is inferred from text.
+(function (root, build) {
+  const lib = build();
+  if (typeof module === 'object' && module.exports) module.exports = lib;
+  else root.WeaveLens = lib;
+})(globalThis, () => {
+  'use strict';
+  const defaults = () => ({ mode: 'suggest', trigger: 'risk', direction: '' });
+  const safe = (s, n = 200) =>
+    String(s || '')
+      .replace(/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, ' ')
+      .trim()
+      .slice(0, n);
+  function policy(p) {
+    if (
+      !p ||
+      !['watch', 'suggest', 'prepare'].includes(p.mode) ||
+      !['risk', 'edit', 'turn'].includes(p.trigger) ||
+      typeof p.direction !== 'string' ||
+      p.direction.length > 600
+    )
+      throw Error('개입 설정을 확인하세요.');
+    return { mode: p.mode, trigger: p.trigger, direction: safe(p.direction, 600) };
+  }
+  const editTools = ['Edit', 'Write', 'NotebookEdit', 'MultiEdit'];
+  function signal(events) {
+    const main = events.filter((e) => !e.nested);
+    const last = main.findLastIndex((e) =>
+      ['Started', 'SessionStart', 'UserPromptSubmit', 'SessionEnd', 'Closed', 'Exited'].includes(
+        e.kind
+      )
+    );
+    const slice = main.slice(Math.max(0, last));
+    const first = slice[0]?.kind;
+    const steps = slice.filter((e) => ['PostToolUse', 'PostToolUseFailure'].includes(e.kind));
+    const fails = slice.filter((e) => ['StopFailure', 'PostToolUseFailure'].includes(e.kind));
+    return {
+      turn: first === 'UserPromptSubmit' ? slice[0].seq : null,
+      steps: steps.length,
+      edits: steps.filter((e) => e.kind === 'PostToolUse' && editTools.includes(e.tool)).length,
+      failures: fails.length,
+      lastTool: steps.at(-1)?.tool || '',
+      stopped: slice.some((e) => e.kind === 'Stop'),
+    };
+  }
+  function matches(p, f) {
+    return p.trigger === 'turn' || (p.trigger === 'edit' ? f.edits > 0 : f.failures > 0);
+  }
+  function abstain(p) {
+    return /개입\s*(?:하지\s*마|하지\s*않|금지|없이)|관찰만|알림만|자동\s*(?:조치|개입|실행|제안)\s*금지|do not intervene|observe only|no intervention/i.test(
+      p.direction
+    );
+  }
+  const types = {
+    ask: ['요청', 'arrow', '#b9a5ff'],
+    read: ['탐색', 'search', '#87b8ff'],
+    edit: ['수정', 'pen', '#72e0c0'],
+    test: ['검증', 'test', '#efc277'],
+    fail: ['오류', 'alert', '#ff9b8c'],
+    run: ['실행', 'terminal', '#86c9ff'],
+    reply: ['응답', 'review', '#b2bcca'],
+    screen: ['화면', 'stack', '#b8abc9'],
+  };
+  const mutedHeading = /^[\s│└┌─⎿╰├⏺●✻✽✳✢*•↳]+/u;
+  const clean = (s) => s.replace(mutedHeading, '').trim();
+  function failed(s) {
+    const q = clean(s);
+    return (
+      !/^(?:0\s+(?:failed|errors?)\b|(?:fail(?:ed)?|errors?)\s*[:=]?\s*0\b)/i.test(q) &&
+      /^(?:❌|✖|×\s|FAIL(?:ED|URE)?\b|(?:[a-z]+)?Error\b|Traceback\b|Exception\b|panic:|fatal:|오류(?:\s|$)|실패(?:\s|$)|[1-9]\d* (?:failed|errors?)\b|not ok\b|exit (?:code|status) [1-9])/i.test(
+        q
+      )
+    );
+  }
+  const passed = (s) => /^(?:✓|✔|PASS(?:ED)?\b|\d+ passed\b|ok \d+|성공\b|통과\b)/i.test(clean(s));
+  function classify(line) {
+    const t = line.trim(),
+      q = clean(line);
+    if (/^[❯›]\s*\S/.test(t) || /^>\s+\S/.test(t)) return 'ask';
+    if (failed(line)) return 'fail';
+    if (/^(Read|Grep|Search|Glob|WebSearch|WebFetch|Explore|List|LS)\s*[(（]/i.test(q))
+      return 'read';
+    if (
+      /^(Edit|Write|Update|MultiEdit|NotebookEdit|Create|Patch|Delete)\s*[(（]/i.test(q) ||
+      /^diff --git |^@@ /.test(q)
+    )
+      return 'edit';
+    if (/^(?:Bash|PowerShell|Run|Shell|Terminal)\s*[(（]|^[$]\s|^PS [A-Z]:\\/i.test(q))
+      return /\b(?:test|tests|pytest|jest|vitest|check|lint|build|tsc|compile|verify)\b/i.test(q)
+        ? 'test'
+        : 'run';
+    if (
+      passed(q) ||
+      /^(?:npm test|node --test|pytest|go test|dotnet test|cargo test|테스트 결과)/i.test(q)
+    )
+      return 'test';
+    if (/^[●⏺]\s/.test(t)) return 'reply';
+    return '';
+  }
+  function shade(line) {
+    if (failed(line)) return 'neg';
+    if (passed(line)) return 'pos';
+    const t = line.replace(/^[\s│└⎿]+/, '');
+    if (/^\+(?!\+)/.test(t)) return 'add';
+    if (/^[-−](?!-)/.test(t)) return 'del';
+    if (/^(?:warn(?:ing)?\b|경고|⚠)/i.test(t)) return 'warn';
+    return '';
+  }
+  // Read the xterm screen after parsing VT, including wrapped logical lines and active alternate buffer.
+  function screen(buffer, maxRows = 6500, maxChars = 500000) {
+    let lines = [],
+      size = 0,
+      i = buffer.length - 1,
+      partial = '',
+      wrap = false;
+    const floor = Math.max(0, buffer.length - maxRows);
+    for (; i >= floor; i--) {
+      const row = buffer.getLine(i);
+      if (!row) continue;
+      const text = row.translateToString(!wrap);
+      size += text.length;
+      partial = text + partial;
+      wrap = row.isWrapped;
+      if (!wrap || partial.length > 8192) {
+        lines.push(partial);
+        partial = '';
+      }
+      if (size >= maxChars) {
+        i--;
+        break;
+      }
+    }
+    if (partial) lines.push(partial);
+    lines.reverse();
+    while (lines.length && !lines.at(-1).trim()) lines.pop();
+    return { lines, type: buffer.type, truncated: i >= 0, offset: i + 1 };
+  }
+  function measurement(lines) {
+    // Only adjacent, labeled, finite nonnegative values from the same assertion are comparable.
+    for (let i = lines.length - 1; i > 0; i--) {
+      const received = /^(?:Received|Actual|실제값?)\s*[:=]?\s*(\d{1,12}(?:\.\d{1,5})?)\s*$/i.exec(
+        clean(lines[i])
+      );
+      if (!received) continue;
+      const expected = /^(?:Expected|기대값?)\s*[:=]?\s*(\d{1,12}(?:\.\d{1,5})?)\s*$/i.exec(
+        clean(lines[i - 1])
+      );
+      if (expected) return { expected: Number(expected[1]), received: Number(received[1]) };
+    }
+    return null;
+  }
+  function digest(lines, type = 'normal') {
+    const out = [];
+    let g = null,
+      turn = 0;
+    for (let i = 0; i < lines.length; i++) {
+      const l = lines[i].replace(/[\u202a-\u202e\u2066-\u2069]/g, '');
+      if (!l.trim()) {
+        if (g && g.lines.at(-1)?.trim()) g.lines.push('');
+        continue;
+      }
+      let k = classify(l);
+      if (k === 'ask') turn++;
+      if (k === 'fail' && ['test', 'run', 'fail'].includes(g?.kind)) k = '';
+      if (k === 'test' && passed(l) && g?.kind === 'test') k = '';
+      if (!k && !g) k = type === 'alternate' ? 'screen' : 'reply';
+      const same = k && g?.kind === k && ['read', 'edit'].includes(k);
+      if ((k && !same) || g.lines.length >= 120) {
+        g = {
+          id: i + 1,
+          kind: k || g.kind,
+          lines: [],
+          turn,
+          hits: 0,
+          pass: 0,
+          add: 0,
+          del: 0,
+          fail: '',
+          title: '',
+        };
+        out.push(g);
+      }
+      g.lines.push(l);
+      const tone = shade(l);
+      if (tone === 'neg') {
+        g.hits++;
+        if (!g.fail) g.fail = clean(l);
+      }
+      if (tone === 'pos') g.pass++;
+      if (tone === 'add') g.add++;
+      if (tone === 'del') g.del++;
+    }
+    for (const el of out) {
+      if (!el.lines.at(-1)) el.lines.pop();
+      if (el.hits || el.pass) el.values = measurement(el.lines);
+      const progress = el.lines.at(-1)?.match(/(?:^|\s)(100|\d{1,2})%(?:\s|$)/);
+      if (progress) el.progress = Number(progress[1]);
+      const first = clean(el.lines[0]).replace(/^[›❯>]\s*/, '');
+      el.title = (el.fail || first).slice(0, 180);
+      const tools = el.lines
+        .map(
+          (l) =>
+            clean(l).match(
+              /^(?:Read|Grep|Glob|Search|Edit|Write|Update|Create|Patch)\(([^)]{1,120})\)/i
+            )?.[1]
+        )
+        .filter(Boolean);
+      if (tools.length)
+        el.title =
+          (el.kind === 'read' ? '살펴본 대상' : '변경 대상') +
+          ' · ' +
+          tools[0] +
+          (tools.length > 1 ? ' 외 ' + (tools.length - 1) + '건' : '');
+      if (el.kind === 'test' || el.kind === 'run')
+        el.title = first.replace(/^(?:Bash|PowerShell|Run|Shell)\((.+)\)$/i, '$1');
+      el.hint = (
+        el.fail ||
+        el.lines
+          .slice(1)
+          .map(clean)
+          .find((x) => x && /(?:passed|failed|성공|실패|확인|필요|검증|요청)/i.test(x)) ||
+        ''
+      ).slice(0, 150);
+      if (el.hint === el.title) el.hint = '';
+    }
+    return out;
+  }
+  function priority(text) {
+    if (/보안|인증|권한|security|secret|취약/i.test(text))
+      return ['보안', '권한 경계와 민감 정보 노출 가능성을 먼저 점검하세요.'];
+    if (/동시|경합|중복|race|병렬|재시도|멱등/i.test(text))
+      return [
+        '동시성',
+        '같은 키로 요청을 겹쳐 보내고 실제 호출 횟수와 실패 후 재시도를 확인하세요.',
+      ];
+    if (/지연|성능|latency|속도|병목/i.test(text))
+      return ['성능', '같은 입력에서 변경 전후 지연과 처리량을 비교하세요.'];
+    if (/비용|토큰|예산|budget/i.test(text))
+      return ['비용', '추가 호출 전에 현재까지의 근거와 남은 비용부터 비교하세요.'];
+    if (/테스트|회귀|검증|test/i.test(text))
+      return ['검증', '실패하는 최소 사례를 고정한 뒤 같은 조건으로 다시 검증하세요.'];
+    return ['작업 범위', '목표와 실제 변경 범위를 대조하고 확인하지 못한 조건을 구분하세요.'];
+  }
+  function assess(s, groups, p, changed = 0) {
+    const f = signal(s.events || []),
+      active = s.active,
+      approval = active && s.phase === 'approval';
+    const lastAsk = groups.findLastIndex((g) => g.kind === 'ask');
+    const visible = groups.slice(Math.max(0, lastAsk));
+    const problem = visible.findLast((g) => g.hits);
+    const test = visible.findLast((g) => g.kind === 'test');
+    const edit = visible.findLast((g) => g.kind === 'edit');
+    const [focus, tip] = priority(p.direction || s.goal);
+    const hasRisk = f.failures > 0 || !!problem || s.phase === 'failed';
+    let title,
+      detail,
+      action,
+      alt,
+      target = visible.at(-1),
+      code = 'quiet';
+    if (!active) {
+      title = '핵심 세션이 열려 있지 않습니다';
+      detail = '세션을 시작하면 이 화면에서 최근 출력과 도구 흐름을 함께 볼 수 있습니다.';
+      action = '작업 공간에서 새 세션을 시작하세요.';
+      alt = '이전 기록과 Git 변경부터 확인해도 됩니다.';
+    } else if (approval) {
+      code = 'hold';
+      title = '권한 요청을 직접 확인하세요';
+      detail = 'Claude Code가 권한을 요청했습니다. 실행 범위는 원본 터미널에서 확인할 수 있습니다.';
+      action = '검토 전까지 자동 조치를 보류합니다.';
+      alt = '요청을 거부하고 더 좁은 범위의 작업을 지시할 수 있습니다.';
+    } else if (hasRisk) {
+      code = 'risk';
+      target = problem || test || target;
+      title =
+        problem?.values && problem.values.expected !== problem.values.received
+          ? '기대값과 실제값이 다릅니다'
+          : problem
+            ? '오류로 보이는 출력이 있습니다'
+            : '실패 이벤트가 관찰됐습니다';
+      detail = problem
+        ? '출력 단서 · ' + problem.fail.slice(0, 180)
+        : '이 턴의 도구 실패 또는 중단 이벤트를 확인하세요.';
+      action = tip;
+      alt = '수정을 보류하고 재현 조건과 예상 결과만 먼저 정리하세요.';
+    } else if ((edit || f.edits || changed) && (!test || !test.pass || test.id < (edit?.id || 0))) {
+      code = 'check';
+      title = '변경 이후 검증 근거가 부족합니다';
+      detail =
+        '최근 출력에서 변경 뒤의 성공 표시를 찾지 못했습니다. 다른 창의 실행 여부는 알 수 없습니다.';
+      target = edit || target;
+      action = tip;
+      alt = '코드 변경을 멈추고 독립적인 테스트 설계를 요청하세요.';
+    } else if (test?.pass) {
+      code = 'check';
+      title = '성공 표시와 검증 범위를 대조하세요';
+      target = test;
+      detail =
+        '출력 단서 · ' +
+        clean(test.lines.find(passed) || '').slice(0, 130) +
+        ' · 실행 결과를 독립 확인하지 않았습니다.';
+      action = tip;
+      alt = '추가 작업 없이 미확인 조건을 판단 기록으로 남길 수 있습니다.';
+    } else {
+      title = s.phase === 'busy' ? '작업이 진행 중입니다' : '다음 지시를 준비할 수 있습니다';
+      detail = '진행 단계와 도구 사용을 기준으로 요약합니다.';
+      action = tip;
+      alt = '현 상태를 유지하고 다음 턴을 기다리세요.';
+    }
+    const hold =
+      abstain(p) ||
+      !active ||
+      approval ||
+      p.mode === 'watch' ||
+      s.phase === 'failed' ||
+      s.phase === 'ending';
+    const ready = s.phase === 'ready' && s.seen && !!f.turn && f.stopped;
+    const auto =
+      p.mode === 'prepare' &&
+      !hold &&
+      ready &&
+      (matches(p, f) || (p.trigger === 'risk' && hasRisk));
+    const draft = [
+      p.direction,
+      action,
+      hasRisk
+        ? '실패의 원인과 근거, 다음 검증 방법을 구분해 보고해 주세요.'
+        : '확인한 내용과 미검증 항목을 따로 보고해 주세요.',
+    ]
+      .filter(Boolean)
+      .join(' ')
+      .slice(0, 790);
+    return {
+      code,
+      title,
+      detail,
+      action,
+      alt,
+      auto,
+      hold,
+      ready,
+      focus,
+      draft,
+      target: target?.id,
+      values: target?.values,
+      f,
+    };
+  }
+  return { defaults, policy, signal, matches, abstain, types, screen, digest, assess, shade, safe };
+});

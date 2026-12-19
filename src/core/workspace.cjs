@@ -9,7 +9,17 @@ const { config, EVENTS } = require('./hook.cjs');
 const git = require('./git.cjs');
 const roleNames = { map: '구조 탐색', review: '코드 검토', test: '테스트 설계' };
 class Workspace {
-  constructor({ cwd, base, bin, cap, send, ptyFactory, childFactory = spawn }) {
+  constructor({
+    cwd,
+    base,
+    bin,
+    cap,
+    send,
+    ptyFactory,
+    childFactory = spawn,
+    coachStore,
+    coachInvoke,
+  }) {
     this.cwd = cwd;
     this.bin = bin;
     this.cap = cap;
@@ -18,6 +28,7 @@ class Workspace {
     this.ptyFactory = ptyFactory;
     this.childFactory = childFactory;
     this.journal = new Journal(path.join(base, 'history'), cwd);
+    this.coach = new (require('./coach.cjs').Coach)(this, coachStore, coachInvoke);
     this.auto = new ReviewWindow();
     this.helpers = new Map();
     this.batch = new (require('./batch.cjs').Batch)(this);
@@ -34,7 +45,10 @@ class Workspace {
   }
   get active() {
     return (
-      this.batch.active || !!this.pty || [...this.helpers.values()].some((h) => h.status === 'running')
+      this.coach.busy ||
+      this.batch.active ||
+      !!this.pty ||
+      [...this.helpers.values()].some((h) => h.status === 'running')
     );
   }
   snapshot() {
@@ -43,6 +57,7 @@ class Workspace {
       name: path.basename(this.cwd) || this.cwd,
       pilot: this.pilot,
       ...this.journal.data,
+      coach: this.coach.snapshot(),
       active: !!this.pty,
       armed: this.auto.armed,
       remaining: this.auto.remaining,
@@ -67,6 +82,7 @@ class Workspace {
   }
   drain() {
     if (!this.inbox) return;
+    this.coach.tick();
     if (this.auto.expired()) {
       this.auto.set(false);
       this.record('Disarmed');
@@ -105,6 +121,7 @@ class Workspace {
             }[e.kind] || this.phase;
         const trigger = this.auto.observe(e);
         this.record(e.kind, e);
+        this.coach.observe(e);
         if (trigger && !this.closing)
           this.review(
             'review',
@@ -166,6 +183,7 @@ class Workspace {
         this.cleanup();
         this.pty = null;
         this.auto.set(false);
+        this.coach.end();
         this.phase = 'idle';
         if (exitCode !== 0 && !this.stopped)
           this.problem = 'Claude Code가 종료되었습니다. 종료 코드 ' + exitCode;
@@ -177,6 +195,7 @@ class Workspace {
       this.pending = id;
       if (this.inbox) this.interval = setInterval(() => this.drain(), 350);
       else this.journal.set({ session: id });
+      this.coach.started();
       this.record('Started');
     } catch (err) {
       this.kill();
@@ -186,6 +205,7 @@ class Workspace {
   }
   kill() {
     this.closing = true;
+    this.coach.end();
     this.stopped = true;
     this.auto.set(false);
     this.pty?.kill();
@@ -207,7 +227,7 @@ class Workspace {
     this.auto.set(enabled, count);
     this.record(enabled ? 'Armed' : 'Disarmed');
   }
-  async review(role, request, automatic = false) {
+  async review(role, request, automatic = false, valid = null) {
     check(!this.batch.locked, '패치 적용 중입니다.');
     check(this.cap.review, '현재 Claude Code에서는 제한 모드를 확인하지 못했습니다.');
     check(Object.hasOwn(roleNames, role), '알 수 없는 역할입니다.');
@@ -248,6 +268,13 @@ class Workspace {
     try {
       const { files } = await git.status(this.bin.git, this.cwd);
       if (h.status !== 'running' || this.disposed) return id;
+      if (valid) {
+        this.drain();
+        if (!valid()) {
+          done('cancelled', '세션 상태가 바뀌어 후속 조사를 취소했습니다.');
+          return id;
+        }
+      }
       const prompt = reviewPrompt(role, request, files);
       const proc = this.childFactory(this.bin.claude, reviewArgs(), {
         cwd: this.cwd,

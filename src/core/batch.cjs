@@ -359,7 +359,9 @@ class Batch {
     );
     check(r.verdict === 'clear' && r.applied === reverse, '검토 중인 변경안은 적용할 수 없습니다.');
     check(
-      !this.ws.pty && ![...this.ws.helpers.values()].some((h) => h.status === 'running'),
+      !this.ws.pty &&
+        !this.ws.coach?.busy &&
+        ![...this.ws.helpers.values()].some((h) => h.status === 'running'),
       '실행 중인 세션과 보조 작업을 먼저 종료하세요.'
     );
     this.locked = true;

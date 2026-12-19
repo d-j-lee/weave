@@ -1,6 +1,5 @@
 // Real Git, native views, sandboxed renderers and IPC. No live agent or account.
 'use strict';
-const { app, BaseWindow, dialog } = require('electron');
 const assert = require('node:assert/strict');
 const { execFileSync, spawnSync } = require('node:child_process');
 const { randomUUID } = require('node:crypto');
@@ -11,12 +10,13 @@ const { setTimeout: wait } = require('node:timers/promises');
 
 // Chromium may flush its cache after the quit event. Keep the fixture owner
 // outside the app process, and detect a premature exit even with status zero.
-if (!process.env.WEAVE_SESSIONS_ROOT) {
+// Run the supervisor in Node. A second Electron instance can block on a
+// Windows dialog before it has flushed the child failure or exited.
+if (!process.versions.electron) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'Weave 병렬 '));
   const flags = process.platform === 'linux' ? ['--ozone-platform=headless', '--disable-gpu'] : [];
-  let code = 1;
   try {
-    const child = spawnSync(process.execPath, [...flags, __filename], {
+    const child = spawnSync(require('electron'), [...flags, __filename], {
       env: { ...process.env, WEAVE_SESSIONS_ROOT: tmp },
       stdio: 'inherit',
       timeout: 100000,
@@ -24,15 +24,15 @@ if (!process.env.WEAVE_SESSIONS_ROOT) {
     if (child.error) throw child.error;
     assert.equal(child.status, 0, 'Electron session test process failed');
     assert(fs.existsSync(path.join(tmp, 'passed')), 'App quit before checks finished');
-    code = 0;
-  } catch (error) {
-    console.error(error);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5 });
   }
-  app.exit(code);
   return;
 }
+const { app, BaseWindow, dialog } = require('electron');
+process.on('uncaughtException', fail);
+process.on('unhandledRejection', fail);
+console.log('Session checks starting in Electron', process.versions.electron);
 const dir = fs.realpathSync(process.env.WEAVE_SESSIONS_ROOT);
 const project = path.join(dir, '결제 서비스');
 const profile = path.join(dir, 'profile');
@@ -317,6 +317,7 @@ async function createParallel(win) {
   fs.writeFileSync(path.join(project, shared), 'base');
   git(project, 'add', '--', shared);
   git(project, 'commit', '-m', 'base');
+  console.log('Session repository initialized');
   const head = git(project, 'rev-parse', 'HEAD');
   fs.writeFileSync(path.join(project, shared), 'private-source');
   fs.writeFileSync(path.join(project, extra), 'private-extra');
@@ -332,6 +333,7 @@ async function createParallel(win) {
   answer = 0;
   await assert.rejects(call(main, 'forkWork', { ...fork, cwd: project }));
   assert.equal(prompts.length, 1);
+  console.log('Session source opened');
   await openDesk(main);
   assert.equal(await js(main, "document.querySelector('.sessionForm select').value"), 'claude');
   await js(

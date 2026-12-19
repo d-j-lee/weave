@@ -19,7 +19,7 @@
     "pack:win": "node tools/package.cjs",
     "test:startup": "electron tools/startup-test.cjs",
     "test:public": "node tools/public-test.cjs",
-    "test:sessions": "electron tools/sessions-test.cjs",
+    "test:sessions": "node tools/sessions-test.cjs",
     "test:recent": "electron tools/recent-test.cjs",
     "test:ui": "electron tools/ui-test.cjs"
   },

@@ -26,12 +26,7 @@ let recents,
   diagnosing = false,
   opening = false;
 const { Routing } = require('./core/routing.cjs');
-const profileMeters = new Map();
-function meterFor(route) {
-  const id = route.meterKey();
-  if (!profileMeters.has(id)) profileMeters.set(id, new (require('./core/meter.cjs').Meter)());
-  return profileMeters.get(id);
-}
+const profileMeters = new (require('./core/profile-meters.cjs').ProfileMeters)();
 const codexMeter = new (require('./core/meter.cjs').Meter)('codex');
 const origin = 'weave://desk/';
 const assets = {
@@ -439,7 +434,7 @@ async function open(slot, pilot, saved, fork) {
       base: app.getPath('userData'),
       cipher: safeStorage,
       routing,
-      meter: meterFor(routing),
+      meter: profileMeters.get(routing),
       codexMeter,
       isCurrent: () => foreground(dest),
       isForeground: () => foreground(dest) && owner(dest).isFocused(),
@@ -463,8 +458,8 @@ async function open(slot, pilot, saved, fork) {
     }
     if (!routing.broken && routing.settings.scope !== 'unset') {
       const target = dest.ws;
-      void routing
-        .refresh()
+      void profileMeters
+        .refresh(target, { initial: true })
         .catch(() => {})
         .finally(() => {
           if (!target.disposed) target.update();
@@ -681,9 +676,11 @@ async function handle(slot, key, arg) {
   switch (key) {
     case 'routeProbe': {
       check(arg === undefined);
-      await ws.routing.refresh();
-      check(!ws.disposed);
-      ws.update();
+      try {
+        await profileMeters.refresh(ws);
+      } finally {
+        ws.update();
+      }
       return ws.routing.snapshot(ws.active || !!ws.coach.arm || !!ws.auto.armed);
     }
     case 'routeSave': {
@@ -726,17 +723,19 @@ async function handle(slot, key, arg) {
         personal
           ? '개인 Codex에서 프로젝트 전체를 열고 직접 대화할 수 있습니다. 회사 자료가 포함된 폴더는 개인으로 지정하지 마세요.'
           : arg.scope === 'work'
-            ? 'Codex 직접 대화를 차단합니다. 공유를 검토한 독립 작업만 Claude의 배정 확인 후 전달합니다.'
+            ? '회사 내부 업무는 회사 Claude에서만 진행합니다. 개인 Gmail Claude와 개인 Codex는 따로 검토한 공유 작업만 받습니다.'
             : 'Codex 직접 대화와 협업을 보류합니다.',
-        'Claude 설정 폴더 변경 시 이전 Claude 대화의 이어가기를 해제합니다. 업무 범위, 설정 폴더와 도메인을 이 PC에 암호화해 저장합니다.',
+        'Claude 설정 폴더, 업무 구분 또는 회사 도메인이 바뀌면 이전 Claude 대화의 이어가기를 해제합니다. 업무 구분, 설정 폴더와 도메인을 이 PC에 암호화해 저장합니다.',
       ].join('\n\n');
       if (!ask('이 프로젝트의 계정 설정을 저장할까요?', detail, '설정 저장')) return null;
       check(isFront() && !ws.active && !opening);
       route.busy = opening = true;
       try {
+        const previous = route.settings;
         await route.save({ scope: arg.scope, domain, profile });
-        if (was !== route.meterKey()) ws.replaceClaudeMeter(meterFor(route));
-        await route.refresh();
+        await profileMeters.refresh(ws, {
+          reset: was !== route.meterKey() || previous.scope !== arg.scope || previous.domain !== domain,
+        });
       } finally {
         opening = route.busy = false;
         ws.update();
@@ -793,6 +792,13 @@ async function handle(slot, key, arg) {
           (ws.provider === 'codex' || info.hooks),
         'Windows용 Claude Code와 Hooks가 필요합니다.'
       );
+      if (ws.provider === 'claude') {
+        const proc = ws.pty;
+        const authority = ws.privateGrant();
+        await ws.verifyClaude(authority);
+        check(isFront() && proc && ws.pty === proc, '현재 Claude 대화에서 다시 요청하세요.');
+        ws.routing.assert(authority);
+      }
       ws.drain();
       return ws.flight.arm(arg, (plan, view, goal) =>
         ask(
@@ -955,14 +961,15 @@ async function handle(slot, key, arg) {
                     ? '회사 업무 · 독립 작업만 공유합니다.'
                     : '개인 프로젝트 · 일반 협업',
                   'Claude 계정 · ' + (plan.actor === 'company' ? '회사' : '개인 Gmail'),
-                  '목표 · ' + plan.goal,
-                  '제약 · ' + (plan.rules || '없음'),
+                  ...(plan.unit === 'shared' && plan.actor === 'personal'
+                    ? ['개인 Claude와 Codex에 내부 목표·제약을 보내지 않습니다.']
+                    : ['Claude 목표 · ' + plan.goal, '제약 · ' + (plan.rules || '없음')]),
                   ...(plan.feedback ? ['추가 지시 · ' + plan.feedback] : []),
-                  ...(plan.unit === 'shared' ? ['Codex 공개 지시 · ' + plan.brief] : []),
+                  ...(plan.unit === 'shared' ? ['공개 지시 · ' + plan.brief] : []),
                   snap.files.map((f) => f.name).join('\n'),
                   snap.bytes +
                     (plan.unit === 'shared'
-                      ? ' bytes · Claude에는 목표와 제약, 공개 지시, 파일을 보냅니다. 개인 Codex에는 공개 지시와 선택한 파일만 보냅니다. 검토자는 전체 변경 파일과 편집을 봅니다. 승인되지 않은 회사 정보가 있으면 취소하세요.'
+                      ? ' bytes · 두 서비스에 공개 지시와 선택 파일을 전송합니다. 검토자는 전체 변경 파일과 편집을 보고 Claude는 검토 결과까지 받습니다. 승인되지 않은 회사 정보가 있으면 취소하세요.'
                       : ' bytes · 선택한 파일 전체와 목표, 제약, 수정 지시를 두 서비스에 전송합니다. 각 서비스에 다른 서비스의 결과와 변경안도 전달됩니다. 조직의 반출 정책과 기밀을 확인하세요.'),
                   'Codex 구현 최대 ' + plan.builders + '세션 · 코드 검토 1세션 · 테스트 검토 1세션',
                   'Claude Code 최대 ' +
@@ -1090,6 +1097,7 @@ async function handle(slot, key, arg) {
       return recall.load(ws.archive, safeStorage);
     case 'draft': {
       ws.drain();
+      const proc = ws.pty;
       const before = ws.journal.data.seq;
       const draft = text(arg, 800).replace(/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, ' ');
       check(ws.pty && ws.phase === 'ready' && draft, '핵심 세션에서 입력 대기 상태를 확인하세요.');
@@ -1101,9 +1109,18 @@ async function handle(slot, key, arg) {
         )
       )
         return false;
+      if (ws.provider === 'claude') {
+        const authority = ws.privateGrant();
+        await ws.verifyClaude(authority);
+        ws.routing.assert(authority);
+      }
       ws.drain();
       check(
-        ws.phase === 'ready' && ws.journal.data.seq === before && !ws.closing,
+        isFront() &&
+          proc === ws.pty &&
+          ws.phase === 'ready' &&
+          ws.journal.data.seq === before &&
+          !ws.closing,
         '세션 상태가 변했습니다. 다시 확인하세요.'
       );
       if (ws.provider === 'codex') return '검토 메모 · ' + draft;
@@ -1126,7 +1143,7 @@ async function handle(slot, key, arg) {
       return git.diff(bin.git, ws.cwd, text(arg, 2048));
     case 'start':
       check(process.platform === 'win32' && process.arch === 'x64', 'Windows x64 환경이 필요합니다.');
-      return ws.start(arg);
+      return ws.startChecked(arg, isFront);
     case 'stop':
       if (
         ws.pty &&
@@ -1226,7 +1243,7 @@ async function handle(slot, key, arg) {
         } finally {
           ws.routing.busy = false;
         }
-        ws.meters.claude = meterFor(ws.routing);
+        ws.meters.claude = profileMeters.get(ws.routing);
         ws.forgetProfiles();
         ws.recovery.remove();
         ws.validation.reset();

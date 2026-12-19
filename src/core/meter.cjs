@@ -3,6 +3,43 @@ const R = require('./runway.js');
 const { check } = require('./policy.cjs');
 // Even the cheapest such calls together cover 100% of the newly observed period.
 const deferredLimit = Math.ceil(100 / Math.min(...Object.values(R.costs).flat()));
+const holdLifetime = 10 * 60000;
+const invalidHold = '협업 한도 보호 시간이 지났거나 배정이 바뀌었습니다. 다시 확인하세요.';
+// A hold belongs to the two meter instances, not a project name, account label or UI ID.
+// Neither a held call nor a release is a provider observation or a dispatch.
+function holdDelegation(meters, counts, reserve, now = Date.now()) {
+  check(Number.isSafeInteger(now) && Number.isInteger(reserve) && reserve >= 5 && reserve <= 50);
+  const entries = ['claude', 'codex'].map((provider) => {
+    const m = meters[provider],
+      calls = counts[provider];
+    check(m instanceof Meter && m.provider === provider && Number.isSafeInteger(calls) && calls > 0);
+    m.expire(now);
+    return [m, { calls, reserve, start: now, until: now + holdLifetime }];
+  });
+  // Check and publish all claims synchronously before invoking any observer.
+  for (const [m, item] of entries)
+    check(
+      R.fitsDelegation(m.view(reserve, now), item.calls),
+      (m.provider === 'claude' ? 'Claude Code' : 'Codex') +
+        ' · 구현부터 종합 판단까지 필요한 구독 여유가 부족합니다.'
+    );
+  const hold = Object.freeze({
+    release() {
+      clearTimeout(timer);
+      const changed = entries.filter(([m]) => m.holds.delete(hold));
+      for (const [m] of changed) m.notify();
+    },
+  });
+  const timer = setTimeout(hold.release, holdLifetime).unref();
+  for (const [m, item] of entries) m.holds.set(hold, item);
+  try {
+    for (const [m] of entries) m.notify();
+    return hold;
+  } catch (error) {
+    hold.release();
+    throw error;
+  }
+}
 // One conservative pool per app instance. No account credentials or private billing endpoints.
 class Meter {
   constructor(provider = 'claude') {
@@ -10,6 +47,7 @@ class Meter {
     this.windows = {};
     this.peak = [0, 0];
     this.pending = [0, 0];
+    this.holds = new Map();
     this.covered = [0, 0];
     this.deferred = [[], []];
     this.lastProbeAt = 0;
@@ -51,8 +89,7 @@ class Meter {
     const rejected = (item, old) =>
       !item ||
       (old &&
-        (now < old.at ||
-          (old.reset > now && (old.minutes !== item.minutes || item.used < old.used))));
+        (now < old.at || (old.reset > now && (old.minutes !== item.minutes || item.used < old.used))));
     // Check the complete read before notifying peers or reconciling either period.
     // A duration change alone is not evidence of a reset in the active period.
     if (
@@ -121,11 +158,29 @@ class Meter {
     this.retryAfter = blocked.length ? Math.max(...blocked.map((x) => x.reset)) : now + 10 * 60000;
     this.notify();
   }
-  view(reserve, now = Date.now(), learned) {
-    return R.project(this, reserve, now, learned);
+  expire(now) {
+    // A suspended computer may run a request callback before the timeout callback.
+    for (const [hold, item] of this.holds) if (now >= item.until) hold.release();
   }
-  take(kind, reserve, now = Date.now(), learned) {
-    const v = this.view(reserve, now, learned);
+  view(reserve, now = Date.now(), learned, hold) {
+    this.expire(now);
+    if (hold !== undefined) {
+      const item = this.holds.get(hold);
+      check(item && now >= item.start, invalidHold);
+    }
+    if (!this.holds.size) return R.project(this, reserve, now, learned);
+    const held = [0, 0];
+    let holdReserve = 0;
+    for (const [owner, item] of this.holds) {
+      holdReserve = Math.max(holdReserve, item.reserve);
+      if (owner === hold) continue;
+      for (const [i, cost] of R.costs.delegate.entries())
+        held[i] += R.delegationCost(item.calls, cost, Math.max(R.costs.short[i], this.peak[i]));
+    }
+    return R.project({ ...this, held, holdReserve }, reserve, now, learned);
+  }
+  take(kind, reserve, now = Date.now(), learned, hold) {
+    const v = this.view(reserve, now, learned, hold);
     const choice = v.actions.find((a) => a.kind === kind);
     check(
       choice?.ok,
@@ -133,6 +188,12 @@ class Meter {
         ? '이 작업은 안전 여유를 넘을 수 있습니다. 구독 한도를 확인하세요.'
         : v.why
     );
+    if (hold !== undefined) {
+      const item = this.holds.get(hold);
+      check(kind === 'delegate' && R.fitsDelegation(v, item.calls), invalidHold);
+      item.calls--;
+      if (!item.calls) this.holds.delete(hold);
+    }
     this.spent++;
     choice.estimate.forEach((x, i) => (this.pending[i] += x));
     if (this.provider === 'codex' && this.single) {
@@ -142,4 +203,4 @@ class Meter {
     this.notify();
   }
 }
-module.exports = { Meter };
+module.exports = { Meter, holdDelegation };

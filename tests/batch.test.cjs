@@ -42,8 +42,7 @@ function setup(t, eol = '\n') {
     send: (_, r) => send.push(r),
     record: (_, n) => notes.push(n),
   };
-  const make = (invoke) =>
-    new Batch(ws, invoke || (async (key) => ({ data: data(key), cost: 0.05 })));
+  const make = (invoke) => new Batch(ws, invoke || (async (key) => ({ data: data(key), cost: 0.05 })));
   return { cwd, run, target, content, make, ws, send, notes };
 }
 const req = { goal: '중복 승인 방지', names: [file], cap: 1 };
@@ -254,18 +253,147 @@ test('opt-in recall does not restore the executable patch or raw inputs', async 
   assert.equal(recall.load(archive, cipher), null);
   assert.throws(() => recall.save(archive, { isEncryptionAvailable: () => false }, r));
 });
-test('parse errors override unanimous agent clearance and block write', async (t) => {
-  const { make } = setup(t);
+test('parse errors preserve the local evidence and block write before any model reviews', async (t) => {
+  const { make, content, target } = setup(t);
+  const calls = [];
   const b = make(async (key) => {
+    calls.push(key);
     const d = data(key);
     if (key === 'build') d.edits[0].after = '  const = ;';
     return { data: d };
   });
   await b.launch(req, () => true);
   const r = await waitFor(b);
+  assert.equal(r.status, 'ready', r.error);
+  assert.equal(r.precheck, 'syntax');
+  assert.equal(r.calls, 2);
+  assert.deepEqual(calls, ['plan', 'build']);
+  assert(r.patchOK && r.rehearsal.forward && r.rehearsal.reverse);
+  assert.equal(r.diffs[0].name, file);
   assert.equal(r.verdict, 'block');
   assert.equal(r.syntax.errors[0].file, file);
+  assert.equal(view(r).precheck, 'syntax');
   await assert.rejects(b.integrate(r.id, false, () => true));
+  assert.equal(fs.readFileSync(target, 'utf8'), content);
+});
+test('a missing reverse result blocks review even if the inspector reports ok', async (t) => {
+  const { make, target, content } = setup(t);
+  const b = make();
+  const inspect = b.engine.inspect;
+  b.engine.inspect = async (...args) => {
+    const local = await inspect(...args);
+    assert(local.ok);
+    delete local.rehearsal.reverse;
+    return local;
+  };
+  await b.launch(req, () => true);
+  const r = await waitFor(b);
+  assert.equal(r.status, 'ready', r.error);
+  assert.equal(r.verdict, 'block');
+  assert.equal(r.precheck, 'rehearsal');
+  assert.equal(r.calls, 2);
+  assert.equal(r.patchOK, false);
+  assert(r.rehearsal.forward);
+  await assert.rejects(b.integrate(r.id, false, () => true));
+  assert.equal(fs.readFileSync(target, 'utf8'), content);
+});
+test('repair keeps both reviews and sends parse errors into the second build', async (t) => {
+  const { make } = setup(t);
+  let builds = 0;
+  const b = make(async (key, input) => {
+    const d = data(key);
+    if (key === 'build') {
+      if (++builds === 1) d.edits[0].after = '  const = ;';
+      else assert.match(JSON.parse(input.split('\n').at(-1)).feedback, /L2 TS\d+/);
+    }
+    return { data: d };
+  });
+  await b.launch({ ...req, repair: true }, () => true);
+  const r = await waitFor(b);
+  assert.equal(r.status, 'ready', r.error);
+  assert.equal(r.calls, 9);
+  assert.equal(r.history[0].verdict, 'block');
+  assert.equal(r.history[0].nodes.decide.data.verdict, 'clear');
+  assert.equal(r.history[0].syntax.errors[0].file, file);
+  assert.equal(r.verdict, 'clear');
+  assert.equal(r.syntax.errors.length, 0);
+});
+for (const [role, calls] of [
+  ['build', 2],
+  ['audit', 5],
+]) {
+  test('workspace changes during ' + role + ' block a non-repair patch', async (t) => {
+    const { make, target } = setup(t);
+    const b = make(async (key) => {
+      if (key === role) fs.appendFileSync(target, '// external');
+      return { data: data(key) };
+    });
+    await b.launch(req, () => true);
+    const r = await waitFor(b);
+    assert.equal(r.status, 'ready', r.error);
+    assert.equal(r.calls, calls);
+    assert.equal(r.precheck, role === 'build' ? 'stale' : undefined);
+    assert.equal(r.stale, true);
+    assert.equal(r.patchOK, false);
+    assert(!Object.hasOwn(r, 'recheck'));
+    await assert.rejects(b.integrate(r.id, false, () => true));
+    assert(fs.readFileSync(target, 'utf8').endsWith('// external'));
+  });
+}
+test('a cancelled local check cannot launch reviewers after a delayed result', async () => {
+  const started = Promise.withResolvers(),
+    inspected = Promise.withResolvers();
+  const flow = new Flow({
+    call: async (key) => ({ data: data(key) }),
+    inspect: () => {
+      started.resolve();
+      return inspected.promise;
+    },
+    notify() {},
+  });
+  const done = flow.execute({ ...req, files: [{ name: file, content: before }] });
+  await started.promise;
+  flow.stop();
+  inspected.resolve({ ok: true });
+  await done;
+  assert.equal(flow.current.status, 'cancelled');
+  assert.equal(flow.current.calls, 2);
+});
+test('a routed single-provider request counts actual dispatches only', async () => {
+  const flow = new Flow({
+    trackDispatch: true,
+    notify() {},
+    call: async (key, input, schema, signal, cap, ctx) => {
+      if (key === 'build') throw Error('account changed before dispatch');
+      ctx.dispatched();
+      assert.throws(() => ctx.dispatched(), /중복/);
+      return { data: data(key) };
+    },
+  });
+  const r = await flow.execute({ ...req, unit: 'private', files: [{ name: file, content: before }] });
+  assert.equal(r.status, 'failed');
+  assert.match(r.error, /account changed/);
+  assert.equal(r.calls, 1);
+});
+test('grammar exclusions still run both reviews and retain the skipped path', async (t) => {
+  const { make, cwd, run } = setup(t);
+  const name = 'other.py';
+  fs.writeFileSync(path.join(cwd, name), 'n = 1\n');
+  run('add', name);
+  const b = make(async (key) => {
+    const d = data(key);
+    if (key === 'build') d.edits = [{ file: name, before: 'n = 1', after: 'n = 2' }];
+    else if (key !== 'plan') Object.assign(d, { file: name, line: 1 });
+    return { data: d };
+  });
+  await b.launch({ ...req, names: [name] }, () => true);
+  const r = await waitFor(b);
+  assert.equal(r.status, 'ready', r.error);
+  assert.equal(r.calls, 5);
+  assert.equal(r.verdict, 'clear');
+  assert.deepEqual(r.syntax, { checked: [], skipped: [name], errors: [] });
+  assert.equal(r.nodes.audit.state, 'done');
+  assert.equal(r.nodes.verify.state, 'done');
 });
 test('unsupported file types are marked skipped without claiming success', async () => {
   const d = await require('../src/core/syntax.cjs').examine([
@@ -344,11 +472,12 @@ test('pilot starts at 3/5, a reviewed reference patch reaches 5/5, reverse resto
   const env = { ...process.env };
   delete env.NODE_TEST_CONTEXT;
   const run = (pass) => {
-    const result = cp.spawnSync(
-      process.execPath,
-      ['--test', '--test-reporter=tap', 'once.test.cjs'],
-      { cwd, env, encoding: 'utf8', timeout: 10000 }
-    );
+    const result = cp.spawnSync(process.execPath, ['--test', '--test-reporter=tap', 'once.test.cjs'], {
+      cwd,
+      env,
+      encoding: 'utf8',
+      timeout: 10000,
+    });
     assert.equal(result.status, pass === 5 ? 0 : 1, result.stderr);
     assert(result.stdout.includes('# pass ' + pass), result.stdout);
     assert(result.stdout.includes('# fail ' + (5 - pass)), result.stdout);
@@ -421,3 +550,32 @@ test('an incorrect candidate hash fails before reverse or approval and leaves li
   assert.equal(check.reverse, false);
   assert.equal(fs.readFileSync(target, 'utf8'), content);
 });
+
+for (const veto of [false, true]) {
+  test(
+    'rechecking after transient local drift preserves only real vetoes · previous block ' + veto,
+    async () => {
+      let stale = false,
+        block = veto;
+      const flow = new Flow({
+        call: async (key) => ({ data: data(key, block && key === 'audit' ? 'block' : 'clear') }),
+        inspect: async () => ({ ok: !stale, stale, rehearsal: { forward: true, reverse: true } }),
+        notify() {},
+      });
+      const run = () =>
+        flow.execute({ ...req, files: [{ name: file, content: before + '\n' }], prior: flow.current });
+      if (veto) {
+        assert.equal((await run()).verdict, 'block');
+        block = false;
+      }
+      stale = true;
+      assert.equal((await run()).precheck, 'stale');
+      stale = false;
+      const fresh = await run();
+      assert.equal(fresh.status, 'ready', fresh.error);
+      assert.equal(fresh.patchOK, true);
+      assert.equal(fresh.verdict, veto ? 'block' : 'clear');
+      assert.equal(!!fresh.unchanged, veto);
+    }
+  );
+}

@@ -228,6 +228,17 @@
   color: var(--ink);
   margin-right: 6px;
 }
+.quotaAdvice .quotaHold {
+  flex-basis: 100%;
+  font-size: 12px;
+  color: var(--brand-strong);
+  overflow-wrap: anywhere;
+}
+.teamSwitch button:disabled {
+  color: var(--muted-ink);
+  opacity: 0.6;
+  cursor: not-allowed;
+}
 #flowmap.teamMap .sleep {
   stroke: var(--muted-ink);
   opacity: 0.65;
@@ -255,6 +266,16 @@
 #dialog #unitRouting {
   margin-left: auto;
   padding: 4px 7px;
+}
+#dialog #unitProgress {
+  margin-right: auto;
+  color: var(--brand-strong);
+  line-height: 1.4;
+  font-size: 12.5px;
+  word-break: keep-all;
+}
+#dialog #unitSubmit {
+  flex: none;
 }
 #dialog #unitClearance,
 .unitReview {

@@ -250,6 +250,9 @@ app.once('browser-window-created', (_, win) => {
       );
       await click('#routeSave');
       await until("state.routing.scope==='work'&&state.routing.kind==='personal'");
+      await until(
+        "!state.routing.privateClaude && document.querySelector('#start').disabled && document.querySelector('#newHelper').disabled"
+      );
       assert.throws(() => routing.assertDirect());
       assert(
         await js(
@@ -272,6 +275,7 @@ app.once('browser-window-created', (_, win) => {
         'personal'
       );
       await until("state.routing.scope==='personal'");
+      await until("state.routing.privateClaude && !document.querySelector('#newHelper').disabled");
       if (await js("document.querySelector('#dialog').open")) await click('#close');
       console.log(
         'PASS encrypted project classification, private-by-default access, scoped unit preview and local rejection'
@@ -564,8 +568,19 @@ app.once('browser-window-created', (_, win) => {
       assert(await js('desk.switchWork({id:"bad"}).then(()=>false,()=>true)'));
       const hostA = opened.get(fs.realpathSync(pilotPath));
       const hostB = opened.get(fs.realpathSync(second));
+      assert.notEqual(hostA.flight.meter, hostB.flight.meter);
+      hostB.routing.cipher = routing.cipher;
+      hostB.routing.probe = routing.probe;
+      hostB.routing.same = routing.same;
+      assert.equal(
+        (await childJS("desk.routeSave({scope:'personal',domain:'',profile:'keep'})")).kind,
+        'personal'
+      );
       const fake = (host) => {
         const writes = [];
+        // These PTYs stand in for already authenticated personal sessions.
+        // Grant the same route the host would bind on actual session start.
+        host.coreAuthority = host.routing.pinClaude();
         host.pty = {
           write: (q) => writes.push(q),
           resize() {},
@@ -698,7 +713,53 @@ app.once('browser-window-created', (_, win) => {
       );
       assert.equal(await childJS("document.querySelector('.flightAdvice').dataset.level"), 'normal');
       await childJS("document.querySelector('#flightDirection').value='비공개 방향'");
+      // An independent team holds the final Claude assessment. The open
+      // forecast must honor both its amount and its higher safety floor.
+      const { Meter, holdDelegation } = require('../src/core/meter.cjs');
+      const peerCodex = new Meter('codex');
+      const sampleAt = Date.now();
+      peerCodex.sample(
+        {
+          five_hour: {
+            used_percentage: 10,
+            resets_at: Math.floor(sampleAt / 1000) + 7200,
+            minutes: 300,
+          },
+          seven_day: {
+            used_percentage: 10,
+            resets_at: Math.floor(sampleAt / 1000) + 86400,
+            minutes: 10080,
+          },
+        },
+        sampleAt
+      );
+      const peerHold = holdDelegation(
+        { claude: hostA.flight.meter, codex: peerCodex },
+        { claude: 1, codex: 3 },
+        25,
+        sampleAt
+      );
+      const meterText = () => childJS("document.querySelector('.flightMeters').textContent");
+      const waitMeter = async (text) => {
+        for (let i = 0; i < 150; i++) {
+          if ((await meterText()).includes(text)) return;
+          await wait(20);
+        }
+        throw Error('Timed out waiting for meter value ' + text);
+      };
+      try {
+        await waitMeter('협업 보호분');
+        const display = await meterText();
+        assert.match(display, /협업 보호분 4%p/);
+        assert.match(display, /현재 안전 여유 25%/);
+        assert.match(display, /76%/);
+      } finally {
+        peerHold.release();
+      }
+      await waitMeter('80%');
+      assert.doesNotMatch(await meterText(), /협업 보호분/);
       signal(93);
+      await waitMeter('사용 93%');
       assert.equal(await attr('normal'), '0');
       assert.equal(await attr('stop'), 'wait');
       assert.equal(

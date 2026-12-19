@@ -94,6 +94,12 @@
     cycles: 1,
     days: 1,
   });
+  // Decimal telemetry can turn strict equality into a tiny positive residue
+  // (for example 100 - 68.8 - 0.2). Never use rounding noise to admit a turn.
+  function margin(left, required) {
+    const delta = left - required;
+    return Math.abs(delta) < 1e-10 ? 0 : delta;
+  }
   function quotaLevel(limited, held, incomplete, fullFits) {
     if (limited) return 'limited';
     if (held) return 'wait';
@@ -101,6 +107,9 @@
     return fullFits ? 'normal' : 'short';
   }
   function project(data = {}, reserve = 15, now = Date.now(), learned) {
+    // A project with a lower safety setting cannot spend a running team's margin.
+    const requestedReserve = reserve;
+    if (data.holdReserve) reserve = Math.max(reserve, data.holdReserve);
     const active = data.single ? keys.slice(0, 1) : keys;
     const rows = active.map((k, i) => {
       const x = data.windows?.[k];
@@ -118,7 +127,15 @@
       const status =
         x.reset <= now ? 'elapsed' : now - x.at >= 10 * minute || x.at > now ? 'stale' : 'fresh';
       const pending = data.pending?.[i] || 0;
-      return { label, status, ...x, pending, left: Math.max(0, 100 - x.used - pending) };
+      const held = data.held?.[i] || 0;
+      return {
+        label,
+        status,
+        ...x,
+        pending,
+        ...(held ? { held } : {}),
+        left: Math.max(0, 100 - x.used - pending - held),
+      };
     });
     const cost = (kind, i, forecast = learned) =>
       Math.max(
@@ -126,13 +143,15 @@
         kind === 'normal' && valid(forecast?.[i]) ? forecast[i] : 0,
         kind === 'normal' || kind === 'short' ? data.peak?.[i] || 0 : 0
       );
-    const press = rows.filter((x, i) => x.left !== undefined && x.left <= reserve + cost('short', i));
+    const press = rows.filter(
+      (x, i) => x.left !== undefined && margin(x.left, reserve + cost('short', i)) <= 0
+    );
     const held = press.filter((x) => x.reset > now);
     const wake = held.length ? Math.max(...held.map((x) => x.reset)) : 0;
     const normalAt = Math.max(
       0,
       ...rows
-        .filter((x, i) => x.reset > now && x.left <= reserve + cost('normal', i))
+        .filter((x, i) => x.reset > now && margin(x.left, reserve + cost('normal', i)) <= 0)
         .map((x) => x.reset)
     );
     const incomplete = data.unverified || rows.some((x) => x.status !== 'fresh');
@@ -142,7 +161,7 @@
         !held.length &&
         !data.limited &&
         !incomplete &&
-        rows.every((x, i) => x.left > reserve + estimate[i]);
+        rows.every((x, i) => margin(x.left, reserve + estimate[i]) > 0);
       const action = { kind: k, ok, estimate };
       if (k === 'normal' && learned) {
         // Only the historical adjustment is removed. Current peak and reservations stand.
@@ -154,7 +173,11 @@
     const level = quotaLevel(data.limited, held.length, incomplete, actions[0].ok);
     const why = {
       limited: (data.provider === 'codex' ? 'Codex' : 'Claude Code') + ' 한도에 도달했습니다.',
-      wait: held.map((x) => x.label).join(' · ') + ' 한도가 부족해 자동 호출을 보류합니다.',
+      wait:
+        held.map((x) => x.label).join(' · ') +
+        (held.some((x) => x.held)
+          ? ' · 협업 보호분을 빼면 여유가 부족합니다. 협업 후 다시 확인하세요.'
+          : ' 한도가 부족해 자동 호출을 보류합니다.'),
       unknown: rows.some((x) => x.status === 'elapsed')
         ? '초기화 시각 경과 · 새 사용률을 확인하세요.'
         : data.provider === 'codex'
@@ -172,6 +195,8 @@
       wake,
       normalAt,
       reserve,
+      ...(data.holdReserve ? { holdReserve: data.holdReserve } : {}),
+      ...(requestedReserve < reserve ? { requestedReserve } : {}),
       actions,
       ...(data.unverified ? { unverified: true } : {}),
     };
@@ -247,15 +272,17 @@
         r.used <= 100 &&
         valid(r.pending) &&
         r.pending >= 0 &&
-        r.left === Math.max(0, 100 - r.used - r.pending);
+        valid(r.held ?? 0) &&
+        (r.held ?? 0) >= 0 &&
+        r.left === Math.max(0, 100 - r.used - r.pending - (r.held ?? 0));
       const left = fresh ? r.left : null;
       return {
         label: r.label,
         status: r.status,
         left,
         after: left,
-        normalMargin: fresh ? left - (reserve + full[i]) : null,
-        shortMargin: fresh ? left - (reserve + check[i]) : null,
+        normalMargin: fresh ? margin(left, reserve + full[i]) : null,
+        shortMargin: fresh ? margin(left, reserve + check[i]) : null,
         normalBeforeShortMargin: null,
       };
     });
@@ -269,9 +296,9 @@
     function debit(cost) {
       rows.forEach((r, i) => {
         pending[i] += cost[i];
-        r.after = 100 - source[i].used - pending[i];
-        r.normalMargin = r.after - (reserve + full[i]);
-        r.shortMargin = r.after - (reserve + check[i]);
+        r.after = 100 - source[i].used - pending[i] - (source[i].held ?? 0);
+        r.normalMargin = margin(r.after, reserve + full[i]);
+        r.shortMargin = margin(r.after, reserve + check[i]);
       });
     }
     while (true) {
@@ -315,17 +342,38 @@
     });
     return { normal, short, total: normal + short, stop, rows, limiting };
   }
+  // The last call must clear the short-turn guard, even after a large recent peak.
+  // Apply that margin once per team, never as a debit for each call.
+  function delegationCost(count, estimate, short) {
+    return (count - 1) * estimate + Math.max(estimate, short);
+  }
   // Native reservations and the estimates in the launch sheet use the same strict margin.
   function fitsDelegation(view, count) {
     const a = view?.actions?.find((x) => x.kind === 'delegate');
+    const short = view?.actions?.find((x) => x.kind === 'short');
     return !!(
       Number.isSafeInteger(count) &&
       count > 0 &&
       a?.ok &&
       view.rows.length > 0 &&
       view.rows.length === a.estimate.length &&
-      view.rows.every((r, i) => r.status === 'fresh' && r.left > view.reserve + a.estimate[i] * count)
+      view.rows.every(
+        (r, i) =>
+          r.status === 'fresh' &&
+          margin(r.left, view.reserve + delegationCost(count, a.estimate[i], short?.estimate?.[i])) > 0
+      )
     );
   }
-  return { keys, costs, normalize, project, decision, horizon, defaults, options, fitsDelegation };
+  return {
+    keys,
+    costs,
+    normalize,
+    project,
+    decision,
+    horizon,
+    defaults,
+    options,
+    fitsDelegation,
+    delegationCost,
+  };
 });

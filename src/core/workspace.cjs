@@ -94,6 +94,7 @@ class Workspace {
   bindProvider() {
     this.experience?.dispose();
     this.flight?.dispose();
+    this.bindOtherQuota();
     this.flight = new (require('./flight.cjs').Flight)(
       this,
       this.meters[this.provider],
@@ -102,6 +103,14 @@ class Workspace {
     );
     this.experience = new (require('./experience.cjs').Experience)(this);
     if (this.provider === 'codex') this.flight.enabled = true;
+  }
+  bindOtherQuota() {
+    this.otherMeter?.listeners.delete(this.otherChanged);
+    this.otherChanged ??= () => {
+      if (!this.disposed) this.update();
+    };
+    this.otherMeter = this.meters[this.provider === 'claude' ? 'codex' : 'claude'];
+    this.otherMeter.listeners.add(this.otherChanged);
   }
   selectProvider(provider) {
     check(['claude', 'codex'].includes(provider));
@@ -127,17 +136,19 @@ class Workspace {
     this.phase = 'idle';
     this.update();
   }
-  replaceClaudeMeter(meter) {
+  replaceClaudeMeter(meter, reset = true) {
     check(!this.active);
-    const journal = this.journal.data;
-    const empty = { session: null, learning: require('./adapt.js').empty() };
-    this.journal.set(this.provider === 'claude' ? empty : { alternate: empty });
+    if (reset) {
+      const empty = { session: null, learning: require('./adapt.js').empty() };
+      this.journal.set(this.provider === 'claude' ? empty : { alternate: empty });
+      this.generation++;
+      this.helpers.clear();
+      this.coach.end();
+      this.coach.since = this.journal.data.seq + 1;
+    }
     this.meters.claude = meter;
-    this.generation++;
-    this.helpers.clear();
-    this.coach.end();
-    this.coach.since = journal.seq + 1;
     if (this.provider === 'claude') this.bindProvider();
+    else this.bindOtherQuota();
   }
   forgetProfiles() {
     this.flight.forget();
@@ -479,23 +490,25 @@ class Workspace {
           e,
           e.kind === 'PostToolUse' && !e.ticket && !e.limited && !this.flight.armed
         );
-        const output = this.flight.observe(e);
-        if (output?.decision === 'block') {
-          this.phase = 'busy';
-          this.experience.start();
-        }
-        if (uuid(e.ticket)) require('./flight.cjs').reply(this.inbox, f, e, output);
-        if (e.ticket || e.limited || this.flight.armed) this.update();
-        if (!output?.decision) this.coach.observe(e);
-        if (trigger && !this.closing && !output?.decision)
-          this.review(
-            'review',
-            '최근 편집된 코드에서 위험도가 높은 결함과 미검증 항목을 찾아 주세요.',
-            true
-          ).catch((err) => {
-            this.problem = err.message;
-            this.record('ReviewFailed');
-          });
+        const relay = (output) => {
+          if (output?.decision === 'block') {
+            this.phase = 'busy';
+            this.experience.start();
+          }
+          if (uuid(e.ticket)) require('./flight.cjs').reply(this.inbox, f, e, output);
+          if (e.ticket || e.limited || this.flight.armed) this.update();
+          if (!output?.decision) this.coach.observe(e);
+          if (trigger && !this.closing && !output?.decision)
+            this.review(
+              'review',
+              '최근 편집된 코드에서 위험도가 높은 결함과 미검증 항목을 찾아 주세요.',
+              true
+            ).catch((err) => {
+              this.problem = err.message;
+              this.record('ReviewFailed');
+            });
+        };
+        if (!this.flight.deferRelay(e, relay)) relay(this.flight.observe(e));
       }
     } catch {
       this.flight.cancel('Hooks 처리 오류');
@@ -514,14 +527,48 @@ class Workspace {
     this.dir = null;
     this.inbox = null;
   }
+  privateGrant(automatic = false) {
+    if (!this.routing) return;
+    check(this.provider === 'claude', 'Claude 세션에서만 요청할 수 있습니다.');
+    const grant = this.pty ? this.coreAuthority : this.routing.pinClaude();
+    this.routing.assert(grant);
+    check(!automatic || grant.pin, '자동 요청을 예약하려면 업무 범위와 로그인 계정을 확인하세요.');
+    return grant;
+  }
+  async verifyClaude(grant) {
+    if (!this.routing) return;
+    try {
+      await this.routing.verify(grant);
+      check(!this.disposed && this.provider === 'claude', '프로젝트나 서비스가 바뀌었습니다.');
+      this.routing.assert(grant);
+    } catch (err) {
+      if (!this.disposed) this.update();
+      throw err;
+    }
+  }
+  async startChecked(options, isFront) {
+    if (this.provider === 'codex') return this.start(options);
+    const grant = this.privateGrant();
+    const generation = this.generation;
+    const session = this.journal.data.session;
+    await this.verifyClaude(grant);
+    check(
+      isFront() && generation === this.generation && session === this.journal.data.session,
+      '프로젝트나 대화가 달라졌습니다. 다시 시작하세요.'
+    );
+    return this.start(options, undefined, grant);
+  }
   start(
     { resume = false, powershell = false, observer = true, protect = false, cols, rows },
-    wakePrompt
+    wakePrompt,
+    authority
   ) {
     check(!this.disposed, '닫힌 프로젝트입니다.');
     check(!this.batch.locked, '패치 적용 중입니다.');
     check(!this.pty, '이미 핵심 세션이 실행 중입니다.');
     if (this.provider === 'codex') return require('./codex.cjs').start(this, resume, wakePrompt);
+    this.routing?.assert(authority);
+    check(!this.routing || authority.unit === 'private', 'Claude 핵심 세션 권한을 확인하세요.');
     check(this.bin.claude, 'Windows 네이티브 claude.exe가 필요합니다.');
     const id = resume ? this.journal.data.session : randomUUID();
     check(id, '이어갈 세션이 없습니다.');
@@ -555,6 +602,7 @@ class Workspace {
         name: 'xterm-256color',
       });
       const proc = this.pty;
+      this.coreAuthority = authority;
       proc.onData((data) => {
         if (this.pty === proc && !this.disposed) this.send('data', data);
       });
@@ -565,6 +613,7 @@ class Workspace {
         this.drain();
         this.cleanup();
         this.pty = null;
+        this.coreAuthority = null;
         this.seen = false;
         this.pending = null;
         this.auto.set(false);
@@ -628,6 +677,7 @@ class Workspace {
       '핵심 세션의 Hooks와 최신 Claude Code가 필요합니다.'
     );
     if (enabled) {
+      this.privateGrant(true);
       check(!this.flight.armed, '오토파일럿을 먼저 해제하세요.');
       const session = this.journal.data.session;
       this.drain();
@@ -644,6 +694,7 @@ class Workspace {
     check(!this.batch.locked, '패치 적용 중입니다.');
     check(this.cap.review, '현재 Claude Code에서는 제한 모드를 확인하지 못했습니다.');
     check(Object.hasOwn(roleNames, role), '알 수 없는 역할입니다.');
+    const authority = this.privateGrant(automatic);
     const current = [...this.helpers.values()];
     check(
       current.filter((h) => h.status === 'running').length < 2,
@@ -684,12 +735,24 @@ class Workspace {
       if (h.status !== 'running' || this.disposed) return id;
       if (valid) {
         await this.checkCriteria();
+      }
+      if (this.routing) {
+        try {
+          await this.verifyClaude(authority);
+        } catch {
+          done('cancelled', '계정이나 업무 범위가 바뀌어 검토를 보내지 않았습니다.');
+          return id;
+        }
+        if (h.status !== 'running' || this.disposed) return id;
+      }
+      if (valid) {
         this.drain();
         if (!valid()) {
           done('cancelled', '세션 상태가 바뀌어 후속 조사를 취소했습니다.');
           return id;
         }
       } else if (automatic) this.drain();
+      this.routing?.assert(authority);
       if (
         automatic &&
         (generation !== this.generation ||
@@ -747,6 +810,7 @@ class Workspace {
   dispose() {
     this.disposed = true;
     clearInterval(this.pace);
+    this.otherMeter?.listeners.delete(this.otherChanged);
     this.experience.dispose();
     this.flight.dispose();
     this.validation.cancel();

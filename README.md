@@ -1,7 +1,7 @@
 # Weave
 
 [![Windows verification](https://github.com/d-j-lee/weave/actions/workflows/windows.yml/badge.svg?branch=main)](https://github.com/d-j-lee/weave/actions/workflows/windows.yml?query=branch%3Amain)
-**Windows x64 · 0.21.0 alpha · 2026-12-20** · [한국어 안내](README.ko.md) · [Try the offline demo](https://github.com/d-j-lee/weave/archive/refs/heads/preview.zip) · [Contribute](CONTRIBUTING.md)
+**Windows x64 · 0.22.0 alpha · 2026-12-20** · [한국어 안내](README.ko.md) · [Try the offline demo](https://github.com/d-j-lee/weave/archive/refs/heads/preview.zip) · [Contribute](CONTRIBUTING.md)
 
 **A Windows workspace for Claude Code and Codex.** Run two sessions side by side, follow a failed test back to its output, and review a proposed patch before it reaches your working tree.
 
@@ -10,6 +10,12 @@
 ![Weave desktop showing a payment test that expected one approval and received four, the live terminal, and a linked decision panel](docs/media/workspace.png)
 
 *Offline example · Four concurrent requests produced four approvals. The failed test, original output and incomplete acceptance criteria stay visible together.*
+
+## What happens when two projects need the last reviews?
+
+With 35% remaining, a 15-point safety margin and an estimated four points per request, four Codex calls fit. After assignment approval Weave holds room for the builders, both reviews and Claude’s final decision. A second project sees the remaining capacity before it sends code. Cancel the first run to release the unsent portion. This estimate is local to one running app. Other devices and provider-side consumption can still change the outcome.
+
+Try **오토파일럿 → 오프라인 상황 실험 → 다른 협업의 검토 여유 확보** in the [offline demo](https://github.com/d-j-lee/weave/archive/refs/heads/preview.zip). With repair off, an invalid patch or a definite syntax error stops the run before both reviews and the final decision. Unsupported languages stay marked as unchecked.
 
 ## One Claude lead, two account contexts
 
@@ -25,11 +31,13 @@ Gmail and Googlemail count as personal. A company login must match the configure
 
 ![Preview of a work unit before sharing selected files and a public brief with personal Codex](docs/media/clearance.png)
 
-Keep sensitive work with an organization-approved Claude profile. To delegate an independently shareable task, write a separate **Codex 공개 지시**, inspect the full files and paths in **전송 범위 미리보기**, then approve the request and Claude’s assignment separately.
+In a work folder, the interactive Claude session, private delegation and helpers require a verified company profile. For a separately approved public task with personal Gmail, both Claude and Codex get the reviewed brief and selected files. Weave omits internal goals and constraints before creating the plan. With company Claude, only that coordinator gets the internal goal and constraints. Check every file and path in **전송 범위 미리보기**, then approve the request and the assignment separately.
+
+Unclassified folders still support manual Claude use. Set a scope and verify the login before scheduling automated work. A changed login cancels the relevant authorization. Restart the session after checking the correct account.
 
 ```mermaid
 flowchart TD
-  A["Internal goal and rules"] --> B["Claude plans"]
+  A["Internal goal and rules"] -->|"Company account only"| B["Claude plans"]
   C["Approved brief and selected files"] --> B
   B -->|"Approved file assignments only"| D["1–2 Codex builders"]
   C -->|"Brief and assigned files"| D
@@ -75,7 +83,7 @@ For a background Codex permission request, bring that project forward and choose
 
 ## How far can the next session go?
 
-Open **오토파일럿** in the offline demo. In **오프라인 상황 실험**, choose the last example. Click **대기 전환** to inspect why the session paused, then **복귀 확인** and **진행 재개** to compare the check with the decision to continue. Change **자동 진행 상한** to 12 to compare the default estimate with the project's learned estimate.
+Open **오토파일럿** in the offline demo. In **오프라인 상황 실험**, choose **한도 대기부터 복귀까지**. Click **대기 전환** to inspect why the session paused, then **복귀 확인** and **진행 재개** to compare the check with the decision to continue. Change **자동 진행 상한** to 12 to compare the default estimate with the project's learned estimate.
 
 The preview estimates follow-up turns from the current readings. It holds back unreported calls and a safety margin. A future reset adds no capacity until the service reports new usage. The numbers below come from a simulated project.
 

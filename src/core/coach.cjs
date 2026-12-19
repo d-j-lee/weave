@@ -187,8 +187,10 @@ class Coach {
     check(!O.hold(w.journal.data), '테스트 검증에서 결과를 확인한 뒤 예약하세요.');
     const gap = C.summary(w.journal.data);
     check(!gap.hold, gap.hold + ' 자동 브리핑을 보류합니다.');
+    const authority = w.privateGrant?.(true);
     if (!ask({ goal: w.journal.data.goal, ...this.current, investigation }, n)) return false;
     this.arm = {
+      authority,
       investigation,
       remaining: n,
       until: now + 1800000,
@@ -282,6 +284,7 @@ class Coach {
         .map((line) => safe(line, 1600))
         .join('\n'),
     };
+    const authority = automatic ? grant?.authority : w.privateGrant?.();
     if (!automatic && !ask(input)) return false;
     const sourceTurn = signal(this.events).turn;
     const task = (this.controller = new AbortController());
@@ -299,6 +302,31 @@ class Coach {
           w.phase !== 'ready' ||
           w.closing ||
           C.summary(w.journal.data).hold
+        ) {
+          this.clear('상태 변경으로 자동 브리핑을 중단했습니다.');
+          w.update();
+          return false;
+        }
+      }
+      if (w.routing) {
+        try {
+          await w.verifyClaude(authority);
+        } catch {
+          if (this.controller === task) this.clear('계정 변경으로 브리핑을 보내지 않았습니다.');
+          w.update();
+          return false;
+        }
+        if (automatic) w.drain();
+        if (this.controller !== task || w.disposed) return false;
+        w.routing.assert(authority);
+        if (
+          automatic &&
+          (Date.now() >= grant.until ||
+            w.phase !== 'ready' ||
+            w.closing ||
+            !w.pty ||
+            w.journal.data.goal !== grant.goal ||
+            C.summary(w.journal.data).hold)
         ) {
           this.clear('상태 변경으로 자동 브리핑을 중단했습니다.');
           w.update();

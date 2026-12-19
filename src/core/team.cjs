@@ -9,6 +9,7 @@ const { check, uuid } = require('./policy.cjs');
 const { budget } = require('./oversight.js');
 const usage = require('./codex-usage.cjs');
 const { fitsDelegation } = require('./runway.js');
+const { holdDelegation } = require('./meter.cjs');
 const disabled = [
   'apps',
   'plugins',
@@ -71,9 +72,9 @@ function verifyWorker(r, cwd) {
   );
   return t.id;
 }
-function capacity(ws, provider, count = 1) {
+function capacity(ws, provider, count = 1, hold, now = ws.flight.clock()) {
   const m = ws.meters[provider];
-  const v = m.view(ws.flight.config.reserve, ws.flight.clock());
+  const v = m.view(ws.flight.config.reserve, now, undefined, hold);
   const a = v.actions.find((x) => x.kind === 'delegate');
   const label = provider === 'claude' ? 'Claude Code' : 'Codex';
   const fits = (n) => fitsDelegation(v, n);
@@ -81,11 +82,13 @@ function capacity(ws, provider, count = 1) {
     fits(count),
     label +
       ' · ' +
-      (v.level === 'unknown' && provider === 'claude'
-        ? '한도 보호를 켠 Claude 세션에서 최근 사용량을 먼저 확인하세요.'
-        : a?.ok
-          ? `이번 단계부터 종합 판단까지 필요한 ${count}회분의 구독 여유가 부족합니다.`
-          : v.why)
+      (v.rows.some((row) => row.held > 0) && v.rows.every((row) => row.status === 'fresh')
+        ? '다른 협업이 검토와 종합에 쓸 여유를 확보했습니다. 작업이 끝나면 사용량을 다시 확인하세요.'
+        : v.level === 'unknown' && provider === 'claude'
+          ? '한도 보호를 켠 Claude 세션에서 최근 사용량을 먼저 확인하세요.'
+          : a?.ok
+            ? `이번 단계부터 종합 판단까지 필요한 ${count}회분의 구독 여유가 부족합니다.`
+            : v.why)
   );
   return fits;
 }
@@ -204,16 +207,17 @@ class Team {
     const w = this.ws;
     this.live();
     eligible(w);
+    const now = w.flight.clock();
     // Source and account checks await I/O. Another project may have used shared
     // quota since round() ran. Count only unsent workers plus the Claude decision.
     if (provider === 'codex') {
-      capacity(w, 'codex', this.remainingCodex);
+      capacity(w, 'codex', this.remainingCodex, this.hold, now);
       projectCalls = this.remainingCodex + 1;
     }
-    capacity(w, 'claude');
+    capacity(w, 'claude', 1, this.hold, now);
     projectCapacity(w, projectCalls);
     check(w.consume('turn', provider), '프로젝트 호출 기록을 저장할 수 없습니다.');
-    w.meters[provider].take('delegate', w.flight.config.reserve, w.flight.clock());
+    w.meters[provider].take('delegate', w.flight.config.reserve, now, undefined, this.hold);
     if (provider === 'codex') this.remainingCodex--;
     w.update();
   }
@@ -232,12 +236,22 @@ class Team {
     this.reserve('claude', 5);
   }
   async round(plan) {
+    // Never hold capacity while a human is deciding. A repair pass has a new budget.
+    this.hold?.release();
+    this.hold = null;
     await this.read();
     await this.verify();
     const n = plan.assignments.length + 2;
+    const now = this.ws.flight.clock();
     projectCapacity(this.ws, n + 1);
-    capacity(this.ws, 'claude');
-    capacity(this.ws, 'codex', n);
+    capacity(this.ws, 'claude', 1, undefined, now);
+    capacity(this.ws, 'codex', n, undefined, now);
+    this.hold = holdDelegation(
+      this.ws.meters,
+      { claude: 1, codex: n },
+      this.ws.flight.config.reserve,
+      now
+    );
     this.remainingCodex = n;
   }
   async decide() {
@@ -396,6 +410,8 @@ class Team {
     this.signal.removeEventListener('abort', this.cancel);
     this.ws.meters.claude?.listeners.delete(this.checkSharedLimit);
     this.ws.meters.codex.listeners.delete(this.checkSharedLimit);
+    this.hold?.release();
+    this.hold = null;
     this.coordinator.abort();
     if (this.rpc && !this.rpc.closed) {
       for (const [threadId, t] of this.active)

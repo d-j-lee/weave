@@ -1125,6 +1125,7 @@ const monitor = (() => {
       state.learning?.revision,
       state.learnedRisk,
       usage?.level,
+      routingUI.privateClaude(),
       usage?.actions,
       state.flight?.armed,
       a,
@@ -1371,7 +1372,10 @@ const monitor = (() => {
       );
     if (c.status === 'working')
       actions.append(action('AI 브리핑 중 · 중단', () => api.cancelCoach(), 'wide', 'stop'));
-    else {
+    else if (!routingUI.privateClaude()) {
+      actions.append(action('Claude 계정·업무 설정', () => routingUI.open(), 'wide', 'lock'));
+      return;
+    } else {
       const main = action(
         example ? 'AI 브리핑 체험' : 'AI 브리핑 요청',
         briefDialog,
@@ -1459,7 +1463,10 @@ const monitor = (() => {
       },
       'primary'
     );
-    put.disabled = state.phase !== 'ready' || !state.active;
+    put.disabled =
+      state.phase !== 'ready' ||
+      !state.active ||
+      (isCodex() ? !routingUI.direct() : !routingUI.privateClaude());
     modal(
       '핵심 세션에 전달할 내용',
       [
@@ -1519,6 +1526,7 @@ const monitor = (() => {
   }
   function briefDialog(include = false) {
     if (isCodex()) return subscriptions.open();
+    if (!routingUI.privateClaude()) return routingUI.open();
     const area = node('textarea');
     area.maxLength = 1600;
     area.rows = 5;
@@ -1653,6 +1661,7 @@ const monitor = (() => {
         !L.abstain(proposed);
       amount.disabled =
         isCodex() ||
+        !routingUI.automaticClaude() ||
         !eligible ||
         !state.active ||
         !state.seen ||
@@ -1680,13 +1689,15 @@ const monitor = (() => {
       );
       armNote.textContent = isCodex()
         ? 'Codex에서는 위 방향을 로컬 제안에 사용합니다. 자동 진행은 오토파일럿에서 설정하세요.'
-        : WeaveChecks.hold(state)
-          ? '테스트 검증에서 결과를 확인한 뒤 예약하세요.'
-          : gap.hold
-            ? gap.hold + ' 예약 브리핑과 자동 초안 준비를 보류합니다. 직접 요청은 가능합니다.'
-            : example
-              ? '예약 체험은 흐름 재생에서 동작하며 모델 호출이 없습니다.'
-              : '예약은 자동 준비와 Hooks 연결이 필요합니다. 실패 조건은 도구 실패 이벤트 기준입니다. 다음 요청부터 목표·방향·이벤트만 전송하며 원문은 제외합니다. 저장하면 이전 예약이 해제됩니다.';
+        : !routingUI.automaticClaude()
+          ? routingUI.privateHint()
+          : WeaveChecks.hold(state)
+            ? '테스트 검증에서 결과를 확인한 뒤 예약하세요.'
+            : gap.hold
+              ? gap.hold + ' 예약 브리핑과 자동 초안 준비를 보류합니다. 직접 요청은 가능합니다.'
+              : example
+                ? '예약 체험은 흐름 재생에서 동작하며 모델 호출이 없습니다.'
+                : '예약은 자동 준비와 Hooks 연결이 필요합니다. 실패 조건은 도구 실패 이벤트 기준입니다. 다음 요청부터 목표·방향·이벤트만 전송하며 원문은 제외합니다. 저장하면 이전 예약이 해제됩니다.';
     }
     function load() {
       const value = scope.value === 'session' ? p() : c.global;

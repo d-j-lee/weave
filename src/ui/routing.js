@@ -18,6 +18,13 @@ const routingUI = (() => {
   const scope = (r) => scopes[r?.scope] || scopes.unset;
   const kind = (r) => kinds[r?.kind] || kinds.unknown;
   const direct = () => state.routing?.scope === 'personal' || (example && !state.routing);
+  // The host classifies the active login. These checks only guide the UI.
+  const privateClaude = () => state.routing?.privateClaude === true;
+  const automaticClaude = () => privateClaude() && ['personal', 'work'].includes(state.routing.scope);
+  const privateHint = () =>
+    state.routing?.scope === 'work'
+      ? '내부 작업은 계정·업무 설정에서 회사 도메인과 Claude 프로필을 확인하세요.'
+      : '계정·업무 설정에서 이 프로젝트에 맞는 Claude 프로필을 확인하세요.';
   function teamText(s, k) {
     if (!['personal', 'work'].includes(s)) return '업무 구분 필요';
     if (!['personal', 'company'].includes(k)) return 'Claude 계정 확인 필요';
@@ -104,9 +111,11 @@ const routingUI = (() => {
     const preview = node('div', 'routeRules');
     const heading = node('strong');
     const directRule = node('b'),
+      privateRule = node('b'),
       teamRule = node('b');
     preview.append(
       heading,
+      group('', node('span', '', 'Claude 핵심 세션과 단독 위임'), privateRule),
       group('', node('span', '', 'Codex 핵심 세션'), directRule),
       group('', node('span', '', 'Claude 지휘 · Codex 협업'), teamRule),
       group('', node('span', '', '민감한 단위 작업'), node('b', '', 'Codex 배정 금지'))
@@ -150,6 +159,16 @@ const routingUI = (() => {
       putText(status, 'Claude · ' + kind(saved));
       putText(why, reasons[saved.reason] || reasons.unchecked);
       putText(heading, dirty ? '저장 후 예상 범위 · Codex 개인 전용' : '현재 범위 · Codex 개인 전용');
+      putText(
+        privateRule,
+        !dirty && saved.privateClaude
+          ? '사용 가능'
+          : dirty
+            ? '저장 후 계정 확인'
+            : type.value === 'work'
+              ? '회사 Claude 필요'
+              : '계정 확인 필요'
+      );
       putText(directRule, type.value === 'personal' ? '개인 계정 확인 후 허용' : '차단');
       putText(teamRule, teamText(type.value, known));
       domain.setAttribute('aria-invalid', String(invalid));
@@ -253,5 +272,5 @@ const routingUI = (() => {
         : { company: '회사 Claude', personal: 'Gmail Claude', unknown: 'Claude 계정 미확인' }[actor];
     return [scopes[scope], user].filter(Boolean).join(' · ');
   }
-  return { summary, open, sync, direct, label };
+  return { summary, open, sync, direct, label, privateClaude, automaticClaude, privateHint };
 })();

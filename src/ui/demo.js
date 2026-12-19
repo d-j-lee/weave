@@ -21,6 +21,8 @@ window.makeExample = (index = 0, fork) => {
   const state = {
     provider: 'claude',
     routing: {
+      epoch: 0,
+      privateClaude: true,
       scope: 'personal',
       kind: 'personal',
       reason: 'gmail',
@@ -180,6 +182,11 @@ window.makeExample = (index = 0, fork) => {
       if (scope !== 'personal' && state.provider === 'codex' && state.active)
         throw Error('Codex 세션을 먼저 종료하세요.');
       state.routing = {
+        epoch: state.routing.epoch + 1,
+        privateClaude:
+          scope === 'unset' ||
+          (scope === 'personal' && kind === 'personal') ||
+          (scope === 'work' && kind === 'company'),
         scope,
         domain: site,
         custom,
@@ -214,6 +221,8 @@ window.makeExample = (index = 0, fork) => {
     },
     note: (m) => push('Note', m),
     start({ resume } = {}) {
+      if (state.provider === 'claude' && !state.routing.privateClaude)
+        throw Error('업무에 맞는 Claude 프로필을 확인하세요.');
       if (state.provider === 'codex' && state.routing.scope !== 'personal')
         throw Error('개인 업무에서만 Codex를 직접 시작할 수 있습니다.');
       if (!resume) state.session = state.provider + '-demo-' + index;

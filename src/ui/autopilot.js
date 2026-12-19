@@ -62,10 +62,12 @@ const flightUI = (() => {
       [40, 51, 95],
       [74, 51, 95],
       [5, 48, 299],
+      [65, 50, 75],
     ][step];
     const view = R.project(
       {
         provider: state.provider,
+        ...(step === 9 ? { held: [8, 2], holdReserve: 20 } : {}),
         windows: {
           five_hour: {
             used: isCodex() && !step ? 19 : a,
@@ -140,7 +142,13 @@ const flightUI = (() => {
           const fill = node('span');
           if (r.status === 'fresh') {
             fill.style.width = Math.max(0, Math.min(100, r.left)) + '%';
-            reading.title = '초기화 예정 ' + when(r.reset) + ' · 안전 여유 ' + v.reserve + '%';
+            reading.title =
+              '초기화 예정 ' +
+              when(r.reset) +
+              ' · 안전 여유 ' +
+              v.reserve +
+              '%' +
+              (r.held ? ' · 협업 보호분 ' + Number(r.held.toFixed(2)) + '%p 차감' : '');
             const reset = node('small', 'quotaReset', when(r.reset) + ' 초기화 예정');
             reading.append(reset);
             bar.dataset.tone =
@@ -246,6 +254,7 @@ const flightUI = (() => {
       ].map((v, i) => [i, v])
     );
     scenario.id = 'flightScenario';
+    scenario.add(new Option('다른 협업의 검토 여유 확보', '9'), scenario.options[8]);
     leftSide.append(
       node('h3', '', '진행 기준'),
       field('작업 방향', direction),
@@ -280,7 +289,7 @@ const flightUI = (() => {
       node(
         'p',
         'flightFoot',
-        '미반영 요청은 미리 차감합니다. 추가 소모와 초기화를 가정하지 않은 추정치이며 실행 전에 다시 확인합니다.'
+        '미반영 요청과 진행 중인 협업의 남은 단계는 미리 차감합니다. 다른 앱과 기기에서의 추가 사용량은 예측할 수 없습니다.'
       ),
       status
     );
@@ -372,6 +381,8 @@ const flightUI = (() => {
               single: current.view.rows.length === 1,
               unverified: current.view.unverified,
               pending: current.view.rows.map((x) => x.pending || 0),
+              held: current.view.rows.map((x) => x.held || 0),
+              holdReserve: current.view.holdReserve,
               peak: current.view.actions
                 .find((a) => a.kind === 'short')
                 .estimate.map((x, i) => (x > R.costs.short[i] ? x : 0)),
@@ -408,9 +419,9 @@ const flightUI = (() => {
         const bar = node('div', 'flightBar'),
           value = node('b');
         value.style.width = (r.status === 'fresh' ? r.left : 0) + '%';
-        bar.style.setProperty('--safety', plan.reserve + '%');
+        bar.style.setProperty('--safety', view.reserve + '%');
         bar.append(value, node('i'));
-        if (r.left <= plan.reserve + view.actions[1].estimate[i]) line.classList.add('warning');
+        if (r.left <= view.reserve + view.actions[1].estimate[i]) line.classList.add('warning');
         line.append(
           row('flightTitle', node('strong', '', r.label + ' 잔여'), flex(), node('b', '', left(r))),
           bar,
@@ -421,6 +432,7 @@ const flightUI = (() => {
               ? '사용 ' +
                   round(r.used) +
                   (r.pending ? ' · 미반영 ' + Number(r.pending.toFixed(2)) + '%p' : '') +
+                  (r.held ? ' · 협업 보호분 ' + Number(r.held.toFixed(2)) + '%p' : '') +
                   ' · ' +
                   time(r.at) +
                   ' 관측 · ' +
@@ -430,6 +442,19 @@ const flightUI = (() => {
           )
         );
         meters.append(line);
+      }
+      if (view.holdReserve) {
+        meters.append(
+          node(
+            'p',
+            'flightFoot',
+            '현재 안전 여유 ' +
+              view.reserve +
+              '% · 협업 중에는 최소 ' +
+              view.holdReserve +
+              '%를 남깁니다. 사용하지 않은 보호분은 협업이 끝나면 풀립니다.'
+          )
+        );
       }
       const next = R.decision(
         view,
@@ -467,28 +492,33 @@ const flightUI = (() => {
       }
       const gap = WeaveCriteria.summary(state);
       const hold = WeaveChecks.hold(state) || gap.hold;
-      const why = !state.active
-        ? '세션을 먼저 시작하세요.'
-        : !current.enabled
-          ? '다음 연결 시 Hooks와 구독 한도 보호를 켜세요.'
-          : !state.seen
-            ? '세션 연결 대기'
-            : isCodex() && state.phase !== 'ready'
-              ? 'Codex 응답 대기'
-              : !state.goal
-                ? '목표를 먼저 설정하세요.'
-                : state.phase === 'approval'
-                  ? '권한 확인 대기'
-                  : state.armed || state.coach?.remaining
-                    ? '브리핑 또는 편집 후 검토 예약을 먼저 해제하세요.'
-                    : (state.coach?.override || state.coach?.global)?.mode === 'watch'
-                      ? '개입 설정이 관찰 전용입니다.'
-                      : hold ||
-                        (!WeaveChecks.budget(state).left
-                          ? '프로젝트 자동 호출 한도 소진'
-                          : !['normal', 'short'].includes(view.level)
-                            ? view.why
-                            : '');
+      const why =
+        !isCodex() && !routingUI.privateClaude()
+          ? routingUI.privateHint()
+          : !isCodex() && !routingUI.automaticClaude()
+            ? '자동 진행 전에 계정과 업무 범위에서 프로젝트를 분류하세요.'
+            : !state.active
+              ? '세션을 먼저 시작하세요.'
+              : !current.enabled
+                ? '다음 연결 시 Hooks와 구독 한도 보호를 켜세요.'
+                : !state.seen
+                  ? '세션 연결 대기'
+                  : isCodex() && state.phase !== 'ready'
+                    ? 'Codex 응답 대기'
+                    : !state.goal
+                      ? '목표를 먼저 설정하세요.'
+                      : state.phase === 'approval'
+                        ? '권한 확인 대기'
+                        : state.armed || state.coach?.remaining
+                          ? '브리핑 또는 편집 후 검토 예약을 먼저 해제하세요.'
+                          : (state.coach?.override || state.coach?.global)?.mode === 'watch'
+                            ? '개입 설정이 관찰 전용입니다.'
+                            : hold ||
+                              (!WeaveChecks.budget(state).left
+                                ? '프로젝트 자동 호출 한도 소진'
+                                : !['normal', 'short'].includes(view.level)
+                                  ? view.why
+                                  : '');
       const invalid = !reserve.value || !reserve.validity.valid;
       submit.disabled = invalid || !direction.value.trim() || (!example && (!!why || liveState.armed));
       if (invalid) {
@@ -562,7 +592,8 @@ const flightUI = (() => {
             'tiny'
           );
           act.disabled =
-            state.active && (state.phase !== 'ready' || !['normal', 'short'].includes(view.level));
+            (isCodex() ? !routingUI.direct() : !routingUI.privateClaude()) ||
+            (state.active && (state.phase !== 'ready' || !['normal', 'short'].includes(view.level)));
           point.append(act);
         } else if (!x.same)
           point.append(node('small', '', '현재 목표 또는 세션이 달라 직접 확인이 필요합니다.'));

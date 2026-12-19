@@ -7,8 +7,9 @@ const path = require('node:path'),
   os = require('node:os'),
   crypto = require('node:crypto');
 const R = require('../src/core/runway.js'),
-  { Meter } = require('../src/core/meter.cjs');
+  { Meter, holdDelegation } = require('../src/core/meter.cjs');
 const { Workspace } = require('../src/core/workspace.cjs');
+const { Routing } = require('../src/core/routing.cjs');
 const { config } = require('../src/core/hook.cjs');
 const { suspend } = require('../src/core/projects.cjs');
 const { wakePrompt } = require('../src/core/flight.cjs');
@@ -256,6 +257,154 @@ function low(t) {
   assert.equal(x.fl.status, 'cooldown');
   return x;
 }
+async function managed(t, scope = 'work') {
+  const x = setup(t);
+  x.actor = Object.freeze({ kind: scope === 'work' ? 'company' : 'personal' });
+  x.route = new Routing({
+    base: x.desk.base,
+    cwd: x.desk.cwd,
+    exe: 'claude.exe',
+    same: (a, b) => a === b && a.kind !== 'unknown',
+    probe: async () => x.actor,
+  });
+  x.route.reset(Object.freeze({ scope, domain: 'corp.example', profile: '' }));
+  await x.route.refresh();
+  x.desk.routing = x.route;
+  x.desk.coreAuthority = x.route.pinClaude();
+  x.park = () => {
+    x.begin();
+    x.post('Meter', { rates: sample(x.clock(), 94) });
+    x.fire('Stop');
+    x.advance(8001);
+    assert.equal(x.fl.status, 'parked');
+    assert.equal(x.desk.pty, null);
+  };
+  x.wake = () => {
+    x.advance(x.fl.wakeAt - x.clock() + 100);
+    return x.fl.tick(); // simultaneous scheduler ticks must share one check
+  };
+  return x;
+}
+
+test('Claude recovery requires a classified login and does not serialize its proof', async (t) => {
+  const unset = await managed(t, 'unset');
+  assert.throws(() => unset.arm(), /업무 범위/);
+  assert.throws(() => unset.arm({ wake: false }), /업무 범위/);
+  const missing = await managed(t);
+  missing.desk.coreAuthority = null;
+  assert.throws(() => missing.arm(), /로그인/);
+  for (const scope of ['work', 'personal']) {
+    const x = await managed(t, scope);
+    x.park();
+    const saved = cipher.decryptString(fs.readFileSync(x.fl.file));
+    assert.doesNotMatch(saved, /authority|corp\.example|"pin"/);
+    let checks = 0;
+    x.route.probe = async () => {
+      checks++;
+      return x.actor;
+    };
+    await x.wake();
+    assert.equal(checks, 1);
+    assert.equal(x.fl.status, 'waking');
+    assert.equal(x.children.length, 2);
+    assert.equal(x.children[1].args.at(-1), wakePrompt);
+    assert.equal(x.desk.journal.data.policy.charges.length, 1);
+  }
+});
+
+test('Gmail, a different company login or missing identity at reset prevent launch and both debits', async (t) => {
+  for (const kind of ['personal', 'company', 'unknown']) {
+    const x = await managed(t);
+    x.park();
+    x.actor = Object.freeze({ kind });
+    await x.wake();
+    assert(!x.fl.armed);
+    assert.match(x.fl.note, /계정/);
+    assert.equal(x.meter.spent, 0);
+    assert.equal(x.meter.waking, null);
+    assert.equal(x.children.length, 1);
+    assert.equal(x.desk.journal.data.policy.charges.length, 0);
+    assert.equal(x.fl.point.wakes, 0);
+    assert.equal(x.fl.snapshot().point.session, x.id);
+  }
+});
+
+test('delayed login recheck never revives cancelled, late or quota-blocked recovery', async (t) => {
+  for (const mode of ['cancel', 'late', 'limit', 'peer']) {
+    const x = await managed(t);
+    x.park();
+    const probe = Promise.withResolvers();
+    x.route.probe = () => probe.promise;
+    const waking = x.wake();
+    assert.equal(x.fl.status, 'parked');
+    if (mode === 'cancel') x.fl.cancel('수동 해제');
+    if (mode === 'late') x.advance(300001);
+    if (mode === 'limit') x.meter.rateLimit(x.clock());
+    if (mode === 'peer') x.meter.waking = x.clock() + 60000;
+    probe.resolve(x.actor);
+    await waking;
+    assert.equal(x.fl.armed, mode === 'peer');
+    assert.equal(x.meter.spent, 0);
+    assert.equal(x.children.length, 1);
+    assert.equal(x.desk.journal.data.policy.charges.length, 0);
+  }
+});
+
+test('a refreshed login cannot rebind a live Claude session or its outstanding arm', async (t) => {
+  const x = await managed(t);
+  x.begin();
+  x.actor = Object.freeze({ kind: 'company' });
+  await x.route.refresh();
+  assert.equal(x.fire('Stop'), undefined);
+  assert(!x.fl.armed);
+  assert.equal(x.desk.journal.data.policy.charges.length, 0);
+  assert.throws(() => x.arm());
+});
+
+test('a classified Claude hook checks the login before sending direction or charging a follow-up', async (t) => {
+  for (const kind of ['UserPromptSubmit', 'Stop']) {
+    const x = await managed(t);
+    if (kind === 'Stop') x.begin();
+    else x.arm();
+    x.actor = Object.freeze({ kind: 'personal' });
+    const ticket = crypto.randomUUID();
+    x.post(kind, { ticket, at: x.clock(), chain: false, idle: true });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(fs.readFileSync(path.join(x.desk.inbox, ticket + '.reply')).length, 0);
+    assert(!x.fl.armed);
+    assert.equal(x.desk.journal.data.policy.charges.length, 0);
+    assert.equal(x.meter.spent, 0);
+  }
+});
+
+test('verified Claude hook replies are single-use even when a new turn overtakes the check', async (t) => {
+  for (const mode of ['valid', 'overtaken', 'queued', 'expired']) {
+    const x = await managed(t);
+    x.begin();
+    const probe = Promise.withResolvers();
+    x.route.probe = () => probe.promise;
+    const ticket = crypto.randomUUID();
+    x.post('Stop', { ticket, at: x.clock(), chain: false, idle: true });
+    assert.equal(x.desk.journal.data.policy.charges.length, 0);
+    if (mode === 'overtaken')
+      x.post('UserPromptSubmit', { ticket: crypto.randomUUID(), at: x.clock() });
+    if (mode === 'queued')
+      fs.writeFileSync(
+        path.join(x.desk.inbox, Date.now() + '-' + crypto.randomUUID() + '.json'),
+        JSON.stringify({ kind: 'PermissionRequest', session: x.id })
+      );
+    if (mode === 'expired') x.advance(2101);
+    probe.resolve(x.actor);
+    await new Promise((resolve) => setImmediate(resolve));
+    const file = path.join(x.desk.inbox, ticket + '.reply');
+    const replied = fs.existsSync(file) && fs.readFileSync(file).length > 0;
+    assert.equal(replied, mode === 'valid');
+    assert.equal(x.fl.armed, mode === 'valid');
+    if (mode === 'queued') assert.equal(x.desk.phase, 'approval');
+    assert.equal(x.desk.journal.data.policy.charges.length, mode === 'valid' ? 1 : 0);
+  }
+});
+
 test('on reset park only an idle session, reconnect once with its exact ID and require new data', (t) => {
   const x = low(t);
   x.advance(8001);
@@ -552,5 +701,36 @@ test('an unverified reading cannot close the terminal for a scheduled reset', (t
     x.advance(8100);
     assert(!x.fl.armed);
     assert(!x.children[0].killed);
+  }
+});
+
+test('temporary collaboration holds cannot park a live terminal, including during cooldown', (t) => {
+  for (const after of [false, true]) {
+    const claude = new Meter();
+    claude.sample(sample(now(), after ? 77 : 80));
+    const x = setup(t, false, claude);
+    const codex = new Meter('codex');
+    const at = x.clock();
+    codex.sample(
+      {
+        five_hour: { ...rate(50, at + 1800000), minutes: 300 },
+        seven_day: { ...rate(30, at + 86400000), minutes: 10080 },
+      },
+      at
+    );
+    x.begin();
+    if (after) {
+      assert.equal(x.fire('Stop').decision, 'block');
+      x.fire('PostToolUse', { tool: 'Read' });
+      x.fire('Stop', { chain: true });
+      assert.equal(x.fl.status, 'cooldown');
+    }
+    const hold = holdDelegation({ claude, codex }, { claude: 1, codex: 3 }, 15, at);
+    assert.equal(x.fl.view().rows[0].held, 4);
+    if (!after) x.fire('Stop');
+    x.advance(8100);
+    assert(!x.fl.armed);
+    assert(!x.children[0].killed);
+    hold.release();
   }
 });

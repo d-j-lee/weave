@@ -115,6 +115,8 @@ test('routing persists only encrypted folder-bound preferences and never restore
     domain: 'corp.example',
     custom: true,
     kind: 'personal',
+    epoch: 2,
+    privateClaude: false,
     reason: 'gmail',
     locked: false,
   });
@@ -298,6 +300,121 @@ test('direct personal Codex access, Claude-only work and mixed teams have separa
   await assert.rejects(r.authorize(personal, snapshot));
 });
 
+test('private Claude scope is checked before approval and a shared brief never grants private access', async (t) => {
+  const x = await fixture(t);
+  const route = await x.ready();
+  const req = { team: false, unit: 'private' };
+  for (const kind of ['personal', 'unknown']) {
+    x.actor = account(kind);
+    await route.refresh();
+    assert.equal(route.snapshot().privateClaude, false);
+    assert.throws(() => route.pinClaude(), /회사 Claude/);
+    await assert.rejects(route.authorize(req, snapshot), /회사 Claude/);
+    if (kind === 'personal') assert.equal((await grant(route)).unit, 'shared');
+  }
+  x.actor = account('company');
+  await route.refresh();
+  assert.equal(route.snapshot().privateClaude, true);
+  const approved = await route.authorize(req, snapshot);
+  assert.equal(approved.unit, 'private');
+  assert(Object.isFrozen(approved));
+  assert.throws(() => route.assert({ ...approved }));
+  await route.verify(approved);
+  const start = route.snapshot().epoch;
+  x.actor = account('company', 'other');
+  await assert.rejects(route.verify(approved));
+  assert.equal(route.snapshot().kind, 'unknown');
+  assert(route.snapshot().epoch > start);
+  x.actor = account('company');
+  await route.refresh();
+  assert.throws(() => route.assert(approved));
+  await route.save(x.mine);
+  await route.refresh();
+  assert.throws(() => route.pinClaude(), /개인 계정/);
+  x.actor = account('personal');
+  await route.refresh();
+  assert.equal(route.snapshot().privateClaude, true);
+  await route.verify(route.pinClaude());
+});
+
+test('private and team grants are invalidated together when an identity probe fails', async (t) => {
+  const x = await fixture(t);
+  x.actor = account('company');
+  const route = await x.ready();
+  const solo = route.pinClaude();
+  const team = await grant(route);
+  const next = await preview(route);
+  const original = route.probe;
+  route.probe = async () => {
+    throw Error(x.office);
+  };
+  await assert.rejects(route.verify(solo), (err) => !err.message.includes(x.office));
+  assert.throws(() => route.assert(team));
+  route.probe = original;
+  await route.refresh();
+  await assert.rejects(route.authorize(share(next.ticket), snapshot));
+  const final = route.pinClaude();
+  await route.save(x.work);
+  await route.refresh();
+  assert.throws(() => route.assert(final));
+});
+
+test('unclassified manual Claude grant expires on classification without a credential lookup', async (t) => {
+  const x = await fixture(t);
+  const route = await x.open();
+  const solo = route.pinClaude();
+  assert.equal(solo.pin, null);
+  await route.verify(solo);
+  assert.equal(x.calls.length, 0);
+  await route.save(x.work);
+  await assert.rejects(route.verify(solo));
+  assert.equal(route.snapshot().privateClaude, false);
+});
+
+test('replaced project and selected profile folders invalidate the live login before a new probe', async (t) => {
+  for (const mode of ['workspace', 'replacement', 'link', 'missing']) {
+    const x = await fixture(t);
+    x.actor = account('company');
+    const route = await x.ready();
+    const grant = route.pinClaude();
+    const dir = mode === 'workspace' ? x.cwd : x.office;
+    await fs.rename(dir, path.join(x.tmp, 'moved'));
+    if (mode === 'link')
+      await fs.symlink(x.home, dir, process.platform === 'win32' ? 'junction' : 'dir');
+    else if (mode !== 'missing') await fs.mkdir(dir);
+    await assert.rejects(route.verify(grant));
+    assert.equal(x.calls.length, 1);
+    assert.equal(route.snapshot().reason, 'profile');
+    assert.throws(() => route.pinClaude());
+  }
+});
+
+test('a profile replacement during an auth response cannot inherit a private request', async (t) => {
+  const x = await fixture(t);
+  x.actor = account('company');
+  const route = await x.ready();
+  route.probe = async () => {
+    await fs.rename(x.office, path.join(x.tmp, 'moved'));
+    await fs.mkdir(x.office);
+    return x.actor;
+  };
+  await assert.rejects(route.authorize({ team: false }, snapshot));
+  assert.equal(route.snapshot().reason, 'profile');
+});
+
+test('revoking a live grant allows a fresh login in the same selected folder', async (t) => {
+  const x = await fixture(t);
+  x.actor = account('company');
+  const route = await x.ready();
+  const prior = route.pinClaude();
+  route.reset(route.settings);
+  x.actor = account('company', 'other');
+  await route.refresh();
+  assert.throws(() => route.assert(prior));
+  await route.verify(route.pinClaude());
+  assert.equal(route.snapshot().kind, 'company');
+});
+
 test('a configured work domain blocks hidden company details in a personal assignment', async (t) => {
   const x = await fixture(t);
   const r = await x.ready({ ...x.mine, domain: x.work.domain });
@@ -421,9 +538,14 @@ test('one failed recheck invalidates a late successful parallel worker and any f
   const a = Promise.withResolvers(),
     b = Promise.withResolvers();
   const queue = [a, b];
-  r.probe = () => queue.shift().promise;
-  const first = r.verify(approved),
-    second = r.verify(approved);
+  const started = Promise.withResolvers();
+  r.probe = () => {
+    started.resolve();
+    return queue.shift().promise;
+  };
+  const first = r.verify(approved);
+  await started.promise;
+  const second = r.verify(approved);
   b.resolve(account('company'));
   await assert.rejects(second);
   a.resolve(account('personal'));
@@ -457,14 +579,22 @@ test('latest refresh wins, and clearing one project discards pending approvals a
   const stale = Promise.withResolvers(),
     slow = Promise.withResolvers();
   const queue = [stale.promise, Promise.resolve(x.actor), slow.promise];
-  r.probe = () => queue.shift();
+  const started = Promise.withResolvers(),
+    clearing = Promise.withResolvers();
+  r.probe = () => {
+    if (queue.length === 1) clearing.resolve();
+    started.resolve();
+    return queue.shift();
+  };
   const first = r.refresh();
+  await started.promise;
   await r.refresh();
   stale.resolve(account('company'));
   await assert.rejects(first);
   assert.equal(r.snapshot().kind, 'personal');
   const { ticket } = await preview(r);
   const delayed = r.refresh();
+  await clearing.promise;
   await r.forget();
   slow.resolve(x.actor);
   await assert.rejects(delayed);

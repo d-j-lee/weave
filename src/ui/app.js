@@ -272,6 +272,7 @@ function settings() {
 }
 function newHelper(seed) {
   if (isCodex()) return subscriptions.open();
+  if (!routingUI.privateClaude()) return routingUI.open();
   if (!info.review) return settings();
   const select = node('select'),
     a = node('textarea');
@@ -719,6 +720,7 @@ function showAgents() {
     state.active,
     state.seen,
     state.provider,
+    routingUI.automaticClaude(),
     !!WeaveChecks.budget(state).left,
     api.secondary,
   ]);
@@ -734,8 +736,16 @@ function showAgents() {
   const capped = !WeaveChecks.budget(state).left;
   $('arm').disabled =
     !state.armed &&
-    (capped || !!api.secondary || isCodex() || !state.active || !state.seen || !info.review);
+    (capped ||
+      !!api.secondary ||
+      isCodex() ||
+      !routingUI.automaticClaude() ||
+      !state.active ||
+      !state.seen ||
+      !info.review);
   if (capped) $('armHint').textContent = '자동 호출 한도 소진';
+  if (!state.armed && !isCodex() && !routingUI.automaticClaude())
+    $('armHint').textContent = '업무 구분과 Claude 계정 확인 필요';
 }
 function sync(s) {
   if (!s) return;
@@ -1334,6 +1344,7 @@ async function openFolder() {
 }
 async function begin(resume) {
   if (loading) return;
+  if (!isCodex() && !routingUI.privateClaude()) return routingUI.open();
   loading = true;
   try {
     show($('launch'), false);

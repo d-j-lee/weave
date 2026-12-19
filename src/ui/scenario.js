@@ -324,6 +324,7 @@ window.attachScenario = function (api) {
   };
   api.delegate = async (req) => {
     const route = api.inspect().routing;
+    if (!req.team && !route.privateClaude) throw Error('업무에 맞는 Claude 프로필을 확인하세요.');
     if (req.team && route.scope !== 'personal') {
       if (
         req.unit !== 'shared' ||
@@ -339,6 +340,7 @@ window.attachScenario = function (api) {
       )
         throw Error('공유할 작업을 다시 검토하세요.');
       permit = null;
+      if (route.kind === 'personal') req = { ...req, goal: req.brief, rules: '' };
     }
     if (running || engine.running) throw Error('다른 작업이 진행 중입니다.');
     const prior = req.previous ? engine.current : null;

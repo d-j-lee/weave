@@ -274,10 +274,7 @@ test('concurrent automatic jobs share one remaining call, while manual actions s
   post({ kind: 'SessionStart' });
   desk.setLimits({ strict: false, limit: 1 });
   desk.arm(true, 3);
-  const ids = await Promise.all([
-    desk.review('review', 'one', true),
-    desk.review('test', 'two', true),
-  ]);
+  const ids = await Promise.all([desk.review('review', 'one', true), desk.review('test', 'two', true)]);
   assert.deepEqual(ids.map((id) => desk.helpers.get(id).status).sort(), ['cancelled', 'running']);
   assert.equal(children.length, 1);
   assert.equal(desk.auto.armed, false);
@@ -392,4 +389,141 @@ test('lightweight roster agrees with full workspace state across approvals, quot
   };
   assert.doesNotThrow(() => desk.entry('id', 0));
   desk.recovery.cipher = null;
+});
+
+async function companyDesk(t) {
+  const { Routing } = require('../src/core/routing.cjs');
+  const fixture = setup(t);
+  const w = fixture.desk;
+  w.cap.batch = true;
+  const login = { actor: Object.freeze({ kind: 'company', reason: 'domain' }) };
+  const route = (w.routing = new Routing({
+    cwd: w.cwd,
+    base: w.base,
+    probe: async () => login.actor,
+    same: (a, b) => a === b,
+  }));
+  route.reset(Object.freeze({ scope: 'work', domain: 'office.example', profile: '' }));
+  await route.refresh();
+  return { ...fixture, route, login };
+}
+
+test('a classified Claude terminal requires the approved principal and the same foreground workspace', async (t) => {
+  const { desk, proc, login, route } = await companyDesk(t);
+  assert.throws(() => desk.start(dims), /계정/);
+  await assert.rejects(
+    desk.startChecked(dims, () => false),
+    /프로젝트/
+  );
+  assert(!proc.exe);
+  login.actor = Object.freeze({ kind: 'personal', reason: 'gmail' });
+  await assert.rejects(
+    desk.startChecked(dims, () => true),
+    /계정/
+  );
+  await route.refresh();
+  assert.equal(desk.snapshot().routing.privateClaude, false);
+  await assert.rejects(
+    desk.startChecked(dims, () => true),
+    /회사/
+  );
+  await assert.rejects(desk.review('map', 'internal'), /회사/);
+  await assert.rejects(
+    desk.coach.run('internal', () => true),
+    /회사/
+  );
+  assert.equal(desk.pty, null);
+  assert.equal(desk.meters.claude.spent, 0);
+});
+
+for (const action of ['coach', 'review']) {
+  test(
+    'a login change while a company terminal is open prevents a new ' + action + ' dispatch',
+    async (t) => {
+      const { desk, proc, login, children, route, messages } = await companyDesk(t);
+      await desk.startChecked(dims, () => true);
+      assert.equal(proc.exe, 'claude.exe');
+      login.actor = Object.freeze({ ...login.actor });
+      if (action === 'coach') {
+        assert.equal(await desk.coach.run('internal', () => true), false);
+        assert.match(desk.coach.note, /계정/);
+      } else {
+        const id = await desk.review('review', 'internal');
+        assert.equal(desk.helpers.get(id).status, 'cancelled');
+      }
+      assert.equal(children.length, 0);
+      assert.equal(desk.meters.claude.spent, 0);
+      assert.equal(route.actor.kind, 'unknown');
+      await route.refresh();
+      // A fresh probe for another user in the same domain cannot rebind the existing terminal.
+      assert.throws(() => desk.privateGrant(), /계정/);
+      assert.doesNotMatch(JSON.stringify(messages), /"coreAuthority"|"authority"|"pin":/);
+    }
+  );
+}
+test('suspended helper cannot launch after cancellation while awaiting a valid account', async (t) => {
+  const { desk, login, route, children } = await companyDesk(t);
+  let resume;
+  route.probe = () =>
+    new Promise((resolve) => {
+      resume = resolve;
+    });
+  const work = desk.review('review', 'safe');
+  while (!resume) await tick();
+  const helper = [...desk.helpers.values()][0];
+  helper.cancel();
+  resume(login.actor);
+  await work;
+  assert.equal(children.length, 0);
+  assert.equal(helper.status, 'cancelled');
+});
+
+test('one Claude profile keeps separate observed capacity for each login, even with an open terminal', async (t) => {
+  const { ProfileMeters } = require('../src/core/profile-meters.cjs');
+  const pool = new ProfileMeters();
+  const { desk, route, login } = await companyDesk(t);
+  const first = login.actor;
+  await pool.refresh(desk, { initial: true });
+  const a = desk.meters.claude;
+  assert.equal(a, desk.flight.meter);
+  assert.equal(pool.get(route), a);
+  const raw = { used_percentage: 22, resets_at: Math.floor(Date.now() / 1000) + 3600 };
+  a.sample({ five_hour: raw, seven_day: raw });
+  assert.equal(a.view(15).rows[0].left, 78);
+  await desk.startChecked(dims, () => true);
+  login.actor = Object.freeze({ ...first });
+  await assert.rejects(pool.refresh(desk), /계정/);
+  assert.equal(route.actor.kind, 'unknown');
+  assert.throws(() => desk.privateGrant());
+  assert.equal(desk.meters.claude, a);
+  desk.kill();
+  await pool.refresh(desk);
+  const b = desk.meters.claude;
+  assert.notEqual(a, b);
+  assert.equal(b.view(15).level, 'unknown');
+  assert.equal(desk.journal.data.session, null);
+  assert.equal(a.listeners.size, 0);
+  login.actor = first;
+  await pool.refresh(desk);
+  assert.equal(desk.meters.claude, a);
+  assert.equal(a.view(15).rows[0].left, 78);
+  assert.equal(b.listeners.size, 0);
+  route.reset({ ...route.settings, scope: 'unset' });
+  await pool.refresh(desk);
+  assert.notEqual(desk.meters.claude, a);
+  assert.equal(desk.meters.claude.view(15).level, 'unknown');
+});
+
+test('unclassified Claude session allows manual input but no automatic helpers or coach', async (t) => {
+  const { desk, route, proc } = await companyDesk(t);
+  route.reset({ ...route.settings, scope: 'unset' });
+  await desk.startChecked(dims, () => true);
+  desk.input('manual');
+  assert.equal(proc.written, 'manual');
+  desk.seen = true;
+  assert.throws(() => desk.arm(true), /계정/);
+  await assert.rejects(desk.review('review', 'internal', true), /계정/);
+  desk.coach.override = { ...desk.coach.current, mode: 'prepare' };
+  assert.throws(() => desk.coach.reserve(1, () => true), /계정/);
+  assert(!desk.auto.armed && !desk.coach.arm);
 });

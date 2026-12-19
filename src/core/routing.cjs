@@ -6,10 +6,10 @@ const paths = require('node:path');
 const { createHash, randomUUID } = require('node:crypto');
 const identity = require('./identity.cjs');
 const { check, text } = require('./policy.cjs');
-const changed = 'Claude 계정 또는 업무 범위가 달라져 협업을 중지했습니다. 계정을 다시 확인하세요.';
+const changed = 'Claude 계정 또는 업무 범위가 달라져 요청을 중지했습니다. 계정을 다시 확인하세요.';
 const again = '공유 내용이나 계정이 바뀌었거나 확인 시간이 지났습니다. 다시 미리 보세요.';
 const initial = () => ({ scope: 'unset', domain: '', profile: '' });
-const unknown = () => Object.freeze({ kind: 'unknown', reason: 'unchecked' });
+const unknown = (reason = 'unchecked') => Object.freeze({ kind: 'unknown', reason });
 const lifetime = 5 * 60 * 1000;
 const lower = (str) => (process.platform === 'win32' ? str.toLowerCase() : str);
 const key = (str) => createHash('sha256').update(str).digest('hex');
@@ -22,8 +22,9 @@ function options({ scope, domain, profile }) {
   check(profile === '' || local(profile), '로컬 Claude 설정 폴더를 선택하세요.');
   return Object.freeze({ scope, domain: identity.normalizeDomain(domain), profile });
 }
-async function bindFolder(cwd) {
+async function bindFolder(cwd, exact = false) {
   const real = await fs.realpath(cwd);
+  if (exact) check(!paths.relative(real, cwd));
   const info = await fs.stat(real, { bigint: true });
   check(info.isDirectory() && local(real), '프로젝트 경로를 확인하세요.');
   return key(JSON.stringify([lower(real), String(info.dev), String(info.ino)]));
@@ -82,10 +83,7 @@ class Routing {
         const saved = JSON.parse(await crypt(this.cipher, await fs.readFile(this.file)));
         check(saved.v === 1 && saved.folder === this.folder);
         const restored = options(saved);
-        if (restored.profile) {
-          const dir = await fs.realpath(restored.profile);
-          check(!paths.relative(dir, restored.profile) && (await fs.stat(dir)).isDirectory());
-        }
+        if (restored.profile) this.profileFolder = await bindFolder(restored.profile, true);
         this.settings = restored;
       } catch {
         // Do not silently reopen a configured work project with the default account.
@@ -97,17 +95,12 @@ class Routing {
   async save(raw) {
     const setting = options(raw);
     check(this.file && this.folder === (await bindFolder(this.cwd)), '프로젝트 폴더가 바뀌었습니다.');
+    let profileFolder;
     if (setting.profile) {
-      const real = await fs.realpath(setting.profile).catch(() => null);
-      check(
-        real &&
-          local(real) &&
-          !paths.relative(real, setting.profile) &&
-          (await fs.stat(real)).isDirectory(),
-        '선택한 Claude 설정 폴더의 위치를 확인하세요.'
-      );
+      profileFolder = await bindFolder(setting.profile, true).catch(() => null);
+      check(profileFolder, '선택한 Claude 설정 폴더의 위치를 확인하세요.');
       const root = await fs.realpath(this.cwd);
-      const rel = paths.relative(root, real);
+      const rel = paths.relative(root, setting.profile);
       check(
         rel === '..' || rel.startsWith('..' + paths.sep) || paths.isAbsolute(rel),
         '프로젝트 밖에 있는 Claude 설정 폴더를 사용하세요.'
@@ -131,13 +124,14 @@ class Routing {
       await fs.rm(tmp, { force: true }).catch(() => {});
       throw Error('계정 설정을 암호화해 저장할 수 없습니다. 기존 설정을 유지했습니다.');
     }
-    this.reset(setting);
+    this.reset(setting, profileFolder);
   }
-  reset(next) {
+  reset(next, profileFolder = next.profile === this.settings.profile ? this.profileFolder : undefined) {
     this.pending = null;
     this.serial++;
     this.epoch++;
     this.settings = next;
+    this.profileFolder = profileFolder;
     this.actor = unknown();
     this.broken = false;
   }
@@ -152,6 +146,8 @@ class Routing {
       domain,
       custom: !!profile,
       kind: this.actor.kind,
+      epoch: this.epoch,
+      privateClaude: this.privateClaude,
       reason: this.broken ? 'profile' : this.actor.reason,
       locked: locked || this.busy,
     };
@@ -176,11 +172,60 @@ class Routing {
       '개인 프로젝트에서만 Codex 직접 대화를 열 수 있습니다. 회사 업무는 Claude 지휘 아래 공유 가능한 작업만 따로 지정하세요.'
     );
   }
+  get privateClaude() {
+    const { scope } = this.settings;
+    return (
+      !this.broken &&
+      (scope === 'unset' ||
+        (scope === 'personal' && this.actor.kind === 'personal') ||
+        (scope === 'work' && this.actor.kind === 'company'))
+    );
+  }
+  // A private grant is local to one route and settings generation. Existing
+  // unclassified folders allow manual Claude usage, never unattended recovery.
+  pinClaude() {
+    check(!this.broken && !this.busy, '계정 설정을 먼저 확인하세요.');
+    const { scope } = this.settings;
+    check(
+      this.privateClaude,
+      scope === 'work'
+        ? '회사 내부 업무에는 확인된 회사 Claude 계정이 필요합니다. 개인 계정에서는 공유를 검토한 별도 작업만 위임하세요.'
+        : '개인 업무에 사용할 Claude 개인 계정을 확인하세요.'
+    );
+    const pin = scope === 'unset' ? null : this.actor;
+    const grant = Object.freeze({ unit: 'private', scope, pin, epoch: this.epoch });
+    this.grants.add(grant);
+    this.assert(grant);
+    return grant;
+  }
+  // Check the actual folders, not only the strings supplied to the CLI. A
+  // junction or a replacement at the same path cannot inherit a live grant.
+  async bound(settings) {
+    try {
+      if (settings.profile && this.profileFolder !== (await bindFolder(settings.profile, true)))
+        return false;
+      if (this.folder && this.folder !== (await bindFolder(this.cwd))) return false;
+      return settings === this.settings;
+    } catch {
+      return false;
+    }
+  }
+  async readActor(settings) {
+    try {
+      if (!(await this.bound(settings))) return unknown('profile');
+      const actor = await this.probe(this.exe, settings.domain, settings.profile);
+      if (!(await this.bound(settings))) return unknown('profile');
+      return ['personal', 'company', 'unknown'].includes(actor?.kind) ? actor : unknown();
+    } catch {
+      // Never keep an old login or report raw process errors on probe failure.
+      return unknown();
+    }
+  }
   async refresh() {
     const before = this.settings;
     check(!this.broken, '계정 설정을 복원할 수 없습니다. 다시 지정하세요.');
     const sequence = ++this.serial;
-    const next = await this.probe(this.exe, before.domain, before.profile);
+    const next = await this.readActor(before);
     check(this.settings === before && sequence === this.serial, changed);
     if (!this.same(this.actor, next)) {
       this.epoch++;
@@ -226,7 +271,9 @@ class Routing {
     check(!this.broken && !this.busy, '계정 설정을 먼저 확인하세요.');
     if (!req.team) {
       check(unit === undefined || unit === 'private', 'Claude 단독 작업은 비공개로 시작하세요.');
-      return { unit: 'private' };
+      const grant = this.pinClaude();
+      await this.verify(grant);
+      return grant;
     }
     this.known();
     const { scope, domain } = this.settings;
@@ -276,25 +323,29 @@ class Routing {
     return authority;
   }
   assert(grant) {
-    this.known();
     check(
-      this.grants.has(grant) &&
+      !this.broken &&
+        !this.busy &&
+        this.grants.has(grant) &&
         this.epoch === grant.epoch &&
-        this.settings.scope === grant.scope &&
-        this.same(grant.pin, this.actor) &&
-        (grant.unit === 'shared'
-          ? grant.scope === 'work'
-          : grant.unit === 'personal' && grant.scope === 'personal'),
+        this.settings.scope === grant.scope,
       changed
     );
+    if (grant.unit === 'private') {
+      check(this.privateClaude, changed);
+      if (grant.scope === 'unset') return;
+    }
+    this.known();
+    check(this.same(grant.pin, this.actor), changed);
   }
   async verify(grant) {
     this.assert(grant);
     // Parallel builders may probe concurrently. A single mismatch invalidates
     // the entire run, even if a different probe later sees the old account.
-    const account = await this.probe(this.exe, this.settings.domain, this.settings.profile);
-    if (!this.same(grant.pin, account) && grant.epoch === this.epoch) {
-      this.actor = unknown();
+    const account = grant.pin ? await this.readActor(this.settings) : null;
+    const matches = grant.pin ? this.same(grant.pin, account) : await this.bound(this.settings);
+    if (!matches && grant.epoch === this.epoch) {
+      this.actor = unknown(!account || account.reason === 'profile' ? 'profile' : 'unchecked');
       this.pending = null;
       this.epoch++;
       this.serial++;

@@ -21,6 +21,15 @@ const stateLabels = {
   failed: '오류',
   cancelled: '중단',
 };
+const precheckReason = {
+  syntax: '변경안 구문 오류',
+  rehearsal: '패치 적용·복원 결과 불일치',
+  stale: '검증 중 원본 변경',
+  patch: '현재 작업 폴더에 적용 불가',
+};
+const stepStatus = (run, step) =>
+  run.precheck && step.state === 'cancelled' && !step.begin ? '미실행' : stateLabels[step.state];
+const stoppedReviews = '로컬 검사에서 차단해 독립 검토 2건과 종합 판단은 실행하지 않았습니다.';
 const elem = (type, cls, ...children) => {
   const el = node(type, cls);
   el.append(...children);
@@ -208,7 +217,7 @@ function chart(r) {
     b.style.left = x + '%';
     b.style.top = y + '%';
     const unit = elem('div', 'node-name', icon(roleIcon[key]), node('b', '', flowLib.roles[key].name));
-    const status = flag ? verdictLabels[flag] : stateLabels[n.state];
+    const status = flag ? verdictLabels[flag] : stepStatus(r, n);
     const line = elem(
       'div',
       'node-status',
@@ -361,7 +370,13 @@ function drawInspect(r) {
       body.append(panel);
     }
     if (!body.childElementCount)
-      body.append(node('p', 'padded', '독립 검토가 끝나면 근거를 비교할 수 있습니다.'));
+      body.append(
+        node(
+          'p',
+          'padded',
+          r.precheck ? stoppedReviews : '독립 검토가 끝나면 근거를 비교할 수 있습니다.'
+        )
+      );
     return;
   }
   if (boardPage === 'plan') {
@@ -414,7 +429,7 @@ function drawInspect(r) {
         (boardRun.team ? (['plan', 'decide'].includes(key) ? 'Claude · ' : 'Codex · ') : '') +
           flowLib.roles[key].name
       ),
-      node('span', '', stateLabels[n.state]),
+      node('span', '', stepStatus(r, n)),
       flex(),
       node('time', '', n.begin ? time(n.begin) : '—'),
       node('time', '', n.end ? fmtDuration(n.end - n.begin) : '—'),
@@ -491,7 +506,8 @@ function handoffBoard() {
     },
     'primary'
   );
-  const canDraft = () => !isCodex() || (root.unit === 'personal' && teamUI.route().personal);
+  const canDraft = () =>
+    isCodex() ? root.unit === 'personal' && teamUI.route().personal : routingUI.privateClaude();
   draft.disabled =
     !canDraft() || !state.active || state.phase !== 'ready' || !!root.archived || root.stale;
   buttons.push(draft);
@@ -502,7 +518,7 @@ function handoffBoard() {
       muted(
         canDraft()
           ? '기록은 로컬에 평문 저장됩니다. 초안은 입력 대기 중인 핵심 세션에 한 줄로 넣습니다. Enter는 사용자가 누릅니다.'
-          : '기록은 로컬에 평문 저장됩니다. 이 작업의 내부 지시와 검토 결과를 Codex 입력창으로 옮길 수 없습니다.'
+          : '기록은 로컬에 평문 저장됩니다. 현재 계정으로는 이 작업을 전달할 수 없습니다.'
       ),
     ],
     buttons
@@ -597,7 +613,7 @@ function judge(r) {
       '',
       b.unchanged && !past
         ? '이전 차단 사유가 남아 있습니다.'
-        : critical?.summary || '결과를 확인하세요.'
+        : critical?.summary || precheckReason[r.precheck] || '결과를 확인하세요.'
     )
   );
   if (critical) {
@@ -613,7 +629,12 @@ function judge(r) {
     'div',
     'suggest',
     elem('div', 'row', icon('fork'), node('strong', '', '권고 조치')),
-    node('p', '', critical?.action || '재검토하세요.')
+    node(
+      'p',
+      '',
+      critical?.action ||
+        (r.precheck ? '원본과 변경 내용을 확인한 뒤 다시 위임하세요.' : '재검토하세요.')
+    )
   );
   content.append(action);
   if (b.repairHeld) content.append(node('p', 'warn', '자동 재작업 보류 · ' + b.repairHeld));
@@ -701,7 +722,8 @@ function judge(r) {
     );
     content.append(details);
   }
-  content.append(node('strong', 'review-title', '독립 검토'));
+  if (r.precheck) content.append(node('p', 'warn', stoppedReviews));
+  else content.append(node('strong', 'review-title', '독립 검토'));
   for (const key of ['audit', 'verify']) {
     const d = r.nodes[key].data;
     if (!d) continue;
@@ -813,7 +835,9 @@ function mergeDialog(reverse) {
 function freshUnit(b) {
   const policy = teamUI.route();
   return (
-    b.unit === 'shared' || (b.team && (b.unit !== 'personal' || !policy.personal || !policy.ready))
+    b.unit === 'shared' ||
+    (!b.team && !policy.solo) ||
+    (b.team && (b.unit !== 'personal' || !policy.personal || !policy.ready))
   );
 }
 function revisionForm() {
@@ -954,16 +978,22 @@ async function startForm(seed, preferTeam = false) {
       present();
     });
   }
-  const mode = teamUI.mode(policy.personal && (preferTeam || !!seed?.team), update, policy, configure);
+  const mode = teamUI.mode(
+    policy.publicOnly || (policy.personal && (preferTeam || !!seed?.team)),
+    update,
+    policy,
+    configure
+  );
   const review = teamUI.clearance(
     owner,
     () => select,
     () => active() && mode.shared,
-    update
+    update,
+    policy.publicOnly
   );
   mode.el.previewExpired = review.expired;
   $('dialog').addEventListener('close', review.clear, { once: true });
-  let lastTeam = mode.team,
+  let lastTeam = false,
     repairChoice = repair.checked;
   const submit = button(
     example ? '시뮬레이션 시작' : '위임 내용 확인',
@@ -972,16 +1002,16 @@ async function startForm(seed, preferTeam = false) {
         !active() ||
         pending ||
         submit.disabled ||
-        (mode.team && !policy.ready) ||
+        (mode.team ? !policy.ready : !policy.solo) ||
         (mode.shared && !review.approved())
       )
         return;
       pending = true;
       submit.disabled = true;
       const args = {
-        goal: goal.value.trim(),
+        goal: policy.publicOnly ? review.request().brief : goal.value.trim(),
         maxBuilders: Number(concurrency.value),
-        rules: rules.value.trim(),
+        rules: policy.publicOnly ? '' : rules.value.trim(),
         names: [...select],
         team: mode.team,
         unit: mode.unit,
@@ -1021,6 +1051,9 @@ async function startForm(seed, preferTeam = false) {
     'primary'
   );
   submit.id = 'unitSubmit';
+  const progress = node('small');
+  progress.id = 'unitProgress';
+  progress.setAttribute('role', 'status');
   function update() {
     const team = mode.team;
     if (lastTeam !== team) {
@@ -1036,6 +1069,8 @@ async function startForm(seed, preferTeam = false) {
       }
     }
     review.update(mode.shared && policy.ready, pending);
+    show(progress, mode.shared && policy.ready);
+    if (!progress.hidden) putText(progress, !matching() ? '계정 변경 · 새 위임 필요' : review.next());
     show(concurrency, team);
     const missing = !example && (!info.batch || (team && !info.codex));
     const room = example ? Infinity : WeaveChecks.budget(state).left;
@@ -1052,10 +1087,10 @@ async function startForm(seed, preferTeam = false) {
     submit.disabled =
       pending ||
       !plan?.canStart ||
-      !goal.value.trim() ||
+      (!policy.publicOnly && !goal.value.trim()) ||
       missing ||
       !matching() ||
-      (team && !policy.ready) ||
+      (team ? !policy.ready : !policy.solo) ||
       (mode.shared && !review.approved());
     if (!matching()) {
       review.clear();
@@ -1092,7 +1127,7 @@ async function startForm(seed, preferTeam = false) {
       notice.textContent = team
         ? 'Claude Code 제한 모드와 Codex CLI가 필요합니다.'
         : 'Claude Code 제한 모드가 필요합니다.';
-    else if (mode.shared && policy.ready && !goal.value.trim())
+    else if (mode.shared && policy.ready && !policy.publicOnly && !goal.value.trim())
       notice.textContent = '공개 지시와 별도로 Claude 작업 목표를 입력하세요.';
     else if (!plan.canStart)
       notice.textContent = '첫 검토에 프로젝트 자동 호출 잔여량이 최소 5회 필요합니다.';
@@ -1184,7 +1219,7 @@ async function startForm(seed, preferTeam = false) {
       [
         mode.el,
         mode.hint(hint),
-        elem('div', 'setupGrid', task, files),
+        policy.publicOnly ? files : elem('div', 'setupGrid', task, files),
         review.el,
         controls,
         summary,
@@ -1195,7 +1230,7 @@ async function startForm(seed, preferTeam = false) {
             : '파일별 64 KiB · 합계 96 KiB 이내. CLI 예산과 실제 청구액은 다를 수 있습니다. 협업 한도는 실행 직전에 다시 확인합니다. 적용은 별도 승인이 필요합니다.'
         ),
       ],
-      [submit]
+      [progress, submit]
     );
     update();
   }

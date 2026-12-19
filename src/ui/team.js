@@ -10,9 +10,11 @@ const teamUI = (() => {
     return {
       personal,
       work,
+      solo: routingUI.privateClaude(),
+      publicOnly: work && r.kind === 'personal',
       ready: (personal && r.kind === 'personal') || (work && known),
       mismatch: personal && r.kind === 'company',
-      stamp: JSON.stringify([r.scope, r.kind, r.domain, r.custom]),
+      stamp: JSON.stringify([r.scope, r.kind, r.domain, r.custom, r.privateClaude, r.epoch]),
       scope: work ? '회사 업무' : personal ? '개인 업무' : '업무 미분류',
       account: known
         ? r.kind === 'personal'
@@ -35,13 +37,15 @@ const teamUI = (() => {
       original = '';
     const solo = button('Claude 단독', () => pick(false));
     solo.id = 'soloMode';
+    solo.disabled = !policy.solo;
+    if (solo.disabled) solo.title = routingUI.privateHint();
     const multi = button('멀티 세션 협업', () => pick(true));
     multi.id = 'teamMode';
     multi.prepend(icon('route'));
     line.append(solo, multi);
     const usage = elem('div', 'teamUsage');
     usage.title =
-      '최근 관측에서 미반영 예상 사용량과 안전 여유를 고려합니다. 실행 직전에 다시 확인합니다.';
+      '미반영 요청과 진행 중인 협업의 보호분을 뺀 예상 잔여량입니다. 전송 직전에 다시 확인합니다.';
     let selectedPlan;
     function report(plan) {
       selectedPlan = plan;
@@ -65,7 +69,12 @@ const teamUI = (() => {
         let note = '',
           low = false;
         if (!fresh || view.unverified) {
-          note = service === 'claude' ? '최근 한도 확인 필요' : '시작 시 한도 확인';
+          note =
+            service === 'claude'
+              ? policy.publicOnly
+                ? '같은 Gmail 프로필로 개인 프로젝트에서 한도 보호를 켜고 사용량을 확인하세요.'
+                : '최근 한도 확인 필요'
+              : '시작 시 한도 확인';
         } else if (plan) {
           const initial = service === 'claude' ? 2 : plan.builders + 2;
           if (!WeaveRunway.fitsDelegation(view, initial)) {
@@ -79,15 +88,18 @@ const teamUI = (() => {
             note = '재검토 여유 부족';
           } else note = plan.extra ? '재검토까지 여유 예상' : '첫 검토 여유 예상';
         }
-        descriptions.push({ name, label, note, low });
+        const held = subscriptions.holdText(view);
+        descriptions.push({ name, label, note, low, held });
       }
       const stamp = JSON.stringify(descriptions);
       if (usage.dataset.stamp === stamp) return;
       usage.dataset.stamp = stamp;
       usage.replaceChildren();
-      for (const { name, label, note, low } of descriptions) {
+      for (const { name, label, note, low, held } of descriptions) {
         const status = node('span', low ? 'amber' : '', note);
-        usage.append(elem('div', 'quotaAdvice', node('b', '', name), node('span', '', label), status));
+        const row = elem('div', 'quotaAdvice', node('b', '', name), node('span', '', label), status);
+        if (held) row.append(node('small', 'quotaHold', held));
+        usage.append(row);
       }
     }
     const settings = button('계정·업무 설정', configure, 'tiny');
@@ -125,6 +137,11 @@ const teamUI = (() => {
             ? '개인 Codex · 검토한 범위만'
             : '개인 Codex';
       description.className = 'muted';
+      if (!team && !policy.solo) {
+        description.className = 'amber';
+        description.textContent = routingUI.privateHint();
+        return;
+      }
       if (team && !policy.ready) {
         description.className = 'amber';
         description.textContent = policy.mismatch
@@ -132,9 +149,14 @@ const teamUI = (() => {
           : '협업하려면 계정·업무 설정에서 업무 구분과 Claude 계정을 먼저 확인하세요.';
         return;
       }
+      if (policy.publicOnly) {
+        description.textContent =
+          '개인 Claude와 개인 Codex에 모두 공유해도 되는 자료만 선택하세요. 내부 작업에는 회사 Claude가 필요합니다.';
+        return;
+      }
       if (policy.work) {
         description.textContent = team
-          ? '민감한 업무는 Claude 단독으로 분리하세요. 아래 목표와 제약은 Claude에만 보냅니다. 개인 계정 사용이 허용되는지도 확인하세요.'
+          ? '목표와 제약은 회사 Claude에만 보냅니다. 선택한 파일과 공개 지시는 개인 Codex에도 전달됩니다.'
           : '목표, 제약과 파일을 현재 Claude 계정에 보내도 되는지 확인하세요. 외부 공유가 허용된 작업만 멀티 세션 협업을 선택하세요.';
         return;
       }
@@ -174,7 +196,7 @@ const teamUI = (() => {
   }
   // A ticket belongs to one foreground form. Never persist it, put it in
   // the DOM, reuse it across projects, or display a late preview response.
-  function clearance(owner, selection, current, change) {
+  function clearance(owner, selection, current, change, publicOnly) {
     const el = node('section', 'unitClearance'),
       share = node('input'),
       brief = node('textarea'),
@@ -191,11 +213,12 @@ const teamUI = (() => {
     manifest.id = 'unitManifest';
     approval.id = 'unitApprove';
     warning.setAttribute('role', 'alert');
+    const recipients = publicOnly ? '개인 Claude와 개인 Codex' : '개인 Codex';
     const approve = elem(
       'label',
       'teamGate',
       approval,
-      '지시와 파일의 이름·내용을 검토했습니다. 민감 정보가 없고 개인 Codex 전송이 허용됩니다.'
+      '지시와 파일의 이름·내용을 검토했습니다. 민감 정보가 없고 ' + recipients + ' 전송이 허용됩니다.'
     );
     let epoch = 0,
       busy = false,
@@ -249,7 +272,8 @@ const teamUI = (() => {
             node(
               'strong',
               '',
-              '개인 Codex · ' +
+              recipients +
+                ' · ' +
                 result.files.length +
                 '개 파일 · ' +
                 result.bytes.toLocaleString('ko-KR') +
@@ -268,7 +292,10 @@ const teamUI = (() => {
           }
           manifest.append(
             muted(
-              '각 구현자는 배정된 파일만 받습니다. 두 검토자는 선택한 파일 전체의 변경 결과와 수정 전후 내역을 받습니다. Claude의 계획 문장은 전달하지 않습니다. 자동 수정과 재전송은 꺼집니다.'
+              (publicOnly
+                ? '개인 Claude가 이 지시와 파일로 계획하고 변경안과 검토 결과를 종합합니다. '
+                : '') +
+                '각 Codex 구현자는 담당 파일만, 두 검토자는 선택 파일 전체의 변경 결과와 편집 내역을 받습니다. Claude의 계획 문장은 Codex에 전달하지 않습니다.'
             ),
             approve
           );
@@ -290,7 +317,12 @@ const teamUI = (() => {
     preview.id = 'unitPreview';
     el.append(
       elem('label', 'teamGate', share, '회사에서 외부 공유를 허용한 독립 작업입니다.'),
-      elem('label', 'setupLabel', node('b', '', 'Codex 공개 지시'), brief),
+      elem(
+        'label',
+        'setupLabel',
+        node('b', '', publicOnly ? 'Claude · Codex 공통 공개 지시' : 'Codex 공개 지시'),
+        brief
+      ),
       muted(
         '회사명, 고객 정보, 내부 도메인, 비밀값을 제거하세요. 선택한 파일의 경로와 원문도 전송 대상입니다.'
       ),
@@ -324,6 +356,14 @@ const teamUI = (() => {
         approval.disabled = pending;
       },
       approved: () => matches() && approval.checked && current(),
+      next() {
+        if (busy) return '전송 범위 확인 중';
+        if (!selection().size) return '대상 파일 선택';
+        if (!share.checked) return '외부 공유 허용 여부 확인';
+        if (!brief.value.trim()) return '공개 지시 입력';
+        if (!matches()) return '전송 범위 미리보기';
+        return approval.checked ? '범위 확인 완료' : '전송 범위 확인 필요';
+      },
       request: () => ({ brief: brief.value.trim(), ticket }),
     };
   }
@@ -383,7 +423,7 @@ const teamUI = (() => {
           node('p', '', b.brief),
           node('small', 'mono', b.names.join(' · ')),
           muted(
-            '구현은 배정된 파일로, 검토는 선택한 전체 변경안으로 제한합니다. 목표와 제약, Claude의 배정 문장은 포함되지 않습니다.'
+            '구현은 담당 파일로, 검토는 선택한 전체 변경안으로 제한합니다. 내부 목표와 제약, Claude의 배정 문장은 제외합니다.'
           )
         )
       );
@@ -394,7 +434,7 @@ const teamUI = (() => {
         '',
         example
           ? '오프라인 예시입니다. 승인하면 각 세션의 작업 과정을 재생합니다.'
-          : 'Codex에 선택한 파일을 보내기 전입니다. 10분 이내에 결정하세요. 한도와 원본을 다시 확인합니다.'
+          : 'Codex 전송 전입니다. 10분 안에 승인하면 원본과 계정을 다시 확인하고 이번 종합 판단까지 두 구독의 여유를 확보합니다.'
       )
     );
     const remain = node('span', 'deadline mono');
@@ -501,7 +541,7 @@ const teamUI = (() => {
         ? verdictLabels[flag]
         : run.awaiting && a.k === 'plan'
           ? '승인 대기'
-          : stateLabels[n.state];
+          : stepStatus(r, n);
       const b = button(
         '',
         () => {

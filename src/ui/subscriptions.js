@@ -43,6 +43,15 @@ const subscriptions = (() => {
       now
     );
   }
+  // The displayed balance has already deducted the undispatched stages.
+  // Keep this separate from requests already sent but not yet observed.
+  function holdText(view) {
+    const held = view.rows
+      .filter((r) => r.held > 0)
+      .map((r) => r.label + ' ' + Number(r.held.toFixed(2)) + '%p');
+    if (!held.length) return '';
+    return '협업 보호분 ' + held.join(' · ') + ' 차감 · 안전 여유 ' + view.reserve + '%';
+  }
   function meter(r) {
     const fresh = r.status === 'fresh' && Date.now() < r.reset && Date.now() - r.at < 600000;
     const b = node('b');
@@ -59,14 +68,16 @@ const subscriptions = (() => {
       node(
         'small',
         '',
-        fresh ? fmt(r.reset) + ' 초기화 예정' + (r.pending ? ' · 예약분 반영' : '') : '새 관측값 대기'
+        fresh
+          ? fmt(r.reset) + ' 초기화 예정' + (r.pending ? ' · 미반영 요청 차감' : '')
+          : '새 관측값 대기'
       )
     );
   }
   function card(k) {
     const codex = k === 'codex',
       current = k === provider(),
-      restricted = codex && !routingUI.direct();
+      restricted = codex ? !routingUI.direct() : !routingUI.privateClaude();
     const title = group(
       'subLine',
       node('strong', '', names[k]),
@@ -91,8 +102,10 @@ const subscriptions = (() => {
           ? 'ConPTY · 예시'
           : 'CLI · ConPTY'
         : 'claude.exe 설치 필요';
-    const values = quota(k).rows;
-    selected.append(title, node('span', 'subStatus', status), ...values.map(meter));
+    const view = quota(k);
+    selected.append(title, node('span', 'subStatus', status), ...view.rows.map(meter));
+    const held = holdText(view);
+    if (held) selected.append(node('small', 'subFoot', held));
     const actions = group('subActions');
     if (!current) {
       const pick = button(names[k] + ' 선택', async () => {
@@ -176,7 +189,12 @@ const subscriptions = (() => {
         node(
           'p',
           'subFoot',
-          '한도 보호를 켠 Claude 세션에서 사용량을 확인하세요. 협업은 위임 검토에서 시작합니다. 민감한 작업은 Claude 단독으로 진행하세요.'
+          routingUI.privateClaude()
+            ? '한도 보호를 켠 Claude 세션에서 사용량을 확인하세요. 위임 검토에서 협업을 시작합니다. 내부용 작업은 승인된 회사 Claude로만 진행하세요.'
+            : routingUI.privateHint() +
+                (state.routing?.scope === 'work' && state.routing?.kind === 'personal'
+                  ? ' 개인 계정으로는 위임 검토에서 공유 승인한 단위만 진행할 수 있습니다.'
+                  : '')
         )
       );
     const actions = [];
@@ -200,7 +218,10 @@ const subscriptions = (() => {
           },
           resume || !state.session ? 'primary' : ''
         );
-        go.disabled = !!state.checking || !info[provider()] || (isCodex() && !routingUI.direct());
+        go.disabled =
+          !!state.checking ||
+          !info[provider()] ||
+          (isCodex() ? !routingUI.direct() : !routingUI.privateClaude());
         actions.push(go);
       }
     } else actions.push(button('작업실로 돌아가기', hide, 'primary'));
@@ -215,6 +236,7 @@ const subscriptions = (() => {
     render();
   }
   async function draft(message) {
+    if (!isCodex() && !routingUI.privateClaude()) throw Error(routingUI.privateHint());
     if (isCodex() && $('demoInput').value.trim()) throw Error('작성 중인 입력을 먼저 정리하세요.');
     const result = await api.draft(message);
     if (isCodex() && typeof result === 'string') $('demoInput').value = result;
@@ -244,8 +266,13 @@ const subscriptions = (() => {
     $('demoInput').placeholder = codex
       ? 'Codex에 요청  ·  Enter 전송  /  Shift+Enter 줄바꿈'
       : '예시 명령 입력  ·  /help';
-    $('newHelper').disabled = codex;
-    $('newHelper').title = codex ? '독립 검토는 Claude Code 전용입니다.' : '독립 검토 요청';
+    const restricted = !routingUI.privateClaude();
+    $('newHelper').disabled = codex || restricted;
+    $('newHelper').title = codex
+      ? '독립 검토는 Claude Code 전용입니다.'
+      : restricted
+        ? routingUI.privateHint()
+        : '독립 검토 요청';
     if (codex) {
       show($('prompt'), state.active);
       const restricted = !routingUI.direct();
@@ -272,7 +299,12 @@ const subscriptions = (() => {
       $('signal').textContent = example ? '예시' : state.active ? 'Codex' : '로컬';
       $('interrupt').title = '현재 Codex 요청 중단';
     } else {
-      $('resume').disabled = false;
+      $('resume').disabled = restricted;
+      if (restricted) {
+        $('start').disabled = true;
+        $('runTitle').textContent = 'Claude 계정 확인 필요';
+        $('runText').textContent = routingUI.privateHint();
+      }
       $('interrupt').title = 'Esc 전송';
     }
     if ($('dialog').open && $('subPanel')) render();
@@ -284,5 +316,5 @@ const subscriptions = (() => {
     $('demoInput').value = '';
     if (example) api.unsent = '';
   }
-  return { sync, open, draft, clearDrafts, quota };
+  return { sync, open, draft, clearDrafts, quota, holdText };
 })();

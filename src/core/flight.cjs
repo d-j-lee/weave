@@ -11,6 +11,7 @@ const { Meter } = require('./meter.cjs');
 const History = require('./flight-history.cjs');
 const hour = 3600000;
 const probeTimeout = 120000;
+const accountHold = 'Claude 로그인 계정과 업무 범위를 다시 확인하세요. 자동 진행을 중지했습니다.';
 const wakePrompt =
   'Weave 재개 확인입니다. 도구를 호출하거나 파일을 변경하지 말고, 직전의 미완료 단계와 다음 확인 항목만 두 줄로 답하세요.';
 const directive =
@@ -202,6 +203,7 @@ class Flight {
   }
   cancel(note, reason = 'external', view) {
     if (!this.grant) return;
+    clearTimeout(this.grant.relay);
     this.wakeAt = 0;
     try {
       this.save('hold', note, 'hold', view, reason);
@@ -234,9 +236,20 @@ class Flight {
     this.meter.take(kind, reserve, now, learned);
     return true;
   }
+  currentAccount() {
+    const grant = this.grant;
+    if (!grant?.authority) return true;
+    try {
+      this.ws.routing.assert(grant.authority);
+      return true;
+    } catch {
+      return false;
+    }
+  }
   eligibility() {
     const w = this.ws,
       d = w.journal.data;
+    if (!this.currentAccount()) return accountHold;
     if (
       this.grant &&
       (this.grant.id !== d.session || this.grant.goal !== d.goal || this.grant.until <= this.clock())
@@ -276,6 +289,13 @@ class Flight {
     check(d.goal, '작업 목표를 먼저 설정하세요.');
     check(!abstain(config), '개입 금지 지시를 확인하세요.');
     check(this.cipher?.isEncryptionAvailable(), 'Windows의 로컬 암호화를 사용할 수 없습니다.');
+    const requiresPin = w.provider !== 'codex' && !!w.routing;
+    const authority = requiresPin ? w.coreAuthority : null;
+    if (requiresPin) {
+      check(authority?.pin, '자동 진행 전에 업무 범위와 Claude 로그인 계정을 확인하세요.');
+      w.routing.assert(authority);
+      check(authority.unit === 'private', accountHold);
+    }
     const saved = this.config;
     this.config = config;
     try {
@@ -294,8 +314,10 @@ class Flight {
       check(['short', 'normal'].includes(current.level), current.why);
       const changed = this.eligibility();
       check(!changed, changed);
+      if (authority) w.routing.assert(authority);
       this.wakeAt = 0;
       this.grant = {
+        authority,
         id: d.session,
         goal: d.goal,
         until: this.clock() + config.days * 24 * hour,
@@ -319,6 +341,46 @@ class Flight {
       throw err;
     }
   }
+  // Keep the mailbox synchronous for ordinary tool events. Only the two
+  // hooks that can send the goal or authorize another turn wait for auth.
+  deferRelay(e, send) {
+    const g = this.grant,
+      w = this.ws;
+    if (!g?.authority?.pin || e.nested) return false;
+    if (g.relay) {
+      this.cancel('계정 확인 중 새 이벤트가 도착했습니다. 직접 확인하세요.', 'activity');
+      return false;
+    }
+    if (!['UserPromptSubmit', 'Stop'].includes(e.kind) || !this.valid(e)) return false;
+    const { inbox, pty, generation } = w;
+    const finish = (result) => {
+      if (this.grant !== g || !g.relay) return;
+      clearTimeout(g.relay);
+      if (w.disposed || w.inbox !== inbox || w.pty !== pty || w.generation !== generation || w.closing)
+        return this.cancel('세션 상태가 달라졌습니다.', 'session');
+      try {
+        // The next mailbox poll may still be up to 350 ms away. Honor a queued
+        // permission request, user turn, or meter update before replying.
+        if (result === 'verified') w.drain();
+        if (this.grant !== g) return;
+        g.relay = null;
+        if (result === 'failed') this.cancel(accountHold, 'session');
+        else if (result === 'timeout' || !this.valid(e))
+          this.cancel('계정 확인 시간 초과 · 직접 확인하세요.', 'timing');
+        send(this.grant === g ? this.observe(e) : undefined);
+      } catch {
+        this.cancel('자동 진행 신호 처리 실패 · 직접 확인하세요.', 'signal');
+      }
+    };
+    // Expire before the hook stops waiting. A delayed check cannot spend a
+    // turn, reactivate a cancelled grant or reply into a different inbox.
+    g.relay = setTimeout(() => finish('timeout'), Math.max(1, e.at + 2100 - this.clock())).unref();
+    w.routing.verify(g.authority).then(
+      () => finish('verified'),
+      () => finish('failed')
+    );
+    return true;
+  }
   observe(e) {
     const w = this.ws,
       g = this.grant;
@@ -327,6 +389,7 @@ class Flight {
       return this.cancel('세션 재연결 · 자동 진행을 해제했습니다.', 'session');
     if (e.kind === 'StopFailure' && e.limited) this.meter.rateLimit(this.clock());
     if (!g) return;
+    if (!this.currentAccount()) return this.cancel(accountHold, 'session');
     if (e.session && e.session !== g.id)
       return this.cancel('다른 작업 세션이 감지됐습니다.', 'session');
     if (e.kind === 'SessionEnd' && this.status === 'parking') return;
@@ -457,7 +520,9 @@ class Flight {
         wake < g.until &&
         (v.level === 'wait' || (g.reduced && v.level === 'short')) &&
         !v.unverified &&
-        v.rows.every((r) => r.status === 'fresh') &&
+        // A peer's temporary review hold can clear before the provider resets.
+        // Keep this terminal open instead of parking it for the whole window.
+        v.rows.every((r) => r.status === 'fresh' && !r.held) &&
         !w.auto.armed &&
         !w.coach.arm
       ) {
@@ -529,6 +594,7 @@ class Flight {
     if (!g) return;
     this.signal();
     if (!this.armed) return;
+    if (!this.currentAccount()) return this.cancel(accountHold, 'session');
     if (now >= g.until || w.disposed) return this.cancel('승인 기간이 끝났습니다.', 'timing');
     if (this.meter.limited) return this.cancel('한도 초과 신호 · 자동 진행 해제', 'limit');
     if (this.status === 'cooldown' && now >= g.parkAt) {
@@ -539,6 +605,7 @@ class Flight {
       )
         return this.cancel('입력 또는 대기 상태가 바뀌었습니다.', 'activity');
       const reason = this.eligibility();
+      const view = this.view();
       if (
         reason ||
         w.phase !== 'ready' ||
@@ -546,48 +613,72 @@ class Flight {
         w.closing ||
         w.coach.arm ||
         w.auto.armed ||
-        this.view().unverified ||
-        (g.reduced ? this.view().normalAt : this.view().wake) !== this.wakeAt ||
-        this.view().rows.some((x) => x.status !== 'fresh')
+        view.unverified ||
+        (g.reduced ? view.normalAt : view.wake) !== this.wakeAt ||
+        view.rows.some((x) => x.status !== 'fresh' || x.held)
       )
         return this.cancel(reason || '대기 조건이 달라졌습니다.', 'eligibility');
       this.save('parking', '세션 연결 정리 중', 'parking');
       w.pty.kill();
     } else if (this.status === 'parked' && now >= this.wakeAt) {
-      const reason = this.eligibility();
-      if (reason || w.pty || g.wakes >= this.config.cycles || this.meter.limited)
-        return this.cancel(reason || '자동 복귀 조건이 바뀌었습니다.', 'eligibility');
       if (this.meter.waking > now) return;
-      if (now - this.wakeAt > 5 * 60000)
-        return this.cancel('예약 시각 경과 · 직접 복귀하세요.', 'timing');
-      const v = this.view();
-      // wake already applies the short estimate and peak to every non-expired window.
-      if (v.wake > now) return this.cancel('다른 한도의 안전 여유가 부족합니다.', 'quota');
-      if (v.rows.some((x) => x.status === 'unknown'))
-        return this.cancel('다른 한도 확인이 필요합니다.', 'freshness');
-      // Claude starts with the prompt. Codex validates the resumed thread and
-      // account asynchronously and charges only when ready to send the probe.
-      if (w.provider !== 'codex') {
-        if (!w.consume('turn')) return this.cancel('프로젝트 한도 소진', 'exhausted');
-        // Reserve before launching Claude. An elapsed period still needs fresh
-        // usage before any follow-up, even when the CLI fails to report it.
-        this.meter.reserveProbe(now);
-        if (this.grant !== g) return;
-      }
-      // One explicitly approved reconciliation prompt, never an assumed full allowance.
-      g.wakes++;
-      g.reduced = false;
-      g.refreshed = false;
-      g.warned = null;
-      g.probe = false;
-      g.probeAt = now;
-      this.wakeAt = 0;
-      this.meter.waking = now + 60000;
-      this.save('waking', '기존 세션에서 재개 확인 · 새 사용률 대기', 'probe', v);
-      w.start({ ...this.startOptions, resume: true }, wakePrompt);
-      this.signal();
+      if (g.authority) return (g.rechecking ??= this.#verifyWake(g));
+      this.#wake(g);
     } else if (this.status === 'waking' && now - g.probeAt > probeTimeout)
       this.cancel('복귀 응답 시간 초과 · 직접 확인하세요.', 'timing');
+  }
+  async #verifyWake(g) {
+    let checked = false;
+    try {
+      await this.ws.routing.verify(g.authority);
+      checked = true;
+      if (this.grant === g) this.#wake(g);
+    } catch {
+      if (this.grant === g) {
+        if (checked) this.cancel('자동 복귀 처리 실패 · 직접 확인하세요.', 'signal');
+        else this.cancel(accountHold, 'session');
+      }
+    } finally {
+      g.rechecking = null;
+    }
+  }
+  #wake(g) {
+    const w = this.ws,
+      now = this.clock();
+    if (this.status !== 'parked' || now < this.wakeAt)
+      return this.cancel('예약 상태가 바뀌었습니다.', 'timing');
+    const reason = this.eligibility();
+    if (reason || w.pty || g.wakes >= this.config.cycles || this.meter.limited)
+      return this.cancel(reason || '자동 복귀 조건이 바뀌었습니다.', 'eligibility');
+    if (this.meter.waking > now) return;
+    if (now - this.wakeAt > 5 * 60000)
+      return this.cancel('예약 시각 경과 · 직접 복귀하세요.', 'timing');
+    const v = this.view();
+    // wake already applies the short estimate and peak to every non-expired window.
+    if (v.wake > now) return this.cancel('다른 한도의 안전 여유가 부족합니다.', 'quota');
+    if (v.unverified || v.rows.some((x) => x.status === 'unknown'))
+      return this.cancel('다른 한도 확인이 필요합니다.', 'freshness');
+    // Claude starts with the prompt. Codex validates the resumed thread and
+    // account asynchronously and charges only when ready to send the probe.
+    if (w.provider !== 'codex') {
+      if (!w.consume('turn')) return this.cancel('프로젝트 한도 소진', 'exhausted');
+      // Reserve before launching Claude. An elapsed period still needs fresh
+      // usage before any follow-up, even when the CLI fails to report it.
+      this.meter.reserveProbe(now);
+      if (this.grant !== g) return;
+    }
+    // One explicitly approved reconciliation prompt, never an assumed full allowance.
+    g.wakes++;
+    g.reduced = false;
+    g.refreshed = false;
+    g.warned = null;
+    g.probe = false;
+    g.probeAt = now;
+    this.wakeAt = 0;
+    this.meter.waking = now + 60000;
+    this.save('waking', '기존 세션에서 재개 확인 · 새 사용률 대기', 'probe', v);
+    w.start({ ...this.startOptions, resume: true }, wakePrompt, g.authority);
+    this.signal();
   }
   exited() {
     if (this.status === 'parking' && this.grant) {

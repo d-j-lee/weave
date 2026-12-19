@@ -337,7 +337,9 @@ class Batch {
     this.busy = false;
     this.locked = false;
     this.teams = new WeakMap();
+    this.authorities = new WeakMap();
     this.engine = new Flow({
+      trackDispatch: !!ws.routing,
       screen: (payload) => {
         if (!ws.routing) return;
         const { files, ...details } = payload;
@@ -348,13 +350,15 @@ class Batch {
       },
       beforeRound: (plan, signal) => this.teams.get(signal).round(plan),
       call: async (key, input, schema, signal, cap, ctx) => {
+        if (key === 'plan' && ws.routing) this.authorities.set(signal, this.authority);
+        const authority = this.authorities.get(signal);
         if (ctx.team) {
           if (key === 'plan') {
             const run = this.run;
             const t = new (require('./team.cjs').Team)(ws, signal, run.revision, () =>
               this.snapshot(run.names)
             );
-            t.authority = this.authority;
+            t.authority = authority;
             this.teams.set(signal, t);
             t.onDisconnect = (reason) => {
               if (this.run === run && run.awaiting && this.engine.running)
@@ -397,7 +401,16 @@ class Batch {
             );
           return result;
         }
+        if (ws.routing) {
+          // The first request and every later stage must still belong to the
+          // account the user approved, even if its directory has not changed.
+          await ws.routing.verify(authority);
+          signal.throwIfAborted();
+          check(!ws.disposed, '닫힌 프로젝트입니다.');
+          ws.routing.assert(authority);
+        }
         ws.flight?.guard('delegate');
+        if (ws.routing) ctx.dispatched();
         return invoke
           ? invoke(key, input, schema, signal, cap, ctx)
           : execute(
@@ -429,14 +442,18 @@ class Batch {
         const expected = run.files.map((f, i) => sum(ending(f, output[i].content)));
         run.expected = expected;
         const rehearsal = await rehearse(ws.bin.git, run.files, patch, expected);
-        const stale = (await this.snapshot(run.names)).revision !== run.revision;
-        let ok = false;
-        if (!stale && rehearsal.forward && rehearsal.reverse)
-          try {
-            await apply(ws.bin.git, ws.cwd, patch);
-            ok = true;
-          } catch {}
-        return { patch, ok, stale, syntax, rehearsal };
+        // The candidate is immutable, but the workspace may change during model reviews.
+        const recheck = async () => {
+          const stale = (await this.snapshot(run.names)).revision !== run.revision;
+          let ok = false;
+          if (!stale && rehearsal.forward && rehearsal.reverse)
+            try {
+              await apply(ws.bin.git, ws.cwd, patch);
+              ok = true;
+            } catch {}
+          return { ok, stale };
+        };
+        return { patch, syntax, rehearsal, recheck, ...(await recheck()) };
       },
       notify: (run) => {
         // A server may close after the plan's last event but before Flow
@@ -477,13 +494,20 @@ class Batch {
           '협업에 필요한 자동 호출 잔여량은 최소 5회입니다.'
         );
       }
-      const goal = text(req.goal, 300),
-        rules = text(req.rules || '', 800),
-        feedback = text(req.feedback || '', 1200);
+      const feedback = text(req.feedback || '', 1200);
       const cap = req.cap;
-      check([0.5, 1, 2].includes(cap) && goal && !/[\u001b]/.test(goal + rules + feedback));
+      check([0.5, 1, 2].includes(cap));
       const snap = await this.snapshot(req.names);
       check(!this.ws.disposed);
+      if (prior && this.ws.routing)
+        this.ws.routing.assert(this.authorities.get(prior.controller.signal));
+      const authority = reference ? undefined : await this.ws.routing?.authorize(req, snap, prior);
+      // Build a fresh public-only request before creating any Flow state.
+      // Do not rely on a renderer hiding the internal fields.
+      const publicOnly = authority?.unit === 'shared' && authority.pin.kind === 'personal';
+      const goal = publicOnly ? authority.brief : text(req.goal, 300);
+      const rules = publicOnly ? '' : text(req.rules || '', 800);
+      check(goal && !/[\u001b]/.test(goal + rules + feedback));
       if (prior)
         check(
           prior.revision === snap.revision && prior.goal === goal && !prior.applied,
@@ -499,7 +523,6 @@ class Batch {
         maxBuilders,
         left: team ? require('./oversight.js').budget(this.ws.journal.data).left : Infinity,
       });
-      const authority = await this.ws.routing?.authorize(req, snap, prior);
       check(!this.ws.disposed);
       if (
         !confirm(snap, claude * cap, {
@@ -517,7 +540,7 @@ class Batch {
         })
       )
         return false;
-      if (team) this.ws.routing?.assert(authority);
+      if (!reference) this.ws.routing?.assert(authority);
       this.authority = authority;
       const run = this.engine.execute({
         unit: authority?.unit,
@@ -541,13 +564,14 @@ class Batch {
         .finally(() => {
           this.teams.get(signal)?.close();
           this.teams.delete(signal);
-          if (!ws.disposed && ws.routing) ws.update();
+          if (!this.ws.disposed && this.ws.routing) this.ws.update();
         })
         .catch(() => {});
       return true;
     } finally {
       this.busy = false;
       this.authority = null;
+      if (!this.ws.disposed && this.ws.routing) this.ws.update();
     }
   }
   match(id) {

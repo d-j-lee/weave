@@ -248,6 +248,8 @@ function setup(t, opts = {}) {
     base,
     bin: { git, claude: 'claude.exe', codex: 'codex.exe' },
     cap: { batch: true },
+    meter: opts.meters?.claude,
+    codexMeter: opts.meters?.codex,
     routing: x.routing,
     childFactory: factory,
     send: (k, r) => {
@@ -504,20 +506,43 @@ for (const [label, at] of [
   ['before either builder', 1],
   ['before either reviewer', 3],
 ]) {
-  test('another project uses the last Codex margin ' + label, async (t) => {
+  test('a competing local call cannot spend the last Codex margin ' + label, async (t) => {
+    let denied = false;
     const opts = {
       used: 65,
       onThread({ threads, w }) {
-        // A concurrent project leaves exactly reserve + the remaining turns.
-        // One request still fits but completing both independent reviews does not.
-        if (threads.length === at) w.meters.codex.take('delegate', w.flight.config.reserve);
+        if (threads.length !== at) return;
+        const meter = w.meters.codex;
+        assert.equal(meter.view(15).rows[0].held, (5 - at) * 4);
+        assert.throws(() => meter.take('delegate', w.flight.config.reserve));
+        denied = true;
       },
     };
     const x = setup(t, opts),
       r = await x.start({ checkpoint: false });
+    assert(denied);
+    assert.equal(r.status, 'ready', r.error);
+    assert.deepEqual(r.counts, { claude: 2, codex: 4 });
+    assert.equal(x.w.meters.codex.spent, 4);
+    assert.equal(x.w.meters.codex.pending[0], 16);
+    assert.equal(budget(x.w.journal.data).charges.length, 6);
+    assert.equal(x.w.meters.codex.holds.size + x.w.meters.claude.holds.size, 0);
+    assert.equal(r.patchOK, true);
+    x.clean();
+  });
+  test('a fresh external usage increase still blocks the team ' + label, async (t) => {
+    const opts = {
+      used: 65,
+      onThread({ threads }) {
+        if (threads.length === at) opts.used = 89;
+      },
+    };
+    const x = setup(t, opts);
+    const r = await x.start({ checkpoint: false });
     assert.equal(r.status, 'failed');
     assert.deepEqual(r.counts, { claude: 1, codex: at - 1 });
-    assert.match(r.error, new RegExp('Codex.*' + (5 - at) + '회.*여유'));
+    assert.match(r.error, /Codex.*한도/);
+    assert.equal(x.w.meters.codex.holds.size + x.w.meters.claude.holds.size, 0);
     assert.equal(x.codex.length, at - 1);
     assert.equal(budget(x.w.journal.data).charges.length, at);
     assert.equal(x.server.killed, true);
@@ -540,6 +565,32 @@ test('a smaller project cap mid-round protects the final Claude decision before 
     ['build', 'build']
   );
   assert.equal(budget(x.w.journal.data).left, 2);
+  x.clean();
+});
+test('a malformed merged candidate ends before Codex reviews and the Claude decision', async (t) => {
+  const x = setup(t, { generated: 'const = ;' });
+  const r = await x.start({ checkpoint: false, repair: false });
+  assert.equal(r.status, 'ready', r.error);
+  assert.equal(r.precheck, 'syntax');
+  assert.equal(r.verdict, 'block');
+  assert.equal(r.diffs.length, 2);
+  assert.deepEqual(r.syntax.checked, names);
+  assert(r.syntax.errors.length > 0);
+  assert.deepEqual(r.counts, { claude: 1, codex: 2 });
+  assert.equal(r.calls, 3);
+  assert.equal(x.claude.length, 1);
+  assert.deepEqual(
+    x.codex.map(({ role }) => role),
+    ['build', 'build']
+  );
+  assert.equal(x.threads.length, 2);
+  assert.equal(budget(x.w.journal.data).charges.length, 3);
+  assert.equal(x.w.meters.claude.holds.size, 0);
+  assert.equal(x.w.meters.codex.holds.size, 0);
+  for (const key of ['audit', 'verify', 'decide']) {
+    assert.deepEqual(r.nodes[key], { state: 'cancelled' });
+  }
+  await assert.rejects(x.batch.integrate(r.id, false, yes));
   x.clean();
 });
 test('a live Codex reading during approval cannot be undone by a delayed full read', async (t) => {
@@ -722,8 +773,10 @@ test('Gmail Claude orchestrates work without leaking internal context to any Cod
   assert(r.awaiting, r.error);
   assert.equal(x.approval.actor, 'personal');
   assert.equal(x.approval.brief, publicBrief);
-  assert.equal(x.claude[0].data.goal, shared.goal);
-  assert.equal(x.claude[0].data.rules, shared.rules);
+  assert.equal(x.approval.goal, publicBrief);
+  assert.equal(x.approval.rules, '');
+  assert.equal(x.claude[0].data.goal, publicBrief);
+  assert.equal(x.claude[0].data.rules, '');
   assert.equal(x.threads.length, 0);
   assert(!x.rpc.join('').includes(publicBrief));
   assert.equal(x.batch.engine.release(r.id), true);
@@ -733,6 +786,13 @@ test('Gmail Claude orchestrates work without leaking internal context to any Cod
   assert.equal(r.patchOK, true);
   assert.deepEqual(r.counts, { claude: 2, codex: 4 });
   assert.equal(x.claude[1].data.plan.summary, 'PRIVATE_SUMMARY');
+  assert.equal(x.claude[1].data.goal, publicBrief);
+  assert.equal(x.claude[1].data.rules, '');
+  for (const item of [...x.claude, ...x.flow, x.approval])
+    assert.doesNotMatch(
+      JSON.stringify(item.data || item),
+      /PRIVATE_(GOAL|RULES|PROJECT|NOTE)|office\.example/
+    );
   assert.equal(x.claude[1].data.workerReports.length, 2);
   assert.deepEqual(x.codex.map(({ role }) => role).sort(), ['audit', 'build', 'build', 'verify']);
   for (const s of x.rpc) {
@@ -844,3 +904,92 @@ test('personal teams screen generated Claude instructions before the first Codex
   assert.equal(x.threads.length, 0);
   x.clean();
 });
+
+test('one of two approved projects gets the last review allowance, and cancellation frees only unsent work', async (t) => {
+  const first = setup(t, { used: 65, hang: true });
+  const meters = first.w.meters;
+  const second = setup(t, { used: 65, hang: true, meters });
+  const [a, b] = await Promise.all([first.start(), second.start()]);
+  assert(a.awaiting && b.awaiting);
+  assert.equal(meters.codex.holds.size + meters.claude.holds.size, 0);
+  first.batch.engine.release(a.id);
+  second.batch.engine.release(b.id);
+  await until(
+    () =>
+      first.codex.length + second.codex.length === 2 && (!first.batch.active || !second.batch.active)
+  );
+  const [winner, other] = first.batch.active ? [first, second] : [second, first];
+  assert.equal(other.batch.run.status, 'failed');
+  assert.match(other.batch.run.error, /다른 협업/);
+  assert.equal(other.threads.length, 0);
+  assert.equal(budget(other.w.journal.data).charges.length, 1);
+  assert.equal(winner.codex.length, 2);
+  assert.equal(other.w.snapshot().otherQuota.rows[0].held, 8);
+  assert.equal(meters.claude.view(15).rows[0].held, 4);
+  assert.equal(meters.codex.pending[0], 8);
+  winner.batch.engine.stop();
+  await winner.done();
+  assert.equal(meters.codex.holds.size + meters.claude.holds.size, 0);
+  assert.equal(meters.codex.pending[0], 8);
+  assert.equal(meters.codex.view(15).rows[0].left, 27);
+  assert.equal(meters.claude.spent, 2);
+  winner.clean();
+  other.clean();
+});
+
+test('work on Gmail cannot open private delegation or use its internal fields even at the 600-char brief limit', async (t) => {
+  const x = await routed(t);
+  await assert.rejects(x.batch.launch({ ...request, team: false, unit: 'private' }, yes), /회사/);
+  assert.equal(x.w.meters.claude.spent, 0);
+  assert.equal(x.claude.length, 0);
+  const brief = '가'.repeat(600);
+  const { ticket } = await x.routing.preview({ names, brief }, (paths) => x.batch.snapshot(paths));
+  const r = await x.start({ ...shared, brief, ticket, goal: '', rules: 'INTERNAL_ONLY' });
+  assert(r.awaiting, r.error);
+  x.batch.engine.release(r.id);
+  await x.done();
+  assert.equal(r.status, 'ready', r.error);
+  assert(x.claude.every((c) => c.data.goal === brief && !c.input.includes('INTERNAL_ONLY')));
+  assert(x.codex.every((c) => c.data.goal === brief));
+});
+
+test('company coordinator can use internal constraints without putting them on the Codex transport', async (t) => {
+  const x = await routed(t);
+  x.actor = Object.freeze({ kind: 'company', reason: 'domain' });
+  await x.routing.refresh();
+  const { ticket } = await x.preview();
+  const r = await x.start({ ...shared, ticket });
+  assert(r.awaiting, r.error);
+  x.batch.engine.release(r.id);
+  await x.done();
+  assert.equal(r.status, 'ready', r.error);
+  assert.equal(x.claude.length, 2);
+  assert(x.claude.every((c) => c.data.goal === shared.goal && c.data.rules === shared.rules));
+  assert.doesNotMatch(x.rpc.join(''), /PRIVATE_|office\.example/);
+});
+
+for (const before of [0, 1, 2, 4]) {
+  test(
+    'private Claude checks the approved company principal before dispatch after ' + before + ' calls',
+    async (t) => {
+      const x = await routed(t);
+      x.actor = Object.freeze({ kind: 'company', reason: 'domain' });
+      await x.routing.refresh();
+      const next = Object.freeze({ ...x.actor });
+      let authorized = false;
+      x.routing.probe = async () => (authorized && x.claude.length >= before ? next : x.actor);
+      await x.batch.launch({ ...request, team: false, unit: 'private', repair: false }, () => {
+        authorized = true;
+        return true;
+      });
+      const r = await x.done();
+      assert.equal(r.status, 'failed');
+      assert.match(r.error, /계정/);
+      assert.equal(x.claude.length, before);
+      assert.equal(r.calls, before);
+      assert.equal(x.w.meters.claude.spent, before);
+      assert.equal(x.routing.snapshot().kind, 'unknown');
+      assert.equal(x.server, undefined);
+    }
+  );
+}

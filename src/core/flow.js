@@ -307,6 +307,14 @@
       ? rank[Math.max(...all.map((x) => rank.indexOf(x)))]
       : 'unknown';
   }
+  function patchIssue({ patch, rehearsal, stale, ok }) {
+    // A desktop patch needs both byte comparisons. The offline scenario has no patch.
+    if ((patch || rehearsal) && (rehearsal?.forward !== true || rehearsal?.reverse !== true))
+      return 'rehearsal';
+    if (stale) return 'stale';
+    if (ok !== true) return 'patch';
+    return null;
+  }
   function view(run) {
     const { files, proposal, patch, source, controller, ...publicRun } = run;
     return JSON.parse(JSON.stringify(publicRun));
@@ -340,7 +348,16 @@
     };
   }
   class Flow {
-    constructor({ call, inspect, notify, beforeRound, screen, now = () => Date.now() }) {
+    constructor({
+      call,
+      inspect,
+      notify,
+      beforeRound,
+      screen,
+      trackDispatch = false,
+      now = () => Date.now(),
+    }) {
+      this.trackDispatch = trackDispatch;
       this.screen = screen;
       this.beforeRound = beforeRound;
       this.call = call;
@@ -444,7 +461,7 @@
         // Snapshot the reviewed input before awaiting either coordinator or user.
         files = Object.freeze(files.map((file) => Object.freeze({ ...file })));
       }
-      string(goal, 300);
+      string(goal, unit === 'shared' && goal === brief ? 600 : 300);
       string(rules, 800, true);
       string(feedback, 1200, true);
       const nodes = () => Object.fromEntries(order.map((k) => [k, { state: 'waiting' }]));
@@ -469,6 +486,8 @@
                 round: prior.round,
                 nodes: prior.nodes,
                 verdict: prior.verdict,
+                precheck: prior.precheck,
+                unchanged: prior.unchanged,
                 diffs: prior.diffs,
                 syntax: prior.syntax,
                 rehearsal: prior.rehearsal,
@@ -498,16 +517,17 @@
       const step = async (key, ctx, n = r.nodes[key]) => {
         guard();
         if (unit) ctx = delivery(key, { ...ctx, unit, brief: unit === 'shared' ? brief : undefined });
-        if (team) {
-          n.provider = ['plan', 'decide'].includes(key) ? 'claude' : 'codex';
-          let sent = false;
+        const tracked = this.trackDispatch && !reference;
+        let sent = false;
+        if (team || tracked) {
+          if (team) n.provider = ['plan', 'decide'].includes(key) ? 'claude' : 'codex';
           ctx = {
             ...ctx,
             dispatched: () => {
               guard();
-              ensure(!sent, '중복 호출');
+              ensure(!sent && n.state === 'running', '중복 호출');
               sent = true;
-              r.counts[n.provider]++;
+              if (team) r.counts[n.provider]++;
               r.calls++;
               this.emit();
             },
@@ -515,7 +535,7 @@
         }
         n.state = 'running';
         n.begin = this.now();
-        if (!reference && !team) r.calls++;
+        if (!reference && !team && !tracked) r.calls++;
         this.emit();
         try {
           const response = reference
@@ -529,6 +549,7 @@
                 ctx
               );
           guard();
+          ensure(!tracked || sent, '호출 기록을 확인할 수 없습니다.');
           if (Number.isFinite(response.cost) && response.cost >= 0) {
             n.cost = response.cost;
             r.spent += response.cost;
@@ -645,23 +666,43 @@
           r.diffs = output
             .filter((f) => f.changes.length)
             .map((f) => ({ name: f.name, changes: f.changes }));
-          const ctx = { goal, rules, files: output, plan, proposal, feedback: r.feedback, team };
-          const [audit, verify] = await Promise.all([step('audit', ctx), step('verify', ctx)]);
-          const decision = await step('decide', { ...ctx, audits: { audit, verify }, reports });
-          guard();
-          r.verdict = verdict(r.nodes);
-          if (team && decision.next !== 'accept' && r.verdict === 'clear') r.verdict = 'check';
-          const result = await this.inspect(r, output);
-          guard();
+          let result, decision;
+          // Repair needs independent feedback and the coordinator's direction. Otherwise
+          // check the merged candidate before sending it to either reviewer.
+          if (!repair) {
+            result = await this.inspect(r, output);
+            guard();
+            const reason = patchIssue(result) || (result.syntax?.errors.length ? 'syntax' : null);
+            if (reason) {
+              r.precheck = reason;
+              r.verdict = 'block';
+              for (const key of ['audit', 'verify', 'decide']) r.nodes[key].state = 'cancelled';
+            }
+          }
+          if (!r.precheck) {
+            const ctx = { goal, rules, files: output, plan, proposal, feedback: r.feedback, team };
+            const [audit, verify] = await Promise.all([step('audit', ctx), step('verify', ctx)]);
+            decision = await step('decide', { ...ctx, audits: { audit, verify }, reports });
+            guard();
+            r.verdict = verdict(r.nodes);
+            if (team && decision.next !== 'accept' && r.verdict === 'clear') r.verdict = 'check';
+            if (repair) result = await this.inspect(r, output);
+            else if (result.recheck) {
+              const { ok, stale } = await result.recheck();
+              result = { ...result, ok, stale };
+            }
+            guard();
+          }
           r.stale = !!result.stale;
           r.patch = result.patch;
-          r.patchOK = !!result.ok;
+          r.patchOK = !patchIssue(result);
           r.syntax = result.syntax;
           r.rehearsal = result.rehearsal;
           if (r.syntax?.errors.length) r.verdict = 'block';
           const previous = r.history.at(-1);
           if (
             previous?.verdict === 'block' &&
+            (previous.unchanged || !['stale', 'patch', 'rehearsal'].includes(previous.precheck)) &&
             JSON.stringify(previous.diffs) === JSON.stringify(r.diffs)
           ) {
             r.verdict = 'block';

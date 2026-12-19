@@ -73,6 +73,7 @@ class Workspace {
     if (!this.disposed) this.send('state', this.snapshot());
   }
   record(kind, fields = {}) {
+    if (this.disposed) return;
     try {
       this.journal.add({ ...fields, kind });
     } catch {
@@ -178,6 +179,7 @@ class Workspace {
         if (!this.disposed) this.send('data', data);
       });
       this.pty.onExit(({ exitCode }) => {
+        if(this.disposed) return;
         this.closing = true;
         this.drain();
         this.cleanup();

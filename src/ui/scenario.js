@@ -168,6 +168,7 @@ window.attachScenario = function (api) {
   const id = () => Math.random().toString(16).slice(2, 10);
   api.onflow = (f) => (cb = f);
   api.prepare = async () => {
+    if(engine.current) return view(engine.current);
     quick = true;
     await engine.execute({ ...initial, id: '8a42bc17', revision: '7d9c3e198c03', files });
     quick = false;

@@ -261,8 +261,8 @@ const monitor = (() => {
     $('openTerm').classList.remove('picked');
     $('openBoard').classList.remove('picked');
     $('openMonitor').classList.add('picked');
-    show($('playTrace'), example);
-    show($('fixTrace'), example);
+    show($('playTrace'), example && !api.secondary);
+    show($('fixTrace'), example && !api.secondary);
     refresh(true);
   }
   function terminal(t = 'term') {
@@ -743,6 +743,23 @@ const monitor = (() => {
         )
       );
     } else body.append(localText(a));
+    const next = ai ? r.action : a.action;
+    const advice = body.querySelector('.lens-advice strong');
+    if (
+      next &&
+      advice &&
+      !a.hold &&
+      a.code !== 'hold' &&
+      (!ai || !['wait', 'human'].includes(r.decision))
+    ) {
+      const keep = action(
+        '할 일로 저장',
+        () => workUI.taskForm(null, next),
+        'keepAction',
+        'bookmark'
+      );
+      advice.append(keep);
+    }
     const current = el(
       'div',
       'coach-policy',
@@ -1038,6 +1055,7 @@ const monitor = (() => {
         !eligible ||
         !state.active ||
         !state.seen ||
+        api.secondary ||
         (!example && !info.batch) ||
         c.status === 'working';
       if (amount.disabled) amount.value = '0';
@@ -1217,5 +1235,16 @@ const monitor = (() => {
   }
   on('playTrace', () => playback(false));
   on('fixTrace', () => playback(true));
-  return { reset, open, hide, update, refresh, bind, reference };
+  return {
+    reset,
+    open,
+    hide,
+    update,
+    refresh,
+    bind,
+    reference,
+    draft,
+    briefDialog,
+    settingsDialog,
+  };
 })();

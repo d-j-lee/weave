@@ -16,7 +16,7 @@ const local = [
   'Disarmed',
   'Note',
 ];
-const initial = () => ({ seq: 0, read: 0, session: null, goal: '', events: [] });
+const initial = () => ({ seq: 0, read: 0, session: null, goal: '', events: [], tasks: [] });
 function cleanEvent(e) {
   if (!e || ![...EVENTS, ...local].includes(e.kind)) return null;
   return {
@@ -47,6 +47,7 @@ class Journal {
         read: Number.isSafeInteger(d.read) ? d.read : 0,
         session: uuid(d.session) ? d.session : null,
         goal: d.goal.slice(0, 300),
+        tasks: require('./worklist.js').restore(d.tasks),
         events: d.events
           .slice(-300)
           .filter(cleanEvent)

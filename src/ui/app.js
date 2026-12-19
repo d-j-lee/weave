@@ -211,7 +211,7 @@ function settings() {
         'p',
         '',
         state
-          ? '목표와 메모, 최근 세션 ID, 이벤트 300개는 평문입니다. 사용자가 저장한 위임 결과는 코드 조각을 포함해 별도로 암호화합니다. 터미널 원문은 기록하지 않습니다.'
+          ? '목표, 할 일, 메모, 최근 세션 ID, 이벤트 300개는 평문입니다. 사용자가 저장한 위임 결과는 코드 조각을 포함해 별도로 암호화합니다. 터미널 원문은 기록하지 않습니다.'
           : 'Node.js가 없으면 Hooks 기록 없이 터미널만 사용할 수 있습니다.'
       ),
     ],
@@ -471,7 +471,8 @@ function sync(s) {
   const last = state;
   state = s;
   monitor.update(last);
-  $('projectName').textContent = s.name;
+  workUI.update(last);
+  $('projectName').textContent = workUI.headerLabel();
   $('project').title = s.cwd;
   $('editGoal').textContent = s.goal || '이 작업에서 지켜야 할 목표를 적어 두세요.';
   $('problem').textContent = s.problem || '';
@@ -622,6 +623,7 @@ function openTerm() {
     if (state.active && !example) api.input(s);
   });
   term.attachCustomKeyEventHandler((e) => {
+    if (e.ctrlKey && e.shiftKey && e.code === 'KeyP') return false;
     if (e.type === 'keydown' && e.ctrlKey && e.shiftKey && e.code === 'KeyC') {
       safe(() => copy(term.getSelection()))();
       return false;
@@ -635,7 +637,7 @@ function openTerm() {
   });
   resize();
   monitor.bind(term);
-  if (example) api.trace(false);
+  if (example) api.restoreScreen();
 }
 async function copy(s) {
   if (!s) return tell('복사할 영역을 선택하세요.');
@@ -658,7 +660,10 @@ function project(s) {
 async function openFolder() {
   if (example) return settings();
   const s = await api.open();
-  if (s) project(s);
+  if (s) {
+    project(s);
+    await workUI.fetchList();
+  }
 }
 async function begin(resume) {
   if (loading) return;
@@ -686,7 +691,8 @@ async function mark() {
 }
 async function boot(simulated) {
   example = simulated;
-  api = example ? window.attachScenario(window.makeExample()) : window.desk;
+  api = example ? workUI.mock() : window.desk;
+  workUI.bind();
   api.ondata((chunk) => term?.write(chunk));
   api.onstate(sync);
   api.onreference?.(monitor.reference);
@@ -697,8 +703,10 @@ async function boot(simulated) {
   show($('demoLabel'), example);
   $('cli').textContent = info.version || 'CLI 미연결';
   $('checks').replaceChildren(...checks());
-  if (data.state) project(data.state);
-  else show($('welcome'));
+  if (data.state) {
+    project(data.state);
+    await workUI.fetchList();
+  } else show($('welcome'));
   if (example)
     $('browserHint').textContent =
       '예시 모드는 오프라인입니다. Windows 앱에서 HTTPS 페이지를 열 수 있습니다.';
@@ -743,10 +751,11 @@ on('pilot', async () => {
   const s = await api.pilot();
   if (s) {
     project(s);
+    await workUI.fetchList();
     guide();
   }
 });
-on('project', openFolder);
+on('project', () => (state ? workUI.palette() : openFolder()));
 on('examples', () => boot(true));
 on('start', () => begin(false));
 on('resume', () => begin(true));

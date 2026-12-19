@@ -1,5 +1,14 @@
 'use strict';
-const { safeStorage, app, BrowserWindow, dialog, ipcMain, protocol, session } = require('electron');
+const {
+  safeStorage,
+  app,
+  BrowserWindow,
+  WebContentsView,
+  dialog,
+  ipcMain,
+  protocol,
+  session,
+} = require('electron');
 const fs = require('node:fs'),
   path = require('node:path');
 const { Workspace } = require('./core/workspace.cjs');
@@ -13,6 +22,9 @@ let diagnosing = false,
   opening = false;
 const origin = 'weave://desk/';
 const assets = {
+  '/work.css': ['ui/work.css', 'text/css'],
+  '/work.js': ['ui/work.js', 'text/javascript'],
+  '/worklist.js': ['core/worklist.js', 'text/javascript'],
   '/': ['ui/index.html', 'text/html'],
   '/lens.js': ['core/lens.js', 'text/javascript'],
   '/monitor.js': ['ui/monitor.js', 'text/javascript'],
@@ -33,20 +45,137 @@ protocol.registerSchemesAsPrivileged([
 ]);
 app.enableSandbox();
 if (!app.requestSingleInstanceLock()) app.quit();
-let win, ws, reader, info;
+let win,
+  info,
+  front,
+  root,
+  rosterTimer,
+  quitting = false;
 const bin = binaries();
-function send(name, data) {
-  if (win && !win.isDestroyed()) win.webContents.send(name, data);
+const { randomUUID } = require('node:crypto');
+const work = require('./core/worklist.js');
+const { locate, inherit, suspend } = require('./core/projects.cjs');
+const slots = new Map();
+const prefs = () => ({
+  preload: path.join(__dirname, 'preload.cjs'),
+  contextIsolation: true,
+  nodeIntegration: false,
+  sandbox: true,
+  webviewTag: false,
+  webSecurity: true,
+  devTools: !app.isPackaged,
+  navigateOnDragDrop: false,
+});
+const projects = () => [...slots.values()].filter((s) => s.ws && !s.closed);
+function send(slot, name, data) {
+  if (!slot.closed && !slot.wc.isDestroyed()) slot.wc.send(name, data);
+}
+function entries() {
+  return projects().map((s) => work.entry(s.id, s.ws.snapshot(), s.ws.batch.run, s.away));
+}
+function roster(slot, items = entries()) {
+  return { self: slot.id, items };
+}
+function broadcast() {
+  clearTimeout(rosterTimer);
+  rosterTimer = null;
+  if (quitting) return;
+  const items = entries();
+  for (const s of projects()) send(s, 'roster', roster(s, items));
+}
+function schedule() {
+  if (!rosterTimer && !quitting) rosterTimer = setTimeout(broadcast, 100);
 }
 function local(e) {
-  return (
-    win &&
+  const s = slots.get(e.sender);
+  return win &&
     !win.isDestroyed() &&
-    e.sender === win.webContents &&
-    e.senderFrame === win.webContents.mainFrame &&
-    e.senderFrame.url === origin
-  );
+    s &&
+    !s.closed &&
+    e.senderFrame === s.wc.mainFrame &&
+    e.senderFrame?.url === origin
+    ? s
+    : null;
 }
+function fitFront() {
+  if (front?.view) {
+    const [width, height] = win.getContentSize();
+    front.view.setBounds({ x: 0, y: 0, width, height });
+  }
+}
+function activate(s, target) {
+  check(s && !s.closed && !s.wc.isDestroyed(), '프로젝트가 닫혔습니다.');
+  const prev = front;
+  if (prev !== s) {
+    if (prev) {
+      prev.away = prev.ws?.journal.data.seq;
+      prev.reader.hide();
+      if (prev.view) win.contentView.removeChildView(prev.view);
+    }
+    front = s;
+    if (s.view) win.contentView.addChildView(s.view);
+    fitFront();
+  }
+  s.wc.focus();
+  const since = s.away;
+  s.away = undefined;
+  broadcast();
+  send(s, 'arrival', { since, target });
+}
+function detach(s, crashed = false) {
+  const other = projects().find((o) => o !== s);
+  if (front === s && other) activate(other);
+  s.closed = true;
+  slots.delete(s.wc);
+  s.reader.close();
+  s.ws?.dispose();
+  if (s.view) {
+    if (front === s) activate(root);
+    if (!s.wc.isDestroyed()) s.wc.close();
+  } else {
+    root = register(win.webContents);
+    if (front === s) front = root;
+    root.wc.loadURL(origin).catch(() => {});
+  }
+  broadcast();
+  if (crashed) send(front, 'fault', '한 프로젝트의 화면이 중단되어 해당 세션을 닫았습니다.');
+}
+function register(wc, view = null) {
+  const slot = { wc, view, id: randomUUID() };
+  slots.set(wc, slot);
+  slot.emit = (name, data) => {
+    if (slot.closed) return;
+    send(slot, name, data);
+    if (name === 'state' || name === 'flow') schedule();
+  };
+  slot.reader = new Reader(win, slot.emit);
+  if (!view && root) return slot; // BrowserWindow listeners stay bound to the root WebContents.
+  wc.setWindowOpenHandler(() => ({ action: 'deny' }));
+  wc.on('will-navigate', (e) => {
+    if (slots.get(wc)?.ws || e.url !== origin) e.preventDefault();
+  });
+  wc.on('before-input-event', (e, k) => {
+    if (
+      (k.control && ['r', '+', '=', '-', '0'].includes(k.key.toLowerCase())) ||
+      ['F5', 'F11'].includes(k.key)
+    )
+      e.preventDefault();
+  });
+  wc.on('render-process-gone', () => {
+    const dead = slots.get(wc);
+    if (!dead || quitting) return;
+    if (!dead.ws?.batch.locked) detach(dead, true);
+    else {
+      const wait = setInterval(() => {
+        if (!quitting && dead.ws?.batch.locked) return;
+        clearInterval(wait);
+        if (!quitting && !dead.closed) detach(dead, true);
+      }, 200);
+    }
+  });
+  return slot;
+}
+
 function confirm(message, detail, action) {
   return (
     dialog.showMessageBoxSync(win, {
@@ -61,9 +190,8 @@ function confirm(message, detail, action) {
     }) === 1
   );
 }
-async function open(pilot = false) {
-  check(!ws?.active, '다른 폴더를 열려면 실행 중인 세션과 검토를 먼저 종료하세요.');
-  reader.close();
+async function open(slot, pilot = false) {
+  const { ws } = slot;
   const result = dialog.showOpenDialogSync(win, {
     title: pilot ? '새 실습 폴더를 만들 로컬 위치 선택' : '신뢰하는 로컬 프로젝트 폴더 선택',
     properties: ['openDirectory'],
@@ -71,6 +199,11 @@ async function open(pilot = false) {
   if (!result) return null;
   let cwd = fs.realpathSync(result[0]);
   check(!/^\\\\/.test(cwd), '로컬 프로젝트 폴더를 선택하세요.');
+  const found = locate(cwd, projects());
+  if (found) {
+    activate(found);
+    return null;
+  }
   if (pilot) {
     check(!ws && !diagnosing && !opening, '첫 화면에서 다시 시작하세요.');
     if (
@@ -97,26 +230,88 @@ async function open(pilot = false) {
     )
   )
     return null;
-  const next = new Workspace({
-    cwd,
-    base: app.getPath('userData'),
-    bin,
-    cap: info,
-    coachStore: require('./core/coach.cjs').preferences(
-      path.join(app.getPath('userData'), 'direction.wvr'),
-      safeStorage
-    ),
-    send,
-    ptyFactory: (...args) => require('node-pty').spawn(...args),
-  });
-  ws?.dispose();
-  ws = next;
-  if (pilot) ws.pilot = require('./core/pilot.cjs').seed;
-  return ws.snapshot();
+  check(slot === front && !slot.closed && !quitting);
+  if (pilot) locate(cwd, projects());
+  let dest = slot;
+  if (ws) {
+    if (!root.ws) dest = root;
+    else {
+      const view = new WebContentsView({ webPreferences: prefs() });
+      dest = register(view.webContents, view);
+    }
+  }
+  try {
+    dest.ws = new Workspace({
+      cwd,
+      base: app.getPath('userData'),
+      bin,
+      cap: info,
+      coachStore: require('./core/coach.cjs').preferences(
+        path.join(app.getPath('userData'), 'direction.wvr'),
+        safeStorage
+      ),
+      send: dest.emit,
+      ptyFactory: (...args) => require('node-pty').spawn(...args),
+    });
+    if (pilot) dest.ws.pilot = require('./core/pilot.cjs').seed;
+    if (dest !== slot) {
+      opening = true;
+      try {
+        await dest.wc.loadURL(origin);
+        check(!quitting && !dest.closed);
+        activate(dest);
+        return null;
+      } finally {
+        opening = false;
+      }
+    }
+    broadcast();
+    return dest.ws.snapshot();
+  } catch (err) {
+    if (dest !== slot && !dest.closed && !quitting) detach(dest);
+    throw err;
+  }
 }
 const cost =
   'Claude Code가 프로젝트 파일을 읽고 모델에 전송할 수 있습니다. 조직 정책과 요금제가 적용됩니다. 요청별 CLI 예산 옵션은 USD 1, 실행 제한은 180초입니다. 시스템 전체 비용 한도는 아닙니다.';
-async function handle(key, arg) {
+async function handle(slot, key, arg) {
+  const { ws, reader } = slot;
+  const isFront = () => front === slot && !slot.closed && !quitting;
+  check(
+    isFront() || ['init', 'worklist', 'git', 'diff', 'recheck', 'recall', 'hide'].includes(key),
+    '현재 프로젝트에서 다시 요청하세요.'
+  );
+  if (key === 'worklist') return roster(slot);
+  if (key === 'switchWork') {
+    check(!opening, '프로젝트를 여는 중입니다.');
+    const dest = projects().find((s) => s.id === arg?.id);
+    check(dest, '프로젝트가 닫혔습니다.');
+    const target =
+      arg.attention === true
+        ? work.attention(dest.ws.snapshot(), dest.ws.batch.run).target
+        : undefined;
+    activate(dest, target);
+    return true;
+  }
+  if (key === 'closeWork') {
+    check(
+      ws && !opening && !ws.batch.locked,
+      '프로젝트 열기 또는 패치 적용이 끝날 때까지 기다리세요.'
+    );
+    if (
+      !confirm(
+        '현재 프로젝트를 닫을까요?',
+        ws.cwd +
+          '\n\n' +
+          (ws.active ? '현재 세션과 실행 중인 보조 작업이 중단됩니다. ' : '') +
+          '저장하지 않은 변경안, 되돌리기와 터미널 화면은 사라집니다. 기록과 할 일은 남습니다.',
+        '프로젝트 닫기'
+      )
+    )
+      return false;
+    detach(slot);
+    return true;
+  }
   if (key === 'init') return { info, state: ws?.snapshot() || null };
   if (key === 'probe') {
     check(!diagnosing, '진단이 진행 중입니다.');
@@ -129,7 +324,7 @@ async function handle(key, arg) {
   }
   if (key === 'open' || key === 'pilot') {
     check(!opening, '실습 폴더를 만드는 중입니다.');
-    return open(key === 'pilot');
+    return open(slot, key === 'pilot');
   }
   check(ws, '먼저 프로젝트를 여세요.');
   switch (key) {
@@ -139,13 +334,15 @@ async function handle(key, arg) {
         !confirm(
           '전역 개입 설정을 변경할까요?',
           arg.scope === 'reset'
-            ? '저장한 전역 방향과 현재 세션 설정을 지웁니다.'
-            : '이 PC의 모든 프로젝트에 사용할 방향을 암호화해 저장합니다. 현재 설정도 교체됩니다. AI 호출은 별도로 승인합니다.',
+            ? '저장한 전역 방향과 현재 세션 설정을 지웁니다. 전역 방향을 따르는 AI 예약도 해제됩니다.'
+            : '이 PC의 모든 프로젝트에 사용할 방향을 암호화해 저장합니다. 이 설정을 따르는 프로젝트의 AI 예약과 결과가 초기화됩니다. AI 호출은 별도로 승인합니다.',
           '확인'
         )
       )
         return false;
-      return ws.coach.configure(arg);
+      ws.coach.configure(arg);
+      if (['global', 'reset'].includes(arg.scope)) inherit(projects(), ws);
+      return true;
     case 'reserveCoach':
       if (arg === 0) return ws.coach.reserve(0);
       check(
@@ -198,19 +395,22 @@ async function handle(key, arg) {
         process.platform === 'win32' && process.arch === 'x64' && info.batch,
         'Windows x64와 구조화 출력 및 제한 모드를 지원하는 Claude Code가 필요합니다.'
       );
-      return ws.batch.launch(arg, (snap, limit) =>
-        confirm(
-          '선택한 코드와 목표를 Claude Code에 전송할까요?',
-          snap.files.map((f) => f.name).join('\n') +
-            '\n\n' +
-            snap.bytes +
-            ' bytes · 총 ' +
-            (arg.repair === true ? '최대 9' : '5') +
-            '회 호출 · CLI 예산 옵션 합계 USD ' +
-            limit +
-            '. 실제 청구 한도는 아닙니다.\n선택한 파일의 전체 내용이 전송됩니다. 기밀 정보와 조직 정책을 확인하세요. 기존 변경안이 교체되며 이전 작업의 되돌리기는 종료됩니다.',
-          '위임 시작'
-        )
+      return ws.batch.launch(
+        arg,
+        (snap, limit) =>
+          isFront() &&
+          confirm(
+            '선택한 코드와 목표를 Claude Code에 전송할까요?',
+            snap.files.map((f) => f.name).join('\n') +
+              '\n\n' +
+              snap.bytes +
+              ' bytes · 총 ' +
+              (arg.repair === true ? '최대 9' : '5') +
+              '회 호출 · CLI 예산 옵션 합계 USD ' +
+              limit +
+              '. 실제 청구 한도는 아닙니다.\n선택한 파일의 전체 내용이 전송됩니다. 기밀 정보와 조직 정책을 확인하세요. 기존 변경안이 교체되며 이전 작업의 되돌리기는 종료됩니다.',
+            '위임 시작'
+          )
       );
     }
     case 'halt':
@@ -220,13 +420,17 @@ async function handle(key, arg) {
     case 'recheck':
       return ws.batch.refresh(arg);
     case 'merge':
-      return ws.batch.integrate(arg.id, arg.reverse === true, (run) =>
-        confirm(
-          arg.reverse ? '적용을 되돌릴까요?' : '검토한 변경안을 파일에 적용할까요?',
-          run.diffs.map((f) => f.name).join('\n') +
-            '\n\n작업 트리만 바꿉니다. 테스트는 실행하지 않았습니다. 커밋과 스테이징은 수행하지 않습니다.',
-          arg.reverse ? '되돌리기' : '패치 적용'
-        )
+      return ws.batch.integrate(
+        arg.id,
+        arg.reverse === true,
+        (run) =>
+          isFront() &&
+          confirm(
+            arg.reverse ? '적용을 되돌릴까요?' : '검토한 변경안을 파일에 적용할까요?',
+            run.diffs.map((f) => f.name).join('\n') +
+              '\n\n작업 트리만 바꿉니다. 테스트는 실행하지 않았습니다. 커밋과 스테이징은 수행하지 않습니다.',
+            arg.reverse ? '되돌리기' : '패치 적용'
+          )
       );
     case 'saveRun': {
       const r = ws.batch.match(arg);
@@ -315,6 +519,29 @@ async function handle(key, arg) {
     case 'cancel':
       ws.helpers.get(text(arg, 64))?.cancel();
       break;
+    case 'pauseAll': {
+      if (
+        !confirm(
+          '모든 프로젝트의 예약을 해제할까요?',
+          '편집 후 검토 예약과 AI 브리핑 예약을 모두 해제하고 진행 중인 AI 브리핑도 중단합니다. 이미 실행한 독립 조사, 위임 작업과 터미널은 계속됩니다. 발생한 비용은 취소되지 않습니다.',
+          '전체 해제'
+        )
+      )
+        return false;
+      suspend(projects());
+      return true;
+    }
+    case 'task': {
+      const { tasks, message } = work.modify(ws.journal.data, arg, randomUUID);
+      const patch = message
+        ? require('./core/journal.cjs').next(ws.journal.data, { kind: 'Note', message })
+        : {};
+      ws.journal.set({ ...patch, tasks });
+      ws.update();
+      return true;
+    }
+    case 'reveal':
+      return reader.reveal(arg);
     case 'note': {
       const msg = text(arg, 800);
       check(msg);
@@ -335,7 +562,7 @@ async function handle(key, arg) {
       if (
         confirm(
           '이 프로젝트의 Weave 기록을 삭제할까요?',
-          '목표, 암호화한 변경안, 메모, 최근 세션 연결이 사라집니다. Claude Code 자체 기록과 코드는 유지됩니다.',
+          '목표, 할 일, 암호화한 변경안, 메모, 최근 세션 연결이 사라집니다. Claude Code 자체 기록과 코드는 유지됩니다.',
           '삭제'
         )
       ) {
@@ -344,7 +571,7 @@ async function handle(key, arg) {
         ws.coach.since = 1;
         recall.remove(ws.archive);
         ws.batch.engine.current = null;
-        send('flow', null);
+        slot.emit('flow', null);
         ws.helpers.clear();
         ws.problem = '';
         ws.seen = false;
@@ -401,40 +628,16 @@ app
       minWidth: 1030,
       minHeight: 700,
       autoHideMenuBar: true,
-      webPreferences: {
-        preload: path.join(__dirname, 'preload.cjs'),
-        contextIsolation: true,
-        nodeIntegration: false,
-        sandbox: true,
-        webviewTag: false,
-        webSecurity: true,
-        devTools: !app.isPackaged,
-        navigateOnDragDrop: false,
-      },
+      webPreferences: prefs(),
     });
     win.removeMenu();
-    reader = new Reader(win, send);
-    win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-    // The offline example exits by reloading only our exact shell, before a workspace exists.
-    win.webContents.on('will-navigate', (e) => {
-      if (ws || e.url !== origin) e.preventDefault();
-    });
-    win.webContents.on('before-input-event', (e, k) => {
-      if (
-        (k.control && ['r', '+', '=', '-', '0'].includes(k.key.toLowerCase())) ||
-        ['F5', 'F11'].includes(k.key)
-      )
-        e.preventDefault();
-    });
-    win.webContents.on('render-process-gone', () => {
-      ws?.dispose();
-      ws = null;
-      reader.close();
-    });
+    root = front = register(win.webContents);
+    win.on('resize', fitFront);
     ipcMain.handle('weave', async (e, key, arg) => {
       try {
-        check(local(e));
-        return { ok: true, value: await handle(key, arg) };
+        const slot = local(e);
+        check(slot);
+        return { ok: true, value: await handle(slot, key, arg) };
       } catch (err) {
         return {
           ok: false,
@@ -446,30 +649,45 @@ app
       }
     });
     ipcMain.on('direct', (e, key, arg) => {
-      if (!local(e)) return;
+      const slot = local(e);
+      if (!slot || slot !== front) return;
+      const { ws, reader } = slot;
       try {
         if (key === 'input') ws?.input(arg);
         if (key === 'size') ws?.resize(arg);
         if (key === 'bounds') reader.resize(arg);
       } catch {
-        send('fault', '터미널 또는 브라우저 연결을 확인하세요.');
+        slot.emit('fault', '터미널 또는 브라우저 연결을 확인하세요.');
       }
     });
     win.on('close', (e) => {
-      if (ws?.batch.locked) {
+      if (quitting) return;
+      if (projects().some((s) => s.ws.batch.locked)) {
         e.preventDefault();
-        send('fault', '패치 적용 중입니다.');
+        send(front, 'fault', '패치 적용 중입니다.');
         return;
       }
+      const busy = projects().filter((s) => s.ws.active);
       if (
-        ws?.active &&
-        !confirm('실행 중인 작업을 모두 종료할까요?', '핵심 세션과 보조 작업이 중단됩니다.', '종료')
+        busy.length &&
+        !confirm(
+          '실행 중인 작업을 모두 종료할까요?',
+          busy.map((s) => s.ws.cwd).join('\n') + '\n\n핵심 세션과 보조 작업이 중단됩니다.',
+          '종료'
+        )
       ) {
         e.preventDefault();
         return;
       }
-      ws?.dispose();
-      reader.close();
+      quitting = true;
+      clearTimeout(rosterTimer);
+      for (const s of slots.values()) {
+        s.closed = true;
+        s.ws?.dispose();
+        s.reader.close();
+        if (s.view && !s.wc.isDestroyed()) s.wc.close();
+      }
+      slots.clear();
     });
     await win.loadURL(origin);
   })

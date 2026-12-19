@@ -7,6 +7,15 @@ const assert = require('node:assert/strict'),
   os = require('node:os');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'weave-ui-'));
 app.setPath('userData', dir);
+// Test-only observation of workspace lifetimes. No factory override in shipped code.
+const opened = new Map();
+const production = require('../src/core/workspace.cjs');
+production.Workspace = class ObservedWorkspace extends production.Workspace {
+  constructor(options) {
+    super(options);
+    opened.set(options.cwd, this);
+  }
+};
 const wait = (n) => new Promise((r) => setTimeout(r, n));
 // A Linux headless worker does not have a desktop single-instance transport.
 if (process.platform === 'linux') app.requestSingleInstanceLock = () => true;
@@ -109,11 +118,129 @@ app.once('browser-window-created', (_, win) => {
       await click('#openBoard');
       console.log('PASS session preference via sandboxed preload');
       console.log('PASS fresh pilot repository, user guide and scoped delegation defaults');
-      dialog.showOpenDialogSync = () => [path.join(cwd, fs.readdirSync(cwd)[0])];
+      const pilotPath = path.join(cwd, fs.readdirSync(cwd)[0]);
+      dialog.showOpenDialogSync = () => [pilotPath];
       await click('#project');
-      await until(
-        "document.querySelector('#guide').hidden && !document.querySelector('#board').hidden"
+      await until("document.querySelector('.jumpSearch')");
+      await js(
+        "document.querySelector('.jumpSearch').value='프로젝트 추가';document.querySelector('.jumpSearch').dispatchEvent(new Event('input'))"
       );
+      await click('.jumpChoice');
+      await until(
+        "!document.querySelector('#dialog').open && !document.querySelector('#guide').hidden && !document.querySelector('#board').hidden"
+      );
+      assert.equal((await js('desk.worklist()')).items.length, 1);
+      await js("desk.task({op:'add',title:'비공개 작업',reason:'내 상황',waiting:false})");
+      await js("desk.note('첫 폴더의 메모')");
+      const firstId = (await js('desk.worklist()')).self;
+      dialog.showOpenDialogSync = () => [cwd];
+      assert(await js('desk.open().then(()=>false,e=>e.message.includes("상위"))'));
+      const second = path.join(cwd, '프로젝트 B');
+      fs.mkdirSync(second);
+      dialog.showOpenDialogSync = () => [second];
+      await js('desk.open()');
+      assert.equal(win.contentView.children.length, 1);
+      const child = win.contentView.children[0].webContents;
+      const childJS = (expr) => child.executeJavaScript(expr, true);
+      assert.equal(await childJS('typeof window.require'), 'undefined');
+      assert.equal((await childJS('desk.init()')).state.cwd, fs.realpathSync(second));
+      const projects = await childJS('desk.worklist()');
+      assert.equal(projects.items.length, 2);
+      assert(!JSON.stringify(projects).includes('비공개 작업'));
+      assert(!JSON.stringify(projects).includes('내 상황'));
+      assert(!JSON.stringify(projects).includes('첫 폴더'));
+      assert(!JSON.stringify(projects).includes(cwd));
+      assert(await js("desk.note('백그라운드 기록').then(()=>false,()=>true)"));
+      assert(await js('desk.switchWork({id:"bad"}).then(()=>false,()=>true)'));
+      const hostA = opened.get(fs.realpathSync(pilotPath));
+      const hostB = opened.get(fs.realpathSync(second));
+      const fake = (host) => {
+        const writes = [];
+        host.pty = {
+          write: (q) => writes.push(q),
+          resize() {},
+          kill() {
+            host.pty = null;
+          },
+        };
+        host.phase = 'ready';
+        host.seen = true;
+        host.update();
+        return writes;
+      };
+      const bufferA = fake(hostA);
+      const bufferB = fake(hostB);
+      hostA.send('data', 'private-A\r\n');
+      hostB.send('data', 'private-B\r\n');
+      await js("desk.input('wrong')");
+      await childJS("desk.input('only B')");
+      hostA.phase = 'approval';
+      hostA.record('PermissionRequest');
+      const pending = (await childJS('desk.worklist()')).items.find((x) => x.id === firstId);
+      assert.equal(pending.label, '권한 확인');
+      assert.equal(pending.delta, 1);
+      await until("term.buffer.active.getLine(0).translateToString(true)==='private-A'");
+      assert.equal(
+        await childJS('term.buffer.active.getLine(0).translateToString(true)'),
+        'private-B'
+      );
+      assert.deepEqual(bufferA, []);
+      assert.deepEqual(bufferB, ['only B']);
+      hostB.auto.set(true, 3);
+      hostA.auto.set(true, 1);
+      hostA.update();
+      hostB.update();
+      dialog.showMessageBoxSync = () => 0;
+      assert.equal(await childJS('desk.pauseAll()'), false);
+      assert(hostA.auto.armed && hostB.auto.armed);
+      dialog.showMessageBoxSync = () => 1;
+      assert.equal(await childJS('desk.pauseAll()'), true);
+      assert(!hostA.auto.armed && !hostB.auto.armed);
+      console.log(
+        'PASS two simulated PTYs through real renderer IPC, background output, foreground-only input, aggregate reservation control'
+      );
+
+      await childJS("desk.note('두 번째 폴더')");
+      await childJS("desk.task({op:'add',title:'검토 요청',reason:'',waiting:true})");
+      await childJS("desk.switchWork({id:'" + firstId + "'})");
+      assert.equal(win.contentView.children.length, 0);
+      assert.equal((await js('desk.init()')).state.tasks[0].title, '비공개 작업');
+      assert(!(await js('JSON.stringify(state)')).includes('두 번째 폴더'));
+      assert.equal(await js("document.querySelector('#board').hidden"), false);
+      await until("!document.querySelector('#returnInfo').hidden");
+      await js("desk.input('only A')");
+      await childJS("desk.input('wrong B')");
+      await js('desk.init()');
+      await childJS('desk.init()');
+      assert.deepEqual(bufferA, ['only A']);
+      assert.deepEqual(bufferB, ['only B']);
+      hostA.pty = null;
+      hostA.phase = 'idle';
+      hostA.update();
+      hostB.pty = null;
+      hostB.phase = 'idle';
+      hostB.update();
+      await js("desk.switchWork({id:'" + projects.self + "'})");
+      assert.equal(win.contentView.children[0].webContents, child);
+      assert.equal((await childJS('desk.init()')).state.tasks[0].title, '검토 요청');
+      dialog.showMessageBoxSync = () => 0;
+      assert.equal(await childJS('desk.closeWork()'), false);
+      dialog.showMessageBoxSync = () => 1;
+      await childJS('void desk.closeWork()');
+      await until("document.querySelectorAll('#workList button').length===1");
+      assert.equal(win.contentView.children.length, 0);
+      await js('desk.open()');
+      const fresh = win.contentView.children[0].webContents;
+      assert.equal(
+        (await fresh.executeJavaScript('desk.init()')).state.tasks[0].title,
+        '검토 요청'
+      );
+      await fresh.executeJavaScript('void desk.closeWork()');
+      await until("document.querySelectorAll('#workList button').length===1");
+      console.log(
+        'PASS simultaneous projects, foreground gating, private summaries, same root reuse, overlap rejection, close and restore'
+      );
+
       await click('#newRun');
       await until(
         "document.querySelector('#dialog').open && !!document.querySelector('.scope-picker label')"
@@ -195,6 +322,23 @@ app.once('browser-window-created', (_, win) => {
       await until("document.querySelector('.diagnose')?.textContent.includes('PASS · 변경안')");
       console.log('PASS integrated offline patch diagnostic through Electron');
       await click('#close');
+      dialog.showOpenDialogSync = () => [second];
+      await js('desk.open()');
+      const remaining = win.contentView.children[0].webContents;
+      await remaining.executeJavaScript("desk.switchWork({id:'" + firstId + "'})");
+      const blank = new Promise((resolve) => win.webContents.once('did-finish-load', resolve));
+      await js('void desk.closeWork()');
+      await blank;
+      assert.equal(win.contentView.children[0].webContents, remaining);
+      assert.equal((await remaining.executeJavaScript('desk.worklist()')).items.length, 1);
+      dialog.showOpenDialogSync = () => [pilotPath];
+      await remaining.executeJavaScript('desk.open()');
+      await until("document.querySelectorAll('#workList button').length===2");
+      assert.equal((await js('desk.init()')).state.name, path.basename(pilotPath));
+      assert.equal(win.contentView.children.length, 0);
+      console.log(
+        'PASS close first project with another running, reuse primary view and preserve peer'
+      );
       clearTimeout(timeout);
       app.quit();
     } catch (err) {

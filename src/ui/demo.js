@@ -1,5 +1,5 @@
 // In-memory example only. No IPC, network calls, disk access or CLI commands.
-window.makeExample = () => {
+window.makeExample = (index = 0) => {
   const start = Date.now(),
     stamp = (n) => start - n * 60000;
   const inputs = [
@@ -84,7 +84,7 @@ window.makeExample = () => {
     review: true,
     version: 'Claude Code · 예시',
   };
-  const emit = () => api.cb(structuredClone(state));
+  const emit = () => api.cb?.(structuredClone(state));
   function push(kind, message = '', tool = '') {
     state.events.push({ kind, message, tool, time: Date.now(), seq: ++state.seq });
     emit();
@@ -92,7 +92,7 @@ window.makeExample = () => {
   const api = {
     init: async () => ({ info, state: structuredClone(state) }),
     onstate: (f) => (api.cb = f),
-    ondata: (f) => (api.write = f),
+
     onfault() {},
     onlocation() {},
     size() {},
@@ -236,6 +236,7 @@ window.makeExample = () => {
   };
   api.reserveCoach = async (a) => {
     const n = a?.n || 0;
+    if (secondary && n) throw Error('예약 재생 예시는 ledger-api에서 사용할 수 있습니다.');
     coach.investigation = !!a?.investigation;
     coach.remaining = n;
     coach.until = n ? Date.now() + 1800000 : 0;
@@ -397,6 +398,146 @@ window.makeExample = () => {
       api.briefCoach('', true);
     }
   };
+
+  // Each demo project has its own terminal history and event stream. Nothing goes to disk.
+  const profiles = [
+    ['ledger-api', '동일 키 4건으로 회귀 검증', '재시도 후 승인 호출이 한 번인지 확인'],
+    ['identity-api', '접근 범위 다시 확인', '읽기 요청의 대상과 운영 파일 포함 여부 확인'],
+    ['storefront-web', '키보드 탐색 결과 공유', '디자인팀의 포커스 이동 규칙 확인 대기'],
+  ];
+  const [name, title, reason] = profiles[index];
+  const secondary = index !== 0;
+  state.tasks = [
+    { id: 'seed-' + index, title, reason, at: stamp(3), seq: state.seq, waiting: index === 2 },
+  ];
+  if (secondary) {
+    state.name = name;
+    state.cwd = 'D:\\work\\' + name;
+    state.session = 'demo-' + index;
+    state.goal =
+      index === 1
+        ? '인증 토큰 갱신 실패 시 재시도 범위를 검토한다.'
+        : '키보드만으로 상품 필터를 열고 닫을 수 있게 한다.';
+    state.phase = index === 1 ? 'approval' : 'ready';
+    state.helpers = [];
+    state.read = 0;
+    state.events = (
+      index === 1
+        ? ['SessionStart', 'UserPromptSubmit', 'PostToolUse', 'PermissionRequest']
+        : ['SessionStart', 'UserPromptSubmit', 'PostToolUse', 'PostToolUse', 'Stop']
+    ).map((kind, i) => ({
+      kind,
+      seq: i + 1,
+      time: stamp(7 - i),
+      tool: i === 2 ? 'Read' : i === 3 ? (index === 1 ? 'Read' : 'Bash') : '',
+    }));
+    state.seq = state.tasks[0].seq = state.events.length;
+    changes.splice(0, changes.length);
+    if (index === 2)
+      changes.push([
+        ' M',
+        'src/Filter.tsx',
+        '@@ -7 +7 @@\n-  return null;\n+  trigger.current?.focus();',
+      ]);
+  }
+  api.secondary = secondary;
+  api.inspect = () => structuredClone(state);
+  api.task = async (cmd) => {
+    const { tasks, message } = WeaveWork.modify(state, cmd, () => crypto.randomUUID());
+    state.tasks = tasks;
+    if (message) push('Note', message);
+    else emit();
+    return true;
+  };
+  const oldConfigure = api.configureCoach;
+  api.inherit = (policy) => {
+    coach.global = policy;
+    if (!coach.override) cancel();
+    emit();
+  };
+  api.configureCoach = async (input) => {
+    const result = await oldConfigure(input);
+    if (['reset', 'global'].includes(input.scope)) api.share?.(coach.global);
+    return result;
+  };
+  const resetAll = api.forget;
+  api.forget = () => {
+    state.tasks = [];
+    api.screen = '';
+    return resetAll();
+  };
+  if (secondary) {
+    api.git = async () => ({
+      branch: index === 1 ? 'fix/token-refresh' : 'a11y/filter',
+      files: changes.map(([status, name]) => ({ name, status })),
+    });
+    api.prepare = async () => null;
+    api.trace = async () =>
+      api.write(
+        (index === 1
+          ? '❯ 토큰 갱신 정책을 정리해 줘.\n● Read(src/auth/refresh.ts)\n  └  만료된 토큰만 한 번 재발급합니다.\n● 설정 파일을 추가로 읽기 전에 범위를 확인하세요.\n  권한 요청 예시 · Read(config/session.json)\n  예시에서 /deny 를 입력하면 거절 후 재검토합니다.'
+          : '❯ 필터를 닫으면 원래 버튼으로 돌아가게 해 줘.\n● Read(src/Filter.tsx)\n  └  키보드 이벤트와 포커스 복귀 경로 확인\n● Update(src/Filter.tsx)\n  + trigger.current?.focus();\n● Bash(npm test -- keyboard)\n  PASS  6 passed  ·  0.62s\n● Tab과 Esc 키 동작을 확인했습니다. 스크린 리더 검증은 남았습니다.'
+        ).replaceAll('\n', '\r\n') + '\r\n'
+      );
+    api.arm = (x) => {
+      if (x) throw Error('예약 재생 예시는 ledger-api에서 사용할 수 있습니다.');
+    };
+    api.input = (q) => {
+      if (q.trim() === '/deny' && state.phase === 'approval') {
+        state.phase = 'ready';
+        push('Stop');
+        api.write('  예시 요청 거절 · 현재 읽은 코드만 근거로 사용합니다.\r\n');
+      } else api.write('  로컬 예시 · 실제 입력은 전송하지 않습니다.\r\n');
+    };
+    api.review = async ({ role, request }) => {
+      const h = {
+        id: String(Date.now()),
+        role,
+        name: '범위 검토',
+        time: Date.now(),
+        status: 'done',
+        result: request + '\n\n' + reason,
+      };
+      state.helpers.push(h);
+      push('ReviewDone');
+      return h.id;
+    };
+    api.briefCoach = async () => {
+      coach.status = 'done';
+      coach.result = {
+        time: Date.now(),
+        decision: index === 1 ? 'human' : 'suggest',
+        summary: state.goal,
+        risk: reason,
+        action: title,
+        alternative: '추가 조사에 앞서 검토 범위를 확정하세요.',
+        draft: title,
+        cost: 0,
+      };
+      emit();
+      return true;
+    };
+    api.draft = async (s) => {
+      document.getElementById('demoInput').value = s;
+      return true;
+    };
+    api.onflow = () => {};
+  }
+  let display;
+  api.screen = '';
+  api.ondata = (f) => {
+    display = f;
+  };
+  api.write = (s) => {
+    api.screen = (api.screen + s).slice(-150000);
+    display?.(s);
+  };
+  const trace = api.trace;
+  api.trace = async (play, repair) => {
+    if (play && !repair) api.screen = '';
+    return trace(play, repair);
+  };
+  api.restoreScreen = () => (api.screen ? display?.(api.screen) : api.trace(false));
 
   return api;
 };

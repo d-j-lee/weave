@@ -4,6 +4,9 @@ const fs = require('node:fs'),
 const root = path.resolve(__dirname, '..');
 const read = (f) => fs.readFileSync(path.join(root, f), 'utf8');
 const map = {
+  'work.css': 'src/ui/work.css',
+  'work.js': 'src/ui/work.js',
+  'worklist.js': 'src/core/worklist.js',
   'terminal.js': 'node_modules/@xterm/xterm/lib/xterm.js',
   'terminal.css': 'node_modules/@xterm/xterm/css/xterm.css',
   'fit.js': 'node_modules/@xterm/addon-fit/lib/addon-fit.js',

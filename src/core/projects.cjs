@@ -1,0 +1,40 @@
+'use strict';
+const path = require('node:path');
+const { check } = require('./policy.cjs');
+const { limit } = require('./worklist.js');
+function locate(cwd, slots, paths = path) {
+  const same = slots.find((s) => paths.relative(s.ws.cwd, cwd) === '');
+  if (same) return same;
+  const within = (root, dir) => {
+    const rel = paths.relative(root, dir);
+    return rel !== '..' && !rel.startsWith('..' + paths.sep) && !paths.isAbsolute(rel);
+  };
+  check(
+    !slots.some((s) => within(s.ws.cwd, cwd) || within(cwd, s.ws.cwd)),
+    '열려 있는 프로젝트의 상위·하위 폴더입니다. 서로 다른 작업 폴더를 선택하세요.'
+  );
+  check(
+    slots.length < limit,
+    '프로젝트를 최대 ' + limit + '개까지 열 수 있습니다. 현재 업무 메뉴에서 한 프로젝트를 닫으세요.'
+  );
+  return null;
+}
+function inherit(slots, ws) {
+  for (const { ws: other } of slots) {
+    if (other === ws) continue;
+    other.coach.global = ws.coach.global;
+    if (!other.coach.override)
+      other.coach.clear('전역 방향이 변경되어 AI 예약과 결과를 초기화했습니다.');
+    other.update();
+  }
+}
+function suspend(slots) {
+  for (const { ws } of slots) {
+    if (ws.auto.armed) ws.arm(false);
+    if (ws.coach.arm || ws.coach.busy) {
+      ws.coach.clear('전체 예약 해제 · 브리핑을 중단했습니다.');
+      ws.update();
+    }
+  }
+}
+module.exports = { locate, inherit, suspend };

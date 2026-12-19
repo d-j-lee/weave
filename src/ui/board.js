@@ -41,6 +41,7 @@ const fmtDuration = (ms) =>
       : Math.floor(ms / 60000) + 'm ' + Math.round((ms % 60000) / 1000) + 's';
 const money = (cost) => (Number.isFinite(cost) ? '$' + cost.toFixed(2) : '—');
 function boardMode(yes) {
+  if (yes && api.secondary) return tell('위임 실습은 ledger-api에서 진행하세요.');
   monitor.hide();
   if (!state) return;
   if (yes && tab === 'web') api.hide();
@@ -63,6 +64,7 @@ async function boardOpenProject() {
   chosenRole = 'decide';
   boardPage = 'diff';
   show($('modes'));
+  show($('openBoard'), !api.secondary);
   api.onflow((run) => {
     if (ticket !== boardTicket) return;
     const change = run?.id !== latestRun?.id || run?.round !== latestRun?.round;
@@ -87,8 +89,9 @@ async function boardOpenProject() {
     }
   }
   if (ticket !== boardTicket) return;
-  if (example) monitor.open();
-  else boardMode(true);
+  if (example || (!boardRun && !state.pilot && state.tasks?.length)) monitor.open();
+  else if (boardRun || state.pilot) boardMode(true);
+  else boardMode(false);
 }
 function tabDetails(key) {
   chosenRole = key;

@@ -108,6 +108,12 @@ class Reader {
       }
     }
   }
+  reveal(bounds) {
+    if (!this.view || this.visible) return;
+    this.win.contentView.addChildView(this.view);
+    this.visible = true;
+    this.resize(bounds);
+  }
   resize(b) {
     if (!this.visible) return;
     check([b.x, b.y, b.width, b.height].every(Number.isFinite));

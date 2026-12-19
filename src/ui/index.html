@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'none'; base-uri 'none'; form-action 'none'"
+    />
+    <title>Weave · Claude Code</title>
+    <link rel="stylesheet" href="terminal.css" />
+    <link rel="stylesheet" href="app.css" />
+  </head>
+  <body>
+    <header>
+      <div class="brand">
+        <svg viewBox="0 0 36 30" aria-hidden="true">
+          <path
+            d="M2 6l9 18L21 4m-6 1 10 19 9-18"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="4.5"
+            stroke-linejoin="round"
+            stroke-linecap="round"
+          /></svg
+        >Weave
+      </div>
+      <b class="vr"></b>
+      <button id="project" class="plain" title="다른 프로젝트 열기">
+        <i data-i="folder"></i><strong id="projectName">프로젝트 열기</strong><i data-i="chevron"></i>
+      </button>
+      <span id="branch" class="mono muted"></span>
+      <div class="space"></div>
+      <button class="badge demo" id="demoLabel" hidden>예시 모드</button>
+      <button id="focus" class="icon" title="터미널 집중 모드 (Alt + F)">
+        <i data-i="expand"></i>
+      </button>
+      <button id="health" class="icon" title="환경 및 기록 설정"><i data-i="settings"></i></button>
+    </header>
+    <section id="welcome" hidden>
+      <div class="intro">
+        <div class="eyebrow">WEAVE &nbsp; / &nbsp; WINDOWS</div>
+        <h1>프로젝트를 열고<br />Claude Code로 시작하세요.</h1>
+        <p>
+          한 곳에서 터미널의 작업을 이어가고, 보조 검토를 요청하고,<br />돌아왔을 때 확인할 결정을
+          기록하세요.
+        </p>
+        <div class="row">
+          <button id="choose" class="primary"><i data-i="folder"></i>프로젝트 열기</button
+          ><button id="examples">예시 둘러보기</button>
+        </div>
+      </div>
+      <div class="system">
+        <h3>실행 환경</h3>
+        <div id="checks"></div>
+        <small>신뢰하는 로컬 폴더를 선택하세요. 세션은 직접 시작할 때만 실행됩니다.</small>
+      </div>
+    </section>
+    <main hidden>
+      <aside id="left">
+        <div class="sidehead">핵심 세션</div>
+        <button id="core" class="agent"></button>
+        <div class="sidehead">
+          <span>보조 작업</span
+          ><button class="icon" id="add" title="보조 작업 추가"><i data-i="plus"></i></button>
+        </div>
+        <div id="helpers"></div>
+        <button id="newHelper" class="dashed"><i data-i="plus"></i>새 보조 작업</button>
+        <div class="space"></div>
+        <div class="auto">
+          <div class="row">
+            <i data-i="bolt"></i><strong>편집 후 검토</strong>
+            <div class="space"></div>
+            <button id="arm" role="switch" aria-label="편집 후 한 번 검토"><b></b></button>
+          </div>
+          <small id="armHint"></small>
+        </div>
+        <button id="mark" class="plain"><i data-i="bookmark"></i>현재까지 확인</button>
+      </aside>
+      <section id="center">
+        <nav>
+          <button data-tab="term"><i data-i="terminal"></i>터미널</button>
+          <button data-tab="git">
+            <i data-i="code"></i>변경 파일<span id="count" class="num"></span>
+          </button>
+          <button data-tab="web"><i data-i="globe"></i>브라우저</button>
+          <button data-tab="log"><i data-i="book"></i>인계 기록</button>
+          <div class="space"></div>
+          <button id="toggle" class="icon" title="작업 흐름 열기 / 닫기">
+            <i data-i="sidebar"></i>
+          </button>
+        </nav>
+        <div id="goalLine">
+          <span class="mint"><i data-i="target"></i>목표</span
+          ><button class="plain" id="editGoal"></button><i data-i="pen"></i>
+        </div>
+        <div id="problem" hidden></div>
+        <article id="term" class="panel">
+          <div class="tools">
+            <span class="dot" id="ptyDot"></span><strong>Claude Code</strong
+            ><span class="muted mono" id="via"></span>
+            <div class="space"></div>
+            <button class="tiny" id="copy" title="선택한 터미널 텍스트 복사">
+              <i data-i="copy"></i>
+            </button>
+            <button id="interrupt" class="tiny" title="Esc 전송">Esc</button>
+            <button id="stop" class="tiny" title="세션 종료"><i data-i="stop"></i>종료</button>
+          </div>
+          <div id="console"></div>
+          <div class="run" id="launch">
+            <h2 id="runTitle">핵심 세션</h2>
+            <p id="runText"></p>
+            <div class="row">
+              <button class="primary" id="start">새 세션 시작</button
+              ><button id="resume">최근 세션 이어가기</button>
+            </div>
+            <div class="row">
+              <label><input id="ps" type="checkbox" /> PowerShell 7에서 시작</label
+              ><label><input id="observer" type="checkbox" checked /> Hooks 기록</label>
+            </div>
+          </div>
+          <div id="prompt" hidden>
+            <span>❯</span
+            ><input id="demoInput" placeholder="예시 명령 입력  ·  /help" autocomplete="off" /><button
+              id="demoSubmit"
+              class="icon"
+              title="예시 명령 실행"
+            >
+              <i data-i="arrow"></i>
+            </button>
+          </div>
+        </article>
+        <article id="git" class="panel" hidden>
+          <div class="tools">
+            <strong>Git 작업 트리</strong>
+            <div class="space"></div>
+            <button id="gitRefresh" class="tiny"><i data-i="refresh"></i>새로고침</button>
+          </div>
+          <div id="files"></div>
+          <pre id="patch"></pre>
+        </article>
+        <article id="web" class="panel" hidden>
+          <div class="tools address">
+            <button id="back" class="icon" title="뒤로"><i data-i="back"></i></button
+            ><button id="reload" class="icon" title="새로고침"><i data-i="refresh"></i></button
+            ><input
+              id="url"
+              value="https://code.claude.com/docs/en/overview"
+              aria-label="HTTPS 주소"
+            /><button id="go" class="tiny">열기</button>
+          </div>
+          <div id="surface">
+            <div class="empty">
+              <i data-i="globe"></i>
+              <h2>독립 브라우저</h2>
+              <p id="browserHint">
+                HTTPS 주소를 입력하고 열기를 누르세요.<br />터미널과 분리된 임시 세션이며 파일
+                다운로드와 팝업은 차단됩니다.
+              </p>
+            </div>
+          </div>
+        </article>
+        <article id="log" class="panel scroll" hidden></article>
+        <article id="worker" class="panel scroll" hidden></article>
+      </section>
+      <aside id="right">
+        <div class="rhead">
+          <i data-i="pulse"></i><strong>작업 흐름</strong>
+          <div class="space"></div>
+          <span id="live"></span>
+        </div>
+        <section id="brief"></section>
+        <div class="sidehead">
+          <span>최근 이벤트</span><button class="text" id="all">전체 보기</button>
+        </div>
+        <div id="timeline"></div>
+        <button id="note" class="bottomBtn"><i data-i="pen"></i>판단 기록 남기기</button>
+      </aside>
+    </main>
+    <footer>
+      <span id="signal"><b class="dot"></b> 로컬</span><span id="signalText"></span>
+      <div class="space"></div>
+      <span id="cli"></span><span class="mono">Weave 0.1.0</span>
+    </footer>
+    <dialog id="dialog">
+      <div class="dialog-title">
+        <h2 id="title"></h2>
+        <div class="space"></div>
+        <button id="close" class="icon" title="닫기"><i data-i="x"></i></button>
+      </div>
+      <div id="body"></div>
+      <div class="row actions" id="actions"></div>
+    </dialog>
+    <div id="toast" role="status" hidden></div>
+    <script src="terminal.js"></script>
+    <script src="fit.js"></script>
+    <script src="demo.js"></script>
+    <script src="app.js"></script>
+  </body>
+</html>

@@ -1,0 +1,39 @@
+'use strict';
+const fs = require('node:fs'),
+  path = require('node:path');
+const root = path.resolve(__dirname, '..');
+const read = (f) => fs.readFileSync(path.join(root, f), 'utf8');
+const map = {
+  'terminal.js': 'node_modules/@xterm/xterm/lib/xterm.js',
+  'terminal.css': 'node_modules/@xterm/xterm/css/xterm.css',
+  'fit.js': 'node_modules/@xterm/addon-fit/lib/addon-fit.js',
+  'app.js': 'src/ui/app.js',
+  'demo.js': 'src/ui/demo.js',
+  'app.css': 'src/ui/app.css',
+};
+let html = read('src/ui/index.html').replace("script-src 'self'", "script-src 'unsafe-inline'");
+for (const [file, p] of Object.entries(map)) {
+  const js = file.endsWith('.js');
+  const old = js
+    ? '<script src="' + file + '"></script>'
+    : '<link rel="stylesheet" href="' + file + '" />';
+  if (!html.includes(old)) throw Error('Missing asset: ' + file);
+  const code = read(p).replace(/\/\/# sourceMappingURL=.*$/gm, '');
+  html = html.replace(old, () =>
+    js
+      ? '<script>' + code.replace(/<\/script/gi, '<\\/script') + '\n</script>'
+      : '<style>' + code + '</style>'
+  );
+}
+html = html.replace(
+  '</body>',
+  () =>
+    ['xterm', 'addon-fit']
+      .map(
+        (pkg) =>
+          '<!-- ' + read('node_modules/@xterm/' + pkg + '/LICENSE').replaceAll('--', '- -') + ' -->'
+      )
+      .join('\n') + '</body>'
+);
+fs.mkdirSync(path.join(root, 'dist'), { recursive: true });
+fs.writeFileSync(path.join(root, 'dist', 'Weave-Preview.html'), html);

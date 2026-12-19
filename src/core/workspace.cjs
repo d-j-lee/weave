@@ -1,0 +1,289 @@
+'use strict';
+const path = require('node:path'),
+  fs = require('node:fs'),
+  { randomUUID } = require('node:crypto');
+const { spawn } = require('node:child_process');
+const { check, size, uuid, launch, reviewPrompt, reviewArgs } = require('./policy.cjs');
+const { OneReview, Journal } = require('./journal.cjs');
+const { config, EVENTS } = require('./hook.cjs');
+const git = require('./git.cjs');
+const roleNames = { map: '구조 탐색', review: '코드 검토', test: '테스트 설계' };
+class Workspace {
+  constructor({ cwd, base, bin, cap, send, ptyFactory, childFactory = spawn }) {
+    this.cwd = cwd;
+    this.bin = bin;
+    this.cap = cap;
+    this.send = send;
+    this.base = base;
+    this.ptyFactory = ptyFactory;
+    this.childFactory = childFactory;
+    this.journal = new Journal(path.join(base, 'history'), cwd);
+    this.auto = new OneReview();
+    this.helpers = new Map();
+    this.pty = null;
+    this.inbox = null;
+    this.seen = false;
+    this.closing = false;
+    this.disposed = false;
+    this.problem = '';
+    this.phase = 'idle';
+    this.stopped = false;
+    this.observerMuted = false;
+  }
+  get active() {
+    return !!this.pty || [...this.helpers.values()].some((h) => h.status === 'running');
+  }
+  snapshot() {
+    return {
+      cwd: this.cwd,
+      name: path.basename(this.cwd) || this.cwd,
+      ...this.journal.data,
+      active: !!this.pty,
+      armed: this.auto.armed,
+      seen: this.seen,
+      observerMuted: this.observerMuted,
+      phase: this.phase,
+      problem: this.problem,
+      helpers: [...this.helpers.values()].map(({ proc, cancel, ...h }) => h),
+    };
+  }
+  update() {
+    if (!this.disposed) this.send('state', this.snapshot());
+  }
+  record(kind, fields = {}) {
+    try {
+      this.journal.add({ ...fields, kind });
+    } catch {
+      this.problem = '로컬 기록을 저장할 수 없습니다. 디스크 상태를 확인하세요.';
+    }
+    this.update();
+  }
+  drain() {
+    if (!this.inbox) return;
+    try {
+      const items = fs
+        .readdirSync(this.inbox)
+        .filter((f) => /^\d{13}-[a-f0-9-]{36}\.json$/.test(f))
+        .sort();
+      for (const f of items.slice(0, 100)) {
+        const file = path.join(this.inbox, f);
+        let e;
+        try {
+          if (fs.lstatSync(file).isFile() && fs.statSync(file).size < 1024)
+            e = JSON.parse(fs.readFileSync(file, 'utf8'));
+        } catch {
+        } finally {
+          fs.rmSync(file, { force: true });
+        }
+        if (!e || !EVENTS.includes(e.kind)) continue;
+        if (!e.nested && e.kind === 'SessionStart' && uuid(e.session))
+          this.journal.set({ session: e.session });
+        else if (!this.seen && this.pending) this.journal.set({ session: this.pending });
+        this.seen = true;
+        if (!e.nested)
+          this.phase =
+            {
+              SessionStart: 'ready',
+              UserPromptSubmit: 'busy',
+              Stop: 'ready',
+              StopFailure: 'failed',
+              PermissionRequest: 'approval',
+              PostToolUse: 'busy',
+              PostToolUseFailure: 'busy',
+              SessionEnd: 'ending',
+            }[e.kind] || this.phase;
+        const trigger = this.auto.observe(e);
+        this.record(e.kind, e);
+        if (trigger && !this.closing)
+          this.review(
+            'review',
+            '최근 편집된 코드에서 위험도가 높은 결함과 미검증 항목을 찾아 주세요.',
+            true
+          ).catch((err) => {
+            this.problem = err.message;
+            this.record('ReviewFailed');
+          });
+      }
+    } catch {
+      this.problem = 'Hooks 기록 폴더를 확인하세요.';
+      this.update();
+    }
+  }
+  cleanup() {
+    clearInterval(this.interval);
+    if (this.dir)
+      try {
+        fs.rmSync(this.dir, { force: true, recursive: true });
+      } catch {}
+    this.dir = null;
+    this.inbox = null;
+  }
+  start({ resume = false, powershell = false, observer = true, cols, rows }) {
+    check(!this.pty, '이미 핵심 세션이 실행 중입니다.');
+    check(this.bin.claude, 'Windows 네이티브 claude.exe가 필요합니다.');
+    const id = resume ? this.journal.data.session : randomUUID();
+    check(id, '이어갈 세션이 없습니다.');
+    const dims = size({ cols, rows });
+    let settings;
+    this.seen = false;
+    this.problem = '';
+    this.closing = false;
+    this.observerMuted = !this.cap.hooks || !observer;
+    try {
+      if (this.cap.hooks && observer) {
+        this.dir = fs.mkdtempSync(path.join(this.base, 'run-'));
+        this.inbox = path.join(this.dir, 'inbox');
+        fs.mkdirSync(this.inbox);
+        settings = path.join(this.dir, 'observer.json');
+        fs.writeFileSync(settings, JSON.stringify(config(this.bin.node, this.inbox)));
+      }
+      const { exe, args, env } = launch(this.bin, id, resume, settings, powershell);
+      this.pty = this.ptyFactory(exe, args, {
+        env,
+        cwd: this.cwd,
+        ...dims,
+        useConpty: true,
+        name: 'xterm-256color',
+      });
+      this.pty.onData((data) => {
+        if (!this.disposed) this.send('data', data);
+      });
+      this.pty.onExit(({ exitCode }) => {
+        this.closing = true;
+        this.drain();
+        this.cleanup();
+        this.pty = null;
+        this.auto.set(false);
+        this.phase = 'idle';
+        if (exitCode !== 0 && !this.stopped)
+          this.problem = 'Claude Code가 종료되었습니다. 종료 코드 ' + exitCode;
+        this.record(this.stopped ? 'Closed' : 'Exited');
+      });
+      this.phase = 'started';
+      this.stopped = false;
+
+      this.pending = id;
+      if (this.inbox) this.interval = setInterval(() => this.drain(), 350);
+      else this.journal.set({ session: id });
+      this.record('Started');
+    } catch (err) {
+      this.kill();
+      this.cleanup();
+      throw err;
+    }
+  }
+  kill() {
+    this.closing = true;
+    this.stopped = true;
+    this.auto.set(false);
+    this.pty?.kill();
+  }
+  input(str) {
+    check(typeof str === 'string' && str.length <= 1048576);
+    this.pty?.write(str);
+  }
+  resize(dims) {
+    const { cols, rows } = size(dims);
+    this.pty?.resize(cols, rows);
+  }
+  arm(enabled) {
+    check(
+      !enabled || (this.pty && this.seen && this.cap.review),
+      '핵심 세션의 Hooks와 최신 Claude Code가 필요합니다.'
+    );
+    if (enabled) this.drain();
+    this.auto.set(enabled);
+    this.record(enabled ? 'Armed' : 'Disarmed');
+  }
+  async review(role, request, automatic = false) {
+    check(this.cap.review, '현재 Claude Code에서는 제한 모드를 확인하지 못했습니다.');
+    check(Object.hasOwn(roleNames, role), '알 수 없는 역할입니다.');
+    const current = [...this.helpers.values()];
+    check(
+      current.filter((h) => h.status === 'running').length < 2,
+      '동시에 두 개의 보조 작업만 실행합니다.'
+    );
+    if (current.length >= 8) this.helpers.delete(current.find((h) => h.status !== 'running').id);
+    const id = randomUUID();
+    const h = {
+      id,
+      name: roleNames[role],
+      role,
+      automatic,
+      status: 'running',
+      time: Date.now(),
+      result: '',
+    };
+    this.helpers.set(id, h);
+    this.record('ReviewStarted');
+    let buffer = '',
+      timer;
+    const done = (state, message) => {
+      if (h.status !== 'running') return;
+      clearTimeout(timer);
+      h.proc = null;
+      h.status = state;
+      h.result = message.slice(0, 32000);
+      this.record(
+        state === 'done' ? 'ReviewDone' : state === 'cancelled' ? 'ReviewCancelled' : 'ReviewFailed'
+      );
+    };
+    h.cancel = () => {
+      h.proc?.kill();
+      done('cancelled', '사용자가 중단했습니다.');
+    };
+    try {
+      const { files } = await git.status(this.bin.git, this.cwd);
+      if (h.status !== 'running' || this.disposed) return id;
+      const prompt = reviewPrompt(role, request, files);
+      const proc = this.childFactory(this.bin.claude, reviewArgs(), {
+        cwd: this.cwd,
+        windowsHide: true,
+        shell: false,
+        env: { ...process.env },
+        stdio: ['pipe', 'pipe', 'ignore'],
+      });
+      h.proc = proc;
+      proc.stdin.on('error', () => {});
+      proc.on('error', () => done('failed', 'CLI를 시작할 수 없습니다.'));
+      proc.stdout.setEncoding('utf8');
+      proc.stdout.on('data', (part) => {
+        if (h.status !== 'running') return;
+        buffer += part;
+        if (buffer.length > 1048576) {
+          proc.kill();
+          done('failed', '응답 크기 제한을 초과했습니다.');
+        }
+      });
+      proc.on('close', (code) => {
+        try {
+          const result = JSON.parse(buffer);
+          if (code || result.is_error || typeof result.result !== 'string') throw Error();
+          done('done', result.result);
+        } catch {
+          done(
+            'failed',
+            '응답을 확인하지 못했습니다. CLI 로그인, 조직 정책, 버전, 사용 한도를 확인하세요.'
+          );
+        }
+      });
+      timer = setTimeout(() => {
+        proc.kill();
+        done('failed', '180초 제한에 도달했습니다.');
+      }, 180000);
+      proc.stdin.end(prompt);
+    } catch {
+      done('failed', '검토를 시작할 수 없습니다.');
+    }
+    return id;
+  }
+  dispose() {
+    this.disposed = true;
+    try {
+      this.kill();
+    } catch {}
+    for (const h of this.helpers.values()) if (h.status === 'running') h.cancel();
+    this.cleanup();
+  }
+}
+module.exports = { Workspace };

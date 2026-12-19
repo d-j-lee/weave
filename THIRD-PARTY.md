@@ -1,0 +1,12 @@
+# Third-party notices
+
+Weave is an independent experimental desktop client. The source archive does not include third-party dependencies. Exact dependencies and integrity values appear in package-lock.json.
+
+| Portable component | Version | License location in the unpacked distribution |
+| --- | --- | --- |
+| [Electron](https://github.com/electron/electron) | 45.7.0 | LICENSE and LICENSES.chromium.html at distribution root |
+| [node-pty](https://github.com/microsoft/node-pty) | 1.1.0 | resources/app/node_modules/node-pty/LICENSE |
+| [xterm.js](https://github.com/xtermjs/xterm.js) | 6.0.0 | resources/app/node_modules/@xterm/xterm/LICENSE |
+| [Fit addon](https://github.com/xtermjs/xterm.js) | 0.11.0 | resources/app/node_modules/@xterm/addon-fit/LICENSE |
+
+The offline HTML example includes the two xterm licenses in its source. The portable app uses Windows system ConPTY. Claude Code, PowerShell, Git and the standalone Node.js executable are user-supplied. Claude Code is subject to [Anthropic terms](https://code.claude.com/docs/en/legal-and-compliance). No credentials or Claude binaries are distributed. Product names identify compatibility. This project is not affiliated with the vendors.

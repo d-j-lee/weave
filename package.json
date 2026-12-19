@@ -1,0 +1,29 @@
+{
+  "name": "weave-cc-win",
+  "productName": "Weave",
+  "description": "Windows workspace for interactive Claude Code sessions",
+  "version": "0.1.0",
+  "private": true,
+  "license": "UNLICENSED",
+  "main": "src/main.cjs",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "start": "electron .",
+    "doctor": "node tools/doctor.cjs",
+    "test": "node --test tests/*.test.cjs",
+    "preview": "node tools/preview.cjs",
+    "smoke:windows": "electron tools/smoke.cjs",
+    "pack:win": "node tools/package.cjs",
+    "test:ui": "electron tools/ui-test.cjs"
+  },
+  "dependencies": {
+    "@xterm/addon-fit": "0.11.0",
+    "@xterm/xterm": "6.0.0",
+    "node-pty": "1.1.0"
+  },
+  "devDependencies": {
+    "electron": "45.7.0"
+  }
+}

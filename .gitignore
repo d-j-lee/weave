@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.env*
+*.log
+*.jsonl
+.claude/
+*local.json
+*.zip
+*.bundle
+.DS_Store

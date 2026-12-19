@@ -1,0 +1,27 @@
+name: Windows verification
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm test
+      - run: npm run preview
+      - run: npm run test:ui
+      - run: npm run smoke:windows
+      - run: npm run pack:win
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Weave-unsigned-windows-x64
+          path: dist/Weave/
+          retention-days: 7

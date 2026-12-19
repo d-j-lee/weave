@@ -12879,6 +12879,400 @@ header #branch {
   }
 }
 </style>
+    <style>/* Keep the goal, delegation status and emergency stop together. */
+.directorTitle {
+  container-type: inline-size;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.directorTitle h1 {
+  flex: 1;
+}
+#director,
+#directorQuickStop {
+  padding: 5px 9px;
+  font-size: 12px;
+  gap: 7px;
+  border: 1px solid var(--rule-color);
+  min-height: 30px;
+}
+#director {
+  color: var(--brand);
+  background: var(--surface);
+}
+#director:is(:hover, [data-mode='active']) {
+  background: var(--brand-surface);
+  border-color: transparent;
+}
+#directorState {
+  color: var(--sub);
+}
+#director[data-mode='ask'] #directorState {
+  color: var(--ochre);
+}
+#directorSummary {
+  display: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--sub);
+}
+#directorQuickStop,
+#directorStop {
+  color: var(--danger);
+  background: var(--risk-surface);
+  border-color: var(--risk-line);
+}
+#directorQuickStop svg,
+#directorStop svg {
+  fill: currentColor;
+}
+@container (max-width: 710px) {
+  #director b span {
+    display: none;
+  }
+}
+@container (max-width: 570px) {
+  .directorTitle h1 {
+    flex: 0 0 100%;
+  }
+  #director {
+    min-width: 0;
+    flex: 1;
+    justify-content: start;
+  }
+  #director i:last-child {
+    margin-left: auto;
+  }
+  #directorSummary {
+    display: block;
+  }
+}
+@container (max-width: 400px) {
+  #directorSummary,
+  #director:has(+ #directorQuickStop:not([hidden])) i {
+    display: none;
+  }
+}
+#monitor.before-session .directorTitle h1 {
+  flex: 0 0 100%;
+}
+#monitor.before-session #director {
+  flex: 1;
+  min-width: 0;
+  justify-content: start;
+  padding-block: 9px;
+  background: var(--brand-surface);
+  border-color: transparent;
+}
+#monitor.before-session #director i:last-child {
+  margin-left: auto;
+}
+@container (min-width: 401px) {
+  #monitor.before-session #directorSummary {
+    display: block;
+  }
+}
+
+/* Keep the action bar visible while the brief or decision trail grows. */
+#dialog[open]:has(#directorPanel) {
+  --gutter: clamp(14px, 2vw, 24px);
+  width: min(960px, 96vw);
+  max-width: 96vw;
+  max-height: 94dvh;
+  padding: 0;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+#dialog:has(#directorPanel) > :is(.dialog-title, #body, #actions) {
+  padding: 13px var(--gutter);
+  margin: 0;
+  min-width: 0;
+}
+#dialog:has(#directorPanel) > .dialog-title {
+  border-bottom: 1px solid var(--rule-color);
+}
+#dialog:has(#directorPanel) > #body {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-block: 0;
+}
+#dialog:has(#directorPanel) > #actions {
+  border-top: 1px solid var(--rule-color);
+  background: var(--panel-bg);
+  max-height: 46dvh;
+  overflow-y: auto;
+}
+#directorPanel,
+#directorControls {
+  font-size: 13px;
+  width: 100%;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  word-break: keep-all;
+}
+:is(#directorPanel, #directorControls) small {
+  display: block;
+  color: var(--sub);
+  font-size: 12px;
+}
+.directorRow {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.directorContext {
+  padding: 12px 0;
+  color: var(--sub);
+}
+#directorProject {
+  color: var(--ink);
+}
+#directorStatus,
+#directorLevelName,
+#directorImpact,
+#directorCount,
+#directorBrief {
+  margin-left: auto;
+}
+#directorStatus,
+#directorLevelName {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--brand);
+}
+.directorColumns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+  gap: var(--gutter);
+  border-block: 1px solid var(--rule-color);
+  padding-block: 17px;
+}
+.directorMission {
+  border-right: 1px solid var(--rule-color);
+  padding-right: var(--gutter);
+}
+#directorPanel :is(label, strong) {
+  font-size: 14px;
+  font-weight: 650;
+}
+#directorPanel textarea {
+  line-height: 1.55;
+  margin: 7px 0;
+  padding: 8px 10px;
+}
+#directorPanel #directorGoal {
+  margin-bottom: 14px;
+}
+#directorPrivacy {
+  margin-bottom: 16px;
+}
+#dialog #directorLevel {
+  display: block;
+  width: 100%;
+  height: 24px;
+  margin: 8px 0 0;
+  padding: 0;
+  cursor: pointer;
+  border: 0;
+  background: transparent;
+  accent-color: var(--brand-fill);
+}
+.directorScale {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  color: var(--sub);
+  font-size: 12px;
+}
+.directorScale span:last-child {
+  text-align: right;
+}
+#directorLevelHint {
+  margin-top: 8px;
+}
+#directorPanel button {
+  padding: 5px 9px;
+  font-size: 12px;
+  gap: 5px;
+}
+#directorPanel button i svg {
+  width: 15px;
+  height: 15px;
+}
+#directorBrief,
+#directorAccept,
+#directorStart,
+#directorFollow,
+#directorConnect {
+  color: var(--brand);
+  border-color: var(--keyline);
+}
+#directorCold {
+  border-top: 1px solid var(--rule-color);
+  padding-top: 10px;
+  margin-top: 10px;
+}
+#directorCold small {
+  margin-bottom: 6px;
+}
+#directorPanel dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 9px 12px;
+  margin: 14px 0;
+}
+#directorPanel dt {
+  color: var(--sub);
+  font-weight: 600;
+}
+#directorPanel dd,
+#directorPanel p {
+  white-space: pre-wrap;
+  margin: 0;
+}
+#directorProposal,
+#directorPlan {
+  padding: 13px;
+  border-radius: 9px;
+  background: var(--panel-bg);
+}
+#directorProposal {
+  margin-bottom: 12px;
+  background: var(--cool);
+}
+#directorProposal p {
+  margin: 6px 0 10px;
+}
+#directorGoalNote:not(:empty) {
+  margin-bottom: 8px;
+}
+#directorImpact {
+  font-size: 12px;
+  color: var(--brand);
+  font-weight: 600;
+}
+#directorPlan[data-impact='medium'] #directorImpact {
+  color: var(--ochre);
+}
+#directorPlan[data-impact='high'] #directorImpact {
+  color: var(--danger);
+}
+#directorReason {
+  color: var(--sub);
+  padding-top: 5px;
+}
+#directorNext {
+  padding-top: 6px;
+  font-weight: 550;
+}
+#directorPanel summary {
+  cursor: pointer;
+  padding-block: 8px;
+  color: var(--brand);
+}
+#directorEvidence ul {
+  color: var(--sub);
+  margin: 0 0 10px;
+  padding-left: 18px;
+}
+#directorNote:not(:empty) {
+  margin-top: 8px;
+}
+#directorHistory > summary {
+  color: var(--ink);
+  font-weight: 600;
+  padding: 13px 0;
+}
+#directorTotal {
+  font-size: 12px;
+  color: var(--sub);
+  margin-left: 5px;
+  font-weight: 400;
+}
+#directorEntries {
+  padding-bottom: 12px;
+}
+#directorEntries details {
+  border-top: 1px solid var(--rule-color);
+}
+.directorRecord {
+  display: inline-grid;
+  width: calc(100% - 22px);
+  grid-template-columns: 108px 78px minmax(0, 1fr) auto;
+  gap: 4px;
+  color: var(--ink);
+  vertical-align: top;
+}
+.directorRecord time {
+  color: var(--sub);
+  font-size: 12px;
+}
+#directorEntries dl {
+  margin: 0 0 8px;
+  background: var(--panel-bg);
+  padding: 13px;
+}
+.directorAdvanced {
+  padding-block: 9px;
+  border-top: 1px solid var(--rule-color);
+}
+#directorPanel .directorAdvanced :is(strong, button) {
+  font-size: 12px;
+  color: var(--sub);
+  border: none;
+}
+#directorControls .directorRow {
+  justify-content: end;
+}
+#directorMessage:not(:empty) {
+  color: var(--danger);
+  margin-bottom: 6px;
+}
+#directorBudget {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-right: auto;
+}
+#directorControls :is(select, button) {
+  padding: 7px 12px;
+}
+#directorControls #directorLimit {
+  width: auto;
+  background: var(--surface);
+}
+#directorTerms {
+  margin-bottom: 8px;
+}
+@media (max-width: 740px) {
+  .directorColumns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .directorMission {
+    padding: 0 0 14px;
+    border: 0;
+    border-bottom: 1px solid var(--rule-color);
+  }
+  .directorRecord {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) auto;
+  }
+  .directorRecord > span {
+    grid-row: 2;
+    grid-column: 1 / -1;
+  }
+  #directorPanel .directorAdvanced strong {
+    display: none;
+  }
+  #directorPanel .directorAdvanced button {
+    padding-inline: 2px;
+  }
+  #directorControls :is(select, button) {
+    padding: 6px 8px;
+  }
+}
+</style>
   </head>
   <body>
     <header>
@@ -12987,11 +13381,18 @@ header #branch {
                 <button id="fixTrace"><i data-i="cycle"></i>수정 턴 재생</button>
               </div>
               </div>
-              <h1>
-                <button class="plain" id="goalLine" title="작업 목표 수정">
-                  <span id="lensGoal"></span><i data-i="pen"></i>
+              <div class="directorTitle">
+                <h1>
+                  <button class="plain" id="goalLine" title="작업 목표 수정">
+                    <span id="lensGoal"></span><i data-i="pen"></i>
+                  </button>
+                </h1>
+                <button id="director" aria-haspopup="dialog" hidden>
+                  <i data-i="compass"></i><b><span>프로젝트 </span>오토파일럿</b><span id="directorState"></span>
+                  <span id="directorSummary"></span><i data-i="right"></i>
                 </button>
-              </h1>
+                <button id="directorQuickStop" aria-label="프로젝트 자동 개입 중지" title="프로젝트 자동 개입 중지" hidden><i data-i="stop"></i>중지</button>
+              </div>
               <nav aria-label="목표부터 인계까지" id="journey"></nav>
               <button id="returnStrip" hidden aria-haspopup="dialog">
                 <i data-i="pulse"></i><b>복귀 요약</b><span></span><i data-i="right"></i>
@@ -13317,8 +13718,100 @@ header #branch {
       ><button id="returnInfo" hidden></button><span id="signal"><b class="dot"></b> 로컬</span
       ><span id="signalText"></span>
       <div class="space"></div>
-      <span id="cli"></span><span class="mono">Weave 0.22.0</span>
+      <span id="cli"></span><span class="mono">Weave 0.23.0</span>
     </footer>
+    <template id="directorTemplate">
+      <section id="directorPanel">
+        <div class="directorRow directorContext">
+          <strong id="directorProject"></strong>
+          <span id="directorScope"></span>
+          <span id="directorStatus" role="status"></span>
+        </div>
+        <div class="directorColumns">
+          <section class="directorMission" aria-label="목표와 개입 범위">
+            <label for="directorGoal">최종 목표</label>
+            <textarea id="directorGoal" rows="2" maxlength="300" aria-describedby="directorPrivacy" placeholder="완료라고 판단할 결과를 적어 주세요."></textarea>
+            <div class="directorRow">
+              <label for="directorDirection">작업 방향과 예외 대응</label>
+              <small id="directorCount"></small>
+            </div>
+            <textarea id="directorDirection" rows="4" maxlength="2400" aria-describedby="directorPrivacy" placeholder="검증은 작은 단위로 이어 가고, 실패하면 재현부터 해 줘. 운영 배포 금지."></textarea>
+            <small id="directorPrivacy"></small>
+            <div class="directorRow">
+              <label for="directorLevel">자율 개입 범위</label>
+              <output id="directorLevelName" for="directorLevel"></output>
+            </div>
+            <input id="directorLevel" type="range" min="0" max="4" step="1" value="4" aria-describedby="directorLevelHint" />
+            <div class="directorScale" aria-hidden="true"><span>관찰</span><span>매번 확인</span><span>완전 자율</span></div>
+            <small id="directorLevelHint"></small>
+          </section>
+          <section id="directorDecision" aria-label="진행 브리핑과 권장 행동">
+            <div class="directorRow">
+              <strong id="directorSource"></strong>
+              <button id="directorBrief"><i data-i="pulse"></i>AI 브리핑 1회</button>
+            </div>
+            <dl class="directorProgress">
+              <dt>완료</dt><dd id="directorDone"></dd>
+              <dt>현재</dt><dd id="directorCurrent"></dd>
+              <dt>남은 일</dt><dd id="directorRemaining"></dd>
+            </dl>
+            <div id="directorProposal" hidden>
+              <strong>목표 수정 제안</strong>
+              <p id="directorProposedGoal"></p>
+              <small id="directorGoalNote"></small>
+              <div class="directorRow">
+                <button id="directorAccept">목표에 반영</button>
+                <button id="directorDismiss">기존 목표 유지</button>
+              </div>
+            </div>
+            <div id="directorPlan">
+              <div class="directorRow">
+                <strong id="directorLabel"></strong>
+                <span id="directorImpact"></span>
+              </div>
+              <p id="directorReason"></p>
+              <p id="directorNext"></p>
+              <details id="directorEvidence">
+                <summary>판단 근거</summary>
+                <ul></ul>
+              </details>
+              <div class="directorRow">
+                <button id="directorFollow" hidden></button>
+                <button id="directorDefer">판단 보류</button>
+                <button id="directorStart"><i data-i="play"></i>세션 1회 시작</button>
+              </div>
+              <div id="directorCold" hidden>
+                <small id="directorMeter"></small>
+                <button id="directorConnect"><i data-i="terminal"></i>한도 확인용 세션 열기</button>
+              </div>
+            </div>
+            <small id="directorNote"></small>
+          </section>
+        </div>
+        <details id="directorHistory">
+          <summary>선택과 개입 기록 <span id="directorTotal"></span></summary>
+          <div id="directorEntries"></div>
+        </details>
+        <div class="directorRow directorAdvanced">
+          <strong>세부 설정</strong>
+          <button id="directorFlight">세션 한도와 복귀<i data-i="right"></i></button>
+          <button id="directorCoach">턴 개입 정책<i data-i="right"></i></button>
+        </div>
+      </section>
+      <div id="directorControls">
+        <div id="directorMessage" role="alert"></div>
+        <small id="directorTerms"></small>
+        <div class="directorRow">
+          <label id="directorBudget">요청 상한
+            <select id="directorLimit"></select>
+          </label>
+          <button id="directorReset">편집 취소</button>
+          <button id="directorSave">방향 저장</button>
+          <button id="directorArm" class="primary">자동 개입 켜기</button>
+          <button id="directorStop"><i data-i="stop"></i>자동 개입 중지</button>
+        </div>
+      </div>
+    </template>
     <dialog id="dialog" aria-labelledby="title">
       <div class="dialog-title">
         <h2 id="title"></h2>
@@ -13464,7 +13957,9 @@ window.makeExample = (index = 0, fork) => {
     review: true,
     version: 'Claude Code · 예시',
   };
-  const emit = () => api.cb?.(structuredClone(state));
+  const director = WeaveDirectorDemo.create();
+  const inspect = () => structuredClone({ ...state, director: director.snapshot(state, api.run) });
+  const emit = () => api.cb?.(inspect());
   function push(kind, message = '', tool = '', action) {
     const why = WeaveCriteria.reasonFor({ kind, tool });
     if (why) {
@@ -13505,7 +14000,7 @@ window.makeExample = (index = 0, fork) => {
       emit();
       return true;
     },
-    init: async () => ({ info, state: structuredClone(state) }),
+    init: async () => ({ info, state: inspect() }),
     routeProbe: async () => structuredClone(state.routing),
     routeSave: async ({ scope, domain, profile }) => {
       const site = domain.trim().toLowerCase();
@@ -13773,6 +14268,7 @@ window.makeExample = (index = 0, fork) => {
     replay++;
     cancel();
     coach.override = null;
+    if (director.snapshot(state, api.run).armed) director.command({ op: 'stop' }, state, api.run);
     oldStop();
   };
   api.forget = () => {
@@ -13784,6 +14280,7 @@ window.makeExample = (index = 0, fork) => {
   api.goal = (g) => {
     cancel();
     if (g !== state.goal) state.criteria = WeaveCriteria.invalidate(state.criteria, 'goal');
+    director.command({ op: 'save', ...director.snapshot(state, api.run), goal: g }, state, api.run);
     oldGoal(g);
   };
   const mint = '\x1b[38;2;135;228;192m',
@@ -14030,7 +14527,13 @@ window.makeExample = (index = 0, fork) => {
     return true;
   };
   api.secondary = secondary;
-  api.inspect = () => structuredClone(state);
+  api.inspect = inspect;
+  api.director = async (req) => {
+    const result = director.command(req, state, api.run);
+    if (['save', 'accept'].includes(req.op)) cancel();
+    emit();
+    return structuredClone(result);
+  };
   api.task = async (cmd) => {
     const { tasks, message } = WeaveWork.modify(state, cmd, () => crypto.randomUUID());
     state.tasks = tasks;
@@ -14058,6 +14561,7 @@ window.makeExample = (index = 0, fork) => {
     state.otherSession = false;
     state.provider = 'claude';
     api.screen = '';
+    director.reset();
     return resetAll();
   };
   if (secondary) {
@@ -16756,6 +17260,8 @@ window.raceLab = async function (count) {
       return result(2, '기준 막힘', 'criteria', '막힌 완료 기준과 남은 조건을 확인하세요.');
     if (gap.stale)
       return result(2, '근거 재확인', 'criteria', '기준을 확인한 뒤 작업 상태가 바뀌었습니다.');
+    if (s.director?.needsReview)
+      return result(2, '오토파일럿 확인', 'director', '프로젝트에서 제안과 판단 근거를 확인하세요.');
     if (s.coach?.result?.decision === 'human')
       return result(2, '판단 요청', 'monitor', 'AI가 직접 판단할 항목을 제시했습니다.');
     if (
@@ -16817,6 +17323,7 @@ window.raceLab = async function (count) {
       '완료 기준의 근거가 현재 코드에도 유효한지 확인하세요.',
       'criteria',
     ],
+    director: ['ask', '오토파일럿 확인', '프로젝트에서 제안과 판단 근거를 확인하세요.', 'director'],
     human: ['ask', '브리핑 판단 요청', '직접 판단이 필요한 사항과 제안을 검토하세요.', 'monitor'],
     wake: [
       'info',
@@ -16846,6 +17353,7 @@ window.raceLab = async function (count) {
     if (review?.kind === 'ReviewFailed' && review.seq > s.read) hits.add('reviewFailed');
     if (gap.blocked) hits.add('criteria');
     else if (gap.stale) hits.add('criteriaStale');
+    if (s.director?.needsReview && !f.approval && !f.failed) hits.add('director');
     if (s.coach?.result?.decision === 'human') hits.add('human');
     // Only the next actionable step for a given proposal belongs in the queue.
     if (run && !run.archived && !run.applied) {
@@ -16900,13 +17408,13 @@ window.raceLab = async function (count) {
       pulse: pulse(s, run, away),
       count: s.tasks?.length || 0,
       active: !!s.active,
-      briefing: s.coach?.status === 'working',
+      briefing: s.coach?.status === 'working' || !!s.director?.busy,
       delta: Number.isSafeInteger(away) ? Math.max(0, s.seq - away) : 0,
       reserved:
         count(s.remaining, 5) +
         count(s.coach?.remaining, 3) +
         Number(!!s.coach?.investigation) +
-        count(s.flight?.remaining, 12) +
+        Math.max(count(s.flight?.remaining, 12), s.director?.armed ? count(s.director.left, 10) : 0) +
         count(s.flight?.wakesLeft, 3),
     };
   }
@@ -18618,6 +19126,617 @@ window.raceLab = async function (count) {
 });
 
 </script>
+    <script>// Project-level projection shared by the host and renderer. Neither a projection nor
+// model text is a grant. Only the host can validate a live session and dispatch.
+(function (root, build) {
+  if (typeof module === 'object')
+    module.exports = build(require('./lens.js'), require('./criteria.js'), require('./oversight.js'));
+  else root.WeaveDirector = build(root.WeaveLens, root.WeaveCriteria, root.WeaveChecks);
+})(globalThis, function (lens, C, O) {
+  'use strict';
+  const levels = Object.freeze(['관찰', '가이드', '매번 확인', '저위험 자율', '완전 자율']);
+  const labels = {
+    start: '새 세션 시작',
+    resume: '세션 재개',
+    continue: '한 단계 진행',
+    investigate: '한 가지 확인',
+    ask: '사용자 판단',
+    hold: '진행 보류',
+    wait: '관찰 중',
+    complete: '완료 기준 충족',
+  };
+  const controls = /[\p{Bidi_Control}\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/u;
+  function options(input = {}) {
+    const { direction = '', level = 4 } = input || {};
+    if (
+      !input ||
+      typeof input !== 'object' ||
+      Array.isArray(input) ||
+      !Number.isInteger(level) ||
+      level < 0 ||
+      level > 4
+    )
+      throw Error('개입 정도를 0~4 사이에서 선택하세요.');
+    if (
+      typeof direction !== 'string' ||
+      direction.length > 2400 ||
+      !direction.isWellFormed() ||
+      controls.test(direction)
+    )
+      throw Error('작업 방향을 제어 문자 없이 2,400자 이내로 입력하세요.');
+    return { direction: direction.trim().replace(/\r\n?/g, '\n'), level };
+  }
+
+  // Only bounded, read-only advice is eligible for display. Never treat a suggested
+  // goal as the user's goal, or a claim of completion as a verified criterion.
+  const impacts = ['low', 'medium', 'high'];
+  function valid(a) {
+    if (
+      !a ||
+      typeof a !== 'object' ||
+      !['continue', 'investigate', 'ask', 'hold', 'complete'].includes(a.action) ||
+      !impacts.includes(a.impact) ||
+      typeof a.consensus !== 'boolean'
+    )
+      return false;
+    for (const key of ['goal', 'done', 'current', 'remaining', 'reason', 'next']) {
+      const v = a[key];
+      if (
+        typeof v !== 'string' ||
+        v.length > (key === 'goal' ? 300 : key === 'next' ? 600 : 500) ||
+        !v.isWellFormed() ||
+        controls.test(v) ||
+        (!v.trim() && !(key === 'next' && ['hold', 'complete'].includes(a.action)))
+      )
+        return false;
+    }
+    return true;
+  }
+  const join = (...items) => items.filter(Boolean).join(' · ');
+  function brief(s, gap, signal, a, run) {
+    const titles = (s.criteria || []).filter((c) => c.status === 'verified').map((c) => c.title);
+    const tasks = s.tasks || [];
+    const open = tasks.filter((t) => !t.waiting);
+    const waiting = tasks.length - open.length;
+    const check = s.checks?.[0];
+    const proof = join(O.summary(check), O.scope(s));
+    const turn = join(
+      signal.steps && '도구 ' + signal.steps + '회',
+      signal.edits && '편집 ' + signal.edits + '회',
+      signal.failures && '실패 ' + signal.failures + '회'
+    );
+    const phase = {
+      approval: '권한 확인 대기',
+      failed: '세션 오류',
+      busy: '작업 중',
+      checking: '연결 확인 중',
+      ready: '입력 대기',
+      started: '세션 연결 중',
+      ending: '세션 종료 중',
+    };
+    const local = join(
+      s.active ? phase[s.phase] || '세션 연결' : s.session ? '세션 중지' : '세션 시작 전',
+      run?.awaiting ? '배정 검토' : run?.status === 'running' && '위임 작업 중',
+      check?.status === 'running' && '테스트 중',
+      turn && '최근 턴 ' + turn
+    );
+    const done = join(
+      titles.length &&
+        '확인한 기준 ' +
+          titles.slice(0, 2).join(', ') +
+          (titles.length > 2 ? ' 외 ' + (titles.length - 2) + '건' : ''),
+      check?.status === 'passed' && '테스트 ' + proof
+    );
+    const remaining = join(
+      gap.first && C.labels[gap.first.status] + ' 기준 ' + gap.first.title,
+      open.length && '업무 ' + open.length + '건 중 다음은 ' + open[0].title,
+      waiting && '응답 대기 ' + waiting + '건',
+      O.attention(s)
+    );
+    const add = (local, field) => join(local, a && 'Claude 의견 · ' + a[field]);
+    return {
+      done: add(done || '확인한 완료 근거 없음', 'done'),
+      current: add(local, 'current'),
+      remaining: add(
+        remaining || (gap.complete ? '등록한 기준 모두 확인' : '목표에 맞는 완료 기준 구체화'),
+        'remaining'
+      ),
+      evidence: [
+        gap.total ? '완료 기준 ' + gap.text : '완료 기준 미등록',
+        proof,
+        turn && '최근 턴 ' + turn,
+        tasks.length && '업무 ' + tasks.length + '건 · 대기 ' + waiting + '건',
+      ].filter(Boolean),
+    };
+  }
+
+  // These conservative cues only raise the need for review. Tool permissions,
+  // routing and quota enforcement remain independent of free-form instructions.
+  const consequential =
+    /배포|삭제|실제\s*결제|결제(?:를)?\s*(?:진행|실행|처리|해)|송금|외부\s*(?:공유|전송|공개)|게시|발송|운영\s*(?:서버|환경|반영|DB)|권한\s*(?:부여|변경|승인)|마이그레이션|\b(?:deploy|publish|delete|production|migration|push|drop|truncate|pay|send payment)\b/i;
+  const consult =
+    /(?:먼저|매번|반드시)\s*(?:물어|묻|승인|동의|합의)|(?:승인|동의|확인|합의)\s*(?:받고|후에?만|필수)|ask (?:me )?(?:before|first)|manual approval/i;
+  // A narrow exception for complete prohibition sentences in the standing
+  // direction only. Always inspect the actual goal, work item and next step.
+  // This does not edit the instruction delivered to the session.
+  const prohibition =
+    /^(?:(?:운영\s*배포|배포|게시|삭제|발송|외부\s*(?:전송|공유|공개))(?:은|는|을|를)?\s*(?:금지|하지\s*마(?:세요|십시오)?)|(?:never|do not)\s+(?:deploy|publish|push|delete))$/i;
+
+  function evaluate(s, policy, ctx = {}) {
+    const { direction, level } = options(policy);
+    const a = ctx.advice && valid(ctx.advice) ? ctx.advice : null;
+    const run = ctx.run?.archived ? null : ctx.run;
+    const gap = C.summary(s);
+    const signal = lens.signal(
+      (s.events || []).filter(
+        (e) => !e.nested && (e.provider ?? 'claude') === s.provider && e.seq >= (s.coach?.since ?? 1)
+      )
+    );
+    const flight = s.flight || {};
+    const view = flight.view;
+    const quota = view?.level;
+    const cap = O.budget(s, ctx.now);
+    const coach = s.coach?.override || s.coach?.global;
+    const failed = !!(signal.failures || ctx.trigger === 'failure' || flight.intent?.failed);
+    const narrow = failed || quota === 'short' || a?.action === 'investigate';
+    const clauses = direction.split(/[.!?\n]/).map((s) => s.trim());
+    const intent = clauses.filter((s) => !prohibition.test(s));
+    const restricted = clauses.length !== intent.length;
+    const risk =
+      (restricted && /예외|해제|무시|취소|\b(?:except|ignore|unless|override)\b/i.test(direction)) ||
+      consequential.test(
+        join(...intent, s.goal, gap.first?.title, s.tasks?.find((t) => !t.waiting)?.title, a?.next)
+      );
+    const impact =
+      risk || a?.impact === 'high'
+        ? 'high'
+        : !s.session || narrow || a?.impact === 'medium'
+          ? 'medium'
+          : 'low';
+    const data = brief(s, gap, signal, a, run);
+    data.proposedGoal = a ? a.goal.trim() : '';
+    if (!a && !s.goal) {
+      const draft = direction
+        .split('\n')
+        .find((line) => line.trim() && !prohibition.test(line.trim().replace(/[.!?]+$/, '')));
+      data.proposedGoal = lens.safe(draft, 300).toWellFormed();
+    }
+    data.evidence.push(
+      '자동 호출 ' + cap.left + '/' + cap.limit + '회 남음',
+      view?.why ||
+        {
+          normal: '구독 여유 있음',
+          short: '짧은 확인만 가능',
+          wait: '한도 대기',
+          limited: '한도 소진',
+        }[quota] ||
+        '구독 여유 미확인'
+    );
+    if (restricted) data.evidence.push('방향에 금지 조건이 있습니다. 관련 작업은 직접 확인하세요.');
+    if (a) data.evidence.push(lens.safe('Claude 의견 · ' + a.reason, 400).toWellFormed());
+    const result = (action, reason, next, { severity = impact, auto = false, target } = {}) => ({
+      ...data,
+      action,
+      label: labels[action],
+      reason,
+      next,
+      impact: severity,
+      consensus: action === 'ask',
+      auto,
+      ...(target && { target }),
+    });
+    const ask = (reason, next, target, severity = 'high') =>
+      result('ask', reason, next, { target, severity });
+    const hold = (reason, next, target) => result('hold', reason, next, { target });
+    const wait = (reason, next, target) => result('wait', reason, next, { target });
+
+    if (s.pendingPermission || s.phase === 'approval')
+      return ask(
+        '세션에서 권한 결정을 기다립니다.',
+        '터미널에서 요청한 작업과 대상 범위를 확인하세요.',
+        'terminal'
+      );
+    if (s.problem || s.phase === 'failed' || flight.status === 'error')
+      return ask(
+        '세션 또는 진행 기록에 오류가 있습니다.',
+        '연결 상태와 마지막 오류를 확인한 뒤 재개하세요.',
+        'terminal'
+      );
+    if (run?.awaiting || run?.status === 'failed' || (run?.status === 'ready' && !run.applied))
+      return ask(
+        '위임 작업에 결정이 남아 있습니다.',
+        run.awaiting
+          ? '담당 파일과 배정 범위를 검토하세요.'
+          : '위임 결과와 원본을 대조한 뒤 후속 작업을 결정하세요.',
+        'board'
+      );
+    if (O.attention(s))
+      return ask(O.attention(s), '검증 대상과 실패 근거를 대조하고 결과를 검토하세요.', 'checks');
+    if (gap.blocked || gap.stale)
+      return ask(
+        gap.hold,
+        gap.first.title +
+          ' · ' +
+          (gap.blocked ? '막힌 조건을 해소하세요.' : '최신 근거를 다시 확인하세요.'),
+        'criteria'
+      );
+    if (s.coach?.result?.decision === 'human')
+      return ask('세션 브리핑에서 판단을 요청했습니다.', '브리핑의 위험과 대안을 검토하세요.', 'coach');
+    if (
+      s.checking ||
+      O.hold(s) ||
+      run?.status === 'running' ||
+      s.coach?.status === 'working' ||
+      s.helpers?.some((h) => h.status === 'running')
+    )
+      return wait('다른 작업이 진행 중입니다.', '결과가 도착하면 다음 단계를 판단합니다.');
+    if (gap.complete)
+      return s.tasks?.length
+        ? ask(gap.hold, '남은 업무가 이 목표에 속하는지 확인하세요.', 'tasks', 'medium')
+        : result('complete', gap.hold, '작업을 마무리하거나 새 목표를 설정하세요.', {
+            severity: 'low',
+          });
+    if (s.tasks?.length && s.tasks.every((t) => t.waiting))
+      return wait(
+        '등록한 업무가 모두 응답 대기 중입니다.',
+        '대기 조건이 풀리면 이어 할 업무를 선택하세요.',
+        'tasks'
+      );
+    if (!direction)
+      return hold('작업 방향이 없습니다.', '원하는 결과와 개입할 조건을 자유롭게 적어 주세요.');
+    if (!s.goal?.trim())
+      return result('ask', '확정한 목표가 없습니다.', '목표 초안을 검토하고 최종 목표를 저장하세요.', {
+        severity: 'medium',
+      });
+    if (level === 0 || lens.abstain({ direction }))
+      return wait('관찰 전용 지시를 따릅니다.', '진행 상황과 근거만 갱신합니다.');
+    if (coach?.mode === 'watch' || (coach && lens.abstain(coach)))
+      return wait(
+        '세션의 관찰 전용 지시를 따릅니다.',
+        '개입 설정에서 현재 정책을 확인하세요.',
+        'coach'
+      );
+    if (s.provider !== 'claude')
+      return hold(
+        'Claude가 지휘하는 프로젝트에서만 자동 진행합니다.',
+        '현재 세션을 유지하거나 직접 Claude를 선택하세요.',
+        'provider'
+      );
+    const r = s.routing;
+    if (
+      r?.privateClaude !== true ||
+      !(
+        (r.scope === 'personal' && r.kind === 'personal') ||
+        (r.scope === 'work' && r.kind === 'company')
+      )
+    )
+      return ask(
+        '업무 범위와 연결된 Claude 계정을 확인할 수 없습니다.',
+        '구독 설정에서 이 프로젝트의 범위와 해당 계정을 확인하세요.',
+        'provider'
+      );
+    if (s.armed || s.coach?.until || (flight.armed && !ctx.directed && ctx.trigger !== 'stop'))
+      return hold(
+        '다른 자동 진행 예약이 있습니다.',
+        '기존 예약을 검토하세요. 중복 요청은 보내지 않습니다.',
+        s.coach?.until ? 'coach' : 'limits'
+      );
+    if (flight.armed && ['cooldown', 'parking', 'parked', 'waking'].includes(flight.status))
+      return wait(
+        '한도 초기화와 세션 복귀를 기다립니다.',
+        '새 사용률과 계정을 대조한 뒤 다시 판단합니다.',
+        'limits'
+      );
+    // A synchronous Stop may arrive before the session's UI phase becomes ready.
+    // Other events must never interleave a new turn with a live one.
+    const stopping =
+      s.phase === 'busy' && ctx.trigger === 'stop' && ctx.directed === true && flight.armed === true;
+    if (s.active && s.phase === 'busy' && !stopping)
+      return wait(
+        '핵심 세션이 작업 중입니다.',
+        failed
+          ? '턴이 끝나면 실패 원인과 재시도 가능 여부를 확인합니다.'
+          : '턴이 끝나면 진행 근거를 다시 확인합니다.'
+      );
+    if (
+      s.active &&
+      ((!stopping && s.phase !== 'ready') ||
+        s.seen !== true ||
+        !s.session ||
+        s.observerMuted ||
+        flight.enabled !== true)
+    )
+      return hold(
+        '세션의 입력 대기와 보호 상태를 확인할 수 없습니다.',
+        '이벤트와 한도 보호를 연결하고 입력 대기까지 기다리세요.',
+        'terminal'
+      );
+    if (s.active !== true && (s.active !== false || s.phase !== 'idle'))
+      return hold('세션 상태가 불명확합니다.', '프로젝트 상태를 다시 확인하세요.', 'terminal');
+    if (!cap.left)
+      return hold(
+        '프로젝트 자동 호출 한도를 소진했습니다.',
+        '자동 호출 여유가 생긴 뒤 다시 판단합니다.',
+        'limits'
+      );
+    if (!['normal', 'short'].includes(quota) || view.unverified || (!s.active && quota === 'short'))
+      return hold(
+        view?.unverified
+          ? '현재 계정의 구독 여유를 다시 확인해야 합니다.'
+          : view?.why || '구독 여유를 확인할 수 없습니다.',
+        '다음 요청 전 최신 사용률과 안전 여유를 확인하세요.',
+        'limits'
+      );
+    if (ctx.advice != null && !a)
+      return hold('자문 결과를 검증할 수 없습니다.', '새 브리핑을 요청하세요.');
+    if (a?.action === 'complete')
+      return ask('Claude가 완료를 제안했습니다.', '남은 기준을 직접 확인하세요.', 'criteria', impact);
+    if (a?.consensus || a?.action === 'ask' || a?.impact === 'high')
+      return result('ask', a.reason, a.next || '보류 사유와 작업 범위를 확인하세요.');
+    if (a?.action === 'hold') return hold(a.reason, a.next || '추가 근거를 확인하세요.');
+    if (risk || consult.test(direction))
+      return ask(
+        risk ? '영향이 큰 작업이 포함되어 있습니다.' : '방향에서 사전 확인을 요청했습니다.',
+        '작업 범위와 영향을 직접 확인하세요.'
+      );
+    if (
+      flight.intent?.finish ||
+      flight.intent?.progress === false ||
+      (failed && flight.intent?.handled)
+    )
+      return hold(
+        '반복을 막기 위해 자동 진행을 보류합니다.',
+        '최근 턴의 변경과 실패 원인을 확인하세요.',
+        'terminal'
+      );
+    const action = !s.active ? (s.session ? 'resume' : 'start') : narrow ? 'investigate' : 'continue';
+    const target = gap.first?.title || s.tasks?.find((t) => !t.waiting)?.title || s.goal;
+    const next = failed
+      ? '변경 없이 직전 실패 원인 한 가지만 확인하고 인계하세요.'
+      : quota === 'short'
+        ? '변경 없이 가장 중요한 사실 하나만 확인하고 인계하세요.'
+        : a?.next ||
+          join(
+            target,
+            signal.edits
+              ? '최근 변경을 검증하고 남은 위험을 기록하세요.'
+              : '가장 작은 한 단위를 진행하고 근거를 남기세요.'
+          );
+    const reason = failed
+      ? '최근 턴에 실패 기록이 있습니다.'
+      : quota === 'short'
+        ? '한도 여유가 작습니다.'
+        : a?.reason ||
+          (s.active
+            ? '입력 대기 중이며 진행을 막는 조건이 없습니다.'
+            : s.session
+              ? '이전 세션에서 목표를 이어갈 수 있습니다.'
+              : '확정한 목표로 첫 세션을 열 수 있습니다.');
+    if (level === 2 || (level === 3 && impact !== 'low'))
+      return result(
+        'ask',
+        join(level === 2 ? '매 단계 확인이 필요합니다.' : '낮은 영향의 작업만 위임했습니다.', reason),
+        next
+      );
+    return result(action, reason, next, { auto: level >= 3 && ctx.armed === true });
+  }
+  return { levels, options, valid, evaluate };
+});
+
+</script>
+    <script>// Each example project owns a simulator. No timers, terminal input, storage or CLI.
+window.WeaveDirectorDemo = {
+  create() {
+    const D = WeaveDirector;
+    let policy = D.options(),
+      revision = 0,
+      history = [],
+      left = 0,
+      until = 0,
+      note = '',
+      advice = null,
+      needsReview = false,
+      dismissed = false,
+      binding;
+    function reset() {
+      policy = D.options();
+      history = [];
+      left = until = 0;
+      advice = null;
+      needsReview = false;
+      dismissed = false;
+      note = '';
+      revision++;
+    }
+    function snapshot(s, run) {
+      const key = [s.provider, s.routing.epoch].join('/');
+      if (binding && key !== binding) reset();
+      binding = key;
+      if (Date.now() >= until) left = until = 0;
+      const armed = !!until;
+      const enabled = s.provider === 'claude' && s.routing.privateClaude && s.routing.scope !== 'unset';
+      const decision = D.evaluate(
+        { ...s, flight: { enabled: true, view: { level: 'normal' } } },
+        policy,
+        { run, armed, advice }
+      );
+      if (dismissed || decision.proposedGoal === s.goal) decision.proposedGoal = '';
+      if (
+        advice &&
+        s.goal &&
+        decision.proposedGoal &&
+        ['start', 'resume', 'continue', 'investigate'].includes(decision.action)
+      )
+        Object.assign(decision, {
+          action: 'ask',
+          label: '목표 변경 검토',
+          reason: '현재 목표와 다른 초안이 있습니다.',
+          next: '목표 적용 여부를 결정하세요.',
+          auto: false,
+          consensus: true,
+        });
+      return {
+        ...policy,
+        revision,
+        armed,
+        needsReview,
+        until,
+        left,
+        history,
+        decision,
+        note,
+        busy: false,
+        persistent: false,
+        enabled,
+        advice: !!advice,
+      };
+    }
+    function command(req, s, run) {
+      const before = snapshot(s, run);
+      const log = (actor, choice, reason, outcome, d = snapshot(s, run).decision) => {
+        needsReview = actor === 'pilot' && !!(d.proposedGoal || d.consensus || d.action === 'complete');
+        note = outcome;
+        history = [
+          {
+            at: Date.now(),
+            actor,
+            choice,
+            context: d.current + ' · ' + d.remaining,
+            reason,
+            impact: d.impact,
+            evidence: d.evidence,
+            outcome,
+            goal: s.goal,
+          },
+          ...history,
+        ].slice(0, 80);
+        revision++;
+      };
+      if (req.revision !== revision && req.op !== 'stop') throw Error('최신 방향을 다시 확인하세요.');
+      const stop = () => {
+        left = until = 0;
+      };
+      const goal = (value) => {
+        if (value !== s.goal) s.criteria = WeaveCriteria.invalidate(s.criteria, 'goal');
+        s.goal = value;
+        advice = null;
+        dismissed = false;
+        stop();
+      };
+      const start = (d) => {
+        if (!d.auto || !['start', 'resume'].includes(d.action)) throw Error(d.reason);
+        s.session ||= 'demo-director';
+        Object.assign(s, { active: true, seen: true, phase: 'ready' });
+        s.events.push({ kind: 'SessionStart', provider: s.provider, time: Date.now(), seq: ++s.seq });
+        log('pilot', d.label, d.reason, '예시 세션을 열었습니다. 실제 요청은 보내지 않았습니다.', d);
+      };
+      switch (req.op) {
+        case 'save':
+          policy = D.options(req);
+          goal(req.goal.trim());
+          log(
+            'user',
+            '작업 방향 저장',
+            D.levels[policy.level] + ' · ' + (policy.direction || '방향 지움'),
+            '목표와 방향을 갱신하고 기존 위임을 해제했습니다.'
+          );
+          break;
+        case 'stop':
+        case 'defer':
+          stop();
+          log(
+            'user',
+            req.op === 'stop' ? '위임 해제' : '판단 보류',
+            before.decision.reason,
+            '직접 판단할 때까지 자동 진행을 멈춥니다.',
+            before.decision
+          );
+          break;
+        case 'accept':
+          if (!before.decision.proposedGoal) throw Error('현재 목표 초안을 다시 확인하세요.');
+          goal(before.decision.proposedGoal);
+          log(
+            'user',
+            '목표 확정',
+            before.decision.reason,
+            '새 목표를 적용하고 이전 위임을 해제했습니다.',
+            before.decision
+          );
+          break;
+        case 'dismiss':
+          stop();
+          dismissed = true;
+          log('user', '초안 제외', before.decision.reason, '기존 목표를 유지합니다.', before.decision);
+          break;
+        case 'brief':
+        case 'arm':
+        case 'start': {
+          if (!before.enabled || !policy.direction || !policy.level)
+            throw Error('계정과 방향을 확인하세요.');
+          if (req.op === 'start') {
+            if (before.decision.proposedGoal) throw Error('목표 변경을 검토하세요.');
+            start(
+              D.evaluate({ ...s, flight: { enabled: true, view: { level: 'normal' } } }, policy, {
+                run,
+                armed: true,
+                advice,
+              })
+            );
+            break;
+          }
+          const arm = req.op === 'arm';
+          if (arm) {
+            left = req.limit;
+            until = Date.now() + 3600000;
+          }
+          log(
+            'user',
+            arm ? '위임 시작' : '브리핑 요청',
+            D.levels[policy.level],
+            arm ? '예시 위임 시작' : '예시 상황 평가'
+          );
+          dismissed = false;
+          advice = {
+            action: 'continue',
+            impact: 'low',
+            consensus: false,
+            goal: policy.direction.split('\n')[0].slice(0, 300),
+            done: '확인한 근거를 기준으로 판단합니다.',
+            current: s.active ? '최근 턴 검토' : '세션 시작 전 방향 확인',
+            remaining: '완료 기준과 비교할 근거 수집',
+            next: '검증할 항목 한 가지를 선택하세요.',
+            reason: '예시 방향과 작업 상태를 검토했습니다.',
+          };
+          if (s.name === 'ledger-api' && s.criteria?.some((c) => c.status === 'blocked'))
+            Object.assign(advice, {
+              done: '같은 키로 순차 재시도한 결과를 확인했습니다.',
+              current: '동시 요청이 겹치는 구간을 검토 중입니다.',
+              remaining: '키를 먼저 선점한 뒤 4건의 동시 요청으로 재검증하세요.',
+            });
+          if (arm) left--;
+          const d = snapshot(s, run).decision;
+          log('pilot', d.label, d.reason, d.next, d);
+          if (arm && left && d.auto && !s.active) {
+            start(d);
+            left--;
+          }
+          if (arm && (!left || d.consensus || d.action === 'complete')) stop();
+          break;
+        }
+        case 'refresh':
+          advice = null;
+          dismissed = false;
+          break;
+        default:
+          throw Error('지원하지 않는 예시입니다.');
+      }
+      return snapshot(s, run);
+    }
+    return { snapshot, command, reset };
+  },
+};
+
+</script>
     <script>// Same deterministic projection in Electron, renderer and the offline rehearsal.
 // No free-form fields or executable policies in the learning store.
 (function (root, build) {
@@ -19373,29 +20492,50 @@ window.raceLab = async function (count) {
       icon: 'cycle',
       title: '언제 계속하고 언제 멈출까요?',
       intro:
-        '다음 한 턴을 정할 때 사용자가 허용한 방향과 횟수, 실제 진척, 실패 여부, 서비스별 한도와 안전 여유를 확인합니다.',
-      diagram: '자동 진행과 복귀',
+        '앱에 프로젝트를 열어 두면 세션이 없어도 프로젝트 오토파일럿이 진척을 로컬에서 판단합니다. 실행 중인 대화의 후속 턴과 한도 초기화 후 복귀는 세션 오토파일럿에서 따로 설정할 수 있습니다.',
+      diagram: '한도 확인부터 개입과 회고까지',
+      lanes: [[0], [1, 2], [3], [4, 5], [6]],
       lab: 'quota',
       steps: [
         stop(
-          '방향 지정',
-          '사람',
-          'compass',
-          '지켜야 할 범위와 실패 시 대처를 따로 씁니다.',
-          '예를 들어 방향에는 “결제 중복 승인 재현과 최소 수정만 진행”, 실패 대처에는 “외부 호출 없이 한 번 검증 후 원인과 다음 행동 인계”라고 적습니다. 승인 범위와 종료 시각을 확인하세요.',
-          '판단 브리핑 → 오토파일럿 → 방향과 대처',
-          'quota',
-          '개입 설정의 관찰·제안·자동 준비는 직접 후속 턴을 보내는 오토파일럿과 별도로 관리합니다.'
-        ),
-        stop(
           '잔여량 확인',
-          '구독별 관측',
+          '구독 · 프로젝트',
           'clock',
           '가장 먼저 부족해질 수 있는 구간을 봅니다.',
-          '최신 사용량에서 미반영 예상 사용량을 빼고 다음 동작의 예상 소모량과 안전 여유를 남길 수 있는지 확인합니다. 최근 24시간의 프로젝트 자동 호출 한도도 별도입니다.',
-          '현재 서비스 이름 → 구독과 사용량',
-          'provider',
+          '최근 사용량에서 미반영 예상 사용량을 빼고 다음 동작의 예상 소모량과 안전 여유를 남길 수 있는지 확인합니다. 최근 24시간의 프로젝트 자동 호출 한도도 확인하세요.',
+          '작업실 → 오토파일럿 → 세션 한도와 복귀',
+          'quota',
           'Pro 등 플랜 이름만으로 잔여량을 정할 수 없습니다. 사용량이 오래됐거나 비어 있으면 자동 진행을 보류합니다.'
+        ),
+        stop(
+          '목표와 방향',
+          '프로젝트',
+          'target',
+          '원하는 결과와 예외가 생겼을 때의 대응 방법을 적습니다.',
+          '최종 목표를 “동일 키의 요청 8건이 동시에 와도 처리 1회”로 적어 보세요. 작업 방향과 예외 대응에는 “작은 단위로 검증해 줘. 실패하면 재현 조건부터 확인해 줘.”처럼 자유롭게 씁니다.',
+          '작업실 → 목표 옆 오토파일럿 → 방향 저장',
+          'director',
+          '방향만 저장해도 완료·현재·남은 일을 볼 수 있습니다. 목표 초안은 직접 검토한 뒤 목표에 반영하거나 기존 목표를 유지하세요.'
+        ),
+        stop(
+          '개입 범위',
+          '0~4단계',
+          'compass',
+          '어떤 판단을 직접 내릴지 정합니다.',
+          '0 관찰은 진척만 봅니다. 1 가이드는 다음 행동을 제안하고 2 매번 확인은 매 단계 판단을 요청합니다. 3 저위험 자율은 영향이 낮을 때 기존 세션을 재개하거나 다음 턴을 이어 갑니다. 4 완전 자율은 새 세션도 시작할 수 있습니다.',
+          '작업실 → 오토파일럿 → 자율 개입 범위',
+          'director',
+          '4단계에서도 배포·삭제처럼 영향이 큰 작업이나 합의가 필요한 결정은 보류합니다. 터미널 권한 요청은 직접 판단하세요.'
+        ),
+        stop(
+          '실행 승인',
+          'Claude 전용',
+          'play',
+          '요청 상한을 정하고 별도로 승인합니다.',
+          '업무 범위와 일치하는 Claude 계정을 확인하고 요청 상한을 1~10회로 정하세요. 1·2단계는 AI 관찰 켜기로 브리핑만, 3·4단계는 자동 개입 켜기로 실행까지 최대 1시간 허용합니다. 프로젝트 오토파일럿은 Codex에 요청을 보내지 않습니다.',
+          '작업실 → 오토파일럿 → 요청 상한 → 자동 개입 켜기',
+          'director',
+          '이미 입력 대기 중인 세션에서는 먼저 직접 요청을 보내세요. 오토파일럿은 그 턴이 끝나면 다음 행동을 판단합니다.'
         ),
         stop(
           '다음 턴',
@@ -19403,7 +20543,7 @@ window.raceLab = async function (count) {
           'pulse',
           '진척과 실패 신호를 함께 확인합니다.',
           '여유가 충분하면 승인한 방향으로 한 단위 진행합니다. 여유가 줄면 짧은 검증으로 좁힙니다. 진척이 없거나 사람의 판단이 필요하면 반복을 멈춥니다.',
-          '판단 브리핑 → 오토파일럿 → 진행 상태',
+          '판단 브리핑 → 세션 오토파일럿 → 진행 상태',
           'quota',
           '실패 시 대처를 허용한 경우에도 같은 실패를 계속 재시도하지 않습니다.'
         ),
@@ -19413,19 +20553,41 @@ window.raceLab = async function (count) {
           'refresh',
           '초기화 시각 이후 새 관측을 확인합니다.',
           '자동 복귀를 별도로 켜 두면 유휴 상태를 확인한 세션을 정리하고 예정 시각에 같은 서비스의 대화를 다시 엽니다. 앱과 프로젝트가 열려 있어야 하며 복귀 확인 요청도 한 번의 호출입니다.',
-          '오토파일럿 → 자동 복귀 → 진행 지점 확인',
+          '세션 오토파일럿 → 자동 복귀 → 진행 지점 확인',
           'quota',
           '복귀 확인만으로 마지막 호출을 쓰면 후속 턴은 멈춥니다. 2분을 넘기거나 계정과 한도 확인에 실패하면 진행 지점을 보고 직접 재개하세요.'
+        ),
+        stop(
+          '선택과 개입',
+          '회고',
+          'bookmark',
+          '당시 근거와 실제 결과를 대조합니다.',
+          '사용자와 오토파일럿이 어떤 상황에서 무엇을 선택했는지 펼쳐 보세요. 예상 영향, 판단 이유, 근거와 결과를 비교해 다음에 직접 확인할 조건을 작업 방향에 추가합니다.',
+          '작업실 → 오토파일럿 → 선택과 개입 기록',
+          'director',
+          '작업 방향과 최근 기록 80건은 프로젝트·서비스·프로필·업무 범위별로 로컬에 암호화해 보관합니다. 다시 열 때 실행 승인은 복원하지 않습니다.'
         ),
       ],
       notes: [
         [
+          'AI 브리핑과 로컬 판단은 어떻게 다른가요?',
+          '로컬 판단은 모델을 호출하지 않고 완료 기준, 검증 상태와 최근 턴을 대조합니다. AI 브리핑 1회를 요청하거나 AI 관찰을 승인하면 Claude에 목표, 방향, 할 일과 완료 기준 등 요약 자료를 보냅니다. 터미널 원문은 보내지 않습니다. 공유 가능한 내용인지 먼저 확인하세요.',
+        ],
+        [
+          '세션을 한 번만 시작하려면',
+          '세션이 꺼져 있고 개입 범위가 4 완전 자율일 때 세션 1회 시작을 선택하세요. 계정, 한도와 예상 영향을 확인한 뒤에만 시작할 수 있습니다. 이미 입력 대기 중인 터미널에는 요청을 자동으로 입력하지 않습니다.',
+        ],
+        [
+          '목표를 바꾸면 기존 승인은 어떻게 되나요?',
+          '최종 목표를 바꾸거나 새 목표 제안을 반영하면 기존 자동 개입 승인이 해제됩니다. 변경한 목표와 완료 기준을 대조해 보고, 계속 맡길 범위와 횟수를 다시 승인하세요.',
+        ],
+        [
           '후속 턴 예상과 학습 전후 비교는 어떻게 읽나요?',
-          '오토파일럿 상단의 초록 칸은 일반 진행, 빗금은 짧은 검증, 빈칸은 현재 조건에서 진행하기 어려운 턴입니다. 프로젝트 학습을 적용하면 같은 사용량으로 기본 예상치와의 차이를 표시합니다. 실제 실행 때마다 한도를 다시 확인합니다.',
+          '세션 오토파일럿 상단의 초록 칸은 일반 진행, 빗금은 짧은 검증, 빈칸은 현재 조건에서 진행하기 어려운 턴입니다. 프로젝트 학습을 적용하면 같은 사용량으로 기본 예상치와의 차이를 표시합니다. 실제 실행 때마다 한도를 다시 확인합니다.',
         ],
         [
           '어디서 멈췄는지 다시 보려면',
-          '오토파일럿에서 판단 기록의 시각을 선택하면 당시 잔여량과 다음 턴에 필요한 기준을 볼 수 있습니다. 복귀 확인은 대화를 점검하는 단계입니다. 이후 진행 재개나 검증 재개가 있어야 후속 턴을 결정한 것입니다. 예시에서 오프라인 상황 실험의 마지막 항목을 골라 연습하세요.',
+          '세션 오토파일럿에서 판단 기록의 시각을 선택하면 당시 잔여량과 다음 턴에 필요한 기준을 볼 수 있습니다. 복귀 확인은 대화를 점검하는 단계입니다. 이후 진행 재개나 검증 재개가 있어야 후속 턴을 결정한 것입니다. 예시에서 오프라인 상황 실험의 마지막 항목을 골라 연습하세요.',
         ],
         [
           '제안만 받고 직접 전송하려면',
@@ -19437,7 +20599,7 @@ window.raceLab = async function (count) {
         ],
         [
           '자동 진행을 정리하려면',
-          '오토파일럿에서 활성 예약을 해제합니다. 하단 전체 예약에서 여러 프로젝트의 남은 위임도 확인할 수 있습니다. 예약 해제와 이미 실행 중인 명령의 중단은 별도입니다.',
+          '목표 옆 중지로 프로젝트 자동 개입을 끝냅니다. 세션에 따로 설정한 예약은 세션 오토파일럿에서 해제하세요. 예약 해제와 이미 실행 중인 명령의 중단은 별도입니다.',
         ],
         [
           '초기화 시각에 앱이 꺼져 있었다면',
@@ -20461,6 +21623,7 @@ function sync(s) {
   workspace.classList.toggle('before-session', !s.active && !$('term').classList.contains('ended'));
   learningUI.sync();
   flightUI.sync();
+  directorUI.sync();
   criteriaUI.header();
   verification.update(last);
   monitor.update(last);
@@ -21526,7 +22689,8 @@ const handbook = (() => {
         if (!$('newRun').disabled) await startForm(undefined, true);
       },
     ],
-    quota: ['오토파일럿 설정', () => flightUI.open()],
+    director: ['프로젝트 오토파일럿 열기', () => directorUI.open()],
+    quota: ['세션 오토파일럿 열기', () => flightUI.open()],
     palette: ['업무 찾기 열기', () => workUI.palette()],
     recap: ['복귀 요약 보기', () => workUI.recap()],
     task: ['할 일 작성 열기', () => workUI.taskForm()],
@@ -21541,6 +22705,7 @@ const handbook = (() => {
     if (id === 'example') return !state ? 'example' : example ? 'inbox' : 'settings';
     if (id === 'pilot') return state?.pilot ? 'pilot' : !state ? 'home' : 'settings';
     if (!state) return 'home';
+    if (id === 'director' && !state.director) return 'provider';
     if ((id === 'board' || id === 'team') && api.secondary) return 'palette';
     if (id === 'team' && isCodex()) return 'provider';
     if (id === 'team' && latestRun?.status === 'running') return 'board';
@@ -21979,6 +23144,13 @@ const handbook = (() => {
     /\b[a-z][a-z0-9+.-]{0,16}:\/\/[^\s/@]+@|\b(?:server|data source)\s*=\s*[^;\r\n]{1,255};\s*(?:database|initial catalog|user id|uid)\s*=/,
   ];
 
+  // Private Claude may work on company material. Reuse only the credential
+  // tripwire there, without applying public Codex disclosure rules.
+  function hasCredential(value) {
+    const text = value.normalize('NFKC').toLowerCase();
+    return credentials.some((r) => r.test(text));
+  }
+
   const personalData = [
     /[\p{L}\p{N}._%+'-]@[\p{L}\p{N}][\p{L}\p{N}-]{0,62}\.[\p{L}\p{N}-]{2}/u,
     /주민[ _-]?등록[ _-]?번호|주민번호|개인[ _-]?정보|고객[ _-]?(?:명|정보|전화|번호|주소)|계좌[ _-]?번호|카드[ _-]?번호/,
@@ -22054,7 +23226,7 @@ const handbook = (() => {
     };
     walk(payload);
   }
-  return { checkUnit, checkPayload };
+  return { checkUnit, checkPayload, hasCredential };
 });
 
 </script>
@@ -23630,7 +24802,7 @@ const flightUI = (() => {
       const head = row(
         'flightHead',
         icon('bolt'),
-        node('strong', '', '오토파일럿'),
+        node('strong', '', '세션 오토파일럿'),
         flex(),
         node('span', '', stateText),
         icon('right')
@@ -24110,7 +25282,7 @@ const flightUI = (() => {
     };
     panel.oninput = refresh;
     scenario.onchange = refresh;
-    modal('오토파일럿', [panel, point], actions);
+    modal('세션 오토파일럿', [panel, point], actions);
     refresh();
   }
   on('autopilot', open);
@@ -28085,6 +29257,360 @@ const monitor = (() => {
 
 </script>
     <script>'use strict';
+// The host owns policy, grants and execution. The renderer can edit a draft or
+// request a decision against the revision the user actually saw.
+const directorUI = (() => {
+  const levelHints = [
+    '로컬 진행 상황과 근거만 갱신합니다.',
+    '다음 행동을 제안합니다. 실행은 직접 결정합니다.',
+    '매 단계에서 사용자 판단을 기다립니다.',
+    '영향이 낮은 단계만 이어 갑니다. 새 작업과 예외는 직접 확인합니다.',
+    '목표 안에서 시작과 후속 단계를 맡깁니다. 권한 요청과 큰 영향은 직접 확인합니다.',
+  ];
+  const impacts = { low: '낮음', medium: '보통', high: '높음' };
+  // Only local, fixed navigation targets. Advice text cannot select a command.
+  const destinations = {
+    terminal: ['터미널 확인', '#jumpTerminal'],
+    board: ['위임 검토', '#openBoard'],
+    checks: ['검증 확인', '#jumpTests'],
+    criteria: ['완료 기준 확인', '#goalChecks'],
+    provider: ['계정과 구독', '#subscriptions'],
+    limits: ['세션 한도 확인', '#autopilot'],
+    coach: ['턴 개입 설정', '#lensPolicy'],
+    tasks: ['할 일 확인', '#workTasks .workTask'],
+  };
+  const put = (id, value) => putText($(id), value ?? '');
+  const editing = () => $('dialog').open && !!$('directorPanel');
+  const fields = ['Goal', 'Direction', 'Level'];
+  const when = new Intl.DateTimeFormat('ko-KR', {
+    month: 'numeric',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
+  let owner, scope, snapshot, original, dirty, pending, error, historyStamp;
+  const saved = () => [state.goal || '', snapshot.direction, String(snapshot.level)];
+  const changed = (values) => fields.some((field, i) => $(`director${field}`).value !== values[i]);
+  function reset() {
+    original = saved();
+    fields.forEach((field, i) => ($(`director${field}`).value = original[i]));
+    dirty = false;
+    error = '';
+  }
+
+  function status(d) {
+    if (d.busy) return '판단 중';
+    if (d.armed) return (d.level <= 2 ? 'AI 관찰' : '자동 개입') + ' · ' + d.left + '회 남음';
+    return d.enabled ? '로컬 관찰' : '로컬 전용';
+  }
+  function renderLauncher() {
+    const d = snapshot;
+    show($('director'), !!d);
+    show($('directorQuickStop'), !!(d?.armed || d?.busy));
+    if (!d) return;
+    const badge = !d.armed && !d.busy && d.decision.consensus && d.direction ? '확인 필요' : status(d);
+    const summary = d.direction ? d.decision.reason : '목표와 작업 방향 설정';
+    put('directorState', badge);
+    put('directorSummary', summary);
+    const mode = d.busy || d.armed ? 'active' : badge === '확인 필요' ? 'ask' : 'local';
+    if ($('director').dataset.mode !== mode) $('director').dataset.mode = mode;
+    const title = ['프로젝트 오토파일럿', status(d), summary].join(' · ');
+    if ($('director').title !== title) $('director').title = title;
+    $('directorQuickStop').disabled = pending?.op === 'stop';
+  }
+
+  function historyRow(row) {
+    const detail = node('details');
+    const summary = node('summary');
+    const heading = node('span', 'directorRecord');
+    const actor = row.actor === 'user' ? '사용자' : '오토파일럿';
+    const date = new Date(row.at);
+    const timestamp = node('time', '', when.format(date));
+    timestamp.dateTime = date.toISOString();
+    timestamp.title = date.toLocaleString('ko-KR');
+    heading.append(
+      timestamp,
+      node('b', '', actor),
+      node('span', '', row.choice),
+      node('small', '', '영향 ' + impacts[row.impact])
+    );
+    summary.append(heading);
+    const info = node('dl');
+    for (const [label, value] of [
+      ['당시 목표', row.goal],
+      ['상황', row.context],
+      ['판단 이유', row.reason],
+      ['근거', row.evidence.join('\n')],
+      ['결과', row.outcome],
+    ]) {
+      if (value) info.append(node('dt', '', label), node('dd', '', value));
+    }
+    detail.append(summary, info);
+    return detail;
+  }
+
+  function renderHistory(rows) {
+    const box = $('directorEntries');
+    const stamp = [snapshot.revision, rows.length, rows[0]?.at].join('/');
+    if (stamp === historyStamp) return;
+    historyStamp = stamp;
+    put('directorTotal', rows.length + '건 · 최신순');
+    if (!rows.length) {
+      box.replaceChildren(
+        node('small', '', '작업 방향을 저장하면 사용자 선택과 자동 판단이 여기에 남습니다.')
+      );
+      return;
+    }
+    // Keep an open record and its keyboard focus intact on incoming decisions.
+    const old = new Map([...box.children].map((e) => [e.record, e]));
+    rows.forEach((row, i) => {
+      const key = JSON.stringify(row);
+      const detail = old.get(key) || historyRow(row);
+      old.delete(key);
+      detail.record = key;
+      if (box.children[i] !== detail) box.insertBefore(detail, box.children[i] || null);
+    });
+    while (box.children.length > rows.length) box.lastChild.remove();
+  }
+
+  function renderDecision() {
+    const d = snapshot;
+    const decision = d.decision;
+    put('directorStatus', status(d) + (d.armed && d.until ? ' · ' + time(d.until) + '까지' : ''));
+    put('directorProject', state.name);
+    put(
+      'directorScope',
+      [
+        routingUI.label(state.routing?.scope, state.routing?.kind, state.provider),
+        example ? '오프라인 예시' : d.persistent ? '방향·이력 암호화' : '기록 저장 불가',
+      ].join(' · ')
+    );
+    put(
+      'directorPrivacy',
+      example
+        ? '예시 데이터로만 동작합니다. 앱을 닫으면 편집 내용이 사라집니다.'
+        : '최종 목표는 로컬 프로젝트 기록에 평문으로 저장됩니다. AI 브리핑은 목표·방향·업무·완료 기준과 진행 요약을 Claude에 보냅니다.'
+    );
+    put('directorSource', d.advice ? '진행 브리핑 · Claude' : '진행 브리핑 · 로컬');
+    for (const field of ['done', 'current', 'remaining', 'reason', 'next', 'label'])
+      put('director' + field[0].toUpperCase() + field.slice(1), decision[field]);
+    put('directorImpact', '영향 ' + impacts[decision.impact] + (decision.auto ? ' · 자동' : ''));
+    $('directorPlan').dataset.impact = decision.impact;
+    const list = $('directorEvidence').querySelector('ul');
+    if (list.textContent !== decision.evidence.join(''))
+      list.replaceChildren(...decision.evidence.map((e) => node('li', '', e)));
+    show($('directorEvidence'), decision.evidence.length > 0);
+    const proposed = decision.proposedGoal;
+    show($('directorProposal'), !!proposed && proposed !== state.goal);
+    put('directorProposedGoal', proposed);
+    put('directorGoalNote', example ? '' : '반영하면 목표를 평문으로 저장하고 이전 위임을 해제합니다.');
+    put('directorNote', [decision.next, decision.reason].includes(d.note) ? '' : d.note);
+    const link = destinations[decision.target];
+    show($('directorFollow'), !!link);
+    if (link) put('directorFollow', link[0]);
+    renderHistory(d.history);
+    controls();
+  }
+
+  function controls() {
+    const d = snapshot;
+    const level = Number($('directorLevel').value);
+    const locked = !!pending || d.busy;
+    const conflict =
+      dirty && pending?.op !== 'save' && saved().some((value, i) => value !== original[i]);
+    const stopped = !d.armed && !d.busy;
+    const waiting = state.phase === 'approval' || !!state.pendingPermission;
+    const editable = example || d.persistent;
+    const coach = state.coach?.override || state.coach?.global;
+    const watch =
+      !d.level ||
+      WeaveLens.abstain(d) ||
+      coach?.mode === 'watch' ||
+      (coach && WeaveLens.abstain(coach));
+    const blocked = locked || dirty || !editable || !d.enabled || waiting || watch || !d.direction;
+    const meter = state.flight?.view?.level;
+    const connect = !example && !state.active && d.enabled && level > 0 && meter !== 'normal';
+    const noBudget =
+      !example &&
+      (meter !== 'normal' || state.flight?.view?.unverified || !WeaveChecks.budget(state).left);
+    put('directorLevelName', WeaveDirector.levels[level]);
+    $('directorLevel').setAttribute('aria-valuetext', WeaveDirector.levels[level]);
+    put('directorLevelHint', levelHints[level]);
+    put('directorCount', $('directorDirection').value.length + ' / 2,400');
+    for (const field of fields) $(`director${field}`).disabled = pending?.op === 'save' || !editable;
+    $('directorBrief').disabled = blocked || d.armed || noBudget;
+    $('directorAccept').disabled = $('directorDismiss').disabled = locked || dirty || !editable;
+    $('directorDefer').disabled = locked || dirty || !editable;
+    $('directorSave').disabled = locked || !dirty || conflict || !editable;
+    $('directorSave').classList.toggle('primary', dirty);
+    show($('directorReset'), dirty);
+    $('directorReset').disabled = !!pending;
+    show($('directorCold'), connect);
+    $('directorConnect').disabled = locked || dirty || d.armed || waiting;
+    put(
+      'directorMeter',
+      (meter && meter !== 'unknown' ? '일반 진행 여유 부족' : '사용률 미확인') +
+        ' · 보호 연결 후 측정값을 기다립니다. 요청은 직접 입력하세요.'
+    );
+    show($('directorStart'), !state.active && !connect && d.level === 4 && d.enabled);
+    $('directorStart').disabled =
+      blocked ||
+      d.armed ||
+      noBudget ||
+      !$('directorProposal').hidden ||
+      !['resume', 'start'].includes(d.decision.action);
+    $('directorFollow').disabled =
+      $('directorFlight').disabled =
+      $('directorCoach').disabled =
+        dirty || locked;
+    show($('directorBudget'), stopped && !dirty && level > 0 && d.enabled);
+    show($('directorArm'), stopped && !dirty && level > 0 && d.enabled);
+    put('directorArm', level < 3 ? 'AI 관찰 켜기' : '자동 개입 켜기');
+    $('directorArm').disabled = blocked;
+    show($('directorStop'), !stopped);
+    $('directorStop').disabled = pending?.op === 'stop';
+    put(
+      'directorMessage',
+      error ||
+        (conflict
+          ? '저장된 목표나 방향이 바뀌었습니다. 초안을 복사한 뒤 편집을 취소하고 변경 내용을 확인하세요.'
+          : '')
+    );
+    let terms;
+    if (d.busy) terms = '판단 중에도 다음 요청을 중지할 수 있습니다.';
+    else if (pending) terms = '요청을 확인하고 있습니다.';
+    else if (dirty)
+      terms = d.armed
+        ? '저장하면 기존 위임을 해제합니다.'
+        : '저장하지 않고 닫으면 편집 내용이 사라집니다.';
+    else if (!stopped)
+      terms = '중지하면 다음 자동 판단과 개입을 멈춥니다. 진행 중인 세션은 유지합니다.';
+    else if (!editable) terms = '로컬 기록 저장을 확인할 수 없어 관찰만 가능합니다.';
+    else if (!d.enabled)
+      terms = '자동 개입은 업무 범위와 Claude 계정을 확인한 프로젝트에서만 가능합니다.';
+    else if (waiting) terms = '터미널에서 권한 요청을 직접 확인하세요.';
+    else if (watch) terms = '관찰 전용입니다. 작업 방향과 턴 개입 정책을 확인하세요.';
+    else if (!d.direction) terms = '먼저 작업 방향을 작성하고 저장하세요.';
+    else if (noBudget) terms = '위임해도 사용 한도와 안전 여유가 확인될 때까지 요청을 보내지 않습니다.';
+    else if (level >= 3 && state.active && state.phase === 'ready')
+      terms =
+        '최대 60분 · 브리핑과 실행을 합산합니다. 대기 중인 세션에 직접 요청하면 턴이 끝날 때 다음 행동을 판단합니다.';
+    else
+      terms =
+        '최대 60분 · ' +
+        (level <= 2
+          ? '브리핑만 요청합니다.'
+          : level === 3
+            ? '영향이 낮은 단계만 자동으로 진행합니다.'
+            : '브리핑과 실행을 합산합니다. 세션을 시작하거나 다음 단계를 자동으로 진행할 수 있습니다.');
+    put('directorTerms', terms);
+  }
+
+  function sync() {
+    const current = JSON.stringify([
+      state.cwd,
+      state.provider,
+      state.routing?.scope,
+      state.routing?.kind,
+      state.routing?.epoch,
+    ]);
+    if (owner !== api || current !== scope || !state.director?.decision) {
+      if (editing()) $('dialog').close();
+      owner = api;
+      scope = current;
+      pending = null;
+    }
+    snapshot = state.director?.decision ? state.director : null;
+    renderLauncher();
+    if (!editing()) return;
+    if (!dirty && changed(saved())) reset();
+    renderDecision();
+  }
+  async function command(op) {
+    if (owner !== api || !snapshot || (pending && op !== 'stop')) return;
+    const req = { op, revision: snapshot.revision };
+    if (op === 'save') {
+      req.direction = $('directorDirection').value;
+      req.level = Number($('directorLevel').value);
+      req.goal = $('directorGoal')
+        .value.replace(/[\r\n]+/g, ' ')
+        .trim();
+    } else if (op === 'arm') req.limit = Number($('directorLimit').value);
+    pending = req;
+    error = '';
+    renderLauncher();
+    if (editing()) controls();
+    try {
+      const result = await owner.director(req);
+      if (pending !== req || owner !== api) return;
+      if (result && result.revision >= snapshot.revision) snapshot = result;
+      if (editing() && op === 'save') reset();
+    } catch (e) {
+      if (pending !== req || owner !== api) return;
+      error = e.message || String(e);
+      if (!editing()) tell(error);
+    } finally {
+      if (pending === req) {
+        pending = null;
+        renderLauncher();
+        if (editing()) renderDecision();
+      }
+    }
+  }
+
+  function open() {
+    if (!snapshot || owner !== api) return;
+    const template = $('directorTemplate').content.cloneNode(true);
+    template.querySelectorAll('[data-i]').forEach((i) => paint(i, i.dataset.i));
+    const limit = template.querySelector('#directorLimit');
+    for (let i = 1; i <= 10; i++) limit.add(new Option(i + '회', String(i)));
+    limit.value = '5';
+    modal(
+      '프로젝트 오토파일럿',
+      [template.querySelector('#directorPanel')],
+      [template.querySelector('#directorControls')]
+    );
+    historyStamp = '';
+    reset();
+    for (const field of fields)
+      $(`director${field}`).oninput = () => {
+        dirty = changed(original);
+        error = '';
+        controls();
+      };
+    for (const op of ['Save', 'Brief', 'Arm', 'Start', 'Connect', 'Stop', 'Accept', 'Dismiss', 'Defer'])
+      on('director' + op, () => command(op.toLowerCase()));
+    on('directorReset', () => {
+      reset();
+      controls();
+    });
+    on('directorFlight', flightUI.open);
+    on('directorCoach', () => $('lensPolicy').click());
+    on('directorFollow', () => {
+      const link = destinations[snapshot.decision.target];
+      const destination = link && document.querySelector(link[1]);
+      if (!destination) return;
+      $('dialog').close();
+      destination.click();
+    });
+    renderDecision();
+    $('body').scrollTop = 0;
+  }
+
+  on('director', open);
+  $('dialog').addEventListener('close', () => {
+    if ($('dialog').open || !$('directorPanel')) return;
+    $('body').replaceChildren();
+    $('actions').replaceChildren();
+    original = null;
+  });
+  on('directorQuickStop', () => command('stop'));
+  return { sync, open };
+})();
+
+</script>
+    <script>'use strict';
 // Session contents and permission details stay in their owning views. The desk
 // consumes only the same bounded roster projection as the project switcher.
 const sessionUI = (() => {
@@ -28475,6 +30001,7 @@ const workUI = (() => {
     lastHash = '';
   const close = () => $('dialog').close();
   const go = (target) => {
+    if (target === 'director') return directorUI.open();
     if (target === 'flight') return flightUI.open();
     if (target === 'criteria') {
       monitor.open();
@@ -28572,6 +30099,7 @@ const workUI = (() => {
         a.pauseAll = async () => {
           for (const o of demos) {
             const s = o.inspect();
+            if (s.director?.armed) await o.director({ op: 'stop' });
             if (s.armed) o.arm(false);
             if (s.coach.remaining || s.coach.status === 'working') await o.cancelCoach();
           }
@@ -29290,6 +30818,7 @@ const workUI = (() => {
               ['bolt', 'AI 브리핑 요청', () => monitor.briefDialog(false)],
             ]
           : []),
+        ['compass', '프로젝트 오토파일럿', directorUI.open],
         ['settings', '개입 설정', monitor.settingsDialog],
         ['settings', '환경 및 기록 설정', settings],
         ...(!example ? [['folder', '최근 목록 관리', manageRecent]] : []),

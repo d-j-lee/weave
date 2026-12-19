@@ -29,6 +29,8 @@ const initial = () => ({
   seq: 0,
   read: 0,
   session: null,
+  provider: 'claude',
+  alternate: { session: null, learning: require('./adapt.js').empty() },
   goal: '',
   events: [],
   tasks: [],
@@ -40,6 +42,7 @@ function cleanEvent(e) {
   if (!e || ![...EVENTS, ...local].includes(e.kind)) return null;
   return {
     kind: e.kind,
+    ...(e.provider === 'codex' ? { provider: 'codex' } : {}),
     ...(e.kind === 'Criterion' && typeof e.action === 'string' && Object.hasOwn(C.actions, e.action)
       ? { action: e.action }
       : {}),
@@ -74,6 +77,11 @@ class Journal {
         seq: d.seq,
         read: Number.isSafeInteger(d.read) ? d.read : 0,
         session: uuid(d.session) ? d.session : null,
+        provider: d.provider === 'codex' ? 'codex' : 'claude',
+        alternate: {
+          session: uuid(d.alternate?.session) ? d.alternate.session : null,
+          learning: require('./adapt.js').restore(d.alternate?.learning),
+        },
         goal: d.goal.slice(0, 300),
         tasks: require('./worklist.js').restore(d.tasks),
         criteria: C.restore(d.criteria, d.seq),
@@ -98,13 +106,18 @@ class Journal {
       now = Date.now();
     if (data.learning && A.keys.some((k) => data.learning.rows[k].some((r) => now - r.t >= A.age)))
       data.learning = A.restore(data.learning, now);
+    if (
+      data.alternate?.learning &&
+      A.keys.some((k) => data.alternate.learning.rows[k].some((r) => now - r.t >= A.age))
+    )
+      data.alternate = { ...data.alternate, learning: A.restore(data.alternate.learning, now) };
     const tmp = this.file + '.tmp';
     fs.writeFileSync(tmp, JSON.stringify(data), { mode: 0o600 });
     fs.renameSync(tmp, this.file);
     this.data = data;
   }
   add(event, learning) {
-    const data = next(this.data, event);
+    const data = next(this.data, { ...event, provider: this.data.provider });
     this.set(learning ? { ...data, learning } : data);
   }
   clear() {

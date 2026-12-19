@@ -21,8 +21,11 @@ const { selfTest } = require('./core/selftest.cjs');
 let diagnosing = false,
   opening = false;
 const meter = new (require('./core/meter.cjs').Meter)();
+const codexMeter = new (require('./core/meter.cjs').Meter)('codex');
 const origin = 'weave://desk/';
 const assets = {
+  '/subscriptions.js': ['ui/subscriptions.js', 'text/javascript'],
+  '/subscriptions.css': ['ui/subscriptions.css', 'text/css'],
   '/adapt.js': ['core/adapt.js', 'text/javascript'],
   '/learning.js': ['ui/learning.js', 'text/javascript'],
   '/learning.css': ['ui/learning.css', 'text/css'],
@@ -243,7 +246,7 @@ async function open(slot, pilot = false) {
     !confirm(
       '이 폴더의 코드와 설정을 신뢰하나요?',
       cwd +
-        '\n\nClaude Code와 Git은 이 저장소의 설정을 사용할 수 있습니다. 신뢰할 수 있는 프로젝트만 여세요.',
+        '\n\nClaude Code, Codex와 Git은 이 저장소의 설정을 사용할 수 있습니다. 신뢰할 수 있는 프로젝트만 여세요.',
       '프로젝트 열기'
     )
   )
@@ -264,6 +267,15 @@ async function open(slot, pilot = false) {
       base: app.getPath('userData'),
       cipher: safeStorage,
       meter,
+      codexMeter,
+      codexConfirm: (title, detail, action) =>
+        front === dest &&
+        !quitting &&
+        !dest.closed &&
+        win.isFocused() &&
+        confirm(title, cwd + '\n\n' + detail, action) &&
+        front === dest &&
+        !dest.closed,
       bin,
       cap: info,
       coachStore: require('./core/coach.cjs').preferences(
@@ -347,7 +359,26 @@ async function handle(slot, key, arg) {
     return open(slot, key === 'pilot');
   }
   check(ws, '먼저 프로젝트를 여세요.');
+  if (
+    ws.provider === 'codex' &&
+    ['review', 'delegate', 'arm', 'briefCoach', 'reserveCoach', 'recheck'].includes(key)
+  )
+    throw Error('이 보조 기능은 Claude Code 전용입니다. 다른 구독에 요청하지 않았습니다.');
   switch (key) {
+    case 'provider':
+      return ws.selectProvider(arg);
+    case 'refreshAccount':
+      check(
+        process.platform === 'win32' && process.arch === 'x64',
+        'Windows x64 환경이 필요합니다.'
+      );
+      return ws.refreshAccount();
+    case 'codexSend':
+      check(
+        ws.provider === 'codex' && ws.pty && ws.journal.data.session === arg?.session,
+        'Codex 연결을 확인하세요.'
+      );
+      return ws.pty.submit(arg.message);
     case 'learn': {
       if (
         arg?.op === 'reset' &&
@@ -367,7 +398,9 @@ async function handle(slot, key, arg) {
         return true;
       }
       check(
-        process.platform === 'win32' && process.arch === 'x64' && info.hooks,
+        process.platform === 'win32' &&
+          process.arch === 'x64' &&
+          (ws.provider === 'codex' || info.hooks),
         'Windows용 Claude Code와 Hooks가 필요합니다.'
       );
       ws.drain();
@@ -387,7 +420,8 @@ async function handle(slot, key, arg) {
               plan.reserve +
               '% · ' +
               view.why,
-            'Claude Code가 위 범위의 지시를 받고 현재 권한으로 코드를 변경할 수 있습니다. 사용량은 추정치로 실제 한도를 넘을 수 있습니다. 진행 지점과 지시는 이 PC에 암호화해 저장합니다.',
+            (ws.provider === 'codex' ? 'Codex' : 'Claude Code') +
+              '가 위 범위의 지시를 받고 현재 권한으로 코드를 변경할 수 있습니다. 사용량은 추정치로 실제 한도를 넘을 수 있습니다. 진행 지점과 지시는 이 PC에 암호화해 저장합니다.',
             plan.wake
               ? '자동 복귀 최대 ' +
                 plan.cycles +
@@ -616,6 +650,7 @@ async function handle(slot, key, arg) {
         ws.phase === 'ready' && ws.journal.data.seq === before && !ws.closing,
         '세션 상태가 변했습니다. 다시 확인하세요.'
       );
+      if (ws.provider === 'codex') return '검토 메모 · ' + draft;
       ws.input('검토 메모 · ' + draft);
       return true;
     }
@@ -721,14 +756,12 @@ async function handle(slot, key, arg) {
       if (
         confirm(
           '이 프로젝트의 Weave 기록을 삭제할까요?',
-          '목표, 완료 기준과 근거, 검증 및 학습 기록, 진행 지점, 한도, 복구본, 할 일, 암호화한 변경안, 메모, 최근 세션 연결이 사라집니다. Claude Code 자체 기록과 코드는 유지됩니다.',
+          '목표, 완료 기준과 근거, 검증 및 학습 기록, 진행 지점, 한도, 복구본, 할 일, 암호화한 변경안, 메모, 최근 세션 연결이 사라집니다. Claude Code와 Codex 자체 기록과 코드는 유지됩니다.',
           '삭제'
         )
       ) {
-        ws.experience.clear();
-        ws.flight.forget();
+        ws.forgetProfiles();
         ws.recovery.remove();
-        ws.journal.clear();
         ws.validation.reset();
         ws.coach.end();
         ws.coach.since = 1;

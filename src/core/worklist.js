@@ -96,6 +96,7 @@
     return {
       id,
       name: s.name,
+      ...(s.provider === 'codex' ? { provider: 'codex' } : {}),
       ...attention(s, run),
       count: s.tasks?.length || 0,
       active: !!s.active,

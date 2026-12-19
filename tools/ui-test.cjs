@@ -158,6 +158,116 @@ app.once('browser-window-created', (_, win) => {
       await click('#openMonitor');
       const pilotPath = path.join(cwd, fs.readdirSync(cwd)[0]);
       const pilotOriginal = fs.readFileSync(path.join(pilotPath, 'once.cjs'));
+      await click('#subscriptions');
+      await click('#choose-codex');
+      await until("state.provider==='codex'&&!!document.querySelector('#choose-claude')");
+      const pilotWorkspace = opened.get(fs.realpathSync(pilotPath));
+      const { bin, childFactory } = pilotWorkspace;
+      try {
+        assert.equal(
+          await js(
+            "desk.review({role:'review',request:'no'}).then(()=>false,e=>e.message.includes('Claude Code'))"
+          ),
+          true
+        );
+        assert.equal(await js("desk.provider('invalid').then(()=>false,()=>true)"), true);
+        const { PassThrough } = require('node:stream');
+        const { EventEmitter } = require('node:events');
+        const id = require('node:crypto').randomUUID();
+        const prompts = [];
+        const t = Math.floor(Date.now() / 1000);
+        pilotWorkspace.bin = { ...bin, codex: 'test-only.exe' };
+        pilotWorkspace.childFactory = () => {
+          const child = Object.assign(new EventEmitter(), {
+            stdin: new PassThrough(),
+            stdout: new PassThrough(),
+            kill() {},
+          });
+          const write = (m) => child.stdout.write(JSON.stringify(m) + '\n');
+          child.stdin.on('data', (data) => {
+            const q = JSON.parse(data);
+            if (!q.id) return;
+            const cwd = pilotWorkspace.cwd;
+            const result = {
+              initialize: {},
+              'account/read': {
+                account: { type: 'chatgpt', planType: 'pro', email: 'private@example.test' },
+              },
+              'account/rateLimits/read': {
+                ordinaryUsageAllowed: true,
+                rateLimits: {
+                  limitId: 'codex',
+                  primary: { usedPercent: 24, resetsAt: t + 600, windowDurationMins: 15 },
+                  secondary: null,
+                },
+              },
+              'thread/start': {
+                modelProvider: 'openai',
+                cwd,
+                thread: { cwd, id, status: { type: 'idle' }, modelProvider: 'openai' },
+                model: 'test',
+                sandbox: { type: 'workspaceWrite', networkAccess: false, writableRoots: [] },
+                approvalPolicy: 'on-request',
+                approvalsReviewer: 'user',
+              },
+              'turn/start': { turn: { id: 'one' } },
+            }[q.method];
+            setImmediate(() => {
+              write({ id: q.id, result });
+              if (q.method === 'turn/start') {
+                prompts.push(q.params.input[0].text);
+                write({
+                  method: 'item/completed',
+                  params: {
+                    threadId: id,
+                    turnId: 'one',
+                    item: { id: 'summary', type: 'agentMessage', text: '검증 결과' },
+                  },
+                });
+                write({
+                  method: 'turn/completed',
+                  params: { threadId: id, turn: { id: 'one', status: 'completed' } },
+                });
+              }
+            });
+          });
+          return child;
+        };
+        await click('#close');
+        // Exercise the host session with an injected transport. The shipping OS check stays intact.
+        await pilotWorkspace.start({});
+        await until(
+          "state.active&&state.seen&&state.account.plan==='pro'&&!document.querySelector('#prompt').hidden"
+        );
+        assert(!JSON.stringify((await js('desk.init()')).state).includes('private@example.test'));
+        assert(await js("desk.provider('claude').then(()=>false,()=>true)"));
+        assert(
+          await js("desk.codexSend({session:'wrong',message:'bad'}).then(()=>false,()=>true)")
+        );
+        await js(
+          "document.querySelector('#demoInput').value='한글 작업 요청';document.querySelector('#demoSubmit').click()"
+        );
+        await until(
+          "document.querySelector('#demoInput').value===''&&state.phase==='ready'&&state.events.at(-1).kind==='Stop'"
+        );
+        assert.deepEqual(prompts, ['한글 작업 요청']);
+        assert(await js("document.querySelector('#autopilot').textContent.includes('15분')"));
+        assert(await js('term.options.disableStdin'));
+        await click('#subscriptions');
+        assert(await js("document.querySelector('#choose-claude').disabled"));
+        pilotWorkspace.kill();
+        await until("!document.querySelector('#choose-claude').disabled");
+        await click('#choose-claude');
+        await until("state.provider==='claude'&&!state.session&&state.otherSession");
+        await click('#close');
+        console.log(
+          'PASS Codex fixture through native preload, provider switching, quota, Korean prompt, isolation and manual-only approval boundary'
+        );
+      } finally {
+        pilotWorkspace.kill();
+        pilotWorkspace.bin = bin;
+        pilotWorkspace.childFactory = childFactory;
+      }
       await click('#jumpTests');
       await click('.projectLimit');
       await click('#enforcePass');

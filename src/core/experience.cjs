@@ -52,7 +52,7 @@ class Experience {
         peer.last = null;
       }
     if (d.learning.mode === 'off') return;
-    const clean = R.normalize(e.rates, t);
+    const clean = R.normalize(e.rates, t, this.meter.provider);
     if (
       !R.keys.every(
         (k) =>
@@ -215,7 +215,11 @@ class Experience {
       b.t <= now &&
       now - b.t < 90000 &&
       b.values.every(
-        (v, i) => v.reset === a.values[i].reset && v.reset > now && v.used >= a.values[i].used
+        (v, i) =>
+          v.minutes === a.values[i].minutes &&
+          v.reset === a.values[i].reset &&
+          v.reset > now &&
+          v.used >= a.values[i].used
       )
     ) {
       const delta = b.values.map((v, i) => Math.round(100 * (v.used - a.values[i].used)) / 100);

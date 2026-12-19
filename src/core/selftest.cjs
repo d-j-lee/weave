@@ -188,8 +188,9 @@ async function pilotProbe(git, node, cipher) {
 }
 async function selfTest(bin, cap, cipher) {
   const report = [
-    'Weave 0.11.0 / ' + process.platform + ' ' + process.arch + ' ' + os.release(),
+    'Weave 0.12.0 / ' + process.platform + ' ' + process.arch + ' ' + os.release(),
     cap.version || 'Claude Code 버전 미확인',
+    bin.codex ? 'Codex CLI 발견 · 로그인과 한도는 구독 확인에서 조회' : 'Codex CLI 미설치',
   ];
   for (const [name, t] of [
     ['터미널', () => consoleProbe()],

@@ -1,6 +1,6 @@
 # Weave development context
 
-Read README.md, docs/STATUS.md and docs/Weave-Blueprint.ko.md before changing the product. Keep the Windows-native, Claude Code-only target. Preserve terminal behavior and Korean text input. Record any changed decision and the test evidence in docs.
+Read README.md, docs/STATUS.md and docs/Weave-Blueprint.ko.md before changing the product. Keep the Windows-native target with Claude Code and ChatGPT-authenticated Codex. Keep provider sessions, account limits, checkpoints and learning isolated. Do not silently route requests across providers or fall back to API keys. Preserve terminal behavior and Korean text input. Record any changed decision and the test evidence in docs.
 
 - Keep the renderer sandboxed. Remote pages must have no desktop bridge.
 - Keep terminal data separate from journal metadata. Never infer permission approval from terminal strings.

@@ -225,7 +225,10 @@ const learningUI = (() => {
       const head = line(node('h3', '', title), space());
       if (cost) {
         const selector = wrap('learnAxes');
-        for (const [i, name] of labels.cost.entries()) {
+        for (const [i, name] of (isCodex() && !example
+          ? state.flight.view.rows.map((r) => r.label)
+          : labels.cost
+        ).entries()) {
           const b = button(
             name,
             () => {

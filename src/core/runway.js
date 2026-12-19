@@ -16,7 +16,7 @@
     delegate: [4, 1],
   };
   const valid = (n) => typeof n === 'number' && Number.isFinite(n);
-  function normalize(input, now) {
+  function normalize(input, now, provider) {
     const out = {};
     for (const [i, k] of keys.entries()) {
       const v = input?.[k];
@@ -29,8 +29,21 @@
       )
         continue;
       const end = v.resets_at * 1000;
-      if (end <= now || end > now + ([5, 168][i] * 60 + 5) * minute) continue;
-      out[k] = { used: v.used_percentage, reset: end, at: now };
+      const minutes = provider === 'codex' ? v.minutes : [300, 10080][i];
+      if (
+        !Number.isSafeInteger(minutes) ||
+        minutes < 1 ||
+        minutes > 525600 ||
+        end <= now ||
+        end > now + (minutes + 5) * minute
+      )
+        continue;
+      out[k] = {
+        used: v.used_percentage,
+        reset: end,
+        at: now,
+        ...(provider === 'codex' ? { minutes } : {}),
+      };
     }
     return out;
   }
@@ -82,9 +95,19 @@
     days: 1,
   });
   function project(data = {}, reserve = 15, now = Date.now(), learned) {
-    const rows = keys.map((k, i) => {
+    const active = data.single ? keys.slice(0, 1) : keys;
+    const rows = active.map((k, i) => {
       const x = data.windows?.[k];
-      const label = labels[i];
+      const m = x?.minutes;
+      const label = m
+        ? m % 1440 === 0
+          ? m / 1440 + '일'
+          : m % 60 === 0
+            ? m / 60 + '시간'
+            : m + '분'
+        : data.provider === 'codex'
+          ? ['기본', '추가'][i]
+          : labels[i];
       if (!x) return { label, status: 'unknown' };
       const status =
         x.reset <= now ? 'elapsed' : now - x.at >= 10 * minute || x.at > now ? 'stale' : 'fresh';
@@ -108,9 +131,9 @@
         .filter((x, i) => x.reset > now && x.left <= reserve + cost('normal', i))
         .map((x) => x.reset)
     );
-    const incomplete = rows.some((x) => x.status !== 'fresh');
+    const incomplete = data.unverified || rows.some((x) => x.status !== 'fresh');
     const actions = Object.keys(costs).map((k) => {
-      const estimate = keys.map((_, i) => cost(k, i));
+      const estimate = active.map((_, i) => cost(k, i));
       const ok =
         !held.length &&
         !data.limited &&
@@ -128,15 +151,28 @@
             ? 'normal'
             : 'short';
     const why = {
-      limited: 'Claude Code가 한도 초과를 보고했습니다.',
+      limited: (data.provider === 'codex' ? 'Codex' : 'Claude Code') + ' 한도에 도달했습니다.',
       wait: held.map((x) => x.label).join(' · ') + ' 한도가 부족해 자동 호출을 보류합니다.',
       unknown: rows.some((x) => x.status === 'elapsed')
         ? '초기화 시각 경과 · 새 사용률을 확인하세요.'
-        : '두 한도의 최근 관측값이 필요합니다.',
-      normal: '두 한도에 다음 작업과 안전 여유를 남길 수 있습니다.',
+        : data.provider === 'codex'
+          ? '한도 구간과 구독 사용 가능 여부를 다시 확인하세요.'
+          : '두 한도의 최근 관측값이 필요합니다.',
+      normal: data.single
+        ? '다음 작업과 안전 여유를 남길 수 있습니다.'
+        : '두 한도에 다음 작업과 안전 여유를 남길 수 있습니다.',
       short: '큰 작업은 보류하고 한 가지 검증만 진행합니다.',
     }[level];
-    return { rows, level, why, wake, normalAt, reserve, actions };
+    return {
+      rows,
+      level,
+      why,
+      wake,
+      normalAt,
+      reserve,
+      actions,
+      ...(data.unverified ? { unverified: true } : {}),
+    };
   }
   function decision(
     view,

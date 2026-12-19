@@ -460,7 +460,7 @@ function draftText() {
     .join(' / ')
     .slice(0, 690);
 }
-function handoff() {
+function handoffBoard() {
   const a = node('textarea');
   a.maxLength = 710;
   a.rows = 7;
@@ -479,7 +479,7 @@ function handoff() {
   const draft = button(
     '터미널에 초안 입력',
     async () => {
-      if (await api.draft(memo().replace(/[\r\n]/g, ' '))) {
+      if (await subscriptions.draft(memo().replace(/[\r\n]/g, ' '))) {
         $('dialog').close();
         boardMode(false);
         switchTab('term');
@@ -737,7 +737,7 @@ function judge(r) {
       )
     );
   else footerBox.append(glyphBtn('cycle', '수정 후 재검토', revisionForm, 'wide primary'));
-  footerBox.append(glyphBtn('terminal', '핵심 세션에 전달', handoff, 'wide'));
+  footerBox.append(glyphBtn('terminal', '핵심 세션에 전달', handoffBoard, 'wide'));
 }
 function mergeDialog(reverse) {
   const r = boardRun;
@@ -850,6 +850,7 @@ function revisionForm() {
   );
 }
 async function startForm(seed) {
+  if (isCodex()) return subscriptions.open();
   if (!seed && state.pilot) seed = state.pilot;
   const names = await api.listScope();
   const goal = node('textarea');

@@ -12,8 +12,8 @@ const bin = binaries();
     review: cap.review,
     delegation: !!cap.batch,
   });
-  if (!bin.claude || process.platform !== 'win32' || process.arch !== 'x64') {
-    console.warn('Live terminal target: Windows x64 + native claude.exe.');
+  if ((!bin.claude && !bin.codex) || process.platform !== 'win32' || process.arch !== 'x64') {
+    console.warn('Live terminal target: Windows x64 + native claude.exe or codex.exe.');
     process.exitCode = 1;
   }
 })();

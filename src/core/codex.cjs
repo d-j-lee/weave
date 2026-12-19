@@ -1,0 +1,530 @@
+'use strict';
+const path = require('node:path');
+const { randomUUID } = require('node:crypto');
+const { stripVTControlCharacters } = require('node:util');
+const { check, uuid, text } = require('./policy.cjs');
+const { CodexRPC } = require('./codex-rpc.cjs');
+const usage = require('./codex-usage.cjs');
+const R = require('./runway.js');
+const clean = (s) =>
+  stripVTControlCharacters(String(s ?? ''))
+    .replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, '')
+    .replace(/\n/g, '\r\n');
+const same = (a, b) => typeof a === 'string' && path.isAbsolute(a) && path.relative(a, b) === '';
+function verifyThread(r, cwd, id) {
+  const s = r?.sandbox,
+    t = r?.thread;
+  check(
+    uuid(t?.id) &&
+      (!id || id === t.id) &&
+      same(r.cwd, cwd) &&
+      same(t.cwd, cwd) &&
+      r.modelProvider === 'openai' &&
+      t.modelProvider === 'openai' &&
+      r.approvalPolicy === 'on-request' &&
+      r.approvalsReviewer === 'user' &&
+      s?.type === 'workspaceWrite' &&
+      s.networkAccess === false &&
+      Array.isArray(s.writableRoots) &&
+      s.writableRoots.every((p) => same(p, cwd)) &&
+      ['notLoaded', 'idle'].includes(t.status?.type),
+    'Codex 세션의 폴더, 실행 상태 또는 권한 설정을 확인하지 못해 연결을 중단했습니다.'
+  );
+  return t.id;
+}
+const authFailure = 'ChatGPT 계정이 변경되었습니다. 세션을 다시 연결하세요.';
+const supported = ['item/commandExecution/requestApproval', 'item/fileChange/requestApproval'];
+function decision(method, p, item) {
+  if (!supported.includes(method) || !p.itemId || !item || item.id !== p.itemId) return;
+  let body;
+  if (
+    item.type === 'commandExecution' &&
+    method === supported[0] &&
+    p.command &&
+    p.command === item.command &&
+    p.cwd === item.cwd &&
+    !p.networkApprovalContext &&
+    !p.environmentId
+  )
+    body = ['명령 실행', p.cwd, p.command];
+  if (
+    item.type === 'fileChange' &&
+    method === supported[1] &&
+    !p.grantRoot &&
+    item.changes?.length &&
+    item.changes.every((x) => x.path && x.diff)
+  )
+    body = [
+      '파일 변경',
+      ...item.changes.flatMap((x) => [JSON.stringify([x.path, x.kind]), x.diff]),
+    ];
+  if (!body || body.some((x) => typeof x !== 'string' || clean(x).replace(/\r\n/g, '\n') !== x))
+    return;
+  const detail = body.join('\n\n');
+  if (detail.length <= 2400) return detail;
+}
+
+class CodexSession {
+  constructor(w, probe = false) {
+    this.w = w;
+    this.probe = probe;
+    this.rpc = new CodexRPC(
+      w.bin.codex,
+      (m) => this.notify(m),
+      (reason) => this.exit(reason),
+      w.childFactory
+    );
+  }
+  get live() {
+    return (
+      !this.rpc.closed &&
+      !this.w.disposed &&
+      (this.probe ? this.w.probe === this : this.w.pty === this)
+    );
+  }
+  get busy() {
+    return !!this.turn || this.sending;
+  }
+  out(s) {
+    if (this.live && !this.probe) this.w.send('data', clean(s));
+  }
+  event(kind, fields = {}) {
+    const w = this.w;
+    const e = { kind, session: this.id, ticket: randomUUID(), at: w.flight.clock(), ...fields };
+    w.record(kind, e);
+    const result = w.flight.observe(e);
+    w.update();
+    return result;
+  }
+  async measure() {
+    const raw = await this.rpc.request('account/read', { refreshToken: false });
+    let data = null;
+    if (usage.accountInfo(raw).state === 'connected') {
+      try {
+        data = await this.rpc.request('account/rateLimits/read', {}, 10000);
+      } catch {}
+    }
+    check(this.live);
+    if (!data && usage.accountInfo(raw).state === 'connected') {
+      const m = this.w.flight.meter;
+      m.unverified = true;
+      this.w.account = { ...usage.accountInfo(raw), at: this.w.flight.clock(), allowed: false };
+      m.notify();
+      throw Error(
+        'Codex 구독 한도를 읽지 못했습니다. 연결과 CLI 버전을 확인한 후 다시 시도하세요.'
+      );
+    }
+    return usage.update(this.w, raw, data, this.id);
+  }
+  async open(resume, wakePrompt) {
+    const w = this.w,
+      f = w.flight;
+    try {
+      await this.rpc.init();
+      await this.measure();
+      if (this.probe) {
+        this.kill();
+        return;
+      }
+      const id = resume ? w.journal.data.session : null;
+      const opts = {
+        cwd: w.cwd,
+        modelProvider: 'openai',
+        approvalPolicy: 'on-request',
+        approvalsReviewer: 'user',
+        sandbox: 'workspace-write',
+      };
+      const r = await this.rpc.request(
+        resume ? 'thread/resume' : 'thread/start',
+        resume ? { ...opts, threadId: id, excludeTurns: true } : opts,
+        45000
+      );
+      check(this.live);
+      this.id = verifyThread(r, w.cwd, id);
+      w.journal.set({ session: this.id });
+      w.seen = true;
+      w.phase = 'ready';
+      w.coach.started();
+      this.event('SessionStart');
+      this.out(
+        'Codex · ChatGPT ' +
+          w.account.plan +
+          '  /  ' +
+          r.model +
+          '  /  ' +
+          (resume ? '최근 대화 연결' : '새 대화') +
+          '\n' +
+          '프로젝트 안에서 작업합니다. 추가 권한은 한 번씩 직접 확인합니다.\n'
+      );
+      if (wakePrompt) await this.submit(wakePrompt, true);
+    } catch (err) {
+      if (this.live) this.rpc.close(err.message);
+      throw err;
+    }
+  }
+  async submit(message, waking = false) {
+    const w = this.w,
+      f = w.flight;
+    const prompt = text(message, 32000);
+    check(
+      this.live && this.id && prompt && !this.busy && w.phase === 'ready',
+      '연결 상태와 입력 내용을 확인하세요.'
+    );
+    if (!waking && f.armed && f.status !== 'armed') f.cancel('직접 요청 · 기존 자동 진행 해제');
+    this.sending = true;
+    w.phase = 'checking';
+    w.update();
+    try {
+      const u = await this.measure();
+      check(this.live && !this.interrupted, '요청을 중단했습니다.');
+      check(
+        !f.meter.limited && !u.limited,
+        'Codex 사용 한도에 도달했습니다. 초기화 후 다시 확인하세요.'
+      );
+      if (!u.allowed || (!waking && !f.armed && f.view().level !== 'normal')) {
+        const warning = u.allowed ? f.view().why : '구독 사용 가능 여부를 확인하지 못했습니다.';
+        check(
+          !waking &&
+            !f.armed &&
+            w.codexConfirm?.(
+              warning,
+              '계정 설정에 따라 추가 크레딧이 사용될 수 있습니다. 이 요청 한 건만 보낼까요?',
+              '한 번 전송'
+            ),
+          '구독 사용 가능 여부를 확인하세요.'
+        );
+      }
+      check(this.live && !this.interrupted, '요청을 중단했습니다.');
+      if (waking) {
+        check(
+          f.status === 'waking' &&
+            f.armed &&
+            f.grant.id === this.id &&
+            !f.eligibility() &&
+            !f.meter.unverified,
+          '자동 복귀 조건이 달라졌습니다.'
+        );
+        f.meter.take('short', f.config.reserve, f.clock(), f.forecast());
+      } else if (f.armed) check(['normal', 'short'].includes(f.view().level), f.view().why);
+      w.phase = 'busy';
+      const extra = this.event('UserPromptSubmit')?.hookSpecificOutput?.additionalContext;
+      if (waking) check(f.grant?.probe, '복귀가 취소되었습니다.');
+      this.out('\n❯ ' + prompt + '\n');
+      await this.sendTurn(prompt + (extra ? '\n\n' + extra : ''), false);
+    } catch (err) {
+      if (this.live) {
+        f.cancel('전송 중단 · 구독과 연결을 확인하세요.');
+        if (this.turn) this.rpc.close(err.message);
+        else w.phase = 'ready';
+      }
+      throw err;
+    } finally {
+      this.interrupted = false;
+      this.sending = false;
+      if (this.live) w.update();
+    }
+  }
+  async sendTurn(prompt, chain) {
+    check(this.live && !this.turn && !this.w.closing);
+    const t = (this.turn = {
+      chain,
+      items: new Map(),
+      streamed: new Set(),
+      done: new Set(),
+      halt: false,
+      background: false,
+    });
+    this.w.phase = 'busy';
+    this.w.update();
+    const res = await this.rpc.request(
+      'turn/start',
+      { threadId: this.id, input: [{ type: 'text', text: prompt, text_elements: [] }] },
+      45000,
+      (result) => {
+        // Bind before later messages in this same pipe chunk are dispatched.
+        if (this.turn === t) t.id ??= result?.turn?.id;
+      }
+    );
+    if (!this.live || this.turn !== t) return;
+    check(res.turn?.id && (!t.id || t.id === res.turn.id), 'Codex 턴 식별자가 일치하지 않습니다.');
+    t.id = res.turn.id;
+    if (t.interrupt) this.interrupt();
+  }
+  async complete(turn) {
+    const t = this.turn,
+      w = this.w,
+      f = w.flight;
+    if (!t || t.finished) return;
+    t.finished = true;
+    try {
+      const err = turn.error?.codexErrorInfo;
+      const limited =
+        t.limited ||
+        [
+          'usageLimitExceeded',
+          'rateLimitExceeded',
+          'apiKeySpendLimitExceeded',
+          'projectSpendLimitExceeded',
+          'organizationSpendLimitExceeded',
+        ].includes(err);
+      if (turn.status !== 'completed' || t.interrupt || limited || turn.error) {
+        this.turn = null;
+        w.phase = 'ready';
+        const stopped = turn.status === 'interrupted' || t.interrupt;
+        this.event(stopped ? 'Interrupt' : 'StopFailure', { limited });
+        this.out(
+          '\n' +
+            (limited
+              ? 'Codex 한도 도달'
+              : stopped
+                ? '요청 중단'
+                : 'Codex 작업 실패 · CLI와 계정 상태를 확인하세요.') +
+            '\n'
+        );
+        return;
+      }
+      w.phase = 'checking';
+      w.update();
+      try {
+        const u = await this.measure();
+        if (f.grant?.probe) f.grant.refreshed = !!u.verified && !f.meter.unverified;
+      } catch (err) {
+        if (!this.live) return;
+        f.cancel('구독 재확인 실패 · 자동 진행 해제');
+        this.out('\n' + err.message + '\n');
+      }
+      if (!this.live) return;
+      this.turn = null;
+      w.phase = 'ready';
+      const background = t.background || !!t.items.size;
+      const next = this.event('Stop', {
+        chain: t.chain,
+        halt: t.halt || t.interrupt,
+        idle: !background,
+        background,
+      });
+      this.out('\n');
+      if (next?.decision === 'block' && f.armed) {
+        this.out('↳ 오토파일럿 · ' + f.note + '\n');
+        w.experience.start();
+        await this.sendTurn(next.reason, true);
+      }
+    } catch (err) {
+      if (this.live) this.rpc.close(err.message);
+    }
+  }
+  notify({ method, params: p = {}, id }) {
+    if (!this.live) return;
+    const t = this.turn,
+      w = this.w,
+      f = w.flight;
+    if (id != null) {
+      let allow = false;
+      if (!this.probe && this.id) {
+        f.cancel('추가 권한 또는 사용자 응답 요청 · 직접 확인하세요.');
+        if (t && !t.finished && p.threadId === this.id && p.turnId === t.id) {
+          w.phase = 'approval';
+          this.event('PermissionRequest');
+          const detail = decision(method, p, t.items.get(p.itemId));
+          allow = !!(
+            detail &&
+            !t.interrupt &&
+            w.codexConfirm?.('Codex에 이번 작업을 허용할까요?', detail, '한 번 허용')
+          );
+          w.phase = 'busy';
+          w.update();
+        }
+      }
+      if (this.live)
+        this.rpc.write(
+          supported.includes(method)
+            ? { id, result: { decision: allow ? 'accept' : 'decline' } }
+            : { id, error: { code: -32601, message: 'Unsupported request' } }
+        );
+      this.out(
+        '\n' +
+          (allow
+            ? '이번 요청만 허용했습니다.'
+            : '요청을 거절했습니다. 현재 프로젝트에서 지원하는 권한 요청만 확인할 수 있습니다.') +
+          '\n'
+      );
+      return;
+    }
+    if (
+      method === 'account/updated' &&
+      this.id &&
+      !(p.reason === 'workspaceRoutingReady' && p.authMode === 'chatgpt')
+    ) {
+      w.account = { state: 'changed' };
+      f.meter.unverified = true;
+      f.meter.notify();
+      this.rpc.close(authFailure);
+      return;
+    }
+    if (method === 'account/rateLimits/updated' && this.id) {
+      const b = usage.bucket(p);
+      if (!b) return;
+      if (usage.blocked(b)) {
+        f.meter.rateLimit(f.clock());
+        f.cancel('Codex 한도 신호 · 직접 확인하세요.');
+        return;
+      }
+      // Sparse updates may reduce headroom. Only a full read restores eligibility.
+      const u = usage.usage(p, f.clock());
+      const rates = {};
+      for (const k of R.keys) {
+        const a = u.windows[k],
+          old = f.meter.windows[k];
+        if (a && old && a.minutes === old.minutes && a.reset === old.reset && a.used >= old.used)
+          rates[k] = u.rates[k];
+      }
+      f.meter.sample(rates, f.clock());
+      return;
+    }
+    if (!t || !this.id || p.threadId !== this.id || t.finished) return;
+    if (method === 'turn/started') {
+      check(p.turn?.id && (!t.id || p.turn.id === t.id));
+      t.id = p.turn.id;
+      return;
+    }
+    if (!t.id || t.id !== (p.turnId || p.turn?.id)) return;
+    if (method === 'turn/completed') return void this.complete(p.turn);
+    if (method === 'error') {
+      if (!p.willRetry) f.cancel('Codex 작업 오류');
+      if (['usageLimitExceeded', 'rateLimitExceeded'].includes(p.error?.codexErrorInfo))
+        t.limited = true;
+      return;
+    }
+    const x = p.item;
+    if (method === 'item/started' && x?.id) {
+      t.items.set(x.id, x);
+      if (x.type === 'commandExecution') this.out('\n$ ' + x.command + '\n');
+      if (x.type === 'collabAgentToolCall' || x.type === 'subAgentActivity') {
+        t.background = true;
+        this.event('SubagentStart');
+      }
+      return;
+    }
+    if (method === 'item/agentMessage/delta' || method === 'item/commandExecution/outputDelta') {
+      if (typeof p.delta === 'string' && !t.done.has(p.itemId)) {
+        t.streamed.add(p.itemId);
+        this.out(p.delta);
+      }
+      return;
+    }
+    if (method !== 'item/completed' || !x?.id || t.done.has(x.id)) return;
+    t.done.add(x.id);
+    t.items.delete(x.id);
+    if (x.type === 'agentMessage') {
+      if (!t.streamed.has(x.id)) this.out(x.text);
+      this.out('\n');
+      if (/\bWEAVE_(DONE|HOLD)\b/.test(x.text)) t.halt = true;
+      return;
+    }
+    if (x.type === 'plan') {
+      this.out('\n' + x.text + '\n');
+      return;
+    }
+    if (x.type === 'contextCompaction') {
+      this.event('PostCompact');
+      return;
+    }
+    let tool;
+    if (x.type === 'commandExecution') {
+      tool = 'PowerShell';
+      if (!t.streamed.has(x.id)) this.out(x.aggregatedOutput);
+      this.out('\n↳ ' + x.status + (Number.isInteger(x.exitCode) ? ' · ' + x.exitCode : '') + '\n');
+    } else if (x.type === 'fileChange') {
+      tool = 'Edit';
+      this.out('\n편집 · ' + x.changes.map((c) => c.path).join(', ') + '\n');
+    } else if (x.type === 'webSearch') tool = 'WebSearch';
+    else if (
+      ['mcpToolCall', 'dynamicToolCall', 'imageGeneration', 'collabAgentToolCall'].includes(x.type)
+    ) {
+      tool = x.type === 'collabAgentToolCall' ? 'Agent' : '';
+      this.out('\n' + x.type + ' · ' + (x.tool || x.status || '') + '\n');
+    } else return;
+    const fail =
+      (x.status && x.status !== 'completed') ||
+      x.success === false ||
+      (x.exitCode != null && x.exitCode !== 0);
+    this.event(fail ? 'PostToolUseFailure' : 'PostToolUse', { tool });
+  }
+  interrupt() {
+    const t = this.turn;
+    this.w.flight.cancel('사용자 중단');
+    if (this.sending) this.interrupted = true;
+    if (!t) return;
+    t.interrupt = true;
+    if (t.id && !t.finished && !t.sent) {
+      t.sent = true;
+      this.rpc
+        .request('turn/interrupt', { threadId: this.id, turnId: t.id })
+        .catch(() => this.rpc.close('작업 중단을 확인할 수 없어 연결을 종료했습니다.'));
+    }
+  }
+  resize() {}
+  write(s) {
+    if (s === '\x1b' || s === '\x03') this.interrupt();
+  }
+  kill() {
+    this.rpc.close();
+  }
+  exit(reason) {
+    const w = this.w;
+    if (this.probe) {
+      if (w.probe === this) {
+        w.probe = null;
+        if (reason) w.problem = reason;
+        w.update();
+      }
+      return;
+    }
+    if (w.pty !== this) return;
+    w.pty = null;
+    w.phase = 'idle';
+    w.closing = true;
+    w.seen = false;
+    w.generation++;
+    if (w.disposed) return;
+    w.coach.end();
+    w.experience.clear();
+    if (reason) w.problem = reason;
+    try {
+      w.flight.exited();
+    } catch {
+      w.problem = w.flight.note;
+    }
+    w.record(reason ? 'Exited' : 'Closed');
+  }
+}
+function start(w, resume, wakePrompt, probe = false) {
+  check(
+    !w.probe && !w.pty && w.provider === 'codex' && (!resume || uuid(w.journal.data.session)),
+    '연결 상태를 확인하세요.'
+  );
+  if (!wakePrompt) w.flight.cancel('수동 연결');
+  w.problem = '';
+  w.closing = false;
+  const driver = new CodexSession(w, probe);
+  if (probe) w.probe = driver;
+  else {
+    w.pty = driver;
+    w.phase = 'started';
+    w.seen = false;
+    w.stopped = false;
+    w.observerMuted = false;
+    w.flight.enabled = true;
+    w.flight.startOptions = {};
+    w.experience.clear();
+    w.record('Started');
+  }
+  w.update();
+  const promise = driver.open(resume, wakePrompt);
+  if (wakePrompt) {
+    promise.catch(() => {});
+    return;
+  }
+  return promise;
+}
+module.exports = { start, verifyThread, decision, clean };

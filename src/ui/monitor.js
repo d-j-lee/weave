@@ -234,7 +234,7 @@ const monitor = (() => {
   }
   function update(last) {
     if (!state) return;
-    const cleared = last && last.seq > state.seq;
+    const cleared = last && (last.provider !== state.provider || last.seq > state.seq);
     if (cleared || (last && state.active && !last.active)) {
       wipe();
       quote = null;
@@ -354,7 +354,9 @@ const monitor = (() => {
       : !state.active
         ? '로컬'
         : state.seen
-          ? 'Hooks 연결'
+          ? isCodex()
+            ? 'Codex 연결'
+            : 'Hooks 연결'
           : '출력 기반';
     $('lensGoal').textContent = state.goal || state.pilot?.goal || '작업 목표와 제약을 입력하세요';
     $('lensGoal').title = $('lensGoal').textContent;
@@ -1093,7 +1095,7 @@ const monitor = (() => {
           '회 편집 · ' +
           a.f.failures +
           '회 실패' +
-          (state.seen ? ' · Hooks' : ' · 연결 전')
+          (state.seen ? (isCodex() ? ' · Codex' : ' · Hooks') : ' · 연결 전')
       )
     );
     body.append(current);
@@ -1134,6 +1136,22 @@ const monitor = (() => {
           'globe'
         )
       );
+    if (isCodex()) {
+      actions.append(
+        action(
+          state.active ? 'Codex 입력으로 이동' : '구독 및 연결 확인',
+          state.active
+            ? () => {
+                terminal();
+                $('demoInput').focus();
+              }
+            : subscriptions.open,
+          'wide',
+          'terminal'
+        )
+      );
+      return;
+    }
     if (c.note) body.append(node('small', 'coach-note', c.note));
     if (
       workspace.classList.contains('before-session') &&
@@ -1236,7 +1254,7 @@ const monitor = (() => {
       async () => {
         if (id !== state.session || rev !== version || seq !== state.seq || state.phase !== 'ready')
           throw Error('세션 상태가 바뀌었습니다. 다시 확인하세요.');
-        if (await api.draft(input.value)) {
+        if (await subscriptions.draft(input.value)) {
           $('dialog').close();
           terminal();
         }
@@ -1302,6 +1320,7 @@ const monitor = (() => {
     );
   }
   function briefDialog(include = false) {
+    if (isCodex()) return subscriptions.open();
     const area = node('textarea');
     area.maxLength = 1600;
     area.rows = 5;
@@ -1435,6 +1454,7 @@ const monitor = (() => {
         mode.value === 'prepare' &&
         !L.abstain(proposed);
       amount.disabled =
+        isCodex() ||
         !eligible ||
         !state.active ||
         !state.seen ||
@@ -1460,13 +1480,15 @@ const monitor = (() => {
         node('strong', '', '현재 조건 미리보기'),
         node('p', '', a.hold ? '개입 보류' : (a.auto ? '초안 준비 · ' : '추천 · ') + a.action)
       );
-      armNote.textContent = WeaveChecks.hold(state)
-        ? '테스트 검증에서 결과를 확인한 뒤 예약하세요.'
-        : gap.hold
-          ? gap.hold + ' 예약 브리핑과 자동 초안 준비를 보류합니다. 직접 요청은 가능합니다.'
-          : example
-            ? '예약 체험은 흐름 재생에서 동작하며 모델 호출이 없습니다.'
-            : '예약은 자동 준비와 Hooks 연결이 필요합니다. 실패 조건은 도구 실패 이벤트 기준입니다. 다음 요청부터 목표·방향·이벤트만 전송하며 원문은 제외합니다. 저장하면 이전 예약이 해제됩니다.';
+      armNote.textContent = isCodex()
+        ? 'Codex에서는 위 방향을 로컬 제안에 사용합니다. 자동 진행은 오토파일럿에서 설정하세요.'
+        : WeaveChecks.hold(state)
+          ? '테스트 검증에서 결과를 확인한 뒤 예약하세요.'
+          : gap.hold
+            ? gap.hold + ' 예약 브리핑과 자동 초안 준비를 보류합니다. 직접 요청은 가능합니다.'
+            : example
+              ? '예약 체험은 흐름 재생에서 동작하며 모델 호출이 없습니다.'
+              : '예약은 자동 준비와 Hooks 연결이 필요합니다. 실패 조건은 도구 실패 이벤트 기준입니다. 다음 요청부터 목표·방향·이벤트만 전송하며 원문은 제외합니다. 저장하면 이전 예약이 해제됩니다.';
     }
     function load() {
       const value = scope.value === 'session' ? p() : c.global;

@@ -3,7 +3,8 @@ const R = require('./runway.js');
 const { check } = require('./policy.cjs');
 // One conservative pool per app instance. No account credentials or private billing endpoints.
 class Meter {
-  constructor() {
+  constructor(provider = 'claude') {
+    this.provider = provider;
     this.windows = {};
     this.peak = [0, 0];
     this.pending = [0, 0];
@@ -12,18 +13,21 @@ class Meter {
     this.waking = null;
     this.spent = 0;
   }
+  get keys() {
+    return this.single ? R.keys.slice(0, 1) : R.keys;
+  }
   notify() {
     for (const fn of this.listeners) fn();
   }
   sample(raw, now = Date.now()) {
-    const clean = R.normalize(raw, now);
+    const clean = R.normalize(raw, now, this.provider);
     let changed = false;
     for (const [i, k] of R.keys.entries()) {
       const item = clean[k],
         old = this.windows[k];
       if (!item || (old && now < old.at)) continue;
       // Do not let an out-of-order status redraw replenish the same period.
-      if (old && old.reset > now) {
+      if (old && old.reset > now && old.minutes === item.minutes) {
         if (item.used < old.used) continue;
         item.reset = Math.max(old.reset, item.reset);
         if (item.used > old.used) {
@@ -40,7 +44,8 @@ class Meter {
     }
     if (
       this.limited &&
-      R.keys.every((k) => this.windows[k]?.at === now && this.windows[k].used < 100) &&
+      !this.unverified &&
+      this.keys.every((k) => this.windows[k]?.at === now && this.windows[k].used < 100) &&
       now >= this.retryAfter
     )
       this.limited = false;

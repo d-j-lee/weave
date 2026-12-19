@@ -43,7 +43,7 @@ class Flight {
     this.ws = ws;
     this.clock = clock;
     this.cipher = cipher;
-    this.file = ws.journal.file + '.flight';
+    this.file = ws.journal.file + (ws.provider === 'codex' ? '.codex.flight' : '.flight');
     this.meter = meter || new Meter();
     this.config = R.defaults();
     this.status = 'off';
@@ -237,8 +237,10 @@ class Flight {
     );
     check(
       !this.armed && this.enabled && w.pty && w.seen && !w.closing && uuid(d.session),
-      '한도 보호와 Hooks를 켠 핵심 세션이 필요합니다.'
+      '한도 보호와 이벤트가 연결된 핵심 세션이 필요합니다.'
     );
+    if (w.provider === 'codex')
+      check(w.phase === 'ready' && !w.pty.busy, 'Codex가 입력 대기 상태일 때 설정하세요.');
     check(d.goal, '작업 목표를 먼저 설정하세요.');
     check(!abstain(config), '개입 금지 지시를 확인하세요.');
     check(this.cipher?.isEncryptionAvailable(), 'Windows의 로컬 암호화를 사용할 수 없습니다.');
@@ -287,7 +289,7 @@ class Flight {
       return this.cancel('세션 재연결 · 자동 진행을 해제했습니다.');
     if (e.kind === 'StopFailure' && e.limited) this.meter.rateLimit(this.clock());
     if (!g) return;
-    if (e.session && e.session !== g.id) return this.cancel('다른 Claude 세션이 감지됐습니다.');
+    if (e.session && e.session !== g.id) return this.cancel('다른 작업 세션이 감지됐습니다.');
     if (e.kind === 'SessionEnd' && this.status === 'parking') return;
     if (['PermissionRequest', 'SessionEnd', 'StopFailure', 'Interrupt'].includes(e.kind)) {
       return this.cancel(
@@ -392,7 +394,9 @@ class Flight {
     if (
       decision.kind === 'wait' ||
       g.reduced ||
-      (g.probe && (!g.refreshed || !R.keys.every((k) => this.meter.windows[k]?.at >= g.probeAt)))
+      (g.probe &&
+        (!g.refreshed ||
+          !(this.meter.keys || R.keys).every((k) => this.meter.windows[k]?.at >= g.probeAt)))
     ) {
       const wake = g.reduced ? v.normalAt : v.wake;
       if (
@@ -461,8 +465,8 @@ class Flight {
     if (this.status === 'cooldown' && now >= g.parkAt) {
       if (
         now - g.parkAt > 15000 ||
-        !w.inbox ||
-        fs.readdirSync(w.inbox).some((n) => n.endsWith('.json'))
+        (w.provider !== 'codex' &&
+          (!w.inbox || fs.readdirSync(w.inbox).some((n) => n.endsWith('.json'))))
       )
         return this.cancel('입력 또는 대기 상태가 바뀌었습니다.');
       const reason = this.eligibility();

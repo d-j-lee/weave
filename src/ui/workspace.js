@@ -268,6 +268,7 @@ const studio = (() => {
         );
       if (
         !api.secondary &&
+        !isCodex() &&
         info.review &&
         (!subscription || subscription.actions.find((a) => a.kind === 'review').ok)
       )

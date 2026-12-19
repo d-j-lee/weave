@@ -25,6 +25,8 @@ class Workspace {
     coachInvoke,
     cipher,
     meter,
+    codexMeter,
+    codexConfirm,
     clock,
   }) {
     this.cwd = cwd;
@@ -52,8 +54,12 @@ class Workspace {
     this.phase = 'idle';
     this.stopped = false;
     this.observerMuted = false;
-    this.flight = new (require('./flight.cjs').Flight)(this, meter, cipher, clock);
-    this.experience = new (require('./experience.cjs').Experience)(this);
+    const { Meter } = require('./meter.cjs');
+    this.meters = { claude: meter || new Meter(), codex: codexMeter || new Meter('codex') };
+    this.codexConfirm = codexConfirm;
+    this.seal = cipher;
+    this.clock = clock;
+    this.bindProvider();
     this.pace = setInterval(() => {
       try {
         if (!this.disposed) {
@@ -75,24 +81,100 @@ class Workspace {
     }, 1000);
     this.pace.unref();
   }
+  get provider() {
+    return this.journal.data.provider;
+  }
+  bindProvider() {
+    this.experience?.dispose();
+    this.flight?.dispose();
+    this.flight = new (require('./flight.cjs').Flight)(
+      this,
+      this.meters[this.provider],
+      this.seal,
+      this.clock
+    );
+    this.experience = new (require('./experience.cjs').Experience)(this);
+    if (this.provider === 'codex') this.flight.enabled = true;
+  }
+  selectProvider(provider) {
+    check(['claude', 'codex'].includes(provider));
+    if (provider === this.provider) return;
+    check(!this.active && !this.batch.locked, '진행 중인 세션과 예약을 종료한 후 전환하세요.');
+    const { session, learning, alternate } = this.journal.data;
+    this.journal.set({
+      provider,
+      session: alternate.session,
+      learning: alternate.learning,
+      alternate: { session, learning },
+    });
+    this.bindProvider();
+    this.generation++;
+    this.auto.set(false);
+    this.helpers.clear();
+    this.coach.end();
+    this.coach.since = this.journal.data.seq + 1;
+    this.problem = '';
+    this.seen = false;
+    this.closing = false;
+    this.observerMuted = false;
+    this.phase = 'idle';
+    this.update();
+  }
+  forgetProfiles() {
+    this.flight.forget();
+    for (const suffix of ['.flight', '.codex.flight'])
+      for (const ext of ['', '.tmp']) fs.rmSync(this.journal.file + suffix + ext, { force: true });
+    this.journal.clear();
+    this.account = null;
+    this.bindProvider();
+  }
+  async refreshAccount() {
+    check(
+      this.provider === 'codex' && !this.flight.armed && !this.probe,
+      '자동 진행을 해제한 후 다시 시도하세요.'
+    );
+    if (!this.pty) return require('./codex.cjs').start(this, false, null, true);
+    const driver = this.pty;
+    check(this.phase === 'ready' && !driver.busy, '입력 대기 상태에서 다시 확인하세요.');
+    this.phase = 'checking';
+    this.update();
+    try {
+      await driver.measure();
+      this.problem = '';
+    } finally {
+      if (driver === this.pty) {
+        this.phase = 'ready';
+        this.update();
+      }
+    }
+  }
   get active() {
     return (
       this.flight.armed ||
       this.validation.busy ||
       this.coach.busy ||
       this.batch.active ||
+      !!this.probe ||
       !!this.pty ||
       [...this.helpers.values()].some((h) => h.status === 'running')
     );
   }
   snapshot() {
+    const { alternate, ...current } = this.journal.data;
     return {
+      checking: !!this.probe,
+      account: this.account,
+      otherSession: !!alternate.session,
+      otherUsage: this.meters[this.provider === 'claude' ? 'codex' : 'claude'].view(
+        15,
+        this.flight.clock()
+      ).rows,
       cwd: this.cwd,
       name: path.basename(this.cwd) || this.cwd,
       pilot: this.pilot,
       flight: this.flight.snapshot(),
       learnedRisk: this.experience.alert(),
-      ...this.journal.data,
+      ...current,
       recovery: this.recovery.info,
       canProtect: this.recovery.available,
       testPanel: this.validation.panel,
@@ -367,6 +449,7 @@ class Workspace {
   ) {
     check(!this.batch.locked, '패치 적용 중입니다.');
     check(!this.pty, '이미 핵심 세션이 실행 중입니다.');
+    if (this.provider === 'codex') return require('./codex.cjs').start(this, resume, wakePrompt);
     check(this.bin.claude, 'Windows 네이티브 claude.exe가 필요합니다.');
     const id = resume ? this.journal.data.session : randomUUID();
     check(id, '이어갈 세션이 없습니다.');
@@ -446,6 +529,7 @@ class Workspace {
     this.stopped = true;
     this.auto.set(false);
     this.pty?.kill();
+    this.probe?.kill();
   }
   input(str) {
     check(typeof str === 'string' && str.length <= 1048576);

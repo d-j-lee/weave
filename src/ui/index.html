@@ -7,7 +7,7 @@
       http-equiv="Content-Security-Policy"
       content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'none'; base-uri 'none'; form-action 'none'"
     />
-    <title>Weave · Claude Code</title>
+    <title>Weave · Claude Code &amp; Codex</title>
     <link rel="stylesheet" href="terminal.css" />
     <link rel="stylesheet" href="app.css" />
     <link rel="stylesheet" href="board.css" />
@@ -18,6 +18,7 @@
     <link rel="stylesheet" href="workspace.css" />
     <link rel="stylesheet" href="autopilot.css" />
     <link rel="stylesheet" href="learning.css" />
+    <link rel="stylesheet" href="subscriptions.css" />
   </head>
   <body>
     <header>
@@ -36,6 +37,7 @@
       </button>
       <span id="branch" class="mono muted"></span>
       <div class="space"></div>
+      <button id="subscriptions" title="프로젝트 구독과 사용량" aria-haspopup="dialog" hidden><i data-i="cycle"></i><span id="currentProvider"></span><i data-i="chevron"></i></button>
       <div id="modes" hidden>
         <button id="openMonitor" title="작업 요약 (Alt + 5)">
           <i data-i="desk"></i>작업실<span id="monFlag" hidden></span>
@@ -220,10 +222,10 @@
                 <section id="welcome" hidden>
                   <div class="intro">
                     <div class="startMark"><i data-i="terminal"></i></div>
-                    <div class="eyebrow">WEAVE &nbsp; / &nbsp; CLAUDE CODE</div>
+                    <div class="eyebrow">WEAVE &nbsp; / &nbsp; CLAUDE CODE + CODEX</div>
                     <h1>어떤 프로젝트에서 시작할까요?</h1>
                     <p>
-                      터미널에서 Claude Code와 작업하고, 변경안과 테스트 근거를 한곳에서 확인하세요.
+                      Claude Code 또는 Codex로 작업하고, 변경안과 테스트 근거를 한곳에서 확인하세요.
                     </p>
                     <div class="row">
                       <button id="choose" class="primary">
@@ -237,7 +239,7 @@
                   </div>
                 </section>
                 <div class="tools">
-                  <span class="dot" id="ptyDot"></span><strong>Claude Code</strong
+                  <span class="dot" id="ptyDot"></span><strong id="terminalProvider">Claude Code</strong
                   ><span class="muted mono" id="via"></span>
                   <div class="space"></div>
                   <button class="tiny" id="copy" title="선택한 터미널 텍스트 복사">
@@ -253,7 +255,7 @@
                   <h2 id="runTitle">핵심 세션</h2>
                   <p id="runText"></p>
                   <div class="row">
-                    <button class="primary" id="start">새 세션 시작</button
+                    <button id="changeProvider"><i data-i="cycle"></i>구독 선택</button><button class="primary" id="start">새 세션 시작</button
                     ><button id="resume">최근 세션 이어가기</button>
                   </div>
                   <div class="row">
@@ -265,11 +267,11 @@
                 </div>
                 <div id="prompt" hidden>
                   <span>❯</span
-                  ><input
+                  ><textarea rows="1" maxlength="32000"
                     id="demoInput"
                     placeholder="예시 명령 입력  ·  /help"
                     autocomplete="off"
-                  /><button id="demoSubmit" class="icon" title="예시 명령 실행">
+                  ></textarea><button id="demoSubmit" class="icon" title="예시 명령 실행">
                     <i data-i="arrow"></i>
                   </button>
                 </div>
@@ -406,7 +408,7 @@
       ><button id="returnInfo" hidden></button><span id="signal"><b class="dot"></b> 로컬</span
       ><span id="signalText"></span>
       <div class="space"></div>
-      <span id="cli"></span><span class="mono">Weave 0.11.0</span>
+      <span id="cli"></span><span class="mono">Weave 0.12.0</span>
     </footer>
     <dialog id="dialog">
       <div class="dialog-title">
@@ -433,6 +435,7 @@
     <script src="runway.js"></script>
     <script src="adapt.js"></script>
     <script src="app.js"></script>
+    <script src="subscriptions.js"></script>
     <script src="learning.js"></script>
     <script src="autopilot.js"></script>
     <script src="criteria-ui.js"></script>

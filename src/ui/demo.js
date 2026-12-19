@@ -19,6 +19,9 @@ window.makeExample = (index = 0) => {
     ['Stop', '', 2],
   ];
   const state = {
+    provider: 'claude',
+    otherSession: false,
+    account: { state: 'connected', plan: 'Plus · 예시' },
     ...WeaveChecks.initial(),
     learning: WeaveAdapt.empty(),
     name: 'ledger-api',
@@ -106,6 +109,7 @@ window.makeExample = (index = 0) => {
   ];
   const info = {
     claude: true,
+    codex: true,
     node: true,
     pwsh: true,
     git: true,
@@ -168,7 +172,8 @@ window.makeExample = (index = 0) => {
       emit();
     },
     note: (m) => push('Note', m),
-    start() {
+    start({ resume } = {}) {
+      if (!resume) state.session = state.provider + '-demo-' + index;
       state.active = true;
       state.seen = true;
       state.phase = 'ready';
@@ -635,6 +640,9 @@ window.makeExample = (index = 0) => {
     Object.assign(state, WeaveChecks.initial(), { testPanel: null, testMatch: '' });
     state.tasks = [];
     state.criteria = [];
+    alt = { session: null, helpers: [], learning: WeaveAdapt.empty() };
+    state.otherSession = false;
+    state.provider = 'claude';
     api.screen = '';
     return resetAll();
   };
@@ -704,8 +712,33 @@ window.makeExample = (index = 0) => {
     api.screen = (api.screen + s).slice(-150000);
     display?.(s);
   };
+  let alt = { session: null, helpers: [], learning: WeaveAdapt.empty() };
+  api.provider = async (provider) => {
+    if (provider === state.provider) return;
+    if (state.active) throw Error('먼저 세션을 종료하세요.');
+    const { session, helpers, learning } = state;
+    Object.assign(state, alt, { provider, otherSession: !!session, seen: false });
+    alt = { session, helpers, learning };
+    api.screen = '';
+    emit();
+  };
+  api.refreshAccount = async () => emit();
+  api.codexSend = async ({ message }) => {
+    if (!state.active || state.provider !== 'codex') return;
+    push('UserPromptSubmit');
+    api.write('\r\n❯ ' + message.replace(/[\x00-\x1f\x7f-\x9f]/g, ' ') + '\r\n');
+    push('PostToolUse', '', 'PowerShell');
+    api.write(
+      '● PowerShell(npm test)\r\n  PASS · 예시 테스트를 확인했습니다. 실제 요청은 전송하지 않았습니다.\r\n'
+    );
+    push('Stop');
+  };
   const trace = api.trace;
   api.trace = async (play, repair) => {
+    if (state.provider === 'codex')
+      return api.write(
+        'Codex · ChatGPT Plus · 오프라인 예시\r\n❯ 지금 남은 검증은?\r\n● PowerShell(npm test)\r\n  PASS  8건 통과\r\n● 병렬 요청의 중복 승인을 확인했습니다. 운영 환경 검증은 남아 있습니다.\r\n'
+      );
     if (play && !repair) api.screen = '';
     return trace(play, repair);
   };

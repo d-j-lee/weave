@@ -154,7 +154,7 @@ const workUI = (() => {
     return b;
   }
   function status(p) {
-    const t = node('span', 'workStatus', p.label);
+    const t = node('span', 'workStatus', (p.provider === 'codex' ? 'Codex · ' : '') + p.label);
     t.dataset.rank = p.rank;
     t.prepend(node('b'));
     return t;
@@ -537,6 +537,7 @@ const workUI = (() => {
         ['copy', '작업 인계문 작성', handoff],
         ['pulse', '작업 요약', () => go('monitor'), 'Alt 5'],
         ...(!api.secondary ? [['route', '위임 검토', () => go('board'), 'Alt 0']] : []),
+        ['cycle', '구독과 사용량', subscriptions.open],
         ['review', '독립 검토 요청', newHelper],
         ['bolt', 'AI 브리핑 요청', () => monitor.briefDialog(false)],
         ['settings', '개입 설정', monitor.settingsDialog],

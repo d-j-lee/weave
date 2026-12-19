@@ -64,9 +64,20 @@ const flightUI = (() => {
     ][step];
     const view = R.project(
       {
+        provider: state.provider,
         windows: {
-          five_hour: { used: a, reset: now + end * 60000, at: now },
-          seven_day: { used: b, reset: now + 26 * 3600000, at: now },
+          five_hour: {
+            used: isCodex() && !step ? 19 : a,
+            minutes: 300,
+            reset: now + end * 60000,
+            at: now,
+          },
+          seven_day: {
+            used: isCodex() && !step ? 38 : b,
+            minutes: 10080,
+            reset: now + 26 * 3600000,
+            at: now,
+          },
         },
       },
       cfg.reserve,
@@ -226,7 +237,11 @@ const flightUI = (() => {
         'flightTitle',
         node('h3', '', '구독 한도'),
         flex(),
-        node('small', '', example ? '시뮬레이션' : '상태 표시줄 기준')
+        node(
+          'small',
+          '',
+          example ? '시뮬레이션' : isCodex() ? 'Codex 구독 조회' : '상태 표시줄 기준'
+        )
       ),
       meters,
       cue,
@@ -235,7 +250,7 @@ const flightUI = (() => {
       node(
         'p',
         'flightFoot',
-        '5시간 / 7일 한도에서 쓸 것으로 예상한 비율입니다. 미반영 요청은 잔여량에서 미리 뺍니다. 실제 소모량과 다를 수 있습니다.'
+        '표시한 구간에서 쓸 것으로 예상한 비율입니다. 미반영 요청은 잔여량에서 미리 뺍니다. 실제 소모량과 다를 수 있습니다.'
       ),
       status
     );
@@ -314,6 +329,9 @@ const flightUI = (() => {
                 current.view.rows.map((x, i) => [R.keys[i], x.at ? x : undefined])
               ),
               limited: current.view.level === 'limited',
+              provider: state.provider,
+              single: current.view.rows.length === 1,
+              unverified: current.view.unverified,
               pending: current.view.rows.map((x) => x.pending || 0),
               peak: current.view.actions
                 .find((a) => a.kind === 'short')
@@ -369,6 +387,7 @@ const flightUI = (() => {
       );
       choices.replaceChildren();
       for (const a of view.actions) {
+        if (isCodex() && !['normal', 'short'].includes(a.kind)) continue;
         choices.append(
           row(
             'flightChoice',
@@ -385,21 +404,23 @@ const flightUI = (() => {
         : !current.enabled
           ? '다음 연결 시 Hooks와 구독 한도 보호를 켜세요.'
           : !state.seen
-            ? 'Hooks 연결 대기'
-            : !state.goal
-              ? '목표를 먼저 설정하세요.'
-              : state.phase === 'approval'
-                ? '권한 확인 대기'
-                : state.armed || state.coach?.remaining
-                  ? '브리핑 또는 편집 후 검토 예약을 먼저 해제하세요.'
-                  : (state.coach?.override || state.coach?.global)?.mode === 'watch'
-                    ? '개입 설정이 관찰 전용입니다.'
-                    : hold ||
-                      (!WeaveChecks.budget(state).left
-                        ? '프로젝트 자동 호출 한도 소진'
-                        : !['normal', 'short'].includes(view.level)
-                          ? view.why
-                          : '');
+            ? '세션 연결 대기'
+            : isCodex() && state.phase !== 'ready'
+              ? 'Codex 응답 대기'
+              : !state.goal
+                ? '목표를 먼저 설정하세요.'
+                : state.phase === 'approval'
+                  ? '권한 확인 대기'
+                  : state.armed || state.coach?.remaining
+                    ? '브리핑 또는 편집 후 검토 예약을 먼저 해제하세요.'
+                    : (state.coach?.override || state.coach?.global)?.mode === 'watch'
+                      ? '개입 설정이 관찰 전용입니다.'
+                      : hold ||
+                        (!WeaveChecks.budget(state).left
+                          ? '프로젝트 자동 호출 한도 소진'
+                          : !['normal', 'short'].includes(view.level)
+                            ? view.why
+                            : '');
       submit.disabled = !example && (!!why || liveState.armed || !direction.value.trim());
       status.textContent = example
         ? '예시에서는 실제 권한과 완료 기준을 제외하고 한도 판단만 실험합니다.'

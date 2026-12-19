@@ -27,19 +27,28 @@ function size({ cols, rows }) {
 // Search only absolute PATH entries. Do not let the target repository shadow executables.
 function locate(name) {
   const dirs = (process.env.PATH || '').split(path.delimiter);
-  if (name === 'claude') dirs.push(path.join(require('node:os').homedir(), '.local', 'bin'));
+  if (name === 'claude' || name === 'codex')
+    dirs.push(path.join(require('node:os').homedir(), '.local', 'bin'));
   for (let item of dirs) {
     item = item.replace(/^"|"$/g, '');
     if (!path.isAbsolute(item)) continue;
-    const p = path.join(item, name + (process.platform === 'win32' ? '.exe' : ''));
-    try {
-      if (fs.statSync(p).isFile()) return p;
-    } catch {}
+    const paths = [path.join(item, name + (process.platform === 'win32' ? '.exe' : ''))];
+    if (name === 'codex' && process.platform === 'win32') {
+      const npm = path.join(item, 'node_modules', '@openai');
+      for (const prefix of [npm, path.join(npm, 'codex', 'node_modules', '@openai')]) {
+        const vendor = path.join(prefix, 'codex-win32-x64', 'vendor', 'x86_64-pc-windows-msvc');
+        paths.push(path.join(vendor, 'codex', 'codex.exe'), path.join(vendor, 'bin', 'codex.exe'));
+      }
+    }
+    for (const p of paths)
+      try {
+        if (fs.statSync(p).isFile()) return p;
+      } catch {}
   }
   return null;
 }
 function binaries() {
-  return Object.fromEntries(['claude', 'pwsh', 'node', 'git'].map((k) => [k, locate(k)]));
+  return Object.fromEntries(['claude', 'codex', 'pwsh', 'node', 'git'].map((k) => [k, locate(k)]));
 }
 async function capabilities(bin) {
   if (!bin.claude) return { version: null, review: false, hooks: false };

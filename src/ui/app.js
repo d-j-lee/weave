@@ -147,7 +147,8 @@ function edit(type) {
 }
 function checks() {
   return [
-    ['Claude Code', info.claude ? info.version || '발견됨' : '설치 필요', info.claude],
+    ['Claude Code', info.claude ? info.version || '발견됨' : '선택 설치', info.claude],
+    ['Codex · ChatGPT', info.codex ? 'CLI 발견됨' : '선택 설치', info.codex],
     ['PowerShell 7', info.pwsh ? '사용 가능' : '선택 사항', info.pwsh],
     ['Node.js · Hooks', info.hooks ? '사용 가능' : '연결 확인 필요', info.hooks],
     ['Git', info.git ? '사용 가능' : '선택 사항', info.git],
@@ -200,6 +201,7 @@ function settings() {
     actions.push(
       button('로컬 기록 삭제', async () => {
         if (await api.forget()) {
+          subscriptions.clearDrafts();
           term.reset();
           switchTab('term');
           $('dialog').close();
@@ -215,7 +217,7 @@ function settings() {
         '',
         example
           ? '예시 모드입니다. 재시작하면 모든 예시가 초기화됩니다.'
-          : 'Windows x64 · 실제 권한 요청은 Claude Code 터미널에서 확인하세요.'
+          : 'Windows x64 · Claude Code는 터미널, Codex는 확인 창에서 추가 권한을 요청합니다.'
       ),
       ...checks(),
       node(
@@ -230,6 +232,7 @@ function settings() {
   );
 }
 function newHelper(seed) {
+  if (isCodex()) return subscriptions.open();
   if (!info.review) return settings();
   const select = node('select'),
     a = node('textarea');
@@ -417,7 +420,7 @@ function eventRow(e, long = false) {
     track = node('div', 'track ' + (tone || ''));
   track.append(icon(key));
   const line = node('div');
-  line.append(node('b', '', title));
+  line.append(node('b', '', (e.provider === 'codex' ? 'Codex · ' : '') + title));
   const msg =
     e.message ||
     [
@@ -489,6 +492,8 @@ on('olderLog', () => {
   log();
 });
 function handoff() {
+  const owner = api,
+    session = state.session;
   const input = node('textarea');
   input.rows = 14;
   input.setAttribute('aria-label', '인계문 초안');
@@ -523,6 +528,27 @@ function handoff() {
         },
         'primary'
       ),
+      ...(isCodex() && state.active && state.phase === 'ready'
+        ? [
+            button('Codex 입력창에 넣기', () => {
+              if (
+                owner !== api ||
+                !isCodex() ||
+                state.session !== session ||
+                state.phase !== 'ready'
+              )
+                throw Error('세션이 바뀌었습니다. 인계문을 다시 확인하세요.');
+              if ($('demoInput').value.trim()) throw Error('작성 중인 입력을 먼저 정리하세요.');
+              const value = input.value.trim();
+              if (!value || value.length > 32000) throw Error('인계문을 1~32,000자로 작성하세요.');
+              $('demoInput').value = value;
+              $('dialog').close();
+              switchTab('term');
+              $('demoInput').focus();
+              resize();
+            }),
+          ]
+        : []),
     ]
   );
 }
@@ -538,7 +564,8 @@ function showAgents() {
     : '편집 턴마다 검토 · 읽기 전용';
   const capped = !WeaveChecks.budget(state).left;
   $('arm').disabled =
-    !state.armed && (capped || !!api.secondary || !state.active || !state.seen || !info.review);
+    !state.armed &&
+    (capped || !!api.secondary || isCodex() || !state.active || !state.seen || !info.review);
   if (capped) $('armHint').textContent = '자동 호출 한도 소진';
 }
 function sync(s) {
@@ -546,7 +573,8 @@ function sync(s) {
   const last = state;
   const restore = anchorPage();
   state = s;
-  if (!last || last.seq > s.seq || s.active) $('term').classList.remove('ended');
+  if (!last || last.provider !== s.provider || last.seq > s.seq || s.active)
+    $('term').classList.remove('ended');
   else if (last.active) $('term').classList.add('ended');
   workspace.classList.toggle('before-session', !s.active && !$('term').classList.contains('ended'));
   learningUI.sync();
@@ -561,7 +589,7 @@ function sync(s) {
   $('problem').textContent = s.problem || '';
   show($('problem'), !!s.problem);
 
-  if (term) term.options.disableStdin = example || !s.active;
+  if (term) term.options.disableStdin = example || isCodex() || !s.active;
 
   show($('launch'), !s.active);
   show($('stop'), s.active);
@@ -598,6 +626,7 @@ function sync(s) {
       ? 'pwsh · ConPTY'
       : 'ConPTY';
   if ($('term').classList.contains('ended')) $('via').textContent = '종료한 세션 · 읽기 전용';
+  subscriptions.sync(last);
   showAgents();
 
   if (!last || last.seq > s.seq) logLimit = 12;
@@ -879,7 +908,7 @@ function switchTab(t, requested) {
     if (t === 'web' && !$('dialog').open) safe(() => api.reveal?.(bounds()))();
     if (t === 'term') {
       if (!state.active) $('start').focus({ preventScroll: true });
-      else if (example) $('demoInput').focus({ preventScroll: true });
+      else if (example || isCodex()) $('demoInput').focus({ preventScroll: true });
       else term?.focus();
     }
   });
@@ -973,7 +1002,7 @@ function openTerm() {
   term.loadAddon(fit);
   term.open($('console'));
   term.onData((s) => {
-    if (state.active && !example) api.input(s);
+    if (state.active && !example && !isCodex()) api.input(s);
   });
   term.attachCustomKeyEventHandler((e) => {
     if (e.ctrlKey && e.shiftKey && e.code === 'KeyP') return false;
@@ -1057,7 +1086,8 @@ async function begin(resume) {
       rows: term.rows,
     });
     if (example) api.trace(false);
-    term.focus();
+    if (isCodex()) $('demoInput').focus();
+    else term.focus();
   } finally {
     show($('launch'), !state.active);
     loading = false;
@@ -1175,14 +1205,28 @@ on('go', () =>
 );
 on('back', () => api.previous?.());
 on('reload', () => api.refresh?.());
-on('demoSubmit', () => {
-  const input = $('demoInput');
-  if (input.value.trim()) api.input(input.value);
-  input.value = '';
-  input.focus();
+on('demoSubmit', async () => {
+  const input = $('demoInput'),
+    message = input.value,
+    owner = api;
+  if (!message.trim()) return;
+  if (isCodex()) await api.codexSend({ session: state.session, message });
+  else if (example) api.input(message);
+  if (owner === api && message === input.value) {
+    input.value = '';
+    input.focus();
+  }
 });
 $('demoInput').onkeydown = (e) => {
-  if (e.key === 'Enter' && !e.isComposing) $('demoSubmit').click();
+  if (e.isComposing || e.keyCode === 229) return;
+  if (e.key === 'Escape' && isCodex()) {
+    e.preventDefault();
+    api.input('\x1b');
+  }
+  if (e.key === 'Enter' && !e.shiftKey) {
+    e.preventDefault();
+    $('demoSubmit').click();
+  }
 };
 $('url').onkeydown = (e) => {
   if (e.key === 'Enter') $('go').click();

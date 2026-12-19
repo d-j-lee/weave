@@ -6,6 +6,10 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { randomBytes, createHmac } = require('node:crypto');
 const { promisify } = require('node:util');
+// The folder picker uses fs.realpathSync. Its async counterpart also walks
+// links while preserving Windows 8.3 names. fs.promises.realpath expands
+// those names, which is useful for identity but not for detecting links.
+const walkLinks = promisify(require('node:fs').realpath);
 const exec = promisify(require('node:child_process').execFile);
 const { check } = require('./policy.cjs');
 const salt = randomBytes(32);
@@ -25,7 +29,7 @@ function local(dir) {
 }
 async function canonical(dir) {
   check(local(dir), badRoot);
-  const real = await fs.realpath(dir).catch(() => null);
+  const real = await walkLinks(dir).catch(() => null);
   check(local(real) && path.relative(dir, real) === '', badRoot);
   return real;
 }
@@ -33,7 +37,9 @@ async function identity(dir) {
   const real = await canonical(dir);
   const info = await fs.stat(real, { bigint: true }).catch(() => null);
   check(info?.isDirectory(), badRoot);
-  const key = process.platform === 'win32' ? real.toLowerCase() : real;
+  const native = await fs.realpath(real).catch(() => null);
+  check(local(native), badRoot);
+  const key = process.platform === 'win32' ? native.toLowerCase() : native;
   return createHmac('sha256', salt)
     .update(JSON.stringify([key, String(info.dev), String(info.ino)]))
     .digest('hex');
@@ -120,7 +126,8 @@ async function inspect(exe, cwd) {
     lines.length === 6 &&
       lines[5] === '' &&
       local(top) &&
-      path.relative(top, root) === '' &&
+      (path.relative(top, root) === '' ||
+        (process.platform === 'win32' && (await identity(top)) === (await identity(root)))) &&
       local(gitDir) &&
       oid.test(head) &&
       !invisible.test(ref) &&

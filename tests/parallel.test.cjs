@@ -191,6 +191,22 @@ test('reject empty, nested and unrelated projects and invalid names without repo
   await assert.rejects(inspect(null, root), /Git/);
 });
 
+test('reject a redirected root but accept both lexical and native spellings of a local folder', async (t) => {
+  const root = setup(t);
+  const native = fs.realpathSync.native(root);
+  assert.deepEqual(await inspect(exe, root), await inspect(exe, native));
+  const redirected = path.join(path.dirname(root), 'redirected');
+  fs.symlinkSync(root, redirected, process.platform === 'win32' ? 'junction' : 'dir');
+  const { locate } = require('../src/core/projects.cjs');
+  const slot = { ws: { cwd: root } };
+  assert.equal(locate(native, [slot]), slot);
+  assert.equal(locate(redirected, [slot]), slot);
+  assert.throws(() => locate(path.join(redirected, '.git'), [slot]), /상위/);
+  await assert.rejects(prepare(exe, redirected), /최상위/);
+  await assert.rejects(compare(exe, root, redirected), /최상위/);
+  assert.deepEqual(run(root, 'branch', '--format=%(refname:short)'), 'main');
+});
+
 test('over-budget path reports do not silently produce a partial or empty comparison', async (t) => {
   const root = setup(t);
   const { cwd } = await create(exe, await prepare(exe, root));

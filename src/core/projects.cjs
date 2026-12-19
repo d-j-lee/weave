@@ -2,15 +2,36 @@
 const path = require('node:path');
 const { check } = require('./policy.cjs');
 const { limit } = require('./worklist.js');
+// Preserve the journal key chosen when opening the project. Use the native
+// spelling too so a short DOS path cannot create a second owner for a folder.
+function physical(dir, paths) {
+  if (paths !== path) return dir;
+  try {
+    return require('node:fs').realpathSync.native(dir);
+  } catch {
+    // A proposed sibling does not exist yet. It is checked again after creation.
+    return dir;
+  }
+}
 function locate(cwd, slots, paths = path) {
   const same = slots.find((s) => paths.relative(s.ws.cwd, cwd) === '');
   if (same) return same;
+  const resolved = physical(cwd, paths);
+  const opened = slots.map((slot) => ({ slot, dir: physical(slot.ws.cwd, paths) }));
+  const alias = opened.find(({ dir }) => paths.relative(dir, resolved) === '');
+  if (alias) return alias.slot;
   const within = (root, dir) => {
     const rel = paths.relative(root, dir);
     return rel !== '..' && !rel.startsWith('..' + paths.sep) && !paths.isAbsolute(rel);
   };
   check(
-    !slots.some((s) => within(s.ws.cwd, cwd) || within(cwd, s.ws.cwd)),
+    !opened.some(
+      ({ slot, dir }) =>
+        within(slot.ws.cwd, cwd) ||
+        within(cwd, slot.ws.cwd) ||
+        within(dir, resolved) ||
+        within(resolved, dir)
+    ),
     '열려 있는 프로젝트의 상위·하위 폴더입니다. 서로 다른 작업 폴더를 선택하세요.'
   );
   check(

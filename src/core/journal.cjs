@@ -33,6 +33,7 @@ const initial = () => ({
   events: [],
   tasks: [],
   criteria: [],
+  learning: require('./adapt.js').empty(),
   ...O.initial(),
 });
 function cleanEvent(e) {
@@ -76,6 +77,7 @@ class Journal {
         goal: d.goal.slice(0, 300),
         tasks: require('./worklist.js').restore(d.tasks),
         criteria: C.restore(d.criteria, d.seq),
+        learning: require('./adapt.js').restore(d.learning),
         ...O.restore(d),
         events: d.events
           .slice(-300)
@@ -91,13 +93,19 @@ class Journal {
   }
   set(patch) {
     const data = { ...this.data, ...patch };
+    // Remove expired observations on the next journal write, even with learning paused.
+    const A = require('./adapt.js'),
+      now = Date.now();
+    if (data.learning && A.keys.some((k) => data.learning.rows[k].some((r) => now - r.t >= A.age)))
+      data.learning = A.restore(data.learning, now);
     const tmp = this.file + '.tmp';
     fs.writeFileSync(tmp, JSON.stringify(data), { mode: 0o600 });
     fs.renameSync(tmp, this.file);
     this.data = data;
   }
-  add(event) {
-    this.set(next(this.data, event));
+  add(event, learning) {
+    const data = next(this.data, event);
+    this.set(learning ? { ...data, learning } : data);
   }
   clear() {
     fs.rmSync(this.file, { force: true });

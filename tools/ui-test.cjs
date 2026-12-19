@@ -172,6 +172,23 @@ app.once('browser-window-created', (_, win) => {
       await click('#actions .primary');
       await until("document.querySelector('#validation').innerText.includes('실패 · 3/5')");
       assert.equal((await js('desk.init()')).state.checks[0].result.code, 1);
+      const learning = (await js('desk.init()')).state.learning;
+      assert.equal(learning.rows.check.length, 1);
+      assert.equal(learning.rows.check[0].a, 1);
+      assert(!JSON.stringify(learning).includes('once.test.cjs'));
+      assert(await js("desk.learn({op:'simulate',key:'cost',high:true}).then(()=>false,()=>true)"));
+      await click('#learning');
+      await click('#learnPanel [data-key=check]');
+      await until("document.querySelector('.learnItem[aria-pressed=true]').dataset.key==='check'");
+      await click('#learnToggle');
+      await until("state.learning.muted.includes('check')");
+      await click('#learnToggle');
+      await until("!state.learning.muted.includes('check')");
+      await click('#close');
+      assert.equal((await js('desk.init()')).state.checks[0].result.code, 1);
+      console.log(
+        'PASS actual test evidence, project learning through sandboxed IPC and synthetic data rejection'
+      );
       await click('.fullResult');
       await click('.ackValidation');
       await until("!document.querySelector('#dialog').open");
@@ -527,6 +544,7 @@ app.once('browser-window-created', (_, win) => {
       await click('#actions button:last-child');
       await until("!document.querySelector('#timeline').innerText.includes('한글 판단 기록')");
       assert.equal((await js('desk.init()')).state.criteria.length, 0);
+      assert.equal((await js('desk.init()')).state.learning.rows.check.length, 0);
       console.log('PASS local IPC, project open, literal text, journal, URL rejection and purge');
       await click('#health');
       await click('#actions button:first-child');

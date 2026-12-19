@@ -81,7 +81,7 @@
     cycles: 1,
     days: 1,
   });
-  function project(data = {}, reserve = 15, now = Date.now()) {
+  function project(data = {}, reserve = 15, now = Date.now(), learned) {
     const rows = keys.map((k, i) => {
       const x = data.windows?.[k];
       const label = labels[i];
@@ -92,7 +92,11 @@
       return { label, status, ...x, pending, left: Math.max(0, 100 - x.used - pending) };
     });
     const cost = (kind, i) =>
-      Math.max(costs[kind][i], kind === 'normal' || kind === 'short' ? data.peak?.[i] || 0 : 0);
+      Math.max(
+        costs[kind][i],
+        kind === 'normal' && valid(learned?.[i]) ? learned[i] : 0,
+        kind === 'normal' || kind === 'short' ? data.peak?.[i] || 0 : 0
+      );
     const press = rows.filter(
       (x, i) => x.left !== undefined && x.left <= reserve + cost('short', i)
     );

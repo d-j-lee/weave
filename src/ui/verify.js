@@ -385,6 +385,19 @@ const verification = (() => {
     }
     filter.oninput = render;
     entry.onchange = render;
+    const suggestion = WeaveAdapt.recommendTest(state, targets);
+    const recommend = suggestion
+      ? button(
+          '학습 제안 · 실패 또는 누락 ' + suggestion.count + '건 · ' + suggestion.entry,
+          () => {
+            if (WeaveAdapt.recommendTest(state, targets)?.entry !== suggestion.entry)
+              throw Error('제안이 바뀌었습니다. 검증 범위를 다시 확인하세요.');
+            entry.value = suggestion.entry;
+            render();
+          },
+          'tiny learnTest'
+        )
+      : null;
     render();
     box.append(
       node(
@@ -402,6 +415,7 @@ const verification = (() => {
           : 'Node.js 24 · 외부 패키지 없는 테스트 · 실행당 20초 · 별도 임시 폴더'
       ),
       entry,
+      ...(recommend ? [recommend] : []),
       filter,
       list,
       hint,

@@ -20,6 +20,7 @@ window.makeExample = (index = 0) => {
   ];
   const state = {
     ...WeaveChecks.initial(),
+    learning: WeaveAdapt.empty(),
     name: 'ledger-api',
     cwd: 'D:\\work\\ledger-api',
     active: true,
@@ -58,6 +59,33 @@ window.makeExample = (index = 0) => {
     session: 'example',
     armed: false,
   };
+  // Replayed observations use the same rolling estimator as the native app.
+  if (index === 0) {
+    const A = WeaveAdapt;
+    const samples = [];
+    const seed = (k, values, b) =>
+      values.forEach((a, i) =>
+        samples.push([k, 'seed' + i, a, b, start - (values.length - i) * 1200000])
+      );
+    seed('cost', [11, 14, 10, 13, 15, 12, 14, 13], 1);
+    seed('check', [1, 0, 1, 1, 1, 0]);
+    seed('role', [1, 0, 1], 'test');
+    ['direct-0', 'look-1', 'direct-0', 'look-1', 'direct-1', 'look-1'].forEach((v, i) =>
+      samples.push([
+        'flow',
+        'seed' + i,
+        1,
+        'Bash-' + v,
+        start - (i < 3 ? 8 - i * 2 : 6 - i) * 1200000,
+        'ES',
+      ])
+    );
+    for (const i of [9, 7, 5])
+      samples.push(['flow', 'safe' + i, 0, undefined, start - i * 1200000, 'RE']);
+    seed('view', [1, 0]);
+    for (const sample of samples.sort((x, y) => x[4] - y[4]))
+      state.learning = A.record(state.learning, ...sample);
+  }
   const changes = [
     [
       ' M',
@@ -99,6 +127,25 @@ window.makeExample = (index = 0) => {
     emit();
   }
   const api = {
+    learn: async (cmd) => {
+      if (cmd.op === 'simulate') {
+        const cases = {
+          cost: [cmd.high ? 14 : 5, 1],
+          check: [+cmd.high],
+          flow: [+cmd.high],
+          view: [+cmd.high],
+          role: [+cmd.high, 'test'],
+        };
+        state.learning = WeaveAdapt.record(
+          state.learning,
+          cmd.key,
+          'ex' + state.learning.revision,
+          ...cases[cmd.key]
+        );
+      } else state.learning = WeaveAdapt.edit(state.learning, cmd, state);
+      emit();
+      return true;
+    },
     init: async () => ({ info, state: structuredClone(state) }),
     onstate: (f) => (api.cb = f),
 
@@ -173,6 +220,7 @@ window.makeExample = (index = 0) => {
       }
     },
     forget() {
+      state.learning = WeaveAdapt.empty();
       state.helpers = [];
       state.goal = '';
       state.read = 0;
@@ -546,6 +594,7 @@ window.makeExample = (index = 0) => {
     emit();
   };
   api.testEvent = (record, panel, kind) => {
+    if (kind === 'CheckFinished') state.learning = WeaveAdapt.testResult(state.learning, record);
     state.checks = [record, ...state.checks.filter((x) => x.id !== record.id)].slice(0, 8);
     state.testPanel = panel;
     state.testMatch = record.result ? (record.runId ? 'original' : 'target') : '';

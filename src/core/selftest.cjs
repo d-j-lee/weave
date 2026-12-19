@@ -188,7 +188,7 @@ async function pilotProbe(git, node, cipher) {
 }
 async function selfTest(bin, cap, cipher) {
   const report = [
-    'Weave 0.10.0 / ' + process.platform + ' ' + process.arch + ' ' + os.release(),
+    'Weave 0.11.0 / ' + process.platform + ' ' + process.arch + ' ' + os.release(),
     cap.version || 'Claude Code 버전 미확인',
   ];
   for (const [name, t] of [

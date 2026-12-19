@@ -247,6 +247,10 @@ const monitor = (() => {
       actionView = 'local';
       resetList();
     }
+    if ((!last || cleared || !last.active) && state.active && learningUI.profile().applied.view) {
+      essential = true;
+      $('essential').setAttribute('aria-pressed', 'true');
+    }
     if (last && state.seq !== last.seq && state.events.at(-1)?.kind === 'Stop' && !paused && term) {
       const ticket = version;
       setTimeout(() => {
@@ -624,6 +628,11 @@ const monitor = (() => {
     const next = !essential;
     resetList();
     essential = next;
+    const prompt = state.events.findLast(
+      (e) => !e.nested && ['Started', 'SessionStart', 'UserPromptSubmit'].includes(e.kind)
+    );
+    if (state.active && prompt && state.learning?.mode !== 'off')
+      safe(() => api.learn({ op: 'view', seq: prompt.seq, compact: next }))();
     opened.clear();
     $('essential').setAttribute('aria-pressed', String(essential));
     refresh(true);
@@ -919,6 +928,8 @@ const monitor = (() => {
     const follow = state.helpers.find((h) => h.id === r?.helper);
     const usage = state.flight?.enabled ? state.flight.view : null;
     const hash = JSON.stringify([
+      state.learning?.revision,
+      state.learnedRisk,
       usage?.level,
       usage?.actions,
       state.flight?.armed,
@@ -974,6 +985,17 @@ const monitor = (() => {
         : node('div', 'briefOrigin', focus.origin + (example ? ' · 예시' : ''));
     source.append(action('개입 상태', explainAutomation, 'explainAutomation', 'sliders'));
     body.append(source);
+    if (state.learnedRisk && !focus.locked && pol.mode !== 'watch' && !a.hold) {
+      const hit = state.learnedRisk;
+      const warning = action(
+        hit.name + ' 이후 실패 반복 · 다음 호출 전 대상 확인',
+        () => learningUI.open('flow'),
+        'learnAlert',
+        'pulse'
+      );
+      warning.title = '이전 기록에서 발견한 단서입니다. 현재 실패를 뜻하지 않습니다.';
+      body.append(warning);
+    }
     if (state.checks?.length && !focus.locked) body.append(verification.signal());
     if (fixed)
       body.append(
@@ -1046,6 +1068,8 @@ const monitor = (() => {
           action('다음 행동 선택', () => studio.options(!!ai), 'choiceAction', 'right')
         );
     }
+    if (!focus.locked && pol.mode !== 'watch' && !a.hold && learningUI.profile().guide)
+      body.append(learningUI.suggestion());
     if (state.active || focus.overview.some((v) => Number(v.amount) > 0))
       body.append(studio.intervention(focus));
     const current = el(

@@ -23,6 +23,9 @@ let diagnosing = false,
 const meter = new (require('./core/meter.cjs').Meter)();
 const origin = 'weave://desk/';
 const assets = {
+  '/adapt.js': ['core/adapt.js', 'text/javascript'],
+  '/learning.js': ['ui/learning.js', 'text/javascript'],
+  '/learning.css': ['ui/learning.css', 'text/css'],
   '/runway.js': ['core/runway.js', 'text/javascript'],
   '/autopilot.js': ['ui/autopilot.js', 'text/javascript'],
   '/autopilot.css': ['ui/autopilot.css', 'text/css'],
@@ -345,6 +348,19 @@ async function handle(slot, key, arg) {
   }
   check(ws, '먼저 프로젝트를 여세요.');
   switch (key) {
+    case 'learn': {
+      if (
+        arg?.op === 'reset' &&
+        !confirm(
+          '프로젝트 학습 기록을 지울까요?',
+          ws.cwd +
+            '\n\n학습에 쓰인 관측과 평가를 삭제하고 자동 진행을 해제합니다. 작업 기록, 검증 결과와 프로젝트 한도는 유지합니다.',
+          '학습 기록 삭제'
+        )
+      )
+        return false;
+      return ws.experience.command(arg);
+    }
     case 'autopilot': {
       if (arg === false) {
         ws.flight.cancel('사용자가 자동 진행을 해제했습니다.');
@@ -705,10 +721,11 @@ async function handle(slot, key, arg) {
       if (
         confirm(
           '이 프로젝트의 Weave 기록을 삭제할까요?',
-          '목표, 완료 기준과 근거, 검증 기록, 진행 지점, 한도, 복구본, 할 일, 암호화한 변경안, 메모, 최근 세션 연결이 사라집니다. Claude Code 자체 기록과 코드는 유지됩니다.',
+          '목표, 완료 기준과 근거, 검증 및 학습 기록, 진행 지점, 한도, 복구본, 할 일, 암호화한 변경안, 메모, 최근 세션 연결이 사라집니다. Claude Code 자체 기록과 코드는 유지됩니다.',
           '삭제'
         )
       ) {
+        ws.experience.clear();
         ws.flight.forget();
         ws.recovery.remove();
         ws.journal.clear();

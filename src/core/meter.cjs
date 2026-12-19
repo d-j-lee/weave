@@ -10,6 +10,7 @@ class Meter {
     this.limited = false;
     this.listeners = new Set();
     this.waking = null;
+    this.spent = 0;
   }
   notify() {
     for (const fn of this.listeners) fn();
@@ -52,11 +53,11 @@ class Meter {
     this.retryAfter = blocked.length ? Math.max(...blocked.map((x) => x.reset)) : now + 10 * 60000;
     this.notify();
   }
-  view(reserve, now = Date.now()) {
-    return R.project(this, reserve, now);
+  view(reserve, now = Date.now(), learned) {
+    return R.project(this, reserve, now, learned);
   }
-  take(kind, reserve, now = Date.now()) {
-    const v = this.view(reserve, now);
+  take(kind, reserve, now = Date.now(), learned) {
+    const v = this.view(reserve, now, learned);
     const choice = v.actions.find((a) => a.kind === kind);
     check(
       choice?.ok,
@@ -64,6 +65,7 @@ class Meter {
         ? '이 작업은 안전 여유를 넘을 수 있습니다. 구독 한도를 확인하세요.'
         : v.why
     );
+    this.spent++;
     choice.estimate.forEach((x, i) => (this.pending[i] += x));
     this.notify();
   }

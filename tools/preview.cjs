@@ -4,6 +4,9 @@ const fs = require('node:fs'),
 const root = path.resolve(__dirname, '..');
 const read = (f) => fs.readFileSync(path.join(root, f), 'utf8');
 const map = {
+  'adapt.js': 'src/core/adapt.js',
+  'learning.js': 'src/ui/learning.js',
+  'learning.css': 'src/ui/learning.css',
   'runway.js': 'src/core/runway.js',
   'autopilot.js': 'src/ui/autopilot.js',
   'autopilot.css': 'src/ui/autopilot.css',

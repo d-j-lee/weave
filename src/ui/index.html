@@ -17,6 +17,7 @@
     <link rel="stylesheet" href="verify.css" />
     <link rel="stylesheet" href="workspace.css" />
     <link rel="stylesheet" href="autopilot.css" />
+    <link rel="stylesheet" href="learning.css" />
   </head>
   <body>
     <header>
@@ -348,6 +349,7 @@
           <div class="lens-tools">
             <i data-i="compass"></i><strong>판단 브리핑</strong>
             <div class="space"></div>
+            <button id="learning" class="tiny" aria-haspopup="dialog" aria-label="프로젝트 학습" title="프로젝트 학습과 변경 근거"></button>
             <button
               id="lensRefresh"
               title="로컬 브리핑 갱신"
@@ -404,7 +406,7 @@
       ><button id="returnInfo" hidden></button><span id="signal"><b class="dot"></b> 로컬</span
       ><span id="signalText"></span>
       <div class="space"></div>
-      <span id="cli"></span><span class="mono">Weave 0.10.0</span>
+      <span id="cli"></span><span class="mono">Weave 0.11.0</span>
     </footer>
     <dialog id="dialog">
       <div class="dialog-title">
@@ -429,7 +431,9 @@
     <script src="handoff.js"></script>
     <script src="focus.js"></script>
     <script src="runway.js"></script>
+    <script src="adapt.js"></script>
     <script src="app.js"></script>
+    <script src="learning.js"></script>
     <script src="autopilot.js"></script>
     <script src="criteria-ui.js"></script>
     <script src="verify.js"></script>

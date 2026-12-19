@@ -55,7 +55,11 @@ class Validation {
   save(item, kind) {
     const j = this.ws.journal;
     const checks = [item, ...j.data.checks.filter((x) => x.id !== item.id)].slice(0, 8);
-    j.set({ ...next(j.data, { kind }), checks });
+    const learning =
+      kind === 'CheckFinished'
+        ? require('./adapt.js').testResult(j.data.learning, item)
+        : j.data.learning;
+    j.set({ ...next(j.data, { kind }), checks, learning });
   }
   acknowledge({ id, status } = {}) {
     const x = this.ws.journal.data.checks[0];

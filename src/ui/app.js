@@ -241,6 +241,8 @@ function newHelper(seed) {
     select.add(new Option(label, id));
   a.rows = 4;
   a.maxLength = 1000;
+  const learned = learningUI.profile();
+  if (!seed?.role) select.value = learned.role;
   if (seed?.role === 'test' && typeof seed.request === 'string') {
     select.value = seed.role;
     a.value = seed.request;
@@ -250,6 +252,17 @@ function newHelper(seed) {
     '새 보조 작업',
     [
       select,
+      ...(!seed?.role && learned.applied.role
+        ? [
+            node(
+              'small',
+              'learningNote',
+              '프로젝트 평가에서 ' +
+                WeaveAdapt.roles[learned.role] +
+                '이 유용했습니다. 다른 역할을 선택할 수 있습니다.'
+            ),
+          ]
+        : []),
       a,
       node(
         'small',
@@ -316,7 +329,10 @@ function worker() {
       node('div', 'space')
     );
     if (h.status === 'running') actions.append(button('중단', () => api.cancel(h.id), 'tiny'));
-    else if (h.status === 'done') actions.append(button('결과 복사', () => copy(h.result), 'tiny'));
+    else if (h.status === 'done') {
+      if (state.learning?.mode !== 'off') actions.append(learningUI.rating(h));
+      actions.append(button('결과 복사', () => copy(h.result), 'tiny'));
+    }
     actions.append(button('터미널로', () => switchTab('term'), 'tiny'));
     item.append(
       title,
@@ -533,6 +549,7 @@ function sync(s) {
   if (!last || last.seq > s.seq || s.active) $('term').classList.remove('ended');
   else if (last.active) $('term').classList.add('ended');
   workspace.classList.toggle('before-session', !s.active && !$('term').classList.contains('ended'));
+  learningUI.sync();
   flightUI.sync();
   criteriaUI.header();
   verification.update(last);
@@ -586,6 +603,7 @@ function sync(s) {
   if (!last || last.seq > s.seq) logLimit = 12;
   if (
     !last ||
+    last.learning?.revision !== s.learning?.revision ||
     last.helpers.length !== s.helpers.length ||
     s.helpers.some((h, i) => {
       const old = last.helpers[i];

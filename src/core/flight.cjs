@@ -100,8 +100,11 @@ class Flight {
   get armed() {
     return !!this.grant;
   }
+  forecast() {
+    return require('./adapt.js').profile(this.ws.journal.data.learning, this.clock()).normal;
+  }
   view() {
-    return this.meter.view(this.config.reserve, this.clock());
+    return this.meter.view(this.config.reserve, this.clock(), this.forecast());
   }
   snapshot() {
     const x = this.point;
@@ -412,7 +415,7 @@ class Flight {
     }
     // All gates run synchronously in the host immediately before emitting the Stop response.
     if (!w.consume('turn')) return this.cancel('프로젝트 한도 소진 또는 저장 실패');
-    this.meter.take(decision.kind, this.config.reserve, this.clock());
+    this.meter.take(decision.kind, this.config.reserve, this.clock(), this.forecast());
     g.left--;
     g.handled ||= !!g.failed;
     g.failed = false;

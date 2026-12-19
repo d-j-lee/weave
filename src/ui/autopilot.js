@@ -60,6 +60,7 @@ const flightUI = (() => {
       [2, 61, 300],
       [39, 94, 80],
       [40, 51, 95],
+      [74, 51, 95],
     ][step];
     const view = R.project(
       {
@@ -69,7 +70,8 @@ const flightUI = (() => {
         },
       },
       cfg.reserve,
-      now
+      now,
+      learningUI.profile().normal
     );
     return { enabled: true, config: cfg, view, armed: false, status: 'off', note: '' };
   };
@@ -196,13 +198,18 @@ const flightUI = (() => {
         '새 한도 확인',
         '7일 한도 임박',
         '도구 실패',
+        '학습 전후 비교 · 잔여 26%',
       ].map((v, i) => [i, v])
     );
     scenario.id = 'flightScenario';
     leftSide.append(
       node('h3', '', '진행 기준'),
       field('작업 방향', direction),
+      ...(!f.armed && learningUI.profile().guide ? [learningUI.insert(direction)] : []),
       field('도구 실패 시 대처 · 1회', fallback),
+      ...(!f.armed && learningUI.profile().fallback
+        ? [learningUI.insert(fallback, 'fallback')]
+        : []),
       row('flightNumbers', field('안전 여유 (%)', reserve), field('자동 진행 상한', max)),
       wakeRow,
       schedule,
@@ -213,6 +220,7 @@ const flightUI = (() => {
       )
     );
     if (example) leftSide.append(field('오프라인 상황 실험', scenario));
+    const notice = node('small', 'learningNote');
     right.append(
       row(
         'flightTitle',
@@ -223,6 +231,7 @@ const flightUI = (() => {
       meters,
       cue,
       choices,
+      notice,
       node(
         'p',
         'flightFoot',
@@ -310,8 +319,15 @@ const flightUI = (() => {
                 .find((a) => a.kind === 'short')
                 .estimate.map((x, i) => (x > R.costs.short[i] ? x : 0)),
             },
-            plan.reserve
+            plan.reserve,
+            Date.now(),
+            learningUI.profile().normal
           );
+      const adjusted = learningUI.profile();
+      notice.hidden = !adjusted.applied.cost;
+      notice.textContent = notice.hidden
+        ? ''
+        : '프로젝트 학습 반영 · 일반 진행 예상량의 하한 ' + adjusted.normal.join(' / ') + '%p';
       meters.replaceChildren();
       for (const r of view.rows) {
         const line = node('div', 'flightLine');

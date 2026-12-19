@@ -53,6 +53,7 @@ class Workspace {
     this.stopped = false;
     this.observerMuted = false;
     this.flight = new (require('./flight.cjs').Flight)(this, meter, cipher, clock);
+    this.experience = new (require('./experience.cjs').Experience)(this);
     this.pace = setInterval(() => {
       try {
         if (!this.disposed) {
@@ -90,6 +91,7 @@ class Workspace {
       name: path.basename(this.cwd) || this.cwd,
       pilot: this.pilot,
       flight: this.flight.snapshot(),
+      learnedRisk: this.experience.alert(),
       ...this.journal.data,
       recovery: this.recovery.info,
       canProtect: this.recovery.available,
@@ -251,7 +253,7 @@ class Workspace {
     if (this.disposed) return;
     const before = this.journal.data.criteria;
     try {
-      this.journal.add({ ...fields, kind });
+      this.journal.add({ ...fields, kind }, this.experience.observe({ ...fields, kind }));
       if (before !== this.journal.data.criteria)
         this.coach.clear('근거 재확인 필요 · AI 예약과 이전 결과를 초기화했습니다.');
     } catch {
@@ -303,6 +305,7 @@ class Workspace {
               )
             )
               this.flight.grant.refreshed = true;
+            this.experience.read(e, readAt);
           }
           continue;
         }
@@ -326,7 +329,10 @@ class Workspace {
         const trigger = this.auto.observe(e);
         this.record(e.kind, e);
         const output = this.flight.observe(e);
-        if (output?.decision === 'block') this.phase = 'busy';
+        if (output?.decision === 'block') {
+          this.phase = 'busy';
+          this.experience.start();
+        }
         if (uuid(e.ticket)) require('./flight.cjs').reply(this.inbox, f, e, output);
         if (e.ticket || e.limited || this.flight.armed) this.update();
         if (!output?.decision) this.coach.observe(e);
@@ -369,6 +375,7 @@ class Workspace {
     this.flight.enabled = !!(protect && observer && this.cap.hooks);
     this.flight.startOptions = { ...dims, powershell, observer, protect };
     let settings;
+    this.experience.clear();
     this.seen = false;
     this.problem = '';
     this.closing = false;
@@ -413,6 +420,7 @@ class Workspace {
         }
         if (exitCode !== 0 && !this.stopped && !parked)
           this.problem = 'Claude Code가 종료되었습니다. 종료 코드 ' + exitCode;
+        this.experience.clear();
         this.record(this.stopped ? 'Closed' : 'Exited');
       });
       this.phase = 'started';
@@ -575,6 +583,7 @@ class Workspace {
   dispose() {
     this.disposed = true;
     clearInterval(this.pace);
+    this.experience.dispose();
     this.flight.dispose();
     this.validation.cancel();
     this.batch.dispose();

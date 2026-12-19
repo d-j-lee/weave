@@ -17,6 +17,7 @@
     "smoke:windows": "electron tools/smoke.cjs",
     "verify:win": "electron tools/verify-portable.cjs",
     "pack:win": "node tools/package.cjs",
+    "test:startup": "electron tools/startup-test.cjs",
     "test:ui": "electron tools/ui-test.cjs"
   },
   "dependencies": {

@@ -971,6 +971,8 @@ app
     await win.loadURL(origin);
   })
   .catch((error) => {
+    // A confirmed close cancels the initial navigation. A modal error here would block exit.
+    if (quitting) return;
     dialog.showErrorBox('Weave', error.message);
     app.quit();
   });

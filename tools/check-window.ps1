@@ -33,9 +33,9 @@ try {
         if ([DateTime]::UtcNow -gt $deadline) { throw "Expected document title did not appear: $expectedTitle" }
     } until ($child.MainWindowHandle -ne [IntPtr]::Zero -and $child.MainWindowTitle -ceq $expectedTitle)
     if (-not $child.Responding) { throw 'The packaged window is unresponsive.' }
-    if (-not $child.CloseMainWindow() -or -not $child.WaitForExit(15000) -or $child.ExitCode -ne 0) {
-        throw 'The packaged window did not shut down cleanly.'
-    }
+    if (-not $child.CloseMainWindow()) { throw 'The package rejected the window close request.' }
+    if (-not $child.WaitForExit(15000)) { throw 'Window did not exit within 15 seconds of close.' }
+    if ($child.ExitCode -ne 0) { throw "Package exited with code $($child.ExitCode) after close." }
     Write-Output 'PASS packaged Weave.exe opened its document and exited cleanly.'
 } finally {
     if ($null -ne $child) {

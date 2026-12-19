@@ -156,6 +156,7 @@ Windows x64, Node.js 24, Git for Windows가 기준이다. 실사용에는 선택
 ```powershell
 npm ci --ignore-scripts
 npm test
+npm run test:startup
 npm run test:ui
 npm run smoke:windows
 npm run doctor

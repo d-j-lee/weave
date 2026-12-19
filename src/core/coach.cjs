@@ -143,6 +143,7 @@ class Coach {
         this.override = null;
       } else this.override = p;
     }
+    this.ws.flight?.cancel('개입 설정 변경');
     this.clear('방향을 변경해 이전 AI 예약과 결과를 초기화했습니다.');
     this.ws.update();
     return true;
@@ -154,6 +155,7 @@ class Coach {
       return true;
     }
     const w = this.ws;
+    check(!w.flight?.armed, '오토파일럿을 먼저 해제하세요.');
     check(
       [1, 3].includes(n) &&
         w.cap.batch &&
@@ -297,6 +299,7 @@ class Coach {
         w.update();
         return false;
       }
+      w.flight?.guard('coach');
       const res = await this.invoke(prompt(input), task.signal);
       if (this.controller !== task || w.disposed) return false;
       const data = report(res.data);

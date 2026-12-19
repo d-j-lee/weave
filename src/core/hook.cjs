@@ -7,6 +7,7 @@ const EVENTS = [
   'SessionStart',
   'UserPromptSubmit',
   'PermissionRequest',
+  'Interrupt',
   'PostToolUse',
   'PostToolUseFailure',
   'SubagentStart',
@@ -40,11 +41,33 @@ function minimize(input) {
     nested: !!input.agent_id && !['SubagentStart', 'SubagentStop'].includes(input.hook_event_name),
   };
 }
-function config(node, dir) {
-  const action = { type: 'command', command: node, args: [__filename, dir], timeout: 5 };
-  return { hooks: Object.fromEntries(EVENTS.map((name) => [name, [{ hooks: [action] }]])) };
+// CLI statusLine is shell-form on Windows. Encode the fixed script, never the JSON payload.
+function statusCommand(node, dir) {
+  const args = [node, __filename, dir, 'meter'];
+  if (process.platform === 'win32') {
+    const quote = (s) => "'" + s.replaceAll("'", "''") + "'";
+    const ps =
+      '$OutputEncoding=[Console]::InputEncoding=[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); [Console]::In.ReadToEnd() | & ' +
+      args.map(quote).join(' ');
+    return (
+      'powershell.exe -NoLogo -NoProfile -NonInteractive -EncodedCommand ' +
+      Buffer.from(ps, 'utf16le').toString('base64')
+    );
+  }
+  return args.map((s) => "'" + s.replaceAll("'", "'\\''") + "'").join(' ');
 }
-async function record(dir, stream) {
+function config(node, dir, monitor = false) {
+  const action = { type: 'command', command: node, args: [__filename, dir], timeout: 5 };
+  if (monitor) action.args.push('observe');
+  return {
+    hooks: Object.fromEntries(EVENTS.map((name) => [name, [{ hooks: [action] }]])),
+    ...(monitor
+      ? { statusLine: { type: 'command', command: statusCommand(node, dir), padding: 0 } }
+      : {}),
+  };
+}
+// A short-lived mailbox lets Stop return only the instruction approved by the host.
+async function record(dir, stream, mode) {
   let bytes = 0,
     parts = [];
   for await (const part of stream) {
@@ -53,8 +76,45 @@ async function record(dir, stream) {
   }
   if (bytes > 4 * 1024 * 1024) return;
   const raw = JSON.parse(Buffer.concat(parts).toString('utf8'));
-  const e = minimize(raw);
+  const relay = mode === 'observe' && fs.existsSync(path.join(dir, 'relay.active'));
+  if (relay && raw?.hook_event_name === 'Stop') await new Promise((r) => setTimeout(r, 350));
+  const now = Date.now();
+  const e = mode === 'meter' ? { kind: 'Meter' } : minimize(raw);
   if (!e) return;
+  if (mode === 'meter') {
+    const R = require('./runway.js'),
+      clean = R.normalize(raw?.rate_limits, now);
+    e.at = now;
+    e.rates = {};
+    const line = R.keys.map((k, i) => {
+      if (!clean[k]) return (i ? '7d' : '5h') + ' --';
+      e.rates[k] = { used_percentage: clean[k].used, resets_at: clean[k].reset / 1000 };
+      return (i ? '7d' : '5h') + ' ' + Math.floor(100 - clean[k].used) + '% left';
+    });
+    process.stdout.write('Weave  ' + line.join('  |  ') + '\n');
+    if (!Object.keys(e.rates).length) return;
+  }
+  if (e.kind === 'StopFailure' && raw.error === 'rate_limit') e.limited = true;
+  const chat =
+    relay &&
+    !e.nested &&
+    (['Stop', 'UserPromptSubmit'].includes(e.kind) ||
+      (e.kind === 'PostToolUse' && fs.existsSync(path.join(dir, 'reserve.low'))));
+  if (mode && typeof raw.session_id === 'string' && /^[0-9a-f-]{36}$/i.test(raw.session_id))
+    e.session = raw.session_id;
+  if (chat) {
+    e.ticket = randomUUID();
+    e.at = now;
+    if (e.kind === 'Stop') {
+      e.chain = raw.stop_hook_active === true;
+      const work = [raw.background_tasks, raw.session_crons];
+      e.idle = work.every((a) => Array.isArray(a) && a.length === 0);
+      e.background = work.some((a) => Array.isArray(a) && a.length > 0);
+      e.halt =
+        typeof raw.last_assistant_message === 'string' &&
+        /\bWEAVE_(?:DONE|HOLD)\b/.test(raw.last_assistant_message);
+    }
+  }
   if (
     e.kind === 'SessionStart' &&
     !e.nested &&
@@ -65,6 +125,30 @@ async function record(dir, stream) {
   const file = path.join(dir, Date.now() + '-' + randomUUID());
   fs.writeFileSync(file + '.tmp', JSON.stringify(e), { flag: 'wx', mode: 0o600 });
   fs.renameSync(file + '.tmp', file + '.json');
+  if (chat) {
+    const answer = path.join(dir, e.ticket + '.reply');
+    const end = now + 2950;
+    while (Date.now() < end) {
+      await new Promise((r) => setTimeout(r, 35));
+      if (!fs.existsSync(answer)) continue;
+      const buf = fs.readFileSync(answer);
+      fs.unlinkSync(answer);
+      if (buf.length && buf.length < 8192) {
+        const { createDecipheriv, createHash } = require('node:crypto');
+        const d = createDecipheriv(
+          'aes-256-gcm',
+          createHash('sha256')
+            .update(e.ticket + path.basename(file))
+            .digest(),
+          buf.subarray(0, 12)
+        );
+        d.setAuthTag(buf.subarray(12, 28));
+        process.stdout.write(Buffer.concat([d.update(buf.subarray(28)), d.final()]));
+      }
+      break;
+    }
+  }
 }
-if (require.main === module) record(process.argv[2], process.stdin).catch(() => {});
+if (require.main === module)
+  record(process.argv[2], process.stdin, process.argv[3]).catch(() => {});
 module.exports = { minimize, config, EVENTS, TOOLS };

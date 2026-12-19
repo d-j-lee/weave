@@ -33,6 +33,29 @@ with sync_playwright() as pw:
     assert p.locator('.reviewRow .gist').count()==2
     contains('#decisions','24시간')
     p.evaluate('window.originalTerm=term')
+    click('#autopilot')
+    for step, expected in [('0','normal'),('1','short'),('2','wait'),('3','wait'),('4','normal'),('5','wait'),('6','short')]:
+        p.select_option('#flightScenario',step)
+        assert p.locator('.flightAdvice').get_attribute('data-level')==expected
+    p.fill('#flightFallback','실패 시 재현만')
+    click('#flightSubmit')
+    contains('.flightOutput','실패 시 재현만')
+    click('#close')
+    click('#autopilot')
+    p.select_option('#flightScenario','2')
+    p.check('#flightWake')
+    click('#flightSubmit')
+    contains('#dialog','자동 복귀 후보')
+    click('#close')
+    click('#autopilot')
+    p.select_option('#flightScenario','5')
+    p.check('#flightWake')
+    p.select_option('#flightDays','3')
+    p.select_option('#flightCycles','2')
+    click('#flightSubmit')
+    contains('#dialog','자동 복귀 후보')
+    click('#close')
+    print("PASS subscription, fallback, reset and consent simulations")
     assert p.locator('#journey button').count()==5
     assert p.locator('#journey [aria-current="step"]').inner_text()=='검증'
     assert p.locator('#activityBox .minuteBars b').count()==30

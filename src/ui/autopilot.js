@@ -1,0 +1,466 @@
+'use strict';
+const flightUI = (() => {
+  const R = WeaveRunway;
+  const names = {
+    normal: '일반 진행',
+    short: '짧은 검증',
+    wait: '한도 대기',
+    limited: '한도 초과',
+    unknown: '미확인',
+  };
+  const labels = {
+    off: '꺼짐',
+    armed: '다음 요청 대기',
+    active: '진행 중',
+    hold: '보류',
+    saved: '저장 지점',
+    cooldown: '대기 전환 중',
+    parking: '연결 정리',
+    parked: '복귀 예약',
+    waking: '재개 확인',
+    error: '저장 오류',
+  };
+  const costs = {
+    normal: '일반 진행',
+    short: '짧은 검증',
+    coach: 'AI 브리핑',
+    review: '독립 검토',
+    delegate: '위임 한 단계',
+  };
+  const when = (ms) =>
+    new Date(ms).toLocaleString('ko-KR', {
+      month: 'numeric',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    });
+  const flex = () => node('div', 'space');
+  const row = (cls, ...children) => {
+    const x = node('div', cls);
+    x.append(...children);
+    return x;
+  };
+  const round = (n) => Math.floor(n * 10) / 10 + '%';
+  const left = (r) =>
+    r.status === 'fresh'
+      ? round(r.left)
+      : { unknown: '미수신', stale: '재확인', elapsed: '갱신 전' }[r.status];
+  const close = () => $('dialog').close();
+  let refresh,
+    stamp = '',
+    demoNow;
+  const sample = (step, cfg) => {
+    const now = demoNow;
+    const [a, b, end] = [
+      [32, 50, 75],
+      [79, 50, 36],
+      [91, 60, 14],
+      [91, 60, -1],
+      [2, 61, 300],
+      [39, 94, 80],
+      [40, 51, 95],
+    ][step];
+    const view = R.project(
+      {
+        windows: {
+          five_hour: { used: a, reset: now + end * 60000, at: now },
+          seven_day: { used: b, reset: now + 26 * 3600000, at: now },
+        },
+      },
+      cfg.reserve,
+      now
+    );
+    return { enabled: true, config: cfg, view, armed: false, status: 'off', note: '' };
+  };
+  function live() {
+    if (!example) return state.flight;
+    if (!demoNow) demoNow = Date.now();
+    return sample(0, R.defaults());
+  }
+  function sync() {
+    const f = live(),
+      el = $('autopilot');
+    show(el, !!f);
+    if (!f) return;
+    const v = f.view;
+    const key = JSON.stringify([f.status, f.armed, f.remaining, f.wakeAt, f.note, f.enabled, v]);
+    if (key !== stamp) {
+      stamp = key;
+      const stateText = f.armed
+        ? labels[f.status] + (f.wakeAt ? ' · ' + time(f.wakeAt) : ' · ' + f.remaining + '회')
+        : f.status !== 'off'
+          ? labels[f.status]
+          : !f.enabled
+            ? '설정'
+            : names[v.level];
+      const head = row(
+        'flightHead',
+        icon('bolt'),
+        node('strong', '', '오토파일럿'),
+        flex(),
+        node('span', '', stateText),
+        icon('right')
+      );
+      el.replaceChildren(head);
+      el.dataset.level = f.armed && f.wakeAt ? 'wait' : v.level;
+      el.title = f.note || v.why;
+      if (f.enabled || f.point) {
+        const info = row('flightMini');
+        for (const r of v.rows)
+          info.append(row('', node('span', '', r.label + ' 잔여'), node('b', '', left(r))));
+        el.append(info);
+      }
+      if (f.armed || f.status === 'error' || ['wait', 'limited'].includes(v.level))
+        el.append(node('small', '', f.note || v.why));
+    }
+    if ($('dialog').open && $('flightPanel')) refresh?.();
+  }
+  function field(label, child) {
+    const line = node('label', 'flightField');
+    line.append(node('strong', '', label), child);
+    return line;
+  }
+  function select(values) {
+    const box = node('select');
+    values.forEach(([k, v]) => box.add(new Option(v, k)));
+    return box;
+  }
+  function open() {
+    const f = live(),
+      cfg = f.point && !f.point.same ? R.defaults() : f.config,
+      owner = api;
+    const panel = node('section');
+    panel.id = 'flightPanel';
+    const leftSide = node('div', 'flightLeft'),
+      right = node('div', 'flightRight');
+    const direction = node('textarea'),
+      fallback = node('textarea');
+    const c = state.coach?.override || state.coach?.global;
+    direction.id = 'flightDirection';
+    direction.rows = 3;
+    direction.maxLength = 600;
+    direction.value =
+      cfg.direction ||
+      c?.direction ||
+      (example ? '중복 승인 방지를 우선하고, 검증을 한 단위씩 진행해 줘.' : '');
+    direction.placeholder = '작업 목표, 순서, 멈춰야 하는 조건을 입력하세요.';
+    fallback.id = 'flightFallback';
+    fallback.rows = 2;
+    fallback.maxLength = 600;
+    fallback.value =
+      cfg.fallback ||
+      (example ? '수정은 멈추고 실패를 재현하는 최소 입력과 누락된 테스트를 정리해 줘.' : '');
+    fallback.placeholder = '비워 두면 도구 실패 시 보류합니다.';
+    const reserve = node('input');
+    reserve.type = 'number';
+    reserve.min = '5';
+    reserve.max = '50';
+    reserve.value = cfg.reserve;
+    reserve.id = 'flightReserve';
+    const max = select(Array.from({ length: 12 }, (_, i) => [i + 1, i + 1 + '회']));
+    max.value = cfg.max;
+    const wake = node('input');
+    wake.type = 'checkbox';
+    wake.id = 'flightWake';
+    wake.checked = cfg.wake;
+    const cycles = select([1, 2, 3].map((n) => [n, n + '회'])),
+      days = select([1, 3, 7].map((n) => [n, n + '일']));
+    cycles.id = 'flightCycles';
+    days.id = 'flightDays';
+    cycles.value = cfg.cycles;
+    days.value = cfg.days;
+    const schedule = row(
+      'flightNumbers',
+      field('최대 복귀 횟수', cycles),
+      field('승인 기간', days)
+    );
+    schedule.hidden = !wake.checked;
+    wake.onchange = () => {
+      schedule.hidden = !wake.checked;
+      refresh();
+    };
+    const wakeRow = node('label', 'flightWake');
+    wakeRow.append(wake, node('strong', '', '초기화 시 같은 세션 자동 복귀'));
+    const cue = node('div', 'flightAdvice'),
+      meters = node('div', 'flightMeters'),
+      choices = node('div', 'flightChoices'),
+      status = node('small', 'flightStatus');
+    const point = node('div', 'flightPoint');
+    const scenario = select(
+      [
+        '여유 있음',
+        '안전 여유에 근접',
+        '5시간 한도 임박',
+        '초기화 시각 경과',
+        '새 한도 확인',
+        '7일 한도 임박',
+        '도구 실패',
+      ].map((v, i) => [i, v])
+    );
+    scenario.id = 'flightScenario';
+    leftSide.append(
+      node('h3', '', '진행 기준'),
+      field('작업 방향', direction),
+      field('도구 실패 시 대처 · 1회', fallback),
+      row('flightNumbers', field('안전 여유 (%)', reserve), field('자동 진행 상한', max)),
+      wakeRow,
+      schedule,
+      node(
+        'p',
+        'flightFoot',
+        '선택 시 한도 대기에 들어가면 턴 종료 8초 뒤 해당 터미널을 닫습니다. 앱을 열어 두면 복귀할 때마다 확인 요청 1건을 추가로 보냅니다. 새 사용률이 없으면 보류합니다.'
+      )
+    );
+    if (example) leftSide.append(field('오프라인 상황 실험', scenario));
+    right.append(
+      row(
+        'flightTitle',
+        node('h3', '', '구독 한도'),
+        flex(),
+        node('small', '', example ? '시뮬레이션' : '상태 표시줄 기준')
+      ),
+      meters,
+      cue,
+      choices,
+      node(
+        'p',
+        'flightFoot',
+        '5시간 / 7일 한도에서 쓸 것으로 예상한 비율입니다. 미반영 요청은 잔여량에서 미리 뺍니다. 실제 소모량과 다를 수 있습니다.'
+      ),
+      status
+    );
+    panel.append(leftSide, right);
+    const read = () =>
+      R.options({
+        direction: direction.value,
+        fallback: fallback.value,
+        reserve: Number(reserve.value),
+        max: Number(max.value),
+        wake: wake.checked,
+        cycles: Number(cycles.value),
+        days: Number(days.value),
+      });
+    const submit = button(
+      example ? '다음 지시 미리보기' : '자동 진행 승인',
+      async () => {
+        if (owner !== api) return close();
+        const plan = read();
+        if (example) {
+          const current = sample(+scenario.value, plan);
+          const d = R.decision(current.view, plan, {
+            remaining: plan.max,
+            failed: +scenario.value === 6,
+          });
+          modal(
+            '오프라인 판단 결과',
+            [
+              node('h3', '', d.kind === 'hold' ? '보류' : names[d.kind]),
+              node('p', 'flightOutput', d.text),
+              node(
+                'small',
+                '',
+                d.kind === 'wait' &&
+                  plan.wake &&
+                  current.view.wake &&
+                  current.view.wake - demoNow < plan.days * 86400000
+                  ? '자동 복귀 후보 · ' + when(current.view.wake) + ' · 초기화 후 사용률 대조'
+                  : '예시에서는 호출, 종료, 예약을 실행하지 않습니다.'
+              ),
+            ],
+            [button('닫기', close)]
+          );
+          return;
+        }
+        if (await api.autopilot(plan)) close();
+      },
+      'primary'
+    );
+    submit.id = 'flightSubmit';
+    const actions = [button('닫기', close)];
+    if (!example && f.armed) {
+      for (const i of [direction, fallback, reserve, max, wake, cycles, days]) i.disabled = true;
+      actions.push(
+        button(
+          '자동 진행 해제',
+          async () => {
+            await api.autopilot(false);
+            close();
+          },
+          'primary'
+        )
+      );
+    } else actions.push(submit);
+    refresh = () => {
+      const liveState = live();
+      if (owner !== api || !liveState) return close();
+      if (liveState.armed !== f.armed) return open();
+      const plan = { reserve: Math.max(5, Math.min(50, Number(reserve.value) || 15)) };
+      const current = example ? sample(+scenario.value, plan) : liveState;
+      const view = example
+        ? current.view
+        : R.project(
+            {
+              windows: Object.fromEntries(
+                current.view.rows.map((x, i) => [R.keys[i], x.at ? x : undefined])
+              ),
+              limited: current.view.level === 'limited',
+              pending: current.view.rows.map((x) => x.pending || 0),
+              peak: current.view.actions
+                .find((a) => a.kind === 'short')
+                .estimate.map((x, i) => (x > R.costs.short[i] ? x : 0)),
+            },
+            plan.reserve
+          );
+      meters.replaceChildren();
+      for (const r of view.rows) {
+        const line = node('div', 'flightLine');
+        const bar = node('div', 'flightBar'),
+          value = node('b');
+        value.style.width = (r.status === 'fresh' ? r.left : 0) + '%';
+        bar.style.setProperty('--safety', plan.reserve + '%');
+        bar.append(value, node('i'));
+        if (r.left <= plan.reserve + 3) line.classList.add('warning');
+        line.append(
+          row('flightTitle', node('strong', '', r.label + ' 잔여'), flex(), node('b', '', left(r))),
+          bar,
+          node(
+            'small',
+            '',
+            r.at
+              ? '사용 ' +
+                  round(r.used) +
+                  ' · ' +
+                  time(r.at) +
+                  ' 관측 · ' +
+                  when(r.reset) +
+                  ' 초기화 예정'
+              : '사용률과 초기화 시각을 기다립니다.'
+          )
+        );
+        meters.append(line);
+      }
+      const failed = example && +scenario.value === 6;
+      const next = R.decision(
+        view,
+        { direction: direction.value, fallback: fallback.value },
+        { remaining: 1, failed }
+      );
+      cue.dataset.level = next.kind;
+      cue.replaceChildren(
+        node('b', '', names[next.kind] || '보류'),
+        node('p', '', failed ? (next.kind === 'hold' ? next.text : fallback.value) : view.why)
+      );
+      choices.replaceChildren();
+      for (const a of view.actions) {
+        choices.append(
+          row(
+            'flightChoice',
+            node('span', '', costs[a.kind]),
+            node('span', 'mono', a.estimate.join(' / ') + '%'),
+            node('strong', a.ok ? 'open' : '', a.ok ? '여유 있음' : '보류')
+          )
+        );
+      }
+      const gap = WeaveCriteria.summary(state);
+      const hold = WeaveChecks.hold(state) || gap.hold;
+      const why = !state.active
+        ? '세션을 먼저 시작하세요.'
+        : !current.enabled
+          ? '다음 연결 시 Hooks와 구독 한도 보호를 켜세요.'
+          : !state.seen
+            ? 'Hooks 연결 대기'
+            : !state.goal
+              ? '목표를 먼저 설정하세요.'
+              : state.phase === 'approval'
+                ? '권한 확인 대기'
+                : state.armed || state.coach?.remaining
+                  ? '브리핑 또는 편집 후 검토 예약을 먼저 해제하세요.'
+                  : (state.coach?.override || state.coach?.global)?.mode === 'watch'
+                    ? '개입 설정이 관찰 전용입니다.'
+                    : hold ||
+                      (!WeaveChecks.budget(state).left
+                        ? '프로젝트 자동 호출 한도 소진'
+                        : !['normal', 'short'].includes(view.level)
+                          ? view.why
+                          : '');
+      submit.disabled = !example && (!!why || liveState.armed || !direction.value.trim());
+      status.textContent = example
+        ? '예시에서는 실제 권한과 완료 기준을 제외하고 한도 판단만 실험합니다.'
+        : liveState.armed
+          ? liveState.note +
+            ' · ' +
+            when(liveState.until) +
+            '까지 · 진행 ' +
+            liveState.remaining +
+            '회 / 복귀 ' +
+            liveState.wakesLeft +
+            '회 남음'
+          : why ||
+            '다음 요청부터 ' +
+              (wake.checked ? days.value : 1) +
+              '일 이내 · 프로젝트별 자동 호출 한도도 적용';
+      point.replaceChildren();
+      point.hidden = !current.point;
+      if (current.point) {
+        const x = current.point;
+        point.append(
+          row(
+            'flightTitle',
+            node('strong', '', '저장한 진행 지점'),
+            flex(),
+            node('small', '', when(x.time))
+          ),
+          node('p', '', x.goal + ' · ' + x.note),
+          node(
+            'small',
+            '',
+            (x.lastTool ? '최근 ' + x.lastTool + ' · ' : '') +
+              '도구 ' +
+              x.steps +
+              '회 · 편집 ' +
+              x.edits +
+              '회 · 실패 ' +
+              x.failures +
+              '회 · 복귀 ' +
+              (x.wakes || 0) +
+              '회 · ' +
+              x.check +
+              ' · ' +
+              x.criteria
+          )
+        );
+        if (x.same && !current.armed) {
+          const act = button(
+            state.active ? '이어갈 초안 검토' : '같은 세션 열기',
+            () => {
+              if (owner !== api || state.session !== x.session || state.goal !== x.goal)
+                throw Error('진행 지점이 바뀌었습니다.');
+              close();
+              if (!state.active) return begin(true);
+              monitor.draft(
+                (
+                  '미완료 지점을 확인하고 검증 중이던 한 단위부터 이어가세요. ' +
+                  x.config.direction +
+                  ' ' +
+                  (x.failures ? x.config.fallback : '')
+                ).slice(0, 790)
+              );
+            },
+            'tiny'
+          );
+          act.disabled =
+            state.active && (state.phase !== 'ready' || !['normal', 'short'].includes(view.level));
+          point.append(act);
+        } else if (!x.same)
+          point.append(node('small', '', '현재 목표 또는 세션이 달라 직접 확인이 필요합니다.'));
+      }
+    };
+    panel.oninput = refresh;
+    scenario.onchange = refresh;
+    modal('오토파일럿', [panel, point], actions);
+    refresh();
+  }
+  on('autopilot', open);
+  return { sync, open };
+})();

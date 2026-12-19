@@ -362,6 +362,38 @@ app.once('browser-window-created', (_, win) => {
       await childJS("document.querySelector('#close').click()");
       assert.deepEqual(bufferA, []);
       assert.deepEqual(bufferB, ['only B']);
+      // Exercise the production meter and sandboxed renderer with no model or system clock changes.
+      assert.equal(hostB.flight.meter, hostA.flight.meter);
+      hostB.flight.enabled = true;
+      const now = Date.now();
+      const signal = (used) =>
+        hostB.flight.meter.sample({
+          five_hour: { used_percentage: used, resets_at: Math.floor(now / 1000) + 7200 },
+          seven_day: { used_percentage: 30, resets_at: Math.floor(now / 1000) + 86400 },
+        });
+      signal(20);
+      await childJS("document.querySelector('#autopilot').click()");
+      assert.equal(
+        await childJS("document.querySelector('.flightAdvice').dataset.level"),
+        'normal'
+      );
+      await childJS("document.querySelector('#flightDirection').value='비공개 방향'");
+      signal(93);
+      assert.equal(await childJS("document.querySelector('.flightAdvice').dataset.level"), 'wait');
+      assert.equal(
+        await childJS("document.querySelector('#flightDirection').value"),
+        '비공개 방향'
+      );
+      assert(await childJS("document.querySelector('#flightSubmit').disabled"));
+      assert(!JSON.stringify(await childJS('desk.worklist()')).includes('비공개 방향'));
+      assert.equal(hostA.flight.view().level, 'wait');
+      assert.throws(() => hostA.flight.guard('review'));
+      await childJS("document.querySelector('#close').click()");
+      hostB.flight.enabled = false;
+      hostB.update();
+      console.log(
+        'PASS live subscription updates, shared quota hold, direction preservation and worklist privacy'
+      );
       hostB.auto.set(true, 3);
       hostA.auto.set(true, 1);
       hostA.update();

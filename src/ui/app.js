@@ -533,6 +533,7 @@ function sync(s) {
   if (!last || last.seq > s.seq || s.active) $('term').classList.remove('ended');
   else if (last.active) $('term').classList.add('ended');
   workspace.classList.toggle('before-session', !s.active && !$('term').classList.contains('ended'));
+  flightUI.sync();
   criteriaUI.header();
   verification.update(last);
   monitor.update(last);
@@ -552,6 +553,7 @@ function sync(s) {
   $('start').disabled = !info.claude;
   $('ps').disabled = !info.pwsh;
   $('observer').disabled = !info.hooks;
+  $('protect').disabled = !info.hooks || !$('observer').checked;
   if (!info.hooks) $('observer').checked = false;
   show($('resume'), !!s.session && info.claude);
   $('runTitle').textContent = info.claude ? 'Claude Code' : 'Claude Code 연결 필요';
@@ -1031,6 +1033,7 @@ async function begin(resume) {
     await api.start({
       resume,
       observer: $('observer').checked,
+      protect: $('observer').checked && $('protect').checked,
       powershell: $('ps').checked,
       cols: term.cols,
       rows: term.rows,
@@ -1127,6 +1130,9 @@ on('pilot', async () => {
 });
 on('project', () => (state ? workUI.palette() : openFolder()));
 on('examples', () => boot(true));
+$('observer').onchange = () => {
+  $('protect').disabled = !$('observer').checked;
+};
 on('start', () => begin(false));
 on('resume', () => begin(true));
 on('stop', () => api.stop());

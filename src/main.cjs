@@ -20,8 +20,12 @@ const { catalog } = require('./core/batch.cjs');
 const { selfTest } = require('./core/selftest.cjs');
 let diagnosing = false,
   opening = false;
+const meter = new (require('./core/meter.cjs').Meter)();
 const origin = 'weave://desk/';
 const assets = {
+  '/runway.js': ['core/runway.js', 'text/javascript'],
+  '/autopilot.js': ['ui/autopilot.js', 'text/javascript'],
+  '/autopilot.css': ['ui/autopilot.css', 'text/css'],
   '/focus.js': ['core/focus.js', 'text/javascript'],
   '/workspace.js': ['ui/workspace.js', 'text/javascript'],
   '/workspace.css': ['ui/workspace.css', 'text/css'],
@@ -256,6 +260,7 @@ async function open(slot, pilot = false) {
       cwd,
       base: app.getPath('userData'),
       cipher: safeStorage,
+      meter,
       bin,
       cap: info,
       coachStore: require('./core/coach.cjs').preferences(
@@ -340,6 +345,44 @@ async function handle(slot, key, arg) {
   }
   check(ws, '먼저 프로젝트를 여세요.');
   switch (key) {
+    case 'autopilot': {
+      if (arg === false) {
+        ws.flight.cancel('사용자가 자동 진행을 해제했습니다.');
+        return true;
+      }
+      check(
+        process.platform === 'win32' && process.arch === 'x64' && info.hooks,
+        'Windows용 Claude Code와 Hooks가 필요합니다.'
+      );
+      ws.drain();
+      return ws.flight.arm(arg, (plan, view, goal) =>
+        confirm(
+          '이 세션에서 자동 진행을 허용할까요?',
+          [
+            ws.cwd,
+            goal,
+            '작업 방향 · ' + plan.direction,
+            '실패 대처 · ' + (plan.fallback || '즉시 보류'),
+            '다음 요청부터 최대 ' +
+              plan.max +
+              '단계 · ' +
+              plan.days +
+              '일 이내 · 여유 ' +
+              plan.reserve +
+              '% · ' +
+              view.why,
+            'Claude Code가 위 범위의 지시를 받고 현재 권한으로 코드를 변경할 수 있습니다. 사용량은 추정치로 실제 한도를 넘을 수 있습니다. 진행 지점과 지시는 이 PC에 암호화해 저장합니다.',
+            plan.wake
+              ? '자동 복귀 최대 ' +
+                plan.cycles +
+                '회 · 여유가 부족하면 정상 종료된 턴에서 8초 대기 후 이 터미널 프로세스를 종료합니다. 앱과 프로젝트를 열어 두면 초기화 예정 시각에 같은 대화를 다시 열고 복귀마다 위 단계와 별도로 확인 요청 1건을 보냅니다.'
+              : '대기 시 진행 지점을 저장하고 직접 재개합니다.',
+            'Weave는 권한을 자동 승인하지 않습니다.',
+          ].join('\n\n'),
+          '허용'
+        )
+      );
+    }
     case 'configureCoach':
       if (
         ['global', 'reset'].includes(arg.scope) &&
@@ -625,7 +668,7 @@ async function handle(slot, key, arg) {
       if (
         !confirm(
           '모든 프로젝트의 예약을 해제할까요?',
-          '편집 후 검토 예약과 AI 브리핑 예약을 모두 해제하고 진행 중인 AI 브리핑도 중단합니다. 이미 실행한 독립 조사, 위임 작업과 터미널은 계속됩니다. 발생한 비용은 취소되지 않습니다.',
+          '오토파일럿과 자동 복귀, 편집 후 검토 예약과 AI 브리핑 예약을 모두 해제하고 진행 중인 AI 브리핑도 중단합니다. 이미 실행한 독립 조사, 위임 작업과 터미널은 계속됩니다. 발생한 비용은 취소되지 않습니다.',
           '전체 해제'
         )
       )
@@ -662,10 +705,11 @@ async function handle(slot, key, arg) {
       if (
         confirm(
           '이 프로젝트의 Weave 기록을 삭제할까요?',
-          '목표, 완료 기준과 근거, 검증 기록, 한도, 복구본, 할 일, 암호화한 변경안, 메모, 최근 세션 연결이 사라집니다. Claude Code 자체 기록과 코드는 유지됩니다.',
+          '목표, 완료 기준과 근거, 검증 기록, 진행 지점, 한도, 복구본, 할 일, 암호화한 변경안, 메모, 최근 세션 연결이 사라집니다. Claude Code 자체 기록과 코드는 유지됩니다.',
           '삭제'
         )
       ) {
+        ws.flight.forget();
         ws.recovery.remove();
         ws.journal.clear();
         ws.validation.reset();

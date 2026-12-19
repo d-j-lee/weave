@@ -345,10 +345,12 @@ class Batch {
     this.busy = false;
     this.locked = false;
     this.engine = new Flow({
-      call:
-        invoke ||
-        ((_key, input, schema, signal, cap) =>
-          execute(ws.bin.claude, args(schema, cap), input, signal)),
+      call: (key, input, schema, signal, cap, ctx) => {
+        ws.flight?.guard('delegate');
+        return invoke
+          ? invoke(key, input, schema, signal, cap, ctx)
+          : execute(ws.bin.claude, args(schema, cap), input, signal);
+      },
       inspect: async (run, output) => {
         // A successful write must still satisfy the same constraints used by capture() and undo.
         let size = 0;

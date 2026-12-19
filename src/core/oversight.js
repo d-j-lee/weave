@@ -79,7 +79,7 @@
         x &&
           Number.isSafeInteger(x.time) &&
           x.time > 0 &&
-          ['review', 'coach', 'follow'].includes(x.kind)
+          ['review', 'coach', 'follow', 'turn'].includes(x.kind)
       );
       return { time: x.time, kind: x.kind };
     });

@@ -16,6 +16,7 @@
     <link rel="stylesheet" href="desk.css" />
     <link rel="stylesheet" href="verify.css" />
     <link rel="stylesheet" href="workspace.css" />
+    <link rel="stylesheet" href="autopilot.css" />
   </head>
   <body>
     <header>
@@ -257,7 +258,9 @@
                   <div class="row">
                     <label><input id="ps" type="checkbox" /> PowerShell 7에서 시작</label
                     ><label><input id="observer" type="checkbox" checked /> Hooks 기록</label>
+                    <label title="이번 세션에서 Claude Code의 상태 표시줄을 사용량 표시로 교체합니다."><input id="protect" type="checkbox" checked /> 구독 한도 보호</label>
                   </div>
+                  <small class="protectHint">한도 보호 시 이번 세션의 상태 표시줄에 구독 잔여량을 표시합니다.</small>
                 </div>
                 <div id="prompt" hidden>
                   <span>❯</span
@@ -362,6 +365,7 @@
               있습니다.</small
             >
           </div>
+          <button id="autopilot" aria-haspopup="dialog" hidden></button>
           <div id="lensBrief"></div>
           <div id="lensActions"></div>
         </aside>
@@ -400,7 +404,7 @@
       ><button id="returnInfo" hidden></button><span id="signal"><b class="dot"></b> 로컬</span
       ><span id="signalText"></span>
       <div class="space"></div>
-      <span id="cli"></span><span class="mono">Weave 0.9.0</span>
+      <span id="cli"></span><span class="mono">Weave 0.10.0</span>
     </footer>
     <dialog id="dialog">
       <div class="dialog-title">
@@ -424,7 +428,9 @@
     <script src="worklist.js"></script>
     <script src="handoff.js"></script>
     <script src="focus.js"></script>
+    <script src="runway.js"></script>
     <script src="app.js"></script>
+    <script src="autopilot.js"></script>
     <script src="criteria-ui.js"></script>
     <script src="verify.js"></script>
     <script src="workspace.js"></script>

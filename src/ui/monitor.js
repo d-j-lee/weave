@@ -917,7 +917,11 @@ const monitor = (() => {
       r = c.result,
       pol = p();
     const follow = state.helpers.find((h) => h.id === r?.helper);
+    const usage = state.flight?.enabled ? state.flight.view : null;
     const hash = JSON.stringify([
+      usage?.level,
+      usage?.actions,
+      state.flight?.armed,
       a,
       focus,
       c,
@@ -1140,7 +1144,9 @@ const monitor = (() => {
         'wide primary',
         'pulse'
       );
-      main.disabled = !example && !info.batch;
+      main.disabled =
+        !example && (!info.batch || (usage && !usage.actions.find((x) => x.kind === 'coach')?.ok));
+      if (usage && main.disabled) main.title = usage.why;
       actions.append(main);
     }
     if (focus.locked || !state.active)
@@ -1154,6 +1160,7 @@ const monitor = (() => {
       );
     else if (
       c.status !== 'working' &&
+      (!usage || ['normal', 'short'].includes(usage.level)) &&
       !a.hold &&
       (!ai || r.draft) &&
       !(r && ['wait', 'human'].includes(r.decision))
@@ -1165,7 +1172,13 @@ const monitor = (() => {
       actions.append(
         action(
           prepared ? '준비된 초안 검토' : '전달 초안 작성',
-          () => draft(ai ? r.draft : a.draft),
+          () =>
+            draft(
+              (
+                (usage?.level === 'short' ? '변경 없이 한 가지만 검증하고 인계하세요. ' : '') +
+                (ai ? r.draft : a.draft)
+              ).slice(0, 790)
+            ),
           'wide',
           'pen'
         )

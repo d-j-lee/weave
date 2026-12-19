@@ -68,10 +68,11 @@ async function capabilities(bin) {
     return { version: null, review: false, hooks: false };
   }
 }
-function launch(bin, id, resume, settings, powershell) {
+function launch(bin, id, resume, settings, powershell, prompt) {
   check(bin.claude && uuid(id), 'Windows용 claude.exe를 설치하고 앱을 다시 시작하세요.');
   const args = [resume ? '--resume' : '--session-id', id, '--permission-mode', 'default'];
   if (settings) args.push('--settings', settings);
+  if (prompt) args.push(prompt);
   const env = { ...process.env, TERM: 'xterm-256color', COLORTERM: 'truecolor' };
   delete env.ELECTRON_RUN_AS_NODE;
   if (!powershell) return { exe: bin.claude, args, env };

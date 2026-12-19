@@ -16,6 +16,15 @@
       return result(0, '권한 확인', 'term', '터미널에서 요청 내용과 대상 경로를 확인하세요.');
     if (s.problem || s.phase === 'failed')
       return result(1, '세션 점검', 'term', '세션 연결과 마지막 오류를 확인하세요.');
+    if (s.flight?.armed && ['cooldown', 'parking', 'parked', 'waking'].includes(s.flight.status))
+      return result(
+        2,
+        s.flight.status === 'waking' ? '재개 확인' : '초기화 대기',
+        'monitor',
+        '구독 여유와 자동 복귀 시점을 확인하세요.'
+      );
+    if (s.flight?.enabled && ['limited', 'wait'].includes(s.flight.view?.level))
+      return result(1, '한도 주의', 'monitor', '진행 지점과 구독 한도를 확인하세요.');
     if (run?.status === 'failed')
       return result(1, '위임 중단', 'board', '위임 중 중단된 단계와 원인을 확인하세요.');
     if (run?.status === 'ready' && !run.applied && run.stale)
@@ -92,7 +101,12 @@
       active: !!s.active,
       briefing: s.coach?.status === 'working',
       delta: Number.isSafeInteger(away) ? Math.max(0, s.seq - away) : 0,
-      reserved: (s.remaining || 0) + (s.coach?.remaining || 0) + Number(!!s.coach?.investigation),
+      reserved:
+        (s.remaining || 0) +
+        (s.coach?.remaining || 0) +
+        Number(!!s.coach?.investigation) +
+        (s.flight?.remaining || 0) +
+        (s.flight?.wakesLeft || 0),
     };
   }
   function changes(s, since) {

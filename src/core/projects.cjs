@@ -23,13 +23,16 @@ function inherit(slots, ws) {
   for (const { ws: other } of slots) {
     if (other === ws) continue;
     other.coach.global = ws.coach.global;
-    if (!other.coach.override)
+    if (!other.coach.override) {
+      other.flight?.cancel('전역 방향 변경');
       other.coach.clear('전역 방향이 변경되어 AI 예약과 결과를 초기화했습니다.');
+    }
     other.update();
   }
 }
 function suspend(slots) {
   for (const { ws } of slots) {
+    ws.flight?.cancel('전체 예약 해제');
     if (ws.auto.armed) ws.arm(false);
     else if (Number.isInteger(ws.generation)) ws.generation++;
     if (ws.coach.arm || ws.coach.busy) {

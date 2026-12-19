@@ -253,6 +253,8 @@ const verification = (() => {
           used('follow') +
           '회 · 편집 후 검토 ' +
           used('review') +
+          '회 · 자동 진행 및 복귀 ' +
+          used('turn') +
           '회'
       ),
       field,

@@ -219,6 +219,12 @@ const studio = (() => {
       )
     );
     if (evidenceText) block.append(node('pre', 'decisionContext', evidenceText));
+    const subscription = state.flight?.enabled ? state.flight.view : null;
+    if (subscription) {
+      const hint = button(subscription.why, flightUI.open, 'flightHint');
+      hint.prepend(icon('bolt'));
+      block.append(hint);
+    }
     const current = state.seq,
       owner = api,
       original = a.target;
@@ -227,6 +233,7 @@ const studio = (() => {
       if (
         state.seq !== current ||
         capture !== JSON.stringify(latest) ||
+        (subscription && subscription.level !== state.flight?.view?.level) ||
         (result && state.coach?.result?.time !== result.time)
       ) {
         options(false);
@@ -243,19 +250,27 @@ const studio = (() => {
     );
     if (!blockDelivery) {
       const draft = result ? result.draft : a.draft;
-      const proposed = [draft, evidenceText]
+      const proposed = [
+        subscription?.level === 'short' ? '변경 없이 핵심 한 가지만 검증하고 인계하세요.' : '',
+        draft,
+        evidenceText,
+      ]
         .filter(Boolean)
         .join(' ')
         .replace(/\s+/g, ' ')
         .slice(0, 790);
-      if (draft)
+      if (draft && (!subscription || ['normal', 'short'].includes(subscription.level)))
         link(
           'terminal',
           '핵심 세션에 이어서 요청',
           '필요한 집계만 더한 한 줄 초안을 확인하고 수정합니다.',
           guard(() => monitor.draft(proposed))
         );
-      if (!api.secondary && info.review)
+      if (
+        !api.secondary &&
+        info.review &&
+        (!subscription || subscription.actions.find((a) => a.kind === 'review').ok)
+      )
         link(
           'review',
           '별도 에이전트로 교차 검토',

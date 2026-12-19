@@ -51,12 +51,12 @@ function command(exe, cwd, args, { codes = [0], input, env } = {}) {
     p.stdin.end(input);
   });
 }
-async function catalog(exe, cwd) {
+async function catalog(exe, cwd, names = []) {
   check(
     !(await command(exe, cwd, ['rev-parse', '--show-prefix'])).trim(),
     '프로젝트의 Git 최상위 폴더를 선택하세요.'
   );
-  const entries = await command(exe, cwd, ['ls-files', '-s', '-z']);
+  const entries = await command(exe, cwd, ['ls-files', '-s', '-z', '--', ...names]);
   const map = new Map();
   for (const item of entries.split('\0')) {
     const m = /^(100644|100755) ([0-9a-f]+) 0\t(.+)$/.exec(item);
@@ -64,7 +64,7 @@ async function catalog(exe, cwd) {
   }
   return map;
 }
-async function capture(exe, cwd, names) {
+async function gitBase(exe, cwd, names) {
   check(
     Array.isArray(names) && names.length > 0 && names.length <= 8,
     '검토할 텍스트 파일을 1~8개 선택하세요.'
@@ -73,50 +73,86 @@ async function capture(exe, cwd, names) {
     new Set(names).size === names.length && names.every(allowed),
     '허용되지 않거나 중복된 경로입니다.'
   );
-  const tracked = await catalog(exe, cwd);
+  const tracked = await catalog(exe, cwd, names);
   const commit = (await command(exe, cwd, ['rev-parse', '--verify', 'HEAD'])).trim();
   const branch = (await command(exe, cwd, ['rev-parse', '--abbrev-ref', 'HEAD'])).trim();
-  const files = [];
-  let bytes = 0;
-  for (const name of names) {
-    check(tracked.has(name), 'Git 추적 파일만 선택할 수 있습니다.');
-    let p = cwd;
-    for (const part of name.split('/')) {
-      p = path.join(p, part);
-      const stat = await fs.lstat(p);
-      check(!stat.isSymbolicLink(), '심볼릭 링크와 연결 폴더는 지원하지 않습니다.');
-    }
-    const stat = await fs.stat(p);
-    check(
-      stat.isFile() && stat.nlink === 1 && stat.size <= 65536,
-      '일반 파일만 지원합니다. 파일당 최대 64 KiB입니다.'
-    );
-    const raw = await fs.readFile(p);
-    bytes += raw.length;
-    check(bytes <= 98304, '선택한 코드의 합계가 96 KiB를 넘습니다.');
-    const s = raw.toString('utf8');
-    check(
-      Buffer.from(s).equals(raw) &&
-        !s.includes('\0') &&
-        !s.includes('\x1b') &&
-        !s.includes('\ufeff') &&
-        !/\r(?!\n)/.test(s),
-      'BOM 없는 UTF-8 텍스트 파일만 선택하세요.'
-    );
-    const crlf = s.includes('\r\n');
-    check(!crlf || !/(^|[^\r])\n/.test(s), '혼합 개행 파일은 지원하지 않습니다.');
-    files.push({
+  return { tracked, commit, branch };
+}
+async function readTracked(cwd, name, tracked) {
+  check(tracked.has(name), 'Git 추적 파일만 선택할 수 있습니다.');
+  let p = cwd;
+  for (const part of name.split('/')) {
+    p = path.join(p, part);
+    const stat = await fs.lstat(p);
+    check(!stat.isSymbolicLink(), '심볼릭 링크와 연결 폴더는 지원하지 않습니다.');
+  }
+  const stat = await fs.stat(p);
+  check(
+    stat.isFile() && stat.nlink === 1 && stat.size <= 65536,
+    '일반 파일만 지원합니다. 파일당 최대 64 KiB입니다.'
+  );
+  const raw = await fs.readFile(p);
+  const bytes = raw.length;
+  check(bytes <= 65536, '파일당 최대 64 KiB입니다.');
+  const s = raw.toString('utf8');
+  check(
+    Buffer.from(s).equals(raw) &&
+      !s.includes('\0') &&
+      !s.includes('\x1b') &&
+      !s.includes('\ufeff') &&
+      !/\r(?!\n)/.test(s),
+    'BOM 없는 UTF-8 텍스트 파일만 선택하세요.'
+  );
+  const crlf = s.includes('\r\n');
+  check(!crlf || !/(^|[^\r])\n/.test(s), '혼합 개행 파일은 지원하지 않습니다.');
+  return {
+    bytes,
+    file: {
       name,
       content: s.replace(/\r\n/g, '\n'),
       crlf,
       hash: sum(raw),
       index: tracked.get(name),
-    });
-  }
-  const revision = sum(
-    JSON.stringify([commit, branch, files.map((f) => [f.name, f.hash, f.index])])
+    },
+  };
+}
+function fingerprint(base, files) {
+  return sum(
+    JSON.stringify([base.commit, base.branch, files.map((f) => [f.name, f.hash, f.index])])
   );
-  return { files, commit, branch, revision, bytes };
+}
+async function capture(exe, cwd, names) {
+  const base = await gitBase(exe, cwd, names);
+  const files = [];
+  let bytes = 0;
+  for (const name of names) {
+    const read = await readTracked(cwd, name, base.tracked);
+    bytes += read.bytes;
+    check(bytes <= 98304, '선택한 코드의 합계가 96 KiB를 넘습니다.');
+    files.push(read.file);
+  }
+  return {
+    files,
+    commit: base.commit,
+    branch: base.branch,
+    revision: fingerprint(base, files),
+    bytes,
+  };
+}
+// A single bounded Git query set for all pins. Return only independent digests,
+// so a missing file never prevents checks on the other criteria.
+async function revisions(exe, cwd, names) {
+  const base = await gitBase(exe, cwd, names);
+  const results = new Map();
+  for (const name of names) {
+    try {
+      const { file } = await readTracked(cwd, name, base.tracked);
+      results.set(name, fingerprint(base, [file]));
+    } catch {
+      results.set(name, null);
+    }
+  }
+  return results;
 }
 const ending = (file, content) => (file.crlf ? content.replace(/\n/g, '\r\n') : content);
 async function createPatch(exe, files, output) {
@@ -443,6 +479,7 @@ class Batch {
       if (!ask(r)) return false;
       await verify();
       await apply(this.ws.bin.git, this.ws.cwd, r.patch, reverse, false);
+      this.ws.invalidateCriteria?.('patch');
       r.applied = !reverse;
       r.stale = true;
       const result = await this.snapshot(r.names);
@@ -474,4 +511,15 @@ class Batch {
     this.engine.stop();
   }
 }
-module.exports = { Batch, rehearse, capture, catalog, createPatch, apply, allowed, execute, args };
+module.exports = {
+  Batch,
+  rehearse,
+  capture,
+  catalog,
+  revisions,
+  createPatch,
+  apply,
+  allowed,
+  execute,
+  args,
+};

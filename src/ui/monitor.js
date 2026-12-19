@@ -602,6 +602,8 @@ const monitor = (() => {
             'pulse'
           )
         );
+      if (kind === 'test' || item.mark)
+        links.append(action('완료 기준 대조', criteriaUI.list, 'tiny compareCriteria', 'target'));
       if (links.childElementCount) rows.append(links);
       container.append(rows);
     }
@@ -778,6 +780,7 @@ const monitor = (() => {
       a,
       c,
       follow?.status,
+      state.criteria,
       actionView,
       paused,
       !!fixed,
@@ -852,6 +855,13 @@ const monitor = (() => {
         )
       );
     } else body.append(localText(a));
+    const gap = WeaveCriteria.summary(state);
+    if (gap.total) {
+      const panel = criteriaUI.brief();
+      const advice = body.querySelector('.lens-advice');
+      if (advice) advice.before(panel);
+      else body.append(panel);
+    }
     const next = ai ? r.action : a.action;
     const advice = body.querySelector('.lens-advice strong');
     if (
@@ -961,7 +971,7 @@ const monitor = (() => {
       (!ai || r.draft) &&
       !(r && ['wait', 'human'].includes(r.decision))
     ) {
-      const prepared = ai ? r.decision === 'prepare' && a.ready : a.auto;
+      const prepared = !gap.hold && (ai ? r.decision === 'prepare' && a.ready : a.auto);
       actions.append(
         action(
           prepared ? '준비된 초안 검토' : '전달 초안 작성',
@@ -1096,6 +1106,23 @@ const monitor = (() => {
       'primary'
     );
     const inputs = [hint, area, excerpt];
+    if (state.criteria?.length) {
+      const add = action(
+        '완료 기준 추가 · 내용과 상태만',
+        () => {
+          const next = [area.value, WeaveCriteria.outline(state)].filter(Boolean).join('\n');
+          if (next.length > 1600) {
+            add.textContent = '발췌를 줄인 뒤 다시 눌러 주세요';
+            return;
+          }
+          area.value = next;
+          add.disabled = true;
+        },
+        'tiny',
+        'target'
+      );
+      inputs.push(add);
+    }
     if (quote)
       inputs.push(
         action(
@@ -1154,7 +1181,8 @@ const monitor = (() => {
         proposed,
         repo.files.length
       );
-      const eligible = mode.value === 'prepare' && !L.abstain(proposed);
+      const gap = WeaveCriteria.summary(state);
+      const eligible = !gap.hold && mode.value === 'prepare' && !L.abstain(proposed);
       amount.disabled =
         !eligible ||
         !state.active ||
@@ -1181,9 +1209,11 @@ const monitor = (() => {
         node('strong', '', '현재 조건 미리보기'),
         node('p', '', a.hold ? '개입 보류' : (a.auto ? '초안 준비 · ' : '추천 · ') + a.action)
       );
-      armNote.textContent = example
-        ? '예약 체험은 흐름 재생에서 동작하며 모델 호출이 없습니다.'
-        : '예약은 자동 준비와 Hooks 연결이 필요합니다. 실패 조건은 도구 실패 이벤트 기준입니다. 다음 요청부터 목표·방향·이벤트만 전송하며 원문은 제외합니다. 저장하면 이전 예약이 해제됩니다.';
+      armNote.textContent = gap.hold
+        ? gap.hold + ' 예약 브리핑과 자동 초안 준비를 보류합니다. 직접 요청은 가능합니다.'
+        : example
+          ? '예약 체험은 흐름 재생에서 동작하며 모델 호출이 없습니다.'
+          : '예약은 자동 준비와 Hooks 연결이 필요합니다. 실패 조건은 도구 실패 이벤트 기준입니다. 다음 요청부터 목표·방향·이벤트만 전송하며 원문은 제외합니다. 저장하면 이전 예약이 해제됩니다.';
     }
     function load() {
       const value = scope.value === 'session' ? p() : c.global;

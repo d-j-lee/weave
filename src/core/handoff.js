@@ -1,8 +1,9 @@
 // Deliberately project metadata only. Terminal, diff and helper output never enter this text.
 (function (root, build) {
-  if (typeof module === 'object') module.exports = build(require('./worklist.js'));
-  else root.WeaveHandoff = build(root.WeaveWork);
-})(globalThis, function (W) {
+  if (typeof module === 'object')
+    module.exports = build(require('./worklist.js'), require('./criteria.js'));
+  else root.WeaveHandoff = build(root.WeaveWork, root.WeaveCriteria);
+})(globalThis, function (W, C) {
   'use strict';
   const line = (s, n = 300) =>
     String(s || '')
@@ -34,6 +35,8 @@
     };
     add(example ? '예시 프로젝트' : '프로젝트', line(s.name));
     add('목표', line(s.goal));
+    const outline = C.outline(s);
+    if (outline) pieces.push(outline);
     add(
       '세션',
       !s.active

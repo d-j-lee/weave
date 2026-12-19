@@ -7,6 +7,8 @@ const { check, size, uuid, launch, reviewPrompt, reviewArgs } = require('./polic
 const { ReviewWindow, Journal } = require('./journal.cjs');
 const { config, EVENTS } = require('./hook.cjs');
 const git = require('./git.cjs');
+const C = require('./criteria.js');
+const { capture, allowed, revisions } = require('./batch.cjs');
 const roleNames = { map: '구조 탐색', review: '코드 검토', test: '테스트 설계' };
 class Workspace {
   constructor({
@@ -72,11 +74,89 @@ class Workspace {
   update() {
     if (!this.disposed) this.send('state', this.snapshot());
   }
+  setGoal(goal) {
+    if (this.journal.data.goal === goal) return;
+    const rows = this.journal.data.criteria;
+    const criteria = C.invalidate(rows, 'goal');
+    if (rows === criteria) this.journal.set({ goal });
+    else this.journal.setCriteria(criteria, { goal }, 'stale');
+    this.coach.clear('목표 변경 · 기존 AI 예약과 결과를 초기화했습니다.');
+    this.update();
+  }
+  async criterionSource(name) {
+    check(allowed(name), '허용된 Git 추적 파일을 선택하세요.');
+    const { revision } = await capture(this.bin.git, this.cwd, [name]);
+    return { name, revision };
+  }
+  async criterion(cmd, front = () => true) {
+    const before = this.journal.data;
+    const source =
+      cmd?.op === 'verified' && cmd.source != null
+        ? await this.criterionSource(cmd.source.name)
+        : undefined;
+    this.drain();
+    check(
+      !this.disposed &&
+        front() &&
+        !this.batch.locked &&
+        before.criteria === this.journal.data.criteria,
+      '작업 상태가 바뀌었습니다. 기준을 다시 열어 주세요.'
+    );
+    check(
+      cmd?.op !== 'verified' || !this.pty || !['busy', 'approval', 'ending'].includes(this.phase),
+      '핵심 세션이 입력 대기로 돌아온 뒤 확인하세요.'
+    );
+    const rows = C.modify(this.journal.data, cmd, randomUUID, source);
+    this.journal.setCriteria(rows, {}, cmd.op);
+    this.coach.clear('완료 기준 변경 · 기존 AI 예약과 결과를 초기화했습니다.');
+    this.update();
+    return true;
+  }
+  invalidateCriteria(why) {
+    if (this.disposed) return;
+    const rows = this.journal.data.criteria;
+    const criteria = C.invalidate(rows, why);
+    if (criteria === rows) return;
+    this.coach.clear('근거 재확인 필요 · AI 예약과 이전 결과를 초기화했습니다.');
+    try {
+      this.journal.setCriteria(criteria, {}, 'stale');
+    } catch {
+      // Even when storage fails, never keep the old positive decision active.
+      this.journal.data = { ...this.journal.data, criteria };
+      this.problem =
+        '완료 기준 변경을 저장하지 못했습니다. 다시 열기 전에 디스크 상태를 확인하세요.';
+    }
+    this.update();
+  }
+  async checkCriteria() {
+    const rows = this.journal.data.criteria;
+    const names = new Set(
+      rows.filter((c) => c.status === 'verified' && c.source).map((c) => c.source.name)
+    );
+    if (!names.size || this.disposed) return;
+    let digests;
+    try {
+      digests = await revisions(this.bin.git, this.cwd, [...names]);
+    } catch {
+      digests = new Map();
+    }
+    if (this.disposed || rows !== this.journal.data.criteria) return;
+    this.invalidateCriteria((c) => {
+      if (!c.source) return '';
+      const current = digests.get(c.source.name);
+      return !current ? 'unavailable' : current !== c.source.revision ? 'file' : '';
+    });
+  }
   record(kind, fields = {}) {
     if (this.disposed) return;
+    const before = this.journal.data.criteria;
     try {
       this.journal.add({ ...fields, kind });
+      if (before !== this.journal.data.criteria)
+        this.coach.clear('근거 재확인 필요 · AI 예약과 이전 결과를 초기화했습니다.');
     } catch {
+      if (C.reasonFor({ ...fields, kind }))
+        this.invalidateCriteria(C.reasonFor({ ...fields, kind }));
       this.problem = '로컬 기록을 저장할 수 없습니다. 디스크 상태를 확인하세요.';
     }
     this.update();
@@ -179,7 +259,7 @@ class Workspace {
         if (!this.disposed) this.send('data', data);
       });
       this.pty.onExit(({ exitCode }) => {
-        if(this.disposed) return;
+        if (this.disposed) return;
         this.closing = true;
         this.drain();
         this.cleanup();
@@ -198,6 +278,7 @@ class Workspace {
       if (this.inbox) this.interval = setInterval(() => this.drain(), 350);
       else this.journal.set({ session: id });
       this.coach.started();
+      if (this.observerMuted) this.invalidateCriteria('blind');
       this.record('Started');
     } catch (err) {
       this.kill();
@@ -271,6 +352,7 @@ class Workspace {
       const { files } = await git.status(this.bin.git, this.cwd);
       if (h.status !== 'running' || this.disposed) return id;
       if (valid) {
+        await this.checkCriteria();
         this.drain();
         if (!valid()) {
           done('cancelled', '세션 상태가 바뀌어 후속 조사를 취소했습니다.');

@@ -9,6 +9,10 @@ const workUI = (() => {
     lastHash = '';
   const close = () => $('dialog').close();
   const go = (target) => {
+    if (target === 'criteria') {
+      monitor.open();
+      return criteriaUI.list();
+    }
     if (target === 'tasks') return tasks();
     if (target === 'monitor') return monitor.open();
     if (target === 'board') return boardMode(true);
@@ -391,6 +395,8 @@ const workUI = (() => {
       ),
       stats
     );
+    const gap = WeaveCriteria.summary(state);
+    if (gap.total) group.append(node('small', '', '완료 기준 · ' + gap.text));
     if (note) group.append(node('small', '', '마지막 판단 기록'), node('p', '', note.message));
     if (t)
       group.append(
@@ -520,6 +526,7 @@ const workUI = (() => {
         ['plus', '할 일 추가', () => taskForm()],
         ['pulse', '복귀 요약', recap],
         ['target', '작업 목표 수정', () => edit('goal')],
+        ['check', '완료 기준과 근거', criteriaUI.list],
         ['pen', '판단 기록 남기기', () => edit('note')],
         ['terminal', '원본 터미널', () => go('term'), 'Alt 1'],
         ['branch', 'Git 변경 파일', () => go('git'), 'Alt 2'],

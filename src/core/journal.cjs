@@ -4,7 +4,9 @@ const fs = require('node:fs'),
   crypto = require('node:crypto');
 const { uuid } = require('./policy.cjs'),
   { TOOLS, EVENTS } = require('./hook.cjs');
+const C = require('./criteria.js');
 const local = [
+  'Criterion',
   'Started',
   'Closed',
   'Exited',
@@ -16,11 +18,25 @@ const local = [
   'Disarmed',
   'Note',
 ];
-const initial = () => ({ seq: 0, read: 0, session: null, goal: '', events: [], tasks: [] });
+const initial = () => ({
+  seq: 0,
+  read: 0,
+  session: null,
+  goal: '',
+  events: [],
+  tasks: [],
+  criteria: [],
+});
 function cleanEvent(e) {
   if (!e || ![...EVENTS, ...local].includes(e.kind)) return null;
   return {
     kind: e.kind,
+    ...(e.kind === 'Criterion' && typeof e.action === 'string' && Object.hasOwn(C.actions, e.action)
+      ? { action: e.action }
+      : {}),
+    ...(Number.isInteger(e.recheck) && e.recheck > 0 && e.recheck <= C.limit
+      ? { recheck: e.recheck }
+      : {}),
     tool: TOOLS.includes(e.tool) ? e.tool : '',
     nested: e.nested === true,
     message: e.kind === 'Note' && typeof e.message === 'string' ? e.message.slice(0, 800) : '',
@@ -30,7 +46,10 @@ function next(data, payload, now = Date.now()) {
   const e = cleanEvent(payload);
   if (!e) return data;
   const seq = data.seq + 1;
-  return { ...data, seq, events: [...data.events.slice(-299), { ...e, seq, time: now }] };
+  const reason = C.reasonFor(e);
+  const criteria = reason ? C.invalidate(data.criteria || [], reason) : data.criteria;
+  if (data.criteria && criteria !== data.criteria) e.recheck = C.summary(data).verified;
+  return { ...data, criteria, seq, events: [...data.events.slice(-299), { ...e, seq, time: now }] };
 }
 class Journal {
   constructor(base, cwd) {
@@ -48,12 +67,18 @@ class Journal {
         session: uuid(d.session) ? d.session : null,
         goal: d.goal.slice(0, 300),
         tasks: require('./worklist.js').restore(d.tasks),
+        criteria: C.restore(d.criteria, d.seq),
         events: d.events
           .slice(-300)
           .filter(cleanEvent)
           .map((e) => ({ ...cleanEvent(e), seq: e.seq, time: e.time })),
       };
     }
+  }
+  setCriteria(criteria, patch = {}, action) {
+    const recheck =
+      action === 'stale' ? C.summary(this.data).verified - C.summary({ criteria }).verified : 0;
+    this.set({ ...next(this.data, { kind: 'Criterion', action, recheck }), ...patch, criteria });
   }
   set(patch) {
     const data = { ...this.data, ...patch };

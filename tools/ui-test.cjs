@@ -156,6 +156,66 @@ app.once('browser-window-created', (_, win) => {
         )
       );
       await click('#openMonitor');
+      const pilotPath = path.join(cwd, fs.readdirSync(cwd)[0]);
+      await click('#goalChecks');
+      await click('#actions .primary');
+      await js("document.querySelector('.criteriaForm textarea').value='비공개 승인 조건'");
+      await click('#actions .primary');
+      await until("!!document.querySelector('.criterionName')");
+      await click('.criterionName');
+      await js("document.querySelector('.criteriaForm textarea').value='개인 확인 근거'");
+      await click('.chooseSource');
+      await until("document.querySelector('.criterionSource select')?.length>1");
+      await js(
+        "const pickFile=document.querySelector('.criterionSource select');pickFile.value='once.cjs';pickFile.dispatchEvent(new Event('change'))"
+      );
+      await until(
+        "document.querySelector('.sourceDigest')?.textContent.includes('저장 전 재대조')"
+      );
+      await click('[data-judgment=verified]');
+      await until("document.querySelector('.criteriaList')?.textContent.includes('1/1 확인')");
+      await click('#close');
+      const initial = (await js('desk.init()')).state.criteria[0];
+      assert.equal(initial.source.name, 'once.cjs');
+      assert.match(initial.source.revision, /^[0-9a-f]{64}$/);
+      assert.deepEqual(Object.keys(initial.source).sort(), ['name', 'revision']);
+      const target = path.join(pilotPath, 'once.cjs');
+      const original = fs.readFileSync(target);
+      try {
+        fs.appendFileSync(target, '\n// external edit\n');
+        await click('#gitRefresh');
+        await until("document.querySelector('#goalChecks').textContent.includes('재확인')");
+      } finally {
+        fs.writeFileSync(target, original);
+      }
+      await js('desk.git()');
+      const after = (await js('desk.init()')).state.criteria[0];
+      assert.equal(after.reason, 'file');
+      assert.equal(after.status, 'stale');
+      assert.equal(after.note, '개인 확인 근거');
+      // The app also rechecks on returning from another editor. Deliver Electron's focus event
+      // explicitly because the headless test has no window manager.
+      await js(`(async () => {
+        const {state}=await desk.init();
+        const c=state.criteria[0];
+        return desk.criterion({op:'verified',id:c.id,seq:state.seq,goal:state.goal,
+          note:'개인 확인 근거',source:await desk.criterionSource(c.source.name)});
+      })()`);
+      await until("document.querySelector('#goalChecks').textContent.includes('1/1')");
+      try {
+        fs.appendFileSync(target, '\n// changed while away\n');
+        win.emit('focus');
+        await until("document.querySelector('#goalChecks').textContent.includes('재확인')");
+      } finally {
+        fs.writeFileSync(target, original);
+      }
+      await click('#handoff');
+      const report = await js("document.querySelector('#dialog textarea').value");
+      assert(report.includes('[재확인] 비공개 승인 조건') && !report.includes('개인 확인 근거'));
+      await click('#close');
+      console.log(
+        'PASS user evidence binding, real Git refresh, external drift, no silent revalidation and limited handoff'
+      );
       await click('#lensPolicy');
       await js("document.querySelector('#dialog textarea').value='검토 먼저'");
       await click('#actions .primary');
@@ -163,7 +223,6 @@ app.once('browser-window-created', (_, win) => {
       await click('#openBoard');
       console.log('PASS session preference via sandboxed preload');
       console.log('PASS fresh pilot repository, user guide and scoped delegation defaults');
-      const pilotPath = path.join(cwd, fs.readdirSync(cwd)[0]);
       dialog.showOpenDialogSync = () => [pilotPath];
       await click('#project');
       await until("document.querySelector('.jumpSearch')");
@@ -192,6 +251,12 @@ app.once('browser-window-created', (_, win) => {
       const projects = await childJS('desk.worklist()');
       assert.equal(projects.items.length, 2);
       assert(!JSON.stringify(projects).includes('비공개 작업'));
+      assert(!/비공개 승인 조건|개인 확인 근거|once\.cjs/.test(JSON.stringify(projects)));
+      assert(
+        await js(
+          "desk.criterion({op:'add',title:'뒤에서 기록'}).then(()=>false,e=>e.message.includes('현재 프로젝트'))"
+        )
+      );
       assert(!JSON.stringify(projects).includes('내 상황'));
       assert(!JSON.stringify(projects).includes('첫 폴더'));
       assert(!JSON.stringify(projects).includes(cwd));
@@ -374,6 +439,7 @@ app.once('browser-window-created', (_, win) => {
       await click('#health');
       await click('#actions button:last-child');
       await until("!document.querySelector('#timeline').innerText.includes('한글 판단 기록')");
+      assert.equal((await js('desk.init()')).state.criteria.length, 0);
       console.log('PASS local IPC, project open, literal text, journal, URL rejection and purge');
       await click('#health');
       await click('#actions button:first-child');

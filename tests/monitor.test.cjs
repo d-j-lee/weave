@@ -310,3 +310,46 @@ test('numeric evidence pairs and redraw progress produce charts only with matchi
   assert.equal(L.digest(['Loading 75%'])[0].progress, 75);
   assert.equal(L.digest(['Loading 175%'])[0].progress, undefined);
 });
+
+test('blocked, stale and fully verified sets suppress reservations while explicit one-shot input stays private', async (t) => {
+  const { w, c, invocations, helpers } = setup(t);
+  const item = {
+    id: 'one',
+    title: 'only-local-123',
+    at: 123,
+    seq: 1,
+    note: 'private-evidence-456',
+  };
+  for (const status of ['blocked', 'stale', 'verified']) {
+    w.journal.setCriteria([{ ...item, status, ...(status === 'stale' ? { reason: 'edit' } : {}) }]);
+    let asked = false;
+    assert.throws(
+      () =>
+        c.reserve(1, () => {
+          asked = true;
+          return true;
+        }),
+      /보류/
+    );
+    assert(!asked);
+  }
+  assert(await c.run('', () => true));
+  assert.equal(invocations.length, 1);
+  assert(!/only-local|private-evidence/.test(invocations[0].input));
+  assert.equal(helpers.length, 0);
+});
+test('criteria invalidated before matching Stop cancel the reserved call even with duplicate Stop', async (t) => {
+  const { c, w, invocations, emit, push } = setup(t);
+  const item = { title: 'private-check', at: 123, seq: 1, note: 'private-note' };
+  w.journal.setCriteria([
+    { ...item, id: 'one', status: 'verified' },
+    { ...item, id: 'two', title: 'next', status: 'pending' },
+  ]);
+  c.reserve(3, () => true, Date.now(), true);
+  emit();
+  push({ kind: 'Stop' });
+  await delay();
+  assert.equal(c.snapshot().remaining, 0);
+  assert.equal(invocations.length, 0);
+  assert.equal(w.journal.data.criteria[0].status, 'stale');
+});

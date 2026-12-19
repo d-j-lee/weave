@@ -197,6 +197,7 @@ window.attachScenario = function (api) {
     if (!r || r.status !== 'ready' || r.verdict !== 'clear' || r.stale || r.applied !== reverse)
       return false;
     r.applied = !reverse;
+    api.changed();
     engine.emit();
     api.note(
       reverse

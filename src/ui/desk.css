@@ -1239,3 +1239,256 @@
 #monitor:not(.long-story) #lensStream:has(.expanded) {
   max-height: max(420px, 68dvh);
 }
+
+/* Completion criteria share the goal, local guidance, and evidence reader. */
+#monitor.no-project #goalChecks {
+  display: none;
+}
+#monitor #goalChecks {
+  font-size: 12px;
+  font-weight: 550;
+  gap: 6px;
+  background: none;
+  border: 0;
+  height: 18px;
+  min-height: 0;
+  padding: 0 4px;
+  margin-left: 4px;
+  color: var(--blue);
+}
+#goalChecks span {
+  color: var(--amber);
+  margin-left: 3px;
+}
+#goalChecks i svg {
+  width: 14px;
+  height: 14px;
+}
+#monitor #goalChecks:hover {
+  color: var(--accent);
+}
+.criteriaBrief {
+  border-block: 1px solid var(--line);
+  padding-block: 8px 10px;
+  margin: 12px 0;
+}
+#monitor .criteriaBrief .plain {
+  display: flex;
+  width: 100%;
+  padding: 3px 0;
+  min-height: 0;
+  gap: 8px;
+  background: none;
+  border: 0;
+  justify-content: flex-start;
+  font-size: 12px;
+}
+#monitor .criteriaBrief .plain:hover {
+  color: var(--accent);
+  background: #88aacc0b;
+}
+.criteriaHeading {
+  font-weight: 650;
+  margin-bottom: 4px;
+}
+.criteriaHeading small {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--muted);
+  font-weight: 400;
+}
+.criteriaHeading i {
+  transform: rotate(-90deg);
+  color: var(--muted);
+}
+.criteriaHeading svg {
+  width: 13px;
+  height: 13px;
+}
+.criterionLink span:last-child {
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+  font-weight: 400;
+  color: #cbd6df;
+}
+.criterionState {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  line-height: 19px;
+  min-width: 43px;
+  font-weight: 600;
+  color: #adbbcb;
+  background: #252d36;
+  border-radius: 4px;
+}
+.criterionState.verified {
+  color: var(--accent);
+  background: #1a3530;
+}
+.criterionState.stale {
+  color: var(--amber);
+  background: #3a2f23;
+}
+.criterionState.blocked {
+  color: #ffb2a3;
+  background: #3b2829;
+}
+.criterionHold {
+  display: block;
+  margin-top: 5px;
+  font-size: 11px;
+  color: var(--muted);
+}
+#dialog:has(.criteriaList, .criteriaForm) {
+  width: min(550px, 95vw);
+  max-height: 90dvh;
+  overflow: auto;
+}
+#dialog:has(.criteriaList, .criteriaForm) .actions {
+  flex-wrap: wrap;
+}
+.criteriaList,
+.criteriaForm {
+  overflow-wrap: anywhere;
+}
+.criterionCaption {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--accent);
+}
+.criteriaList .criterionGoal {
+  margin: 4px 0 18px;
+  color: #bfccd9;
+}
+.criterionRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0 12px;
+  padding: 10px 0;
+  border-top: 1px solid #35404b;
+}
+.criterionRow .criterionName {
+  display: flex;
+  justify-content: flex-start;
+  align-items: baseline;
+  text-align: left;
+  white-space: normal;
+  min-width: 0;
+  padding: 0;
+  min-height: 0;
+  background: none;
+  border: 0;
+  color: var(--text);
+}
+.criterionName b {
+  font-size: 14px;
+  font-weight: 550;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.criterionRow .criterionName:hover {
+  color: var(--accent);
+}
+.criterionRow .icon {
+  justify-self: end;
+  color: var(--muted);
+}
+.criterionRow p {
+  grid-column: 1/-1;
+  margin: 2px 0 5px;
+  color: #c1cedd;
+}
+.criterionRow small {
+  color: var(--muted);
+  font-size: 11px;
+}
+.criterionRow .tiny {
+  font-size: 12px;
+  color: var(--blue);
+  padding: 3px 0;
+}
+.criteriaHelp {
+  color: var(--muted);
+  display: block;
+  font-size: 12px;
+  margin-top: 12px;
+  line-height: 1.65;
+}
+.criteriaForm textarea {
+  display: block;
+  width: 100%;
+  margin-bottom: 12px;
+}
+.criterionCurrent {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  margin-bottom: 14px;
+}
+.previousEvidence {
+  padding: 10px 12px;
+  background: #11161b;
+  border-radius: 6px;
+  color: #beccda;
+}
+.criterionSource select {
+  max-width: 100%;
+}
+.criterionSource .tiny {
+  color: var(--blue);
+  padding: 3px 0;
+}
+.criterionSource .sourceDigest {
+  display: block;
+  color: #a2afc1;
+  margin: 6px 0;
+}
+.criterionError:not(:empty) {
+  display: block;
+  color: #ffb6a1;
+  margin-top: 10px;
+}
+.criteriaForm .criterionSeed {
+  display: block;
+  max-width: 100%;
+  white-space: normal;
+  text-align: left;
+  overflow-wrap: anywhere;
+  color: var(--blue);
+  padding: 5px 0;
+}
+#dialog .criterionRemove {
+  color: #ffb6a1;
+}
+@media (max-width: 730px) {
+  #monitor:not(.no-project) #lensSource {
+    display: none;
+  }
+  #monitor .lens-overline {
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+  #monitor #goalChecks {
+    font-size: 11px;
+    gap: 4px;
+  }
+  #dialog:has(.criteriaList, .criteriaForm) {
+    padding: 16px;
+  }
+  #dialog:has(.criteriaForm) .actions button {
+    font-size: 12px;
+    padding-inline: 9px;
+  }
+}
+#dialog .criterionRebase {
+  display: block;
+  white-space: normal;
+  text-align: left;
+  color: var(--amber);
+  padding-inline: 0;
+}

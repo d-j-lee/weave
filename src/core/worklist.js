@@ -1,8 +1,9 @@
 // Shared deterministic projection. Never pass a workspace or an event payload to other renderers.
 (function (root, build) {
-  if (typeof module === 'object') module.exports = build(require('./lens.js'));
-  else root.WeaveWork = build(root.WeaveLens);
-})(globalThis, function (lens) {
+  if (typeof module === 'object')
+    module.exports = build(require('./lens.js'), require('./criteria.js'));
+  else root.WeaveWork = build(root.WeaveLens, root.WeaveCriteria);
+})(globalThis, function (lens, C) {
   'use strict';
   const limit = 5;
   function attention(s, run) {
@@ -33,6 +34,11 @@
         return result(1, '적용 차단', 'board', '검토 근거와 적용 조건을 확인하세요.');
       return result(2, '변경안 검토', 'board', '원본과 변경안을 대조한 뒤 적용 여부를 결정하세요.');
     }
+    const gap = C.summary(s);
+    if (gap.blocked)
+      return result(2, '기준 막힘', 'criteria', '막힌 완료 기준과 남은 조건을 확인하세요.');
+    if (gap.stale)
+      return result(2, '근거 재확인', 'criteria', '기준을 확인한 뒤 작업 상태가 바뀌었습니다.');
     if (s.coach?.result?.decision === 'human')
       return result(2, '판단 요청', 'monitor', 'AI가 직접 판단할 항목을 제시했습니다.');
     if (

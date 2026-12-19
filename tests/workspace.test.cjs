@@ -221,3 +221,46 @@ test('observed turn through a real JSON child process to the scoped read-only he
   desk.kill();
   assert.equal(desk.coach.override, null);
 });
+
+test('editing a criterion aborts the in-flight advisor and suppresses late investigation', async (t) => {
+  const { desk: w, children } = setup(t);
+  let finish, signal;
+  w.coach.invoke = (_, abort) =>
+    new Promise((r) => {
+      finish = r;
+      signal = abort;
+    });
+  w.cap.batch = true;
+  w.pty = { kill() {} };
+  w.phase = 'ready';
+  w.seen = true;
+  const change = (op, extra) =>
+    w.criterion({ op, seq: w.journal.data.seq, goal: w.journal.data.goal, ...extra });
+  await change('add', { title: 'private' });
+  const id = w.journal.data.criteria[0].id;
+  const c = w.coach;
+  c.configure({ scope: 'session', policy: { mode: 'prepare', trigger: 'turn', direction: '' } });
+  c.reserve(3, () => true, Date.now(), true);
+  for (const kind of ['UserPromptSubmit', 'Stop']) {
+    w.record(kind);
+    c.observe({ kind });
+  }
+  assert(c.busy);
+  await change('blocked', { id, note: '승인 대기' });
+  assert(signal.aborted);
+  finish({
+    data: {
+      decision: 'prepare',
+      summary: 'ok',
+      action: '확인',
+      alternative: '보류',
+      risk: '낮음',
+      draft: '진행',
+      follow: 'test',
+    },
+  });
+  await tick();
+  assert.equal(c.snapshot().result, null);
+  assert.equal(c.snapshot().remaining, 0);
+  assert.equal(children.length, 0);
+});

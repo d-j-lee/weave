@@ -85,8 +85,16 @@ window.makeExample = (index = 0) => {
     version: 'Claude Code · 예시',
   };
   const emit = () => api.cb?.(structuredClone(state));
-  function push(kind, message = '', tool = '') {
-    state.events.push({ kind, message, tool, time: Date.now(), seq: ++state.seq });
+  function push(kind, message = '', tool = '', action) {
+    const why = WeaveCriteria.reasonFor({ kind, tool });
+    if (why) {
+      const rows = WeaveCriteria.invalidate(state.criteria, why);
+      if (rows !== state.criteria) {
+        state.criteria = rows;
+        cancel();
+      }
+    }
+    state.events.push({ kind, message, tool, action, time: Date.now(), seq: ++state.seq });
     emit();
   }
   const api = {
@@ -236,6 +244,7 @@ window.makeExample = (index = 0) => {
   };
   api.reserveCoach = async (a) => {
     const n = a?.n || 0;
+    if (n && WeaveCriteria.summary(state).hold) throw Error('완료 기준을 확인한 뒤 예약하세요.');
     if (secondary && n) throw Error('예약 재생 예시는 ledger-api에서 사용할 수 있습니다.');
     coach.investigation = !!a?.investigation;
     coach.remaining = n;
@@ -311,6 +320,7 @@ window.makeExample = (index = 0) => {
   };
   api.goal = (g) => {
     cancel();
+    if (g !== state.goal) state.criteria = WeaveCriteria.invalidate(state.criteria, 'goal');
     oldGoal(g);
   };
   const mint = '\x1b[38;2;135;228;192m',
@@ -440,6 +450,50 @@ window.makeExample = (index = 0) => {
         '@@ -7 +7 @@\n-  return null;\n+  trigger.current?.focus();',
       ]);
   }
+  state.criteria = secondary
+    ? []
+    : [
+        {
+          id: 'repeat',
+          title: '순차 재시도 시 기존 승인 반환',
+          status: 'verified',
+          note: '동일 키로 두 번 요청해 반환값 일치를 확인함',
+          at: stamp(4),
+          seq: state.seq,
+        },
+        {
+          id: 'race',
+          title: '같은 키로 4건 동시 요청 시 승인 1회',
+          status: 'blocked',
+          note: '단일 프로세스에서 승인 함수가 4회 호출됨',
+          at: stamp(2),
+          seq: state.seq,
+        },
+        {
+          id: 'shared',
+          title: '서버 두 대에서 중복 승인 방지',
+          status: 'pending',
+          note: '',
+          at: stamp(2),
+          seq: state.seq,
+        },
+      ];
+  api.listScope = async () => changes.map((x) => x[1]);
+  api.criterionSource = async (name) => ({ name, revision: '7d9c3e198c03'.padEnd(64, '0') });
+  api.criterion = async (cmd) => {
+    const source = cmd.source ? await api.criterionSource(cmd.source.name) : undefined;
+    if (cmd.op === 'verified' && ['approval', 'busy'].includes(state.phase))
+      throw Error('세션 입력 대기 후 확인하세요.');
+    state.criteria = WeaveCriteria.modify(state, cmd, () => crypto.randomUUID(), source);
+    cancel();
+    push('Criterion', '', '', cmd.op);
+    return true;
+  };
+  api.changed = () => {
+    state.criteria = WeaveCriteria.invalidate(state.criteria, 'patch');
+    cancel();
+    emit();
+  };
   api.secondary = secondary;
   api.inspect = () => structuredClone(state);
   api.task = async (cmd) => {
@@ -463,6 +517,7 @@ window.makeExample = (index = 0) => {
   const resetAll = api.forget;
   api.forget = () => {
     state.tasks = [];
+    state.criteria = [];
     api.screen = '';
     return resetAll();
   };

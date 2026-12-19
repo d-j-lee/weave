@@ -56,7 +56,9 @@ for (const eol of ['\n', '\r\n'])
   test(
     'Git patch and reverse preserve existing edits, unicode paths and ' + JSON.stringify(eol),
     async (t) => {
-      const { target, content, make, run, send, notes } = setup(t, eol);
+      const { target, content, make, run, send, notes, ws } = setup(t, eol);
+      const invalidations = [];
+      ws.invalidateCriteria = (why) => invalidations.push(why);
       const dirty = content + '// user' + eol;
       fs.writeFileSync(target, dirty);
       const b = make();
@@ -74,6 +76,7 @@ for (const eol of ['\n', '\r\n'])
       assert(await b.integrate(r.id, true, () => true));
       assert.equal(fs.readFileSync(target, 'utf8'), dirty);
       assert.equal(notes.length, 2);
+      assert.deepEqual(invalidations, ['patch', 'patch']);
     }
   );
 test('a changed source between confirmation and apply cannot be overwritten', async (t) => {

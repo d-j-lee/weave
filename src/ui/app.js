@@ -116,7 +116,7 @@ function edit(type) {
         'small',
         '',
         isGoal
-          ? '화면에 고정되는 개인 메모입니다. Claude Code에 자동 전달되지 않습니다.'
+          ? '목표를 바꾸면 확인한 기준은 재확인이 필요합니다. 기존 AI 브리핑 예약과 결과도 해제됩니다.'
           : '이 프로젝트의 로컬 기록에 평문으로 저장합니다. 비밀 정보는 적지 마세요.'
       ),
     ],
@@ -370,6 +370,7 @@ function describe(e) {
     Armed: ['편집 후 검토 예약', 'bolt', 'note'],
     Disarmed: ['검토 예약 취소', 'bolt'],
     Note: ['판단 기록', 'bookmark', 'note'],
+    Criterion: [WeaveCriteria.actions[e.action] || '완료 기준 갱신', 'target', 'note'],
   };
   return kinds[e.kind] || ['이벤트', 'clock'];
 }
@@ -380,7 +381,15 @@ function eventRow(e, long = false) {
   track.append(icon(key));
   const line = node('div');
   line.append(node('b', '', title));
-  const msg = e.message || [e.nested ? '하위 에이전트' : '', e.tool].filter(Boolean).join(' · ');
+  const msg =
+    e.message ||
+    [
+      e.nested ? '하위 에이전트' : '',
+      e.tool,
+      e.recheck ? '완료 기준 ' + e.recheck + '건 재확인' : '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
   if (msg) line.append(node('small', '', long || msg.length < 60 ? msg : msg.slice(0, 58) + '…'));
   const when = node('time', '', time(e.time));
   when.title = new Date(e.time).toLocaleString('ko-KR');
@@ -460,7 +469,7 @@ function handoff() {
         'p',
         '',
         time(Date.now()) +
-          ' 기준 · 목표, 변경 건수, 판단과 다음 행동을 정리했습니다. 입력한 메모에 기밀이 있는지 확인하세요.'
+          ' 기준 · 목표, 완료 기준, 변경 건수, 판단과 다음 행동을 정리했습니다. 입력한 메모에 기밀이 있는지 확인하세요.'
       ),
       input,
       node(
@@ -497,6 +506,7 @@ function sync(s) {
   const last = state;
   const restore = anchorPage();
   state = s;
+  criteriaUI.header();
   monitor.update(last);
   workUI.update(last);
   $('projectName').textContent = workUI.headerLabel();

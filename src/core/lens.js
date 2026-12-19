@@ -1,9 +1,9 @@
 // The screen is a reading aid only. Neither permission nor tool completion is inferred from text.
 (function (root, build) {
-  const lib = build();
+  const lib = build(typeof module === 'object' ? require('./criteria.js') : root.WeaveCriteria);
   if (typeof module === 'object' && module.exports) module.exports = lib;
   else root.WeaveLens = lib;
-})(globalThis, () => {
+})(globalThis, (C) => {
   'use strict';
   const defaults = () => ({ mode: 'suggest', trigger: 'risk', direction: '' });
   const safe = (s, n = 200) =>
@@ -321,7 +321,31 @@
       s.phase === 'failed' ||
       s.phase === 'ending';
     const ready = s.phase === 'ready' && s.seen && !!f.turn && f.stopped;
+    const gap = C.summary(s);
+    // Keep titles and notes local. Only generic guidance can reach a prepared draft.
+    if (!hold && ready && gap.total) {
+      const condition = gap.first?.status;
+      if (gap.complete) {
+        if (!hasRisk)
+          action = '등록한 기준을 모두 확인했습니다. 별도로 남은 위험과 인계할 내용을 정리하세요.';
+        alt = hasRisk
+          ? '확인한 범위에서 발생한 실패라면 해당 기준을 다시 여세요.'
+          : '추가 작업을 보류하고 인계문에서 검증 범위를 검토하세요.';
+      } else if (condition === 'blocked') {
+        if (!hasRisk)
+          action = test?.pass
+            ? '통과한 테스트가 막힌 사례와 같은 조건인지 대조하고 기대값과 실제값을 확인하세요.'
+            : '막힌 기준의 재현 조건과 최근 변경 범위를 대조하세요.';
+        alt = '막힌 이유와 해결 조건을 기록하고 다른 검증부터 진행하세요.';
+      } else if (condition === 'stale') {
+        if (!hasRisk) action = '마지막 확인 뒤 바뀐 범위를 살펴보고 같은 조건으로 다시 검증하세요.';
+        alt = '검증을 보류하고 변경 범위와 다시 실행할 항목을 인계하세요.';
+      } else if (!hasRisk && test?.pass) {
+        action = '통과한 테스트가 미확인 기준 중 어디까지 다루는지 실제 입력과 결과로 확인하세요.';
+      }
+    }
     const auto =
+      !gap.hold &&
       p.mode === 'prepare' &&
       !hold &&
       ready &&

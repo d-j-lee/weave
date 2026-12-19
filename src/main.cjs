@@ -22,6 +22,8 @@ let diagnosing = false,
   opening = false;
 const origin = 'weave://desk/';
 const assets = {
+  '/criteria.js': ['core/criteria.js', 'text/javascript'],
+  '/criteria-ui.js': ['ui/criteria-ui.js', 'text/javascript'],
   '/handoff.js': ['core/handoff.js', 'text/javascript'],
   '/story.js': ['core/story.js', 'text/javascript'],
   '/desk.css': ['ui/desk.css', 'text/css'],
@@ -471,8 +473,14 @@ async function handle(slot, key, arg) {
       ws.input('검토 메모 · ' + draft);
       return true;
     }
-    case 'git':
-      return git.status(bin.git, ws.cwd);
+    case 'git': {
+      const [status] = await Promise.all([git.status(bin.git, ws.cwd), ws.checkCriteria()]);
+      return status;
+    }
+    case 'criterionSource':
+      return ws.criterionSource(arg);
+    case 'criterion':
+      return ws.criterion(arg, isFront);
     case 'diff':
       return git.diff(bin.git, ws.cwd, text(arg, 2048));
     case 'start':
@@ -552,9 +560,7 @@ async function handle(slot, key, arg) {
       break;
     }
     case 'goal':
-      ws.journal.set({ goal: text(arg, 300) });
-      ws.coach.clear('목표 변경 · 기존 AI 예약과 결과를 초기화했습니다.');
-      ws.update();
+      ws.setGoal(text(arg, 300));
       break;
     case 'read':
       ws.journal.set({ read: ws.journal.data.seq });
@@ -565,7 +571,7 @@ async function handle(slot, key, arg) {
       if (
         confirm(
           '이 프로젝트의 Weave 기록을 삭제할까요?',
-          '목표, 할 일, 암호화한 변경안, 메모, 최근 세션 연결이 사라집니다. Claude Code 자체 기록과 코드는 유지됩니다.',
+          '목표, 완료 기준과 근거, 할 일, 암호화한 변경안, 메모, 최근 세션 연결이 사라집니다. Claude Code 자체 기록과 코드는 유지됩니다.',
           '삭제'
         )
       ) {
@@ -636,6 +642,10 @@ app
     win.removeMenu();
     root = front = register(win.webContents);
     win.on('resize', fitFront);
+    win.on('focus', () => {
+      const ws = front?.ws;
+      if (ws && !quitting && !ws.batch.locked) void ws.checkCriteria();
+    });
     ipcMain.handle('weave', async (e, key, arg) => {
       try {
         const slot = local(e);

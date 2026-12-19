@@ -7,6 +7,8 @@ for (const method of [
   'closeWork',
   'pauseAll',
   'task',
+  'criterion',
+  'criterionSource',
   'reveal',
   'listScope',
   'delegate',

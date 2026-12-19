@@ -4,6 +4,7 @@ const { args, execute } = require('./batch.cjs');
 const { check } = require('./policy.cjs');
 const { signal, matches, abstain, policy, defaults, safe } = require('./lens.js');
 const { EVENTS, TOOLS } = require('./hook.cjs');
+const C = require('./criteria.js');
 const schema = {
   type: 'object',
   additionalProperties: false,
@@ -168,6 +169,8 @@ class Coach {
       '자동 준비를 선택하고 개입 방향을 확인하세요.'
     );
     check(typeof investigation === 'boolean' && (!investigation || w.cap.review));
+    const gap = C.summary(w.journal.data);
+    check(!gap.hold, gap.hold + ' 자동 브리핑을 보류합니다.');
     if (!ask({ goal: w.journal.data.goal, ...this.current, investigation }, n)) return false;
     this.arm = {
       investigation,
@@ -224,6 +227,11 @@ class Coach {
       w.update();
       return;
     }
+    if (C.summary(w.journal.data).hold) {
+      this.clear('완료 기준에 따라 AI 예약을 해제했습니다.');
+      w.update();
+      return;
+    }
     const grant = this.arm;
     this.arm.remaining--;
     if (!this.arm.remaining) this.arm = null;
@@ -261,10 +269,26 @@ class Coach {
     this.status = 'working';
     w.update();
     try {
+      if (automatic && w.journal.data.criteria?.some((c) => c.source)) {
+        await w.checkCriteria();
+        w.drain();
+        if (this.controller !== task || w.disposed) return false;
+        if (
+          Date.now() >= grant.until ||
+          w.phase !== 'ready' ||
+          w.closing ||
+          C.summary(w.journal.data).hold
+        ) {
+          this.clear('상태 변경으로 자동 브리핑을 중단했습니다.');
+          w.update();
+          return false;
+        }
+      }
       const res = await this.invoke(prompt(input), task.signal);
       if (this.controller !== task || w.disposed) return false;
       const data = report(res.data);
       if (automatic) {
+        if (w.journal.data.criteria?.some((c) => c.source)) await w.checkCriteria();
         w.drain();
         if (this.controller !== task || w.disposed) return false;
       }
@@ -287,6 +311,7 @@ class Coach {
       if (input.allowInvestigation && data.decision === 'prepare' && data.follow !== 'none') {
         const valid = () =>
           !task.signal.aborted &&
+          !C.summary(w.journal.data).hold &&
           !w.closing &&
           !w.disposed &&
           w.pty &&

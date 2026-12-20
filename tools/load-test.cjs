@@ -250,7 +250,7 @@ async function run(win) {
       assert.equal(host.pty.writes, 0, 'Switching views must not send terminal input');
       const primary = fs.readFileSync(host.journal.file);
       assert.ok(primary.equals(fs.readFileSync(host.journal.file + '.mirror')), 'Journal mirror differs');
-      const reopened = new Journal(path.dirname(host.journal.file), host.cwd);
+      const reopened = new Journal(path.dirname(host.journal.file), host.cwd, host);
       assert.equal(reopened.recovered, false);
       assert.equal(reopened.data.events.length, 300);
       for (const [j, event] of reopened.data.events.entries()) {

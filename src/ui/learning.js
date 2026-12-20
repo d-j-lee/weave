@@ -61,7 +61,7 @@ const learningUI = (() => {
   function sync() {
     const p = profile(),
       btn = $('learning');
-    const stamp = [p.m.mode, p.active, p.samples].join('/');
+    const stamp = [p.m.mode, p.active, p.samples, state?.learningReason].join('/');
     if (btn.dataset.progress !== stamp) {
       btn.dataset.progress = stamp;
       btn.replaceChildren(
@@ -69,15 +69,19 @@ const learningUI = (() => {
         node(
           'span',
           '',
-          p.m.mode === 'off'
-            ? '학습 꺼짐'
-            : p.m.mode === 'observe'
-              ? '관찰 중'
-              : '학습' + (p.active ? ' 적용 ' + p.active : '')
+          state?.learningReason
+            ? '학습 보류'
+            : p.m.mode === 'off'
+              ? '학습 꺼짐'
+              : p.m.mode === 'observe'
+                ? '관찰 중'
+                : '학습' + (p.active ? ' 적용 ' + p.active : '')
         )
       );
       btn.dataset.live = String(p.active > 0);
-      btn.title = `프로젝트 학습 · 관측 ${p.samples}건 · ${p.active}/${A.keys.length}개 항목 적용`;
+      btn.title =
+        state?.learningReason ||
+        `프로젝트 학습 · 관측 ${p.samples}건 · ${p.active}/${A.keys.length}개 항목 적용`;
     }
     if ($('dialog').open && $('learnPanel') && rerender) rerender();
   }
@@ -85,12 +89,13 @@ const learningUI = (() => {
     const box = wrap('learnRate');
     const active = profile().rows.role.find((x) => x.id === h.id);
     const owner = api;
+    const era = state.learning?.era;
     for (const [i, name] of labels.role.entries()) {
       const b = button(
         name,
         async () => {
           if (owner !== api) return;
-          await api.learn({ op: 'rate', id: h.id, helpful: !!i });
+          await api.learn({ op: 'rate', era, id: h.id, helpful: !!i });
         },
         'tiny'
       );
@@ -160,18 +165,21 @@ const learningUI = (() => {
       'learnPolicy',
       (isCodex() ? '' : '학습 기록을 삭제해도 과거 판단과 개입 결과는 남고 이후 학습에서 제외됩니다. ') +
         `위 항목별로 30일 이내 최근 ${A.limit}건 집계 · 터미널 원문과 코드 저장 없음` +
-        (example ? ' · 실험은 메모리에서만 진행됩니다.' : '')
+        (example
+          ? ' · 실험은 메모리에서만 진행됩니다.'
+          : ' · 확인한 계정의 기록만 사용하고 삭제합니다. 계정이 불명확한 이전 표본은 보존하되 적용하지 않습니다.')
     );
     panel.append(header, policy, wrap('learnLayout', list, detail), retention);
     let version = -1,
+      era,
       axis = 0,
       cutoff = null,
       sig = '';
     const send = async (cmd) => {
       if (!current()) return;
-      if (state.learning?.revision !== version)
+      if (state.learning?.revision !== version || state.learning?.era !== era)
         throw Error('새로운 관측이 있습니다. 갱신 후 다시 선택하세요.');
-      if (await api.learn({ ...cmd, revision: version })) {
+      if (await api.learn({ ...cmd, revision: version, era })) {
         cutoff = null;
         sig = '';
         render();
@@ -188,11 +196,15 @@ const learningUI = (() => {
       if (!current()) return;
       const p = profile();
       const paused = state.director?.adaptation?.paused;
-      const hash = JSON.stringify([p.m.revision, p.samples, key, paused]);
+      const hash = JSON.stringify([
+        p.m.era, p.m.revision, p.samples, key, paused, state.learningReason,
+      ]);
       if (sig === hash) return;
       sig = hash;
       version = p.m.revision;
+      era = p.m.era;
       mode.value = p.m.mode;
+      mode.disabled = reset.disabled = !!state.learningReason;
       const providerName = isCodex() ? 'Codex' : 'Claude';
       statusText.textContent = `${providerName} · 관측 ${p.samples}건 · ${p.active}/${A.keys.length}개 항목 적용`;
       list.replaceChildren();
@@ -237,7 +249,9 @@ const learningUI = (() => {
         off: '학습을 위한 관측과 적용을 중지했습니다.',
       };
       const canceled = isCodex() ? '자동 진행' : '자동 진행과 위임';
-      policy.textContent = `${guidance[p.m.mode]} 설정 변경·학습 기록 삭제 시 ${canceled}을 해제합니다. 시작한 턴은 계속됩니다.`;
+      policy.textContent =
+        state.learningReason ||
+        `${guidance[p.m.mode]} 설정 변경·학습 기록 삭제 시 ${canceled}을 해제합니다. 시작한 턴은 계속됩니다.`;
       draw(p);
     }
     function draw(p, reuse) {
@@ -472,7 +486,7 @@ const learningUI = (() => {
         'tiny'
       );
       toggle.id = 'learnToggle';
-      toggle.disabled = p.m.mode === 'off';
+      toggle.disabled = p.m.mode === 'off' || !!state.learningReason;
       const bottom = line(toggle, space());
       if (example) {
         for (const [i, label] of rules[key].slice(3).entries()) {

@@ -285,7 +285,13 @@ app.once('browser-window-created', (_, win) => {
       const actor = Object.freeze({ kind: 'personal', reason: 'gmail' });
       routing.probe = async () => actor;
       routing.same = (a, b) => a === b && a === actor;
+      assert((await js('desk.init()')).state.learningReason);
       if (process.platform === 'linux') {
+        pilotWorkspace.seal = {
+          isEncryptionAvailable: () => true,
+          encryptString: (s) => Buffer.from(Buffer.from(s).toString('base64')),
+          decryptString: (b) => Buffer.from(b.toString(), 'base64').toString(),
+        };
         routing.cipher = {
           isAsyncEncryptionAvailable: async () => true,
           encryptStringAsync: async (s) => Buffer.from(Buffer.from(s).toString('base64')),
@@ -465,10 +471,11 @@ app.once('browser-window-created', (_, win) => {
       await until("document.querySelector('#validation').innerText.includes('실패 · 3/5')");
       assert.equal((await js('desk.init()')).state.checks[0].result.code, 1);
       const learning = (await js('desk.init()')).state.learning;
+      assert.equal((await js('desk.init()')).state.learningReason, '');
       assert.equal(learning.rows.check.length, 1);
       assert.equal(learning.rows.check[0].a, 1);
       assert(!JSON.stringify(learning).includes('once.test.cjs'));
-      assert(await js("desk.learn({op:'simulate',key:'cost',high:true}).then(()=>false,()=>true)"));
+      assert(await js("desk.learn({op:'simulate',key:'cost',high:true,era:state.learning.era}).then(()=>false,()=>true)"));
       await click('#learning');
       await click('#learnPanel [data-key=check]');
       await until("document.querySelector('.learnItem[aria-pressed=true]').dataset.key==='check'");

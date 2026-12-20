@@ -4,6 +4,7 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
+const { RecordPair } = require('./record-pair.cjs');
 const { check, uuid } = require('./policy.cjs');
 const limit = 8;
 const maxBytes = 1024 * 1024;
@@ -26,6 +27,7 @@ function localKey(cwd, paths) {
   check(
     typeof cwd === 'string' &&
       cwd.length <= 32767 &&
+      cwd.isWellFormed() &&
       !/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/.test(cwd) &&
       (win
         ? /^[a-z]:\\/i.test(cwd) &&
@@ -57,8 +59,12 @@ function validate(entries, paths) {
 class Recents {
   constructor(userDataPath, cipher, paths = path) {
     this.file = path.resolve(userDataPath, 'recents.enc');
+    this.pair = new RecordPair(this.file, maxBytes);
     this.cipher = cipher;
     this.paths = paths;
+  }
+  get recovered() {
+    return this.pair.recovered;
   }
   async #crypt(input) {
     const cipher = this.cipher;
@@ -75,12 +81,8 @@ class Recents {
   }
   async #read() {
     try {
-      const stat = await fs.lstat(this.file).catch((error) => {
-        if (error.code !== 'ENOENT') throw error;
-      });
-      if (!stat) return [];
-      check(stat.isFile() && stat.size > 0 && stat.size <= maxBytes);
-      const bytes = await fs.readFile(this.file);
+      const bytes = this.pair.read();
+      if (!bytes) return [];
       const plain = await this.#crypt(bytes);
       check(typeof plain === 'string' && !bytes.equals(Buffer.from(plain)));
       return validate(JSON.parse(plain), this.paths);
@@ -89,11 +91,9 @@ class Recents {
     }
   }
   async #replace(entries) {
-    const tmp = this.file + '.tmp';
     try {
       if (!entries.length) {
-        await fs.rm(tmp, { force: true });
-        await fs.rm(this.file, { force: true });
+        this.pair.clear();
         return;
       }
       const plain = JSON.stringify(validate(entries, this.paths));
@@ -101,13 +101,7 @@ class Recents {
       check(Buffer.isBuffer(bytes) && bytes.length > 0 && bytes.length <= maxBytes);
       check(!bytes.equals(Buffer.from(plain)) && (await this.#crypt(bytes)) === plain);
       await fs.mkdir(path.dirname(this.file), { recursive: true, mode: 0o700 });
-      await fs.rm(tmp, { force: true });
-      try {
-        await fs.writeFile(tmp, bytes, { flag: 'wx', mode: 0o600, flush: true });
-        await fs.rename(tmp, this.file);
-      } finally {
-        await fs.rm(tmp, { force: true });
-      }
+      this.pair.write(bytes);
     } catch {
       throw Error('최근 프로젝트 목록을 변경하지 못했습니다. 로컬 암호화와 폴더 권한을 확인하세요.');
     }
@@ -129,7 +123,7 @@ class Recents {
     return queue(this.file, async () => {
       const entries = await this.#read();
       const rest = entries.filter((e) => !matches(e));
-      if (rest.length !== entries.length) await this.#replace(rest);
+      if (!entries.length || rest.length !== entries.length) await this.#replace(rest);
     });
   }
   async remove(id) {

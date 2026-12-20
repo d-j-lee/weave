@@ -10,6 +10,8 @@ const O = require('./oversight.js'),
 const { Meter } = require('./meter.cjs');
 const { directorOptions, deadline } = require('./director-launch.cjs');
 const History = require('./flight-history.cjs');
+const { ownerFields, acceptOwner } = require('./record-scope.cjs');
+const { secure } = require('./session-owner.cjs');
 const hour = 3600000;
 const probeTimeout = 120000;
 const accountHold = '로그인 계정과 업무 범위를 다시 확인하세요. 자동 진행을 중지했습니다.';
@@ -64,26 +66,43 @@ class Flight {
       }
     };
     this.meter.listeners.add(this.changed);
+    this.restoreCheckpoint();
+  }
+  // Codex exposes its identity only after the initial asynchronous measurement.
+  // Never reload over a live session or grant.
+  restoreVerified() {
+    if (!this.deferred || this.armed || this.ws.disposed || this.scope !== History.scope(this.ws))
+      return;
+    if (!History.accountMatches(this.ws, this.scope)) return;
+    this.restoreCheckpoint();
+  }
+  restoreCheckpoint() {
+    const { ws, cipher } = this;
+    this.deferred = false;
     try {
       const stat = fs.lstatSync(this.file, { throwIfNoEntry: false });
-      if (!stat && this.scope && fs.existsSync(this.legacy)) {
+      if (
+        !stat &&
+        this.scope &&
+        (fs.existsSync(this.legacy) || (this.previous && fs.existsSync(this.previous)))
+      ) {
         this.status = 'hold';
         this.note = '이전 진행 지점은 계정 범위를 확인할 수 없어 보존만 합니다. 새 방향을 입력하세요.';
       }
       if (stat && !History.accountMatches(ws, this.scope)) {
+        this.deferred = true;
         this.status = 'hold';
         this.note = '기존 진행 지점의 로그인 계정을 확인하세요.';
         return;
       }
       if (stat) {
         check(
-          cipher?.isEncryptionAvailable() &&
-            stat.isFile() &&
-            stat.nlink === 1 &&
-            stat.size > 0 &&
-            stat.size < 32768
+          secure(cipher) && stat.isFile() && stat.nlink === 1 && stat.size > 0 && stat.size < 32768
         );
-        const p = JSON.parse(cipher.decryptString(fs.readFileSync(this.file)));
+        const bytes = fs.readFileSync(this.file);
+        const raw = cipher.decryptString(bytes);
+        check(!bytes.equals(Buffer.from(raw)));
+        const p = JSON.parse(raw);
         check(
           (this.scope ? p.scope === this.scope : !p.scope) &&
             uuid(p.session) &&
@@ -91,12 +110,19 @@ class Flight {
             typeof p.note === 'string' &&
             typeof p.goal === 'string'
         );
-        this.config =
+        if (!acceptOwner(ws, this.scope, p.owner)) {
+          this.deferred = true;
+          this.status = 'hold';
+          this.note = '로그인 계정이 달라 저장된 진행 지점을 보호했습니다. 원래 계정을 확인하세요.';
+          return;
+        }
+        const config =
           p.directed === true
             ? directorOptions({ ...p.config, direction: 'Weave' }).config
             : R.options(p.config);
-        const { history, scope, ...point } = p;
-        check(History.accountMatches(ws, this.scope, true));
+        const { history, scope, owner, ...point } = p;
+        check(History.accountMatches(ws, this.scope));
+        this.config = config;
         this.history = History.restore(history);
         this.point = { ...point, config: this.config };
         this.note = '저장한 진행 지점 · 재시작 후 자동 실행은 해제됩니다.';
@@ -151,7 +177,11 @@ class Flight {
     if (this.scope !== History.scope(this.ws) || routing?.broken) return false;
     if (!routing) return true;
     if (provider === 'codex')
-      return routing.settings.scope === 'personal' && account?.state === 'connected';
+      return (
+        routing.settings.scope === 'personal' &&
+        account?.state === 'connected' &&
+        History.accountMatches(this.ws, this.scope)
+      );
     return (
       routing.privateClaude &&
       routing.settings.scope !== 'unset' &&
@@ -166,7 +196,11 @@ class Flight {
       x && x.session === this.ws.journal.data.session && x.goal === this.ws.journal.data.goal;
     return {
       ...this.activity(),
-      note: allowed ? this.note : '',
+      note: allowed
+        ? this.note
+        : this.deferred
+          ? '진행 지점을 보호하고 있습니다. 원래 로그인 계정을 확인하세요.'
+          : '',
       config: allowed ? this.config : R.defaults(),
       until: this.grant?.until || 0,
       wakeAt: this.wakeAt,
@@ -212,25 +246,42 @@ class Flight {
     };
     let temporary;
     try {
-      check(!this.blocked && this.scope === History.scope(w) && this.cipher?.isEncryptionAvailable());
+      check(
+        !this.blocked &&
+          !this.deferred &&
+          this.scope === History.scope(w) &&
+          secure(this.cipher) &&
+          History.accountMatches(w, this.scope)
+      );
       // Only transitions append evidence. Frequent tool saves reuse these records.
       const history = kind
         ? History.append(kind === 'arm' ? [] : this.history, point, kind, view || this.view(), reason)
         : this.history;
-      const bytes = this.cipher.encryptString(
-        JSON.stringify({ ...point, history, ...(this.scope ? { scope: this.scope } : {}) })
-      );
+      const fields = ownerFields(w, this.scope);
+      const payload = JSON.stringify({
+        ...point,
+        history,
+        ...fields,
+        ...(this.scope ? { scope: this.scope } : {}),
+      });
+      const bytes = this.cipher.encryptString(payload);
       check(Buffer.isBuffer(bytes) && bytes.length > 0 && bytes.length < 32768);
+      check(!bytes.equals(Buffer.from(payload)) && this.cipher.decryptString(bytes) === payload);
       const tmp = this.file + '.' + crypto.randomBytes(8).toString('hex') + '.tmp';
       const fd = fs.openSync(tmp, 'wx', 0o600);
       temporary = tmp;
       try {
         fs.writeFileSync(fd, bytes);
+        fs.fsyncSync(fd);
       } finally {
         fs.closeSync(fd);
       }
+      check(
+        this.scope === History.scope(w) &&
+          History.accountMatches(w, this.scope) &&
+          acceptOwner(w, this.scope, fields.owner)
+      );
       fs.renameSync(tmp, this.file);
-      if (kind === 'arm') History.accountMatches(w, this.scope, true);
       this.point = point;
       this.history = history;
     } catch {
@@ -251,6 +302,7 @@ class Flight {
     this.cancel('기록 삭제');
     History.forget(this.ws);
     this.blocked = false;
+    this.deferred = false;
     this.point = null;
     this.history = [];
     this.status = 'off';
@@ -263,7 +315,10 @@ class Flight {
     clearTimeout(this.grant.relay);
     this.wakeAt = 0;
     try {
-      this.save('hold', note, 'hold', view, reason);
+      if (this.scope !== History.scope(this.ws) || !History.accountMatches(this.ws, this.scope)) {
+        this.status = 'hold';
+        this.note = accountHold;
+      } else this.save('hold', note, 'hold', view, reason);
     } catch {}
     this.grant = null;
     this.wakeAt = 0;
@@ -380,7 +435,7 @@ class Flight {
       '진행 지점의 계정 범위와 기록을 확인하세요.'
     );
     check(
-      History.accountMatches(this.ws, this.scope),
+      !this.deferred && History.accountMatches(this.ws, this.scope),
       '기존 진행 지점의 로그인 계정이나 설정 폴더를 확인하세요.'
     );
     this.wakeAt = 0;
@@ -431,6 +486,7 @@ class Flight {
       check(authority?.pin, '자동 진행 전에 업무 범위와 Claude 로그인 계정을 확인하세요.');
       w.routing.assert(authority);
       check(authority.unit === 'private', accountHold);
+      require('./claude-owner.cjs').checkResume(w, d.session);
     }
     const saved = this.config;
     this.config = config;
@@ -472,7 +528,10 @@ class Flight {
       check(['short', 'normal'].includes(current.level), current.why);
       const changed = this.eligibility();
       check(!changed, changed);
-      if (authority) w.routing.assert(authority);
+      if (authority) {
+        w.routing.assert(authority);
+        require('./claude-owner.cjs').checkResume(w, session);
+      }
       // A session can already be working when the user enables the Director.
       // Wait for fresh tool evidence, never submit text to an existing prompt.
       const attached = directed && w.phase === 'busy';
@@ -909,6 +968,8 @@ class Flight {
     // Claude starts with the prompt. Codex validates the resumed thread and
     // account asynchronously and charges only when ready to send the probe.
     if (w.provider !== 'codex') {
+      const blocked = require('./claude-owner.cjs').issue(w, true);
+      if (blocked) return this.cancel(blocked, 'session');
       if (!w.consume('turn')) return this.cancel('프로젝트 한도 소진', 'exhausted');
       // A delayed journal write or another workspace changing the shared meter
       // must not authorize an old wake. Do not bill the last project call twice.

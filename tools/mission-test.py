@@ -17,6 +17,9 @@ with sync_playwright() as pw:
 
     def fits(width):
         page.set_viewport_size({"width": width, "height": 844})
+        if loc("#forecastMeter").is_visible():
+            # A global .empty panel style once expanded unused cells by 18% at each edge.
+            assert 0 < loc("#forecastMeter").bounding_box()["height"] <= 8
         for name in ["body", "#monitor", "#directorPanel", "#directorControls", "#directorForecast",
                      "#directorReflection", "#directorHistory", "#mission", "#missionDetail"]:
             if loc(name).is_visible():
@@ -43,7 +46,35 @@ with sync_playwright() as pw:
     assert ledger() == before
     tap("#directorReset")
     expect(loc("#forecastSteps")).to_contain_text("최대 4턴")
+    page.select_option("#directorScenario", "limited")
+    expect(loc("#directorBrief")).to_be_disabled()
+    tap("#directorArm")
+    tap("#directorConfirm")
+    page.wait_for_function("() => state.director.armed && state.director.waiting")
+    hold = ledger()
+    assert not hold[0]
+    expect(loc("#directorStatus")).to_contain_text("한도 대기")
+    expect(loc("#forecastReason")).to_contain_text("승인 만료 이후")
+    expect(loc("#directorConnect")).not_to_be_visible()
+    tap("#directorResolve")
+    expect(loc("#directorQuota")).to_have_attribute("open", "")
+    expect(loc("#directorWindows")).to_contain_text("5시간")
+    expect(loc("#directorWindows")).to_contain_text("7일")
+    expect(loc("#directorWindows")).to_contain_text("24시간")
+    expect(loc("#directorCap")).to_be_disabled()
+    for w in [320, 390, 740, 1024, 1440]:
+        fits(w)
+    tap("#close")
+    expect(loc("#missionLabel")).to_have_text("한도 대기")
+    tap("#missionAction")
+    expect(loc("#directorQuota")).to_have_attribute("open", "")
+    assert ledger() == hold
+    assert js("state.director.armed && !state.flight.armed")
+    tap("#directorStop")
+    expect(loc("#directorCap")).to_be_enabled()
     page.select_option("#directorScenario", "interrupted")
+    before = ledger()
+    fits(390)
     tap("#directorArm")
     expect(loc("#directorConsent")).to_be_visible()
     assert ledger() == before
@@ -51,6 +82,9 @@ with sync_playwright() as pw:
     page.wait_for_function("() => !!state.director.interruption")
     expect(loc("#directorCheckpoint")).to_contain_text("2회 차감")
     expect(loc("#directorLabel")).to_contain_text("중단")
+    expect(loc("#forecastLabel")).to_have_text("중단된 위임")
+    expect(loc("#forecastSteps")).to_contain_text("2/5회")
+    expect(loc("#forecastMeter .spent")).to_have_count(2)
     assert not js("state.active || state.flight.armed || state.director.armed || state.preview.running")
     assert ledger()[0] == ["coach", "turn"]
     last = ledger()
@@ -61,6 +95,13 @@ with sync_playwright() as pw:
     tap("#missionAction")
     expect(loc("#directorRecovery")).to_be_visible()
     assert ledger() == last
+    for button, section in [("#directorChanges", "#git"), ("#directorChecks", "#validation")]:
+        tap(button)
+        expect(loc("#directorPanel")).not_to_be_visible()
+        expect(loc(section)).to_be_visible()
+        tap("#missionAction")
+        expect(loc("#directorRecovery")).to_be_visible()
+        assert ledger() == last
     tap("#directorInspect")
     expect(loc("#directorHistory")).to_have_attribute("open", "")
     tap("#close")

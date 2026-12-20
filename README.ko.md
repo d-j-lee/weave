@@ -4,13 +4,22 @@
 
 [![Windows 검증](https://github.com/d-j-lee/weave/actions/workflows/windows.yml/badge.svg?branch=main)](https://github.com/d-j-lee/weave/actions/workflows/windows.yml?query=branch%3Amain)
 
-**Windows 네이티브 Claude Code · Codex 작업 환경 · 0.24.0 alpha · 2026-12-20**
+**Windows 네이티브 Claude Code · Codex 작업 환경 · 1.0.0-rc.1 · 2026-12-20**
 
 **작업실**에서 Claude Code 또는 Codex와 대화하면서 요청별 진행 상황을 읽고, **위임 검토**에서 여러 에이전트가 만든 변경안을 비교하고 적용 여부를 결정한다. 각 프로젝트는 별도의 터미널과 브라우저, 할 일과 검토 상태를 유지한다.
 
 [Windows 시작 안내](docs/WINDOWS.md) · [설계와 한계](docs/Weave-Blueprint.ko.md) · [검증 기록](docs/STATUS.md) · [의존성 고지](THIRD-PARTY.md)
 
 ![동일한 키의 요청을 네 번 처리한 실패와 원본 터미널, 판단 브리핑을 연결한 작업실 예시](docs/media/workspace.png)
+
+## Windows에서 시작하기
+
+[설치·업데이트·되돌리기](docs/INSTALL.ko.md) · [현장 인수 점검표](docs/ACCEPTANCE.ko.md) · [계정과 데이터 경계](docs/WINDOWS.md#profiles)
+
+1. 서명되지 않은 Windows x64 배포 후보를 새 폴더에 푼다. 설치 없이 **Weave.exe**를 실행하거나 **Weave-Setup.cmd → 2**로 사용자 시작 메뉴에 설치한다. 설치 도구에는 Node.js 24 x64와 PowerShell이 필요하다.
+2. **환경 및 기록 → 자체 진단**에서 배포 파일과 ConPTY, 테스트 비교와 복원을 확인한다. 업무용 폴더는 계정과 전송 범위를 정한 뒤 사용한다.
+3. 두 폴더 이상을 최근 목록에 저장했다면 첫 화면의 **함께 열기**에서 최대 다섯 개를 순서대로 고른다. 경로를 확인하면 첫 번째가 작업실에 열린다. 실행과 위임은 따로 승인한다.
+4. **작업 인계문 → 개인 인계문 → 재개 요청문 · 상태만**으로 다음 턴을 준비한다. 원하면 목표와 제목을 추가하고 최신 검증과 대조한다. 개인 메모와 원문은 자동으로 첨부하지 않는다.
 
 ## 자리를 비웠다가 돌아오면
 
@@ -21,7 +30,7 @@
 
 [중단 후 복귀 화면](docs/media/recovery.png) · [업그레이드와 인계 안내](docs/WINDOWS.md#recovery)
 
-**0.23.x에서 올릴 때** 소속 프로필이 불분명한 이전 세션 오토파일럿의 진행 기록은 원본을 보존하고 자동으로 불러오지 않는다. 해당 세션의 방향과 위임 범위를 다시 확인한다. 같은 설정 폴더에서 앱을 재시작한 사이 바뀐 로그인은 구별할 수 없으므로 Claude 계정별로 설정 폴더를 분리한다.
+**기존 사용자** · 0.24.0과 그 이전에 저장된 계정 확인 정보가 없는 위임·진행 지점은 자동 이관하지 않는다. 원본은 유지된다. 업무 범위를 설정한 프로젝트에서는 계정을 확인하고 작업 방향을 다시 입력한 뒤 직접 새 세션을 시작한다. 이후에는 앱 재시작 사이에 같은 프로필의 로그인이 바뀌어도 기존 보호 기록과 대화는 원래 계정을 대조한 뒤에만 사용할 수 있다.
 
 ## 세션을 열기 전에 방향부터 맡기기
 
@@ -93,7 +102,9 @@ flowchart TD
 
 **Alt+7**은 입력란과 터미널 밖에서 전체 주요 상태를 연다. **확인할 일 → 현재 프로젝트**에는 화면 속 터미널 단서를 포함한 자세한 근거가 남는다. **전체 주요 상태**에서는 폴더마다 여러 문제를 함께 볼 수 있다. 두 범위의 건수는 다를 수 있다.
 
-**Windows 빌드 받기** · GitHub에 로그인하고 [main의 Windows 검증](https://github.com/d-j-lee/weave/actions/workflows/windows.yml?query=branch%3Amain)에서 원하는 커밋의 성공한 실행 기록을 연다. 하단 **Artifacts**에서 **Weave-unsigned-windows-x64**를 내려받는다. 7일 동안 보관되는 서명 전 시험판이다. 바깥 ZIP을 풀고 `SHA256SUMS.txt`와 안쪽 ZIP의 `Get-FileHash` 결과를 대조한다. 안쪽 ZIP도 모두 풀고 `Weave\Weave.exe`를 실행한다. 실행 파일 없이 살펴보려면 함께 든 `Weave-Preview.html`을 연다.
+**도입 판단 기록** · 같은 빌드의 `Weave-Acceptance.html`을 로컬 브라우저에서 열고 **ZIP 대조**로 안쪽 Windows ZIP을 선택한다. 실제 설치·승인·복귀 등 10가지 확인 결과와 도입 범위는 사용자가 기록한다. **기록 저장**은 평문 JSON을 내려받는다. 다른 빌드의 기록이나 이전에 대조한 결과는 자동으로 적용되지 않는다.
+
+**Windows 빌드 받기** · GitHub에 로그인하고 [main의 Windows 검증](https://github.com/d-j-lee/weave/actions/workflows/windows.yml?query=branch%3Amain)에서 원하는 커밋의 성공한 실행 기록을 연다. 하단 **Artifacts**에서 **Weave-unsigned-windows-x64**를 내려받는다. 보관 기간은 7일이며 배포자 서명은 없다. 바깥 ZIP을 풀고 `SHA256SUMS.txt`와 안쪽 ZIP의 `Get-FileHash` 결과를 대조한다. 안쪽 ZIP도 모두 풀고 `Weave\Weave.exe`를 실행한다. 실행 파일 없이 살펴보려면 함께 든 `Weave-Preview.html`을 연다.
 
 ![수정안을 적용하기 전 검토 의견과 변경 줄의 대조](docs/media/review.png)
 

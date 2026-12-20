@@ -13,7 +13,12 @@ $child = $null
 try {
     $extract = Join-Path $root 'unpacked'
     [IO.Compression.ZipFile]::ExtractToDirectory((Resolve-Path -LiteralPath $Archive).Path, $extract)
-    $exe = Join-Path $extract 'Weave\Weave.exe'
+    $test = Join-Path $PSScriptRoot 'installer/verify-installed.cjs'
+    $encoded = & node.exe $test prepare $root
+    if ($LASTEXITCODE -ne 0) { throw 'Setup verification failed.' }
+    $exe = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($encoded))
+    if (-not [IO.File]::Exists($exe)) { throw 'The verified installed executable is missing.' }
+    Write-Output 'PASS isolated user installation, Start Menu shortcut, upgrade, rollback and package verification.'
     # Wait for the document title, not Electron's initial window caption.
     $page = Join-Path $extract 'Weave\resources\app\src\ui\index.html'
     $markup = [IO.File]::ReadAllText($page, [Text.Encoding]::UTF8)
@@ -33,10 +38,15 @@ try {
         if ([DateTime]::UtcNow -gt $deadline) { throw "Expected document title did not appear: $expectedTitle" }
     } until ($child.MainWindowHandle -ne [IntPtr]::Zero -and $child.MainWindowTitle -ceq $expectedTitle)
     if (-not $child.Responding) { throw 'The packaged window is unresponsive.' }
+    & node.exe $test busy $root
+    if ($LASTEXITCODE -ne 0) { throw 'Running instance protection failed.' }
     if (-not $child.CloseMainWindow()) { throw 'The package rejected the window close request.' }
     if (-not $child.WaitForExit(15000)) { throw 'Window did not exit within 15 seconds of close.' }
     if ($child.ExitCode -ne 0) { throw "Package exited with code $($child.ExitCode) after close." }
     Write-Output 'PASS packaged Weave.exe opened its document and exited cleanly.'
+    & node.exe $test remove $root
+    if ($LASTEXITCODE -ne 0) { throw 'Removal or profile preservation failed.' }
+    Write-Output 'PASS refused to remove a running app, then removed the package and preserved profile data.'
 } finally {
     if ($null -ne $child) {
         if (-not $child.HasExited) { $child.Kill($true); [void]$child.WaitForExit(5000) }

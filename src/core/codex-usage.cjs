@@ -2,7 +2,32 @@
 const { createHmac, randomBytes } = require('node:crypto');
 const R = require('./runway.js');
 
+const limitErrors = new Set([
+  'usageLimitExceeded',
+  'rateLimitExceeded',
+  'apiKeySpendLimitExceeded',
+  'projectSpendLimitExceeded',
+  'organizationSpendLimitExceeded',
+]);
+const limitError = (code) => limitErrors.has(code);
+const readTimeout = 10000;
 const secret = randomBytes(32);
+const firstSignals = new WeakMap();
+const observedAccounts = new WeakMap();
+const sessionTag = (value) => createHmac('sha256', secret).update(value).digest('hex');
+// Notifications can identify a different account on exactly the same plan.
+// They are never a way to establish ownership of a shared meter.
+function matchesAccount(meter, data, source) {
+  if (data?.accountId == null) return true;
+  if (!identifier(data.accountId)) return false;
+  const tag = sessionTag(data.accountId);
+  if (meter.owner) return observedAccounts.get(meter) === tag;
+  if (!source) return false;
+  // A notification can be in the same pipe packet as our first reply. It is
+  // a constraint on that reply, never a substitute for a full account read.
+  if (!firstSignals.has(source)) firstSignals.set(source, tag);
+  return firstSignals.get(source) === tag;
+}
 // Exact app-server PlanType values only. A future tier must be classified
 // before a thread can receive a project or an approved delegation.
 const personal = new Set(['free', 'go', 'plus', 'pro', 'prolite', 'promax']);
@@ -81,6 +106,11 @@ function usage(data, now) {
   };
 }
 function partial(meter, data, now) {
+  if (meter.owner && !matchesAccount(meter, data)) {
+    meter.unverified = true;
+    meter.notify();
+    return true;
+  }
   const u = usage(data, now);
   if (u.limited) {
     meter.rateLimit(now);
@@ -89,8 +119,16 @@ function partial(meter, data, now) {
   if (meter.owner && !meter.unverified) meter.sample(u.rates, now, { partial: true });
   return false;
 }
-function update(w, raw, data, session, meter = w.flight.meter) {
-  const now = w.flight.clock();
+function update(w, raw, data, session, meter = w.flight.meter, observedAt, source) {
+  const received = w.flight.clock();
+  // A second project may have dispatched after this read began. Never let
+  // the older response settle that project's pending debit.
+  const now = observedAt ?? received;
+  if (!Number.isSafeInteger(now) || received < now || received - now >= readTimeout) {
+    meter.unverified = true;
+    meter.notify();
+    throw Error('Codex 사용량 확인 기한이 지났습니다. 다시 확인하세요.');
+  }
   const account = accountInfo(raw);
   w.account = { ...account, at: now };
   if (account.state !== 'connected') {
@@ -103,13 +141,20 @@ function update(w, raw, data, session, meter = w.flight.meter) {
     );
   }
   const owner = fingerprint(raw, data);
-  if (!owner || (meter.owner && owner !== meter.owner)) {
+  const firstSignal = firstSignals.get(source);
+  firstSignals.delete(source);
+  if (
+    !owner ||
+    (meter.owner && owner !== meter.owner) ||
+    (firstSignal && (data?.accountId == null || firstSignal !== sessionTag(data.accountId)))
+  ) {
     w.account = { state: 'changed' };
     meter.unverified = true;
     meter.notify();
     throw Error('Codex 계정이나 작업 공간이 바뀌었습니다. Weave를 다시 시작하세요.');
   }
   meter.owner = owner;
+  if (data?.accountId != null) observedAccounts.set(meter, sessionTag(data.accountId));
   const u = usage(data, now);
   w.account.allowed = u.allowed;
   // An explicit null secondary on a full read is a single window. Never shed a
@@ -136,4 +181,15 @@ function update(w, raw, data, session, meter = w.flight.meter) {
   meter.notify();
   return u;
 }
-module.exports = { usage, accountInfo, update, partial, blocked, bucket, matchesPlan };
+module.exports = {
+  usage,
+  accountInfo,
+  update,
+  partial,
+  blocked,
+  bucket,
+  matchesPlan,
+  matchesAccount,
+  limitError,
+  readTimeout,
+};

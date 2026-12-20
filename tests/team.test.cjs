@@ -147,6 +147,7 @@ function setup(t, opts = {}) {
             });
           case 'account/rateLimits/read':
             return reply({
+              accountId: opts.accountId,
               ordinaryUsageAllowed: !opts.unknown,
               rateLimits: {
                 limitId: 'codex',
@@ -1044,3 +1045,21 @@ for (const before of [0, 1, 2, 4]) {
     }
   );
 }
+
+test('a same-plan Codex account change while waiting for Claude assignments cannot release work', async (t) => {
+  const x = setup(t, { accountId: 'first-personal-account' });
+  const r = await x.start();
+  assert(r.awaiting);
+  x.notify('account/rateLimits/updated', {
+    accountId: 'second-personal-account',
+    rateLimits: { limitId: 'codex', planType: 'plus' },
+  });
+  await x.done();
+  assert.equal(r.status, 'failed');
+  assert.equal(x.w.account.state, 'changed');
+  assert.equal(x.w.meters.codex.unverified, true);
+  assert.equal(x.w.meters.codex.holds.size, 0);
+  assert.equal(x.codex.length + x.threads.length, 0);
+  assert(!JSON.stringify(x.w.snapshot()).includes('personal-account'));
+  x.clean();
+});

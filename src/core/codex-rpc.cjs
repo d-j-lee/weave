@@ -46,11 +46,21 @@ class CodexRPC {
           if (!p) continue;
           this.pending.delete(msg.id);
           clearTimeout(p.timer);
-          if (msg.error || !Object.hasOwn(msg, 'result'))
+          const now = Date.now();
+          // A suspended Windows host may drain the pipe before running timers.
+          if (now < p.started || now >= p.deadline)
+            p.reject(Error('Codex 응답 시간 초과 · ' + p.method));
+          else if (msg.error || !Object.hasOwn(msg, 'result'))
             p.reject(Error('Codex 요청 실패 · ' + p.method));
           else {
-            p.onResult?.(msg.result);
-            p.resolve(msg.result);
+            try {
+              p.onResult?.(msg.result);
+              p.resolve(msg.result);
+            } catch {
+              // The entry has already left pending. Settle it before closing.
+              p.reject(Error('Codex 응답을 검증할 수 없습니다.'));
+              this.close('Codex 응답을 검증할 수 없습니다.');
+            }
           }
         }
       } catch {
@@ -58,22 +68,44 @@ class CodexRPC {
       }
     });
     for (const src of [this.child, this.child.stdin, this.child.stdout])
-      src.once('error', () => this.close('Codex 연결에 실패했습니다. CLI 설치 및 버전을 확인하세요.'));
-    this.child.once('close', () => this.close('Codex 연결이 끊겼습니다.'));
+      src.on('error', () => this.close('Codex 연결에 실패했습니다. CLI 설치 및 버전을 확인하세요.'));
+    const disconnected = () => this.close('Codex 연결이 끊겼습니다.');
+    // On Windows another process can keep a pipe handle open after the server
+    // exits. Conversely a closed pipe can leave a still-running child.
+    this.child.once('exit', disconnected);
+    this.child.once('close', disconnected);
+    this.child.stdout.once('end', disconnected);
+    this.child.stdout.once('close', disconnected);
+    this.child.stdin.once('close', disconnected);
   }
   write(message) {
     check(!this.closed, 'Codex 연결이 종료되었습니다.');
-    this.child.stdin.write(JSON.stringify(message) + '\n');
+    try {
+      check(!this.child.stdin.destroyed && !this.child.stdin.writableEnded);
+      this.child.stdin.write(JSON.stringify(message) + '\n');
+    } catch {
+      this.close('Codex 연결이 끊겼습니다.');
+      throw Error('Codex 요청을 전송할 수 없습니다.');
+    }
   }
   request(method, params, ms = 20000, onResult) {
     return new Promise((resolve, reject) => {
       check(!this.closed && this.pending.size < 32, 'Codex 연결을 확인하세요.');
       const id = ++this.seq;
+      const started = Date.now();
       const timer = setTimeout(() => {
         this.pending.delete(id);
         reject(Error('Codex 응답 시간 초과 · ' + method));
       }, ms);
-      this.pending.set(id, { resolve, reject, timer, method, onResult });
+      this.pending.set(id, {
+        resolve,
+        reject,
+        timer,
+        method,
+        onResult,
+        started,
+        deadline: started + ms,
+      });
       this.write({ id, method, params });
     });
   }
@@ -92,8 +124,12 @@ class CodexRPC {
       p.reject(Error('Codex 연결이 종료되었습니다.'));
     }
     this.pending.clear();
-    this.child.stdin.destroy();
-    this.child.kill();
+    try {
+      this.child.stdin.destroy();
+    } catch {}
+    try {
+      this.child.kill();
+    } catch {}
     this.ended(message);
   }
 }

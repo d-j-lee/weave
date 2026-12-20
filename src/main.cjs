@@ -16,6 +16,7 @@ const { Workspace } = require('./core/workspace.cjs');
 const { channel } = require('./core/output.cjs');
 const { Reader } = require('./core/browser.cjs');
 const { Recents } = require('./core/recents.cjs');
+const reopen = require('./core/reopen.cjs');
 const { binaries, capabilities, text, check, uuid } = require('./core/policy.cjs');
 const git = require('./core/git.cjs');
 const parallel = require('./core/parallel.cjs');
@@ -168,7 +169,7 @@ function owner(s) {
   return s?.window || win;
 }
 function foreground(s) {
-  if (!s || s.closed || quitting || (s !== front && s !== companion)) return false;
+  if (!s || s.closed || s.recovering || quitting || (s !== front && s !== companion)) return false;
   return !companion || owner(s).isFocused();
 }
 function fitFront() {
@@ -300,10 +301,78 @@ function detach(s, crashed = false) {
   broadcast();
   if (crashed) send(front, 'fault', '한 프로젝트의 화면이 중단되어 해당 세션을 닫았습니다.');
 }
-function register(wc, view = null) {
-  const slot = { wc, view, id: randomUUID() };
+// A terminal and a Chromium view have different lifetimes. Keep the existing
+// project host for one renderer recovery. Never replay input or grant authority.
+const incidents = new WeakMap();
+function rendererLost(slot) {
+  if (!slot || slot.closed || quitting) return;
+  const { wc, ws } = slot;
+  const epoch = ++slot.epoch;
+  const valid = () => !quitting && !slot.closed && slots.get(wc) === slot && slot.epoch === epoch;
+  let failed = false;
+  const fallback = () => {
+    if (!valid() || failed || !slot.recovering) return;
+    if (ws?.batch.locked) return setTimeout(fallback, 200);
+    failed = true;
+    if (!ws && incidents.has(wc)) {
+      // Repeated launcher crashes must not make a tight reload loop.
+      dialog
+        .showMessageBox(win, {
+          type: 'warning',
+          buttons: ['닫기', '다시 열기'],
+          defaultId: 0,
+          cancelId: 0,
+          message: '작업실 화면을 다시 불러오지 못했습니다.',
+          detail: '다른 프로젝트의 세션은 유지됩니다. 잠시 후 작업실을 다시 여세요.',
+        })
+        .then(({ response }) => {
+          if (valid() && response === 1) {
+            incidents.delete(wc);
+            detach(slot);
+          }
+        })
+        .catch(() => {});
+      return;
+    }
+    detach(slot, true);
+  };
+  const previous = incidents.get(wc);
+  incidents.set(wc, performance.now());
+  slot.recovering = true;
+  slot.lastRoster = null;
+  slot.channel.close();
+  try {
+    slot.reader.close();
+    slot.reader = new Reader(owner(slot), slot.emit);
+    if (ws) {
+      suspend([slot]);
+      if (ws.batch.engine.running && !ws.batch.locked) ws.batch.engine.stop();
+    }
+  } catch {
+    return fallback();
+  }
+  if (previous !== undefined && performance.now() - previous < 60000) return fallback();
   slot.channel = channel((name, data) => {
-    if (!slot.closed && !wc.isDestroyed()) wc.send(name, data);
+    if (valid() && !slot.recovering && !wc.isDestroyed() && !wc.isCrashed()) wc.send(name, data);
+  });
+  slot.incident = randomUUID();
+  const timer = setTimeout(() => {
+    if (slot.recovering) fallback();
+  }, 20000);
+  timer.unref();
+  // Let Chromium dispose of the old process before starting a new navigation.
+  setImmediate(() => {
+    if (!valid()) return;
+    if (wc.isDestroyed()) return fallback();
+    wc.loadURL(origin).catch(() => {
+      if (slot.recovering) fallback();
+    });
+  });
+}
+function register(wc, view = null) {
+  const slot = { wc, view, id: randomUUID(), epoch: 0 };
+  slot.channel = channel((name, data) => {
+    if (!slot.closed && !wc.isDestroyed() && !wc.isCrashed()) wc.send(name, data);
   });
   slots.set(wc, slot);
   slot.emit = (name, data) => {
@@ -324,18 +393,7 @@ function register(wc, view = null) {
     )
       e.preventDefault();
   });
-  wc.on('render-process-gone', () => {
-    const dead = slots.get(wc);
-    if (!dead || quitting) return;
-    if (!dead.ws?.batch.locked) detach(dead, true);
-    else {
-      const wait = setInterval(() => {
-        if (!quitting && dead.ws?.batch.locked) return;
-        clearInterval(wait);
-        if (!quitting && !dead.closed) detach(dead, true);
-      }, 200);
-    }
-  });
+  wc.on('render-process-gone', () => rendererLost(slots.get(wc)));
   return slot;
 }
 
@@ -359,7 +417,8 @@ async function recentById(arg) {
   check(entry, '최근 목록에서 제거된 프로젝트입니다.');
   return entry;
 }
-async function open(slot, pilot, saved, fork) {
+async function open(slot, pilot, saved, fork, group) {
+  const epoch = slot.epoch;
   const { ws } = slot;
   const trust = '이 폴더의 코드와 설정을 신뢰하나요?';
   const warning =
@@ -369,14 +428,15 @@ async function open(slot, pilot, saved, fork) {
   if (fork) {
     cwd = fork.cwd;
   } else if (saved) {
-    if (!confirm(trust, saved.cwd + warning, '다시 열기', owner(slot))) return null;
+    if (group) reopen.verify(saved);
+    else if (!confirm(trust, saved.cwd + warning, '다시 열기', owner(slot))) return null;
     try {
       cwd = fs.realpathSync(saved.cwd);
       if (path.relative(saved.cwd, cwd) || !fs.statSync(cwd).isDirectory()) throw Error();
     } catch {
       throw Error('폴더가 이동했거나 접근할 수 없습니다. 프로젝트 열기에서 위치를 다시 선택하세요.');
     }
-    remember = true;
+    remember = !group;
   } else {
     const result = dialog.showOpenDialogSync(owner(slot), {
       title: pilot ? '새 실습 폴더를 만들 로컬 위치 선택' : '신뢰하는 로컬 프로젝트 폴더 선택',
@@ -421,7 +481,7 @@ async function open(slot, pilot, saved, fork) {
     if (choice !== 1 && choice !== 2) return null;
     remember = choice === 1;
   }
-  check(foreground(slot), '현재 세션에서 다시 열어 주세요.');
+  check(epoch === slot.epoch && foreground(slot), '현재 세션에서 다시 열어 주세요.');
   if (pilot) locate(cwd, projects());
   let dest = slot;
   if (ws) {
@@ -438,7 +498,11 @@ async function open(slot, pilot, saved, fork) {
       exe: bin.claude,
       cipher: safeStorage,
     }).load(fork ? ws.routing : null);
-    check(!quitting && !dest.closed && foreground(slot), '프로젝트 창이 달라졌습니다.');
+    check(
+      !quitting && epoch === slot.epoch && !dest.closed && foreground(slot),
+      '프로젝트 창이 달라졌습니다.'
+    );
+    if (group) reopen.verify(saved);
     dest.ws = new Workspace({
       cwd,
       base: app.getPath('userData'),
@@ -448,11 +512,17 @@ async function open(slot, pilot, saved, fork) {
       codexMeter,
       isCurrent: () => foreground(dest),
       isForeground: () => foreground(dest) && owner(dest).isFocused(),
-      codexConfirm: (title, detail, action) =>
-        foreground(dest) &&
-        owner(dest).isFocused() &&
-        confirm(title, cwd + '\n\n' + detail, action, owner(dest)) &&
-        foreground(dest),
+      codexConfirm: (title, detail, action) => {
+        const view = dest.epoch;
+        return (
+          foreground(dest) &&
+          owner(dest).isFocused() &&
+          confirm(title, cwd + '\n\n' + detail, action, owner(dest)) &&
+          view === dest.epoch &&
+          foreground(dest) &&
+          owner(dest).isFocused()
+        );
+      },
       bin,
       cap: info,
       coachStore: require('./core/coach.cjs').preferences(
@@ -481,7 +551,16 @@ async function open(slot, pilot, saved, fork) {
     if (dest !== slot) {
       await dest.wc.loadURL(origin);
       check(!quitting && !dest.closed);
-      activate(dest);
+      if (group) dest.away = dest.ws.journal.data.read;
+      else activate(dest);
+    }
+    if (dest.ws.journal.recovered) {
+      dest.restoredJournal = true;
+      if (!group)
+        dest.emit(
+          'fault',
+          '기본 기록을 읽지 못해 같은 시점의 복구본을 열었습니다. 목표와 최근 검증을 확인하세요.'
+        );
     }
     if (remember) {
       try {
@@ -505,13 +584,25 @@ const cost =
   'Claude Code가 프로젝트 파일을 읽고 모델에 전송할 수 있습니다. 조직 정책과 요금제가 적용됩니다. 요청별 CLI 예산 옵션은 USD 1, 실행 제한은 180초입니다. 시스템 전체 비용 한도는 아닙니다.';
 async function handle(slot, key, arg) {
   const { ws, reader } = slot;
-  const isFront = () => foreground(slot);
-  const ask = (message, detail, action) => isFront() && confirm(message, detail, action, owner(slot));
+  const epoch = slot.epoch;
+  const isFront = () => epoch === slot.epoch && foreground(slot);
+  const ask = (message, detail, action) =>
+    isFront() && confirm(message, detail, action, owner(slot)) && isFront();
   check(
-    isFront() || ['init', 'worklist', 'git', 'diff', 'recheck', 'recall', 'hide'].includes(key),
+    isFront() ||
+      ['init', 'viewReady', 'worklist', 'git', 'diff', 'recheck', 'recall', 'hide'].includes(key),
     '현재 프로젝트에서 다시 요청하세요.'
   );
   if (key === 'worklist') return roster(slot);
+  if (key === 'viewReady') {
+    check(slot.recovering && slot.incident && arg === slot.incident, '이미 열린 작업실입니다.');
+    slot.recovering = false;
+    slot.incident = null;
+    ws?.batch.engine.emit();
+    ws?.update();
+    broadcast();
+    return true;
+  }
   check(
     !ws?.routing.busy || ['init', 'hide', 'git', 'diff', 'recheck', 'recall'].includes(key),
     '계정 설정을 처리하는 중입니다.'
@@ -623,12 +714,30 @@ async function handle(slot, key, arg) {
     detach(slot);
     return true;
   }
-  if (key === 'init') return { info, state: ws?.snapshot() || null };
+  if (key === 'init')
+    return {
+      info,
+      state: ws?.snapshot() || null,
+      ...(slot.incident ? { incident: slot.incident } : {}),
+    };
   if (key === 'probe') {
     check(!diagnosing, '진단이 진행 중입니다.');
     diagnosing = true;
     try {
-      return await selfTest(bin, info, safeStorage);
+      const { audit } = require('./core/installation.cjs');
+      const image = await audit(app.isPackaged ? path.dirname(process.execPath) : null);
+      const stamp = new Date().toISOString();
+      const packageLine =
+        image.state === 'verified'
+          ? 'PASS · 배포본 · ' + image.count + '개 파일이 동봉 목록과 일치'
+          : image.state === 'source'
+            ? 'SKIP · 소스에서 실행 중 · Windows 배포본 검사를 생략했습니다.'
+            : 'FAIL · 배포 파일 누락 또는 변경 · 원본 ZIP에서 다시 설치하세요.';
+      const report =
+        image.state === 'mismatch'
+          ? '파일 대조에 실패해 실행 검사를 건너뛰었습니다.'
+          : await selfTest(bin, info, safeStorage);
+      return [stamp, packageLine, report].join('\n');
     } finally {
       diagnosing = false;
     }
@@ -636,6 +745,10 @@ async function handle(slot, key, arg) {
   if (key === 'recents') {
     const list = await recents.list();
     check(isFront());
+    if (recents.recovered && !slot.recentsNotice) {
+      slot.recentsNotice = true;
+      slot.emit('fault', '최근 프로젝트 목록을 같은 시점의 암호화 복구본에서 열었습니다.');
+    }
     return list.map(({ id, cwd, at }) => ({
       id,
       name: path.basename(cwd) || '로컬 드라이브',
@@ -658,6 +771,37 @@ async function handle(slot, key, arg) {
     if (item) await recents.remove(item.id);
     else await recents.clear();
     return true;
+  }
+  if (key === 'openSet') {
+    const ready = () => isFront() && slot === root && !slot.ws && !projects().length;
+    check(!opening && ready(), '첫 화면에서 프로젝트를 선택하세요.');
+    opening = true;
+    try {
+      const approved = await reopen.authorize(arg, () => recents.list(), ask, ready);
+      if (!approved) return null;
+      const opened = [],
+        failed = [];
+      for (const row of approved) {
+        if (!isFront()) break;
+        try {
+          await open(slot, false, row, null, true);
+          opened.push(row.id);
+        } catch (err) {
+          if (!slot.ws) throw err;
+          failed.push(row.id);
+        }
+      }
+      check(isFront() && slot.ws, '첫 화면에서 다시 선택하세요.');
+      broadcast();
+      return {
+        state: slot.ws.snapshot(),
+        opened,
+        failed,
+        recovered: projects().filter((s) => s.restoredJournal).length,
+      };
+    } finally {
+      opening = false;
+    }
   }
   if (['open', 'pilot', 'openRecent'].includes(key)) {
     check(!opening, '프로젝트를 여는 중입니다.');
@@ -1380,7 +1524,7 @@ app
     });
     ipcMain.on('direct', (e, key, arg) => {
       const slot = local(e);
-      if (!slot || (slot !== front && slot !== companion)) return;
+      if (!slot || slot.recovering || (slot !== front && slot !== companion)) return;
       if (key === 'input' && !foreground(slot)) return;
       const { ws, reader } = slot;
       try {

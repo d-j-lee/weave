@@ -42,7 +42,13 @@ test('recent entries contain only the encrypted path, stable UUID and open time'
   const reopened = new Recents(profile, cipher);
   assert.equal((await reopened.list())[0].cwd, cwd);
   assert.deepEqual(await fs.readFile(file), bytes);
-  assert.deepEqual(await fs.readdir(profile), ['recents.enc']);
+  assert.deepEqual((await fs.readdir(profile)).sort(), [
+    'recents.enc',
+    'recents.enc.head',
+    'recents.enc.mirror',
+  ]);
+  assert.deepEqual(await fs.readFile(file + '.mirror'), bytes);
+  assert(!(await fs.readFile(file + '.head')).includes(Buffer.from(cwd)));
   await assert.rejects(fs.stat(cwd), { code: 'ENOENT' });
 });
 

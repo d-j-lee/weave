@@ -14,6 +14,9 @@ async function run() {
     const target = fs.realpathSync(fromApp.resolve(module));
     assert(target.startsWith(fs.realpathSync(root) + path.sep), 'Missing in package: ' + module);
   }
+  const image = await fromApp('./src/core/installation.cjs').audit(path.resolve(root, '../..'));
+  assert.equal(image.state, 'verified');
+  console.log('PASS package inventory checked against ' + image.count + ' files');
   const { binaries } = fromApp('./src/core/policy.cjs');
   const { selfTest } = fromApp('./src/core/selftest.cjs');
   const report = await selfTest(binaries(), {}, safeStorage);

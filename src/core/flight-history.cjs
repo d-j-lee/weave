@@ -1,5 +1,5 @@
 'use strict';
-const { binding, sameOwner, forgetOwners } = require('./record-scope.cjs');
+const { profileBinding, binding, sameOwner, forgetOwners } = require('./record-scope.cjs');
 
 // Display evidence only. No decision in the scheduler may read this history.
 const limit = 12;
@@ -103,27 +103,37 @@ function append(history, point, kind, view, reason) {
 }
 // Bound checkpoint files never share a name with legacy, provider-only files.
 // Personal Codex does not change when a project switches Claude profiles.
-function scope(ws) {
+function previousScope(ws) {
   if (!ws.routing) return null;
-  if (ws.provider !== 'codex') return binding(ws);
-  return binding({
+  if (ws.provider !== 'codex') return profileBinding(ws);
+  return profileBinding({
     provider: 'codex',
     journal: ws.journal,
     routing: { folder: ws.routing.folder, settings: { scope: ws.routing.settings?.scope } },
   });
 }
+function scope(ws) {
+  return ws.routing ? binding(ws, previousScope(ws)) : null;
+}
 function location(ws) {
   const legacy = ws.journal.file + (ws.provider === 'codex' ? '.codex.flight' : '.flight');
-  const key = scope(ws);
-  return { scope: key, legacy, file: key ? legacy + '.' + key.slice(0, 32) + '.enc' : legacy };
+  const previous = previousScope(ws);
+  const key = previous && binding(ws, previous);
+  const fileFor = (k) => (k ? legacy + '.' + k.slice(0, 32) + '.enc' : legacy);
+  return {
+    scope: key,
+    legacy,
+    previous: previous === key ? null : fileFor(previous),
+    file: fileFor(key),
+  };
 }
-function accountMatches(ws, key, remember = false) {
+function accountMatches(ws, key) {
   const route = ws.routing;
   if (!key) return true;
   if (!route || route.broken) return false;
-  if (ws.provider === 'codex') return route.settings?.scope === 'personal';
+  if (ws.provider === 'codex') return route.settings?.scope === 'personal' && sameOwner(ws, key);
   if (typeof route.same !== 'function') return true;
-  return route.privateClaude && route.settings.scope !== 'unset' && sameOwner(ws, key, remember);
+  return route.privateClaude && route.settings.scope !== 'unset' && sameOwner(ws, key);
 }
 function forget(ws) {
   const fs = require('node:fs'),

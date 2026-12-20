@@ -271,6 +271,7 @@ async function managed(t, scope = 'work') {
   await x.route.refresh();
   x.desk.routing = x.route;
   x.desk.coreAuthority = x.route.pinClaude();
+  require('../src/core/claude-owner.cjs').remember(x.desk, x.id);
   x.park = () => {
     x.begin();
     x.post('Meter', { rates: sample(x.clock(), 94) });

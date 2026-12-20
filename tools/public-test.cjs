@@ -15,14 +15,17 @@ function versions() {
   assert.equal(lock.packages[''].version, version);
   assert(index.includes('Weave ' + version + '<'), 'Update the workspace footer');
   assert(read('src/core/selftest.cjs').includes('Weave ' + version + ' /'), 'Update the self-test');
-  for (const file of ['docs/STATUS.md', 'docs/WINDOWS.md', 'docs/Weave-Blueprint.ko.md']) {
-    const heading = read(file).split(/\r?\n/, 5).join('\n');
-    assert.equal(heading.match(/\b\d+\.\d+\.\d+\b/)?.[0], version, file + ' version');
+  const release = /\b\d+\.\d+\.\d+(?:-(?:alpha|beta|rc)(?:\.\d+)?)?\b/;
+  for (const file of [
+    'docs/STATUS.md',
+    'docs/WINDOWS.md',
+    'docs/Weave-Blueprint.ko.md',
+    'README.md',
+    'README.ko.md',
+  ]) {
+    const heading = read(file).split(/\r?\n/, 9).join('\n');
+    assert.equal(heading.match(release)?.[0], version, file + ' version');
   }
-  // A README may omit the release number. Match an explicit release, not a CLI prerequisite.
-  const intro = read('README.md').split(/\r?\n/, 12).join('\n');
-  const release = intro.match(/\bv?(\d+\.\d+\.\d+)[ -](?:alpha|beta|rc)\b/i);
-  if (release) assert.equal(release[1], version, 'README.md release');
   console.log('PASS consistent application and documentation version ' + version);
 }
 
@@ -43,35 +46,7 @@ function documentation() {
   }
   visit('.');
   assert(paths.has('README.md'), 'Missing README.md');
-  const linked = new Set();
-  let count = 0;
-  for (const page of pages) {
-    const body = read(page)
-      .replace(/^ {0,3}(\x60{3,}|~{3,}).*?\r?\n[\s\S]*?^ {0,3}\1\s*$/gm, '')
-      .replace(/<!--[\s\S]*?-->|(\x60+)[^\n]*?\1/g, '');
-    const check = (target) => {
-      if (/^(?:https?:\/\/|mailto:)/i.test(target)) return;
-      const relative = decodeURIComponent(target.split(/[?#]/, 1)[0]);
-      if (!relative) return; // This check is for file paths, not generated heading IDs.
-      const error = page + ' has an invalid local link to ' + target;
-      assert(!/^(?:\/|[a-z][\w+.-]*:)|[\\\x00-\x1f]/i.test(relative), error);
-      const key = path.posix.join(path.posix.dirname(page), relative).replace(/\/$/, '');
-      assert(paths.has(key), error);
-      if (page === 'README.md') linked.add(key);
-      count++;
-    };
-    // Inline links (including linked badges), reference definitions and HTML images.
-    const links = /(?:\]\(\s*|^ {0,3}\[[^\]\n]+\]:\s*)(?:<([^>\n]+)>|((?:[^\s()]|\([^()\s]*\))+))/gm;
-    for (const m of body.matchAll(links)) check(m[1] || m[2]);
-    for (const [tag] of body.matchAll(/<(?:a|img|source)\b[^>]*>/gi)) {
-      for (const m of tag.matchAll(/\s(href|src|srcset)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi)) {
-        const value = m[2] ?? m[3] ?? m[4];
-        if (m[1].toLowerCase() === 'srcset') {
-          for (const entry of value.split(',')) check(entry.trim().split(/\s+/)[0]);
-        } else check(value);
-      }
-    }
-  }
+  const { linked, count } = require('./check-links.cjs').checkLinks(paths, pages, read);
   for (const file of pages.filter((f) => /^(?:docs\/)?README[.-](?:en|ko)\.md$/i.test(f)))
     assert(linked.has(file), 'README.md needs a local link to ' + file);
   console.log('PASS ' + count + ' local links across ' + pages.length + ' Markdown files');

@@ -64,8 +64,7 @@ const node = (tag, c = '', value = '') => {
   return e;
 };
 function paint(el, name) {
-  el.innerHTML =
-    '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="' + glyph[name] + '"/></svg>';
+  el.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="' + glyph[name] + '"/></svg>';
   return el;
 }
 const icon = (n) => paint(node('i'), n);
@@ -130,9 +129,7 @@ function edit(type) {
   const a = node('textarea');
   a.maxLength = isGoal ? 300 : 800;
   a.rows = 4;
-  a.placeholder = isGoal
-    ? '지금 지켜야 하는 목표와 제약'
-    : '결정, 이유, 미해결 사항을 짧게 남기세요.';
+  a.placeholder = isGoal ? '지금 지켜야 하는 목표와 제약' : '결정, 이유, 미해결 사항을 짧게 남기세요.';
   a.value = isGoal ? state.goal || state.pilot?.goal || '' : '';
   modal(
     isGoal ? '작업 목표' : '판단 기록 남기기',
@@ -202,39 +199,119 @@ function checks() {
     return div;
   });
 }
+let latestProbe;
+function localDiagnosis() {
+  const report = node(
+    'pre',
+    'diagnose',
+    latestProbe ||
+      '배포 파일과 터미널, 임시 Git 저장소의 변경안 적용·테스트·복구를 검사합니다. 실제 프로젝트 파일을 사용하거나 모델을 호출하지 않습니다.'
+  );
+  report.setAttribute('role', 'status');
+  const copyReport = button('결과 복사', () => copy(latestProbe));
+  copyReport.disabled = !latestProbe;
+  const go = button(
+    latestProbe ? '다시 검사' : '검사 시작',
+    async () => {
+      go.disabled = true;
+      copyReport.disabled = true;
+      report.textContent = '배포 파일과 ConPTY, 변경안 적용, 테스트 비교와 복구를 검사하고 있습니다…';
+      try {
+        const result = await api.probe();
+        if (!report.isConnected) return;
+        latestProbe = report.textContent = result;
+        go.textContent = '다시 검사';
+        copyReport.disabled = false;
+      } catch {
+        report.textContent =
+          '검사를 마치지 못했습니다. 다른 검사와 진행 중인 작업이 끝난 뒤 다시 시도하세요.';
+      } finally {
+        go.disabled = false;
+      }
+    },
+    'primary'
+  );
+  modal(
+    'Windows 자체 진단',
+    [
+      report,
+      node(
+        'small',
+        '',
+        '검사 결과에는 기기 환경과 내장 실습 결과만 포함됩니다. 실제 계정 연결과 구독 잔량은 프로젝트별로 확인하세요.'
+      ),
+      node('small', '', '파일 대조는 동봉한 목록과 비교합니다. 배포자 인증은 별도로 확인해야 합니다.'),
+    ],
+    [button('환경으로', settings), copyReport, go]
+  );
+}
+function liveReadiness() {
+  const block = node('section', 'liveReadiness');
+  block.id = 'liveReadiness';
+  function redraw() {
+    if (!state) return;
+    const codex = state.provider === 'codex';
+    const route = state.routing;
+    const matched = codex
+      ? route?.scope === 'personal' && state.account?.state === 'connected'
+      : route?.privateClaude && route.scope !== 'unset';
+    const view = state.flight?.view;
+    const known =
+      view &&
+      !view.unverified &&
+      view.rows?.length &&
+      view.rows.every((r) => r.status === 'fresh' && r.reset > Date.now());
+    const checks = [
+      [
+        '업무 범위와 계정',
+        matched ? '일치 확인' : codex ? '개인 계정 확인 필요' : '업무 범위·로그인 확인',
+        matched,
+      ],
+      [
+        '최근 대화',
+        state.resumeBlocked
+          ? '계정 소유 확인 필요'
+          : state.active
+            ? '세션 연결 중'
+            : state.session
+              ? '기록 있음 · 시작 전 재확인'
+              : '없음',
+        !state.resumeBlocked,
+      ],
+      ['사용량 측정', known ? '최신 값 수신' : '새 측정 필요', known],
+      [
+        '자동 개입 기록',
+        state.director?.persistent ? '로컬 저장 가능' : '보관 범위·암호화 확인',
+        state.director?.persistent,
+      ],
+    ];
+    const rows = checks.map(([label, detail, ok]) => {
+      const line = node('div', 'check', label);
+      line.append(node('span', ok ? 'mint' : 'amber', detail));
+      return line;
+    });
+    const key = JSON.stringify(checks);
+    if (key === block.dataset.version) return;
+    block.dataset.version = key;
+    block.replaceChildren(
+      node(
+        'strong',
+        '',
+        example ? '예시 프로젝트 · 모의 상태' : '현재 프로젝트 · ' + (codex ? 'Codex' : 'Claude Code')
+      ),
+      ...rows
+    );
+    if (state.resumeBlocked) block.append(node('p', '', state.resumeBlocked));
+    block.append(node('small', '', '실행 전에는 해당 시점의 권한과 한도를 다시 확인합니다.'));
+  }
+  block.refresh = redraw;
+  redraw();
+  return block;
+}
 function settings() {
   const actions = [];
-  if (!example)
-    actions.push(
-      button('자체 진단', () => {
-        const report = node(
-          'pre',
-          'diagnose',
-          '임시 Git 저장소에서 내장 테스트 5건, 변경안 적용과 복구를 확인합니다. 실제 Claude Code를 호출하지 않습니다.'
-        );
-        const go = button(
-          '검사 시작',
-          async () => {
-            go.disabled = true;
-            report.textContent = 'ConPTY, 변경안 적용, 테스트 비교와 복구를 검사하고 있습니다…';
-            try {
-              report.textContent = await api.probe();
-            } catch (err) {
-              report.textContent = err.message;
-            } finally {
-              go.disabled = false;
-            }
-          },
-          'primary'
-        );
-        modal(
-          'Windows 자체 진단',
-          [report],
-          [button('결과 복사', () => copy(report.textContent)), go]
-        );
-      })
-    );
-
+  if (!example) actions.push(button('자체 진단', localDiagnosis));
+  if (state) actions.push(button('구독과 사용량', () => subscriptions.open()));
   if (!example) actions.push(button('최근 목록 관리', workUI.manageRecent));
   if (state)
     actions.push(
@@ -258,6 +335,7 @@ function settings() {
           ? '예시 모드입니다. 재시작하면 모든 예시가 초기화됩니다.'
           : 'Windows x64 · Claude Code는 터미널, Codex는 확인 창에서 추가 권한을 요청합니다.'
       ),
+      ...(state ? [liveReadiness()] : []),
       ...checks(),
       node(
         'p',
@@ -543,9 +621,11 @@ on('olderLog', () => {
 function handoff(excerpts = '', teamFirst = false, languagePref = 'ko') {
   const owner = api,
     boundary = WeaveHandoff.boundary(state);
-  let watch, added, activeTabs;
-  let input,
-    drafted,
+  // Keep each format's edits in this dialog only, including when the user
+  // checks the separate team snapshot. Closing discards all three drafts.
+  const drafts = new Map();
+  let activeTabs,
+    format = 'summary',
     snapshots,
     lang = languagePref === 'en' ? 'en' : 'ko';
   const attached = typeof excerpts === 'string' && excerpts.length > 0;
@@ -559,8 +639,9 @@ function handoff(excerpts = '', teamFirst = false, languagePref = 'ko') {
   };
   function render(team) {
     if (!keep()) return;
-    const personal = button('개인 인계문', () => render(false));
-    const shared = button('팀 공유용 요약', () => render(true));
+    const visible = () => activeTabs === tabs && tabs.isConnected && $('dialog').open && keep();
+    const personal = button('개인 인계문', () => visible() && render(false));
+    const shared = button('팀 공유용 요약', () => visible() && render(true));
     personal.id = 'sharePrivate';
     shared.id = 'shareTeam';
     personal.setAttribute('aria-pressed', String(!team));
@@ -591,6 +672,7 @@ function handoff(excerpts = '', teamFirst = false, languagePref = 'ko') {
         if (!keep()) return;
         const now = Date.now();
         snapshots = {
+          now,
           ko: WeaveShare.report(state, latestRun, { example, now }),
           en: WeaveShare.report(state, latestRun, { example, now, lang: 'en' }),
         };
@@ -599,13 +681,14 @@ function handoff(excerpts = '', teamFirst = false, languagePref = 'ko') {
       const hint = node('small', 'shareScopeNote');
       const scope = node('small', 'shareScopeNote');
       const reload = button('', () => {
+        if (!visible()) return;
         refresh();
         draw();
       });
       const send = button(
         '',
         async () => {
-          if (!keep() || !report.isConnected) return;
+          if (!visible()) return;
           const copied = report.value;
           try {
             await navigator.clipboard.writeText(copied);
@@ -617,8 +700,26 @@ function handoff(excerpts = '', teamFirst = false, languagePref = 'ko') {
         },
         'primary'
       );
+      const checkReport = () => {
+        if (!visible()) return;
+        const outdated =
+          WeaveShare.report(state, latestRun, { example, now: snapshots.now, lang }) !==
+          snapshots[lang];
+        putText(
+          scope,
+          lang === 'en'
+            ? outdated
+              ? 'The project has changed. Refresh for current figures or copy this earlier snapshot.'
+              : 'Review the scope before copying. Nothing is sent.'
+            : outdated
+              ? '상태가 바뀌었습니다. 새로고침하면 최신 수치로 갱신됩니다. 지금 복사하면 이전 시점의 요약이 담깁니다.'
+              : '복사 전에 공유 범위를 확인하세요. 외부로 전송되지 않습니다.'
+        );
+      };
+      tabs.refreshHandoff = checkReport;
+      scope.setAttribute('role', 'status');
       const draw = () => {
-        if (!keep()) return;
+        if (!visible()) return;
         const en = lang === 'en';
         report.value = snapshots[lang];
         report.lang = lang;
@@ -628,15 +729,14 @@ function handoff(excerpts = '', teamFirst = false, languagePref = 'ko') {
         hint.textContent = en
           ? 'This Markdown excludes project names, paths, notes, prompts and raw output.'
           : '프로젝트명, 경로, 메모, 입력·출력 원문을 제외한 Markdown입니다.';
-        scope.textContent = en
-          ? 'Refresh to update the snapshot. Review it before copying. Nothing is sent.'
-          : '새로고침으로 갱신할 수 있습니다. 복사 전에 공유 범위를 확인하세요. 외부로 전송되지 않습니다.';
+        checkReport();
         reload.textContent = en ? 'Refresh' : '새로고침';
         send.textContent = en ? 'Copy update' : '요약 복사';
         putText($('title'), shared.textContent);
         report.setAttribute('aria-label', shared.textContent);
       };
       language.onchange = () => {
+        if (!visible()) return;
         lang = language.value === 'en' ? 'en' : 'ko';
         draw();
       };
@@ -646,41 +746,104 @@ function handoff(excerpts = '', teamFirst = false, languagePref = 'ko') {
       draw();
       return;
     }
-    const currentDraft = () =>
-      WeaveHandoff.draft(state, repo, monitor.lastTurn(), $('decisionLabel').textContent, example);
-    if (!input) {
-      drafted = Date.now();
-      watch = WeaveHandoff.watch(state, latestRun);
-      input = node('textarea');
+    const resume = format !== 'summary';
+    const options = () => ({ example, run: latestRun, titles: format === 'titles' });
+    const snapshot = () => {
+      const now = Date.now();
+      let value, added;
+      if (resume) value = WeaveHandoff.resume(state, { ...options(), now });
+      else {
+        value = WeaveHandoff.draft(
+          state,
+          repo,
+          monitor.lastTurn(),
+          $('decisionLabel').textContent,
+          example
+        );
+        if (attached) value += '\n\n' + excerpts;
+        const prior = drafts.get(format);
+        if (prior?.source.added && prior.input.value.includes(prior.source.added)) {
+          added = WeaveHandoff.checkpoint(state, { ...options(), now });
+          value += '\n\n' + added;
+        }
+      }
+      return {
+        value,
+        added,
+        at: now,
+        watch: WeaveHandoff.watch(state, latestRun, resume ? undefined : repo),
+      };
+    };
+    if (!drafts.has(format)) {
+      const input = node('textarea');
       input.rows = 14;
-      input.setAttribute('aria-label', '인계문 초안');
-      input.value = currentDraft();
-      if (attached) input.value += '\n\n' + excerpts;
+      input.spellcheck = false;
+      input.setAttribute('aria-label', resume ? '재개 요청문 초안' : '인계문 초안');
+      const initial = snapshot();
+      input.value = initial.value;
+      drafts.set(format, { input, source: initial });
     }
+    const model = drafts.get(format);
+    const { input } = model;
+    const diff = (source) => source.watch(state, latestRun, resume ? undefined : repo);
+    const picker = node('select');
+    picker.id = 'handoffFormat';
+    picker.setAttribute('aria-label', '개인 초안 형식');
+    picker.add(new Option('인계문 · 개인 메모 포함', 'summary'));
+    picker.add(new Option('재개 요청문 · 상태만', 'status'));
+    picker.add(new Option('재개 요청문 · 목표와 제목 포함', 'titles'));
+    picker.value = format;
+    picker.onchange = () => {
+      if (!visible() || !['summary', 'status', 'titles'].includes(picker.value)) return;
+      format = picker.value;
+      render(false);
+      $('handoffFormat').focus();
+    };
     const hint = node('small', 'shareScopeNote');
     hint.setAttribute('role', 'status');
+    const undo = button('이전 편집본 복원', () => {
+      if (!visible() || !model.previous || input.value !== model.source.value) return;
+      model.source = model.previous.source;
+      input.value = model.previous.value;
+      model.previous = null;
+      check();
+      input.focus();
+    });
+    undo.id = 'handoffUndo';
     const review = node('details');
     review.id = 'handoffReview';
     const newer = node('div', 'shareScopeNote');
     let displayed;
+    const ready = () => visible() && review.open && displayed && !diff(displayed).length;
     const acknowledge = button('변경 확인 · 편집본 유지', () => {
-      if (!keep() || !review.open || !displayed || displayed(state, latestRun).length) return check();
-      watch = displayed;
-      if (added && added !== WeaveHandoff.checkpoint(state, { example })) added = null;
+      if (!ready()) return check();
+      model.source.watch = displayed.watch;
       check();
       input.focus();
     });
     acknowledge.id = 'handoffAcknowledge';
-    review.append(node('summary', '', '최신 상태와 대조'), newer, acknowledge);
+    const replace = button('확인한 최신본 사용', () => {
+      if (!ready()) return check();
+      model.previous = { source: model.source, value: input.value };
+      model.source = displayed;
+      input.value = displayed.value;
+      input.scrollTop = 0;
+      check();
+      input.focus();
+    });
+    replace.id = 'handoffReplace';
+    const choices = node('div', 'row taskActions');
+    choices.append(acknowledge, replace);
+    review.append(node('summary', '', '최신 상태와 대조'), newer, choices);
     review.ontoggle = () => {
-      if (!review.open || !review.isConnected || !keep()) return;
-      displayed = WeaveHandoff.watch(state, latestRun);
-      const current = currentDraft() + '\n' + WeaveHandoff.checkpoint(state, { example });
-      newer.replaceChildren(...current.split('\n').map((line) => node('div', '', line)));
+      if (!review.open || !visible()) return;
+      displayed = snapshot();
+      newer.replaceChildren(...displayed.value.split('\n').map((line) => node('div', '', line)));
     };
     const append = button('검증·개입 상태 추가', () => {
-      if (!check() || append.disabled) return;
-      added = WeaveHandoff.checkpoint(state, { example });
+      if (!check() || append.disabled || resume) return;
+      const added = WeaveHandoff.checkpoint(state, options());
+      model.source.added = added;
       input.value += (input.value.trim() ? '\n\n' : '') + added;
       input.scrollTop = input.scrollHeight;
       check();
@@ -721,10 +884,10 @@ function handoff(excerpts = '', teamFirst = false, languagePref = 'ko') {
     // Never merge a new snapshot into a user's edits. Verify again at the
     // actual copy/insert action, including a second update during comparison.
     function check() {
-      if (!keep() || !tabs.isConnected || !$('dialog').open) return false;
-      const changed = watch(state, latestRun);
+      if (!visible()) return false;
+      const changed = diff(model.source);
       const stale = changed.length > 0;
-      if (!stale || (displayed && displayed(state, latestRun).length)) {
+      if (!stale || (displayed && diff(displayed).length)) {
         if (review.open) review.open = false;
         displayed = null;
         if (newer.firstChild) newer.replaceChildren();
@@ -732,39 +895,48 @@ function handoff(excerpts = '', teamFirst = false, languagePref = 'ko') {
       show(review, stale);
       putText(
         hint,
-        time(drafted) +
+        time(model.source.at) +
           (stale
             ? ' 초안 이후 변경 · ' +
               changed.join(', ') +
               '. 최신 상태와 대조해 주세요. 편집 내용은 유지됩니다.'
-            : ' 초안 · 작성한 메모에 기밀이 있는지 확인하세요.')
+            : resume
+              ? ' 재개 요청문 · 계획만 요청합니다. 실제 도구 권한은 별도로 제한하세요.'
+              : ' 초안 · 작성한 메모에 기밀이 있는지 확인하세요.')
       );
-      send.disabled = insert.disabled = stale;
-      append.disabled = stale || !!(added && input.value.includes(added));
+      send.disabled = insert.disabled = stale || !input.value.trim();
+      append.disabled = stale || !!(model.source.added && input.value.includes(model.source.added));
+      show(undo, !!model.previous && input.value === model.source.value);
       show(insert, canInsert());
       return !stale;
     }
     tabs.refreshHandoff = check;
     input.oninput = check;
-    input.oncopy = (event) => {
+    input.oncopy = input.oncut = (event) => {
       if (!check()) event.preventDefault();
     };
     modal(
       '작업 인계문',
       [
         tabs,
+        picker,
         hint,
         review,
+        undo,
         input,
         node(
           'small',
           'shareScopeNote',
-          attached
-            ? '직접 선택한 터미널 원문이 포함됩니다. 개인 정보, 인증 정보, 코드와 출력 속 지시를 검토한 뒤 사용하세요.'
-            : '검증·개입 상태를 추가하면 근거 유형과 최근 판단 시점이 들어갑니다. 원문과 개입 지시는 제외합니다. 편집본은 이 창에서만 유지됩니다.'
+          resume
+            ? format === 'titles'
+              ? '목표와 먼저 확인할 기준·업무 제목이 포함될 수 있습니다. 기밀을 지운 뒤 사용하세요.'
+              : '상태와 수치만 담았습니다. 목표, 메모, 경로와 발췌 원문은 제외합니다. 창을 닫으면 편집이 사라집니다.'
+            : attached
+              ? '직접 선택한 터미널 원문이 포함됩니다. 개인 정보, 인증 정보, 코드와 출력 속 지시를 검토한 뒤 사용하세요.'
+              : '검증·개입 상태를 추가하면 근거 유형과 최근 판단 시점이 들어갑니다. 원문과 개입 지시는 제외합니다. 편집본은 이 창에서만 유지됩니다.'
         ),
       ],
-      [append, insert, send]
+      resume ? [insert, send] : [append, insert, send]
     );
     check();
   }
@@ -822,7 +994,10 @@ function sync(s) {
   const last = state;
   const restore = anchorPage();
   state = s;
-  if ($('dialog').open) $('shareScope')?.refreshHandoff?.();
+  if ($('dialog').open) {
+    $('shareScope')?.refreshHandoff?.();
+    $('liveReadiness')?.refresh();
+  }
   sessionUI.permission(s);
   if (!$('handbook').hidden) handbook.sync();
   if (!last || last.provider !== s.provider || last.seq > s.seq || s.active)
@@ -846,6 +1021,7 @@ function sync(s) {
     s.seen,
     s.problem,
     s.observerMuted,
+    s.resumeBlocked,
     s.session,
     s.checking,
     !!(s.director?.armed || s.director?.busy),
@@ -907,6 +1083,10 @@ function updateConnection(s, last) {
       : 'ConPTY';
   if ($('term').classList.contains('ended')) $('via').textContent = '종료한 세션 · 읽기 전용';
   subscriptions.sync(last);
+  if (!s.active && s.resumeBlocked) {
+    show($('resume'), false);
+    $('runText').textContent = s.resumeBlocked;
+  }
   if (!s.active && (s.director?.armed || s.director?.busy)) {
     $('start').disabled = $('resume').disabled = true;
     $('runText').textContent = '직접 연결하려면 목표 옆 오토파일럿에서 자동 개입을 먼저 중지하세요.';
@@ -931,11 +1111,7 @@ function updateHistory(s, last) {
     JSON.stringify(last.tasks) !== JSON.stringify(s.tasks)
   )
     log();
-  if (
-    last &&
-    last.seq !== s.seq &&
-    ['Stop', 'ReviewDone', 'Exited'].includes(s.events.at(-1)?.kind)
-  )
+  if (last && last.seq !== s.seq && ['Stop', 'ReviewDone', 'Exited'].includes(s.events.at(-1)?.kind))
     refreshGit();
 }
 async function refreshGit(requested) {
@@ -981,9 +1157,7 @@ function files(requested, browsing = false) {
   show($('gitPager'), showFilter);
   if (!showFilter || requested) find.value = '';
   const needle = find.value.trim().toLowerCase();
-  const hits = needle
-    ? repo.files.filter((f) => f.name.toLowerCase().includes(needle))
-    : repo.files;
+  const hits = needle ? repo.files.filter((f) => f.name.toLowerCase().includes(needle)) : repo.files;
   const selected = last ? hits.findIndex((f) => f.name === last) : -1;
   const lastPage = Math.max(0, Math.ceil(hits.length / gitPageSize) - 1);
   gitPage = selected >= 0 ? Math.floor(selected / gitPageSize) : Math.min(gitPage, lastPage);
@@ -1039,9 +1213,7 @@ function files(requested, browsing = false) {
         patch.replaceChildren(
           ...lines
             .slice(0, 2200)
-            .map((line) =>
-              node('div', line[0] === '+' ? 'ins' : line[0] === '-' ? 'del' : '', line)
-            )
+            .map((line) => node('div', line[0] === '+' ? 'ins' : line[0] === '-' ? 'del' : '', line))
         );
         if (lines.length > 2200) patch.append('… 표시 제한');
         patch.scrollTop = last === chosenPath && !fromBefore ? previousScroll : 0;
@@ -1156,8 +1328,7 @@ function currentSection() {
   if (scroller.scrollTop && scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop < 3)
     return 'log';
   return (
-    sections.filter((k) => $(k).offsetHeight && $(k).getBoundingClientRect().top <= y).at(-1) ||
-    'term'
+    sections.filter((k) => $(k).offsetHeight && $(k).getBoundingClientRect().top <= y).at(-1) || 'term'
   );
 }
 function syncLinks() {
@@ -1210,9 +1381,7 @@ function jumpTo(t) {
       : $(t);
   const scroller = pageScroller();
   scroller.scrollTop +=
-    el.getBoundingClientRect().top -
-    scroller.getBoundingClientRect().top -
-    $('dockBar').offsetHeight;
+    el.getBoundingClientRect().top - scroller.getBoundingClientRect().top - $('dockBar').offsetHeight;
   if (t !== 'term') el.focus({ preventScroll: true });
 }
 function switchTab(t, requested) {
@@ -1229,9 +1398,7 @@ function switchTab(t, requested) {
   show(main);
   if (t === 'worker') {
     worker();
-    const item = [...$('worker').querySelectorAll('details')].find(
-      (d) => d.dataset.id === selected
-    );
+    const item = [...$('worker').querySelectorAll('details')].find((d) => d.dataset.id === selected);
     if (item) item.open = true;
   }
   dockControls();
@@ -1255,10 +1422,7 @@ function setupDock() {
   const height = () => Number(grip.getAttribute('aria-valuenow'));
   // Reserve enough space for a typical six-step turn above the input on a desktop.
   const baseline = () =>
-    Math.max(
-      24,
-      Math.min(42, Math.floor((1 - (innerHeight <= 830 ? 566 : 675) / innerHeight) * 100))
-    );
+    Math.max(24, Math.min(42, Math.floor((1 - (innerHeight <= 830 ? 566 : 675) / innerHeight) * 100)));
   let custom = false;
   function change(v, manual = true) {
     custom = manual;
@@ -1349,7 +1513,8 @@ function openTerm() {
     if (state.active && !example && !isCodex()) api.input(s);
   });
   term.attachCustomKeyEventHandler((e) => {
-    if ((e.ctrlKey && e.shiftKey && e.code === 'KeyP') || (e.altKey && e.code === 'Digit6')) return false;
+    if ((e.ctrlKey && e.shiftKey && e.code === 'KeyP') || (e.altKey && e.code === 'Digit6'))
+      return false;
     if (e.type === 'keydown' && e.ctrlKey && e.shiftKey && e.code === 'KeyC') {
       safe(() => copy(term.getSelection()))();
       return false;
@@ -1474,7 +1639,7 @@ async function boot(simulated) {
     show(workspace);
     show(main);
     show($('welcome'));
-    workUI.loadShelf();
+    if (!data.incident) workUI.loadShelf();
     show($('environment'));
     $('localReadiness').textContent =
       info.claude && info.codex
@@ -1491,6 +1656,33 @@ async function boot(simulated) {
   if (example)
     $('browserHint').textContent =
       '예시 모드는 오프라인입니다. Windows 앱에서 HTTPS 페이지를 열 수 있습니다.';
+  if (data.incident && !example) {
+    await api.viewReady(data.incident);
+    if (!data.state) workUI.loadShelf();
+    requestFit();
+    const notes = [
+      node(
+        'p',
+        '',
+        '이전 터미널 화면과 저장하지 않은 입력은 복원되지 않습니다. 요청을 다시 보내지 않았습니다.'
+      ),
+    ];
+    if (data.state) {
+      notes.unshift(
+        node('p', '', '이 프로젝트의 자동 진행 예약을 해제했습니다. 다른 프로젝트의 예약은 유지됩니다.')
+      );
+      notes.push(
+        node(
+          'p',
+          '',
+          data.state.active
+            ? '기존 세션은 연결되어 있습니다. 실행 중인 작업과 변경 파일을 확인한 뒤 입력하세요.'
+            : '작업 기록과 변경 파일을 대조한 뒤 다음 요청을 결정하세요.'
+        )
+      );
+    }
+    modal('작업실 화면을 복구했습니다', notes, [button('확인', () => $('dialog').close(), 'primary')]);
+  }
 }
 on('health', settings);
 // These shortcuts only navigate the in-memory examples. Never dispatch a CLI command.

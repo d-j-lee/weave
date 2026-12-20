@@ -171,9 +171,7 @@ async function pilotProbe(git, node, cipher) {
     } else check(await w.batch.integrate(r.id, true, accept));
     check(original.equals(await fs.readFile(file)));
     const restored = await verify();
-    check(
-      restored.status === 'failed' && restored.result.passed === 3 && restored.result.failed === 2
-    );
+    check(restored.status === 'failed' && restored.result.passed === 3 && restored.result.failed === 2);
     return (
       'Node.js ' +
       compared.result.node +
@@ -188,8 +186,10 @@ async function pilotProbe(git, node, cipher) {
 }
 async function selfTest(bin, cap, cipher) {
   const report = [
-    'Weave 0.24.0 / ' + process.platform + ' ' + process.arch + ' ' + os.release(),
-    cap.version || 'Claude Code 버전 미확인',
+    'Weave 1.0.0-rc.1 / ' + process.platform + ' ' + process.arch + ' ' + os.release(),
+    cap.version && /^\d+\.\d+\.\d+\b/.test(cap.version)
+      ? 'Claude Code ' + cap.version.match(/^\d+\.\d+\.\d+/)[0]
+      : 'Claude Code 버전 미확인',
     bin.codex ? 'Codex CLI 발견 · 로그인과 한도는 구독 확인에서 조회' : 'Codex CLI 미설치',
   ];
   for (const [name, t] of [

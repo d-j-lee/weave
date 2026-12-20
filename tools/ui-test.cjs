@@ -785,11 +785,13 @@ app.once('browser-window-created', (_, win) => {
       signal(20);
       const flight = hostB.flight;
       const session = require('node:crypto').randomUUID();
+      require('../src/core/claude-owner.cjs').remember(hostB, session);
       hostB.journal.set({ session, goal: 'private-forecast' });
       if (process.platform === 'linux')
         flight.cipher = {
           isEncryptionAvailable: () => true,
-          encryptString: (value) => Buffer.from(value, 'utf8'),
+          encryptString: (s) => Buffer.from(Buffer.from(s).toString('base64')),
+          decryptString: (b) => Buffer.from(b.toString(), 'base64').toString(),
         };
       const arm = () =>
         flight.arm(
@@ -802,6 +804,7 @@ app.once('browser-window-created', (_, win) => {
           },
           () => true
         );
+      assert.equal(hostB.snapshot().resumeBlocked, '');
       assert(arm());
       flight.observe({ kind: 'PermissionRequest', session });
       hostB.update();
@@ -1038,6 +1041,13 @@ app.once('browser-window-created', (_, win) => {
       for (let n = 0; n < 75 && win.contentView.children.length !== 0; n++) await wait(40);
       assert.equal(win.contentView.children.length, 0);
       console.log('PASS isolated HTTPS fixture, no desktop bridge and detach');
+      await click('#health');
+      await until("document.querySelector('#liveReadiness .check')");
+      const readiness = await js("document.querySelector('#liveReadiness').textContent");
+      assert.match(readiness, /업무 범위와 계정/);
+      assert(!/private-|한글 판단 기록/.test(readiness));
+      await click('#close');
+      console.log('PASS environment shows account and session readiness without private text');
       await click('#health');
       await click('#actions button:last-child');
       await until("!document.querySelector('#timeline').innerText.includes('한글 판단 기록')");

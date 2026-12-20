@@ -15,8 +15,9 @@ const { CodexRPC } = require('../src/core/codex-rpc.cjs');
 const { verifyThread, decision, clean } = require('../src/core/codex.cjs');
 const cipher = {
   isEncryptionAvailable: () => true,
-  encryptString: (s) => Buffer.from(s),
-  decryptString: (b) => b.toString(),
+  // Reversible test fixture, never a substitute for the OS keyring.
+  encryptString: (s) => Buffer.from(Buffer.from(s).toString('base64')),
+  decryptString: (b) => Buffer.from(b.toString(), 'base64').toString(),
 };
 const plan = {
   direction: '회귀 테스트 보완',
@@ -696,6 +697,7 @@ test('sparse limit signal cancels immediately, cross-account notification closes
 function route(x, scope = 'personal') {
   const routing = (x.w.routing ??= new Routing({ cwd: x.w.cwd, base: x.w.base, cipher }));
   routing.reset({ ...routing.settings, scope });
+  if (!x.w.active) x.w.bindProvider();
 }
 function permission(x, id) {
   const item = { type: 'commandExecution', id: 'command', command: 'npm test', cwd: x.w.cwd };
@@ -870,4 +872,227 @@ test('automatic follow-up stops before debit after the project becomes protected
   assert.equal(x.prompts().length, 1);
   assert.equal(x.w.journal.data.policy.charges.length, 0);
   assert(!x.w.flight.armed);
+});
+
+test('a fresh Codex process verifies the original personal owner before sending a resume id', async (t) => {
+  for (const change of [
+    'none',
+    'plan',
+    'user',
+    'workspace',
+    'account',
+    'corrupt',
+    'missing',
+    'thread',
+  ]) {
+    const x = setup(t);
+    route(x);
+    await x.start();
+    const file = x.w.journal.file + '.codex.session.enc';
+    const id = x.w.journal.data.session;
+    x.w.kill();
+    const bytes = fs.readFileSync(file);
+    const proof = cipher.decryptString(bytes);
+    assert.doesNotMatch(proof, /private-id|private-team|never-share/);
+    assert(!proof.includes(id));
+    assert(!bytes.equals(Buffer.from(proof)));
+    x.w.dispose();
+
+    if (change === 'user') x.account.userId = 'another-user';
+    if (change === 'workspace') x.account.account.workspaceName = 'other';
+    if (change === 'account') x.limits.accountId = 'other';
+    if (change === 'plan') x.account.account.planType = 'pro';
+    if (change === 'corrupt') fs.writeFileSync(file, 'damaged');
+    if (change === 'missing') fs.unlinkSync(file);
+
+    const reopened = x.reopen();
+    t.after(() => reopened.dispose());
+    route({ w: reopened });
+    if (change === 'thread') reopened.journal.set({ session: randomUUID() });
+    x.calls.length = 0;
+    const resume = reopened.start({ resume: true });
+    if (change === 'none' || change === 'plan') {
+      await resume;
+      assert.equal(x.calls.find((q) => q.method === 'thread/resume').params.threadId, id);
+      assert.equal(reopened.phase, 'ready');
+      assert.equal(reopened.flight.armed, false);
+    } else {
+      await assert.rejects(resume, /이전 Codex 대화/);
+      assert(!x.calls.some((q) => q.method?.startsWith('thread/')));
+      assert(!JSON.stringify(x.calls).includes(reopened.cwd));
+      assert.equal(reopened.pty, null);
+      if (change !== 'missing' && change !== 'corrupt') assert.deepEqual(fs.readFileSync(file), bytes);
+    }
+    assert.equal(x.prompts().length, 0);
+    assert.equal(reopened.journal.data.policy.charges.length, 0);
+    assert.doesNotMatch(JSON.stringify(reopened.snapshot()), /private-id|private-team|never-share/);
+  }
+});
+
+test('no keyring keeps resume available in memory only, and project erasure removes sidecars', async (t) => {
+  const x = setup(t);
+  route(x);
+  x.w.seal = null;
+  await x.start();
+  const file = x.w.journal.file + '.codex.session.enc';
+  assert(!fs.existsSync(file));
+  x.w.kill();
+  await x.w.start({ resume: true });
+  x.w.kill();
+  x.w.seal = cipher;
+  await x.start();
+  x.w.kill();
+  assert(fs.existsSync(file));
+  const tmp = file + '.0123456789abcdef.tmp';
+  fs.copyFileSync(file, tmp);
+  fs.writeFileSync(file + '.txt', 'keep');
+  x.w.forgetProfiles();
+  assert(!fs.existsSync(file) && !fs.existsSync(tmp));
+  assert.equal(fs.readFileSync(file + '.txt', 'utf8'), 'keep');
+});
+
+test('a Codex response cannot settle another project debit made after its quota read began', async (t) => {
+  const x = setup(t);
+  await x.start();
+  const meter = x.w.flight.meter;
+  const issued = x.now;
+  x.limits.rateLimits.primary.usedPercent = 15;
+  x.child.stdin.on('data', (line) => {
+    if (JSON.parse(line).method !== 'account/rateLimits/read') return;
+    x.now += 1100;
+    meter.take('normal', 15, x.now);
+  });
+  await x.w.refreshAccount();
+  assert.equal(meter.windows.five_hour.at, issued);
+  assert.deepEqual(meter.pending, [8, 2]);
+});
+
+test('account-id change on a same-plan usage notification revokes the session immediately', async (t) => {
+  const x = setup(t);
+  route(x);
+  await x.start();
+  x.arm();
+  x.push('account/rateLimits/updated', { ...x.limits, accountId: 'changed-private-account' });
+  assert.equal(x.w.account.state, 'changed');
+  assert(!x.w.pty && !x.w.flight.armed);
+  assert.equal(x.w.flight.meter.unverified, true);
+  assert(!JSON.stringify(x.w.snapshot()).includes('changed-private-account'));
+});
+
+test('approvals reject changed bodies, additional permissions, reused ids and missing quota proof', async (t) => {
+  for (const change of ['body', 'additional', 'replay', 'missing', 'decisions']) {
+    const x = setup(t);
+    route(x);
+    await x.start();
+    await x.w.pty.submit('one');
+    x.w.isForeground = () => false;
+    const method = 'item/commandExecution/requestApproval';
+    const p = { itemId: 'command', cwd: x.w.cwd, command: 'npm test' };
+    permission(x, 904);
+    const ticket = x.w.snapshot().pendingPermissionId;
+    assert(ticket);
+    if (change === 'body') x.push(method, { ...p, command: 'other' }, 904);
+    if (change === 'additional')
+      x.push(method, { ...p, additionalPermissions: { network: true } }, 904);
+    if (change === 'decisions') x.push(method, { ...p, availableDecisions: ['decline'] }, 904);
+    if (change === 'missing') x.limits.ordinaryUsageAllowed = undefined;
+    if (change === 'replay') {
+      x.push('serverRequest/resolved', { requestId: 904 });
+      x.push(method, p, 904);
+    }
+    x.w.isForeground = () => true;
+    x.w.codexConfirm = () => true;
+    assert.equal(x.w.pty.reviewPending(ticket), change === 'missing');
+    await until(() => !x.w.snapshot().pendingPermission);
+    assert.deepEqual(
+      x.calls.filter((q) => q.id === 904).map((q) => q.result.decision),
+      ['decline']
+    );
+    assert.equal(x.w.phase, 'busy');
+  }
+});
+
+test('a retrying usage error immediately blocks approvals and the entire shared quota', async (t) => {
+  const x = setup(t);
+  await x.start();
+  await x.w.pty.submit('one');
+  x.w.isForeground = () => false;
+  permission(x, 913);
+  x.push('error', { willRetry: true, error: { codexErrorInfo: 'organizationSpendLimitExceeded' } });
+  assert(!x.w.snapshot().pendingPermission);
+  assert.equal(x.w.flight.view().level, 'limited');
+  assert.equal(x.calls.find((q) => q.id === 913).result.decision, 'decline');
+  permission(x, 914);
+  assert.equal(x.calls.find((q) => q.id === 914).result.decision, 'decline');
+  assert.equal(x.prompts().length, 1);
+});
+
+test('no approval or additional debit on a turn that completes before its conflicting acknowledgement', async (t) => {
+  const x = setup(t);
+  await x.start();
+  x.arm();
+  x.stall = true;
+  const sent = x.w.pty.submit('one');
+  await until(() => !!x.turn);
+  const request = x.calls.find((q) => q.method === 'turn/start');
+  x.push('turn/started', { turn: { id: x.turn } });
+  x.w.codexConfirm = () => assert.fail('unbound turn');
+  permission(x, 911);
+  x.push('turn/completed', { turn: { id: x.turn, status: 'completed' } });
+  x.child.emitJSON({ id: request.id, result: { turn: { id: randomUUID() } } });
+  await assert.rejects(sent, /검증/);
+  assert.equal(x.calls.find((q) => q.id === 911).result.decision, 'decline');
+  assert.equal(x.prompts().length, 1);
+  assert.equal(x.w.journal.data.policy.charges.length, 0);
+  assert(!x.w.pty);
+});
+
+test('an acknowledged interrupt without turn completion cannot leave a busy session forever', async (t) => {
+  const x = setup(t);
+  await x.start();
+  await x.w.pty.submit('one');
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  x.w.pty.interrupt();
+  await wait();
+  assert(x.w.pty);
+  t.mock.timers.tick(20000);
+  assert.equal(x.w.pty, null);
+  assert.match(x.w.problem, /중단 결과/);
+  assert.equal(x.prompts().length, 1);
+});
+
+test('a subscription check reveals the original thread after restart, then a failed identity pair hides it', async (t) => {
+  const x = setup(t);
+  route(x);
+  await x.start();
+  const id = x.w.journal.data.session;
+  x.w.kill();
+  x.w.dispose();
+  const reopened = x.reopen();
+  t.after(() => reopened.dispose());
+  route({ w: reopened });
+  assert.equal(reopened.snapshot().session, null);
+  assert.match(reopened.snapshot().resumeBlocked, /구독 확인/);
+  x.calls.length = 0;
+  await reopened.refreshAccount();
+  assert.equal(reopened.snapshot().session, id);
+  assert.equal(reopened.snapshot().resumeBlocked, '');
+  x.account.userId = 'another-user';
+  x.limits = null;
+  await assert.rejects(reopened.refreshAccount(), /한도/);
+  assert.equal(reopened.snapshot().session, null);
+  assert(reopened.snapshot().resumeBlocked);
+  assert(!x.calls.some((q) => q.method?.startsWith('thread/')));
+});
+
+test('a conflicting usage identity in the first read prevents even the initial thread request', async (t) => {
+  const x = setup(t);
+  route(x);
+  const pending = x.start();
+  await until(() => x.calls.some((q) => q.method === 'account/rateLimits/read'));
+  x.push('account/rateLimits/updated', { ...x.limits, accountId: 'different' });
+  await assert.rejects(pending, /계정/);
+  assert(!x.calls.some((q) => q.method?.startsWith('thread/')));
+  assert.equal(x.w.account.state, 'changed');
+  assert(!x.w.pty);
 });

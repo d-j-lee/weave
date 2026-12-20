@@ -55,5 +55,41 @@ for (const f of [
 ])
   assert(fs.existsSync(path.join(root, f)));
 fs.copyFileSync(path.join(base, 'docs/WINDOWS.md'), path.join(dist, 'START-HERE.md'));
+fs.mkdirSync(path.join(dist, 'media'), { recursive: true });
+fs.copyFileSync(path.join(base, 'docs/media/recovery.png'), path.join(dist, 'media/recovery.png'));
 fs.copyFileSync(path.join(base, 'THIRD-PARTY.md'), path.join(dist, 'THIRD-PARTY.md'));
-console.log('Prepared ' + dist + ' (unsigned x64 preview)');
+fs.copyFileSync(path.join(base, 'docs/INSTALL.ko.md'), path.join(dist, 'INSTALL.ko.md'));
+// Keep the offline operator checklist navigable inside the distribution.
+const history = '(https://github.com/d-j-lee/weave/blob/main/docs/STATUS.md)';
+fs.writeFileSync(
+  path.join(dist, 'SECURITY.md'),
+  fs
+    .readFileSync(path.join(base, 'SECURITY.md'), 'utf8')
+    .replace('(docs/WINDOWS.md)', '(START-HERE.md)')
+    .replace('(docs/STATUS.md)', history)
+);
+fs.writeFileSync(
+  path.join(dist, 'ACCEPTANCE.ko.md'),
+  fs
+    .readFileSync(path.join(base, 'docs/ACCEPTANCE.ko.md'), 'utf8')
+    .replace('(../SECURITY.md)', '(SECURITY.md)')
+    .replace('(STATUS.md)', history)
+);
+for (const file of ['Weave-Setup.cjs', 'Weave-Setup.cmd', 'Weave-Shortcut.ps1']) {
+  const value = fs.readFileSync(path.join(__dirname, 'installer', file), 'utf8');
+  fs.writeFileSync(
+    path.join(dist, file),
+    file.endsWith('.cmd') ? value.replace(/\r?\n/g, '\r\n') : value
+  );
+}
+const setup = require('./installer/Weave-Setup.cjs');
+const digest = setup.build(dist);
+const image = setup.verify(dist, digest);
+assert.equal(image.version, pkg.version);
+const names = new Set(image.files.map((file) => file.name));
+const guides = ['START-HERE.md', 'INSTALL.ko.md', 'ACCEPTANCE.ko.md', 'SECURITY.md', 'THIRD-PARTY.md'];
+const { count } = require('./check-links.cjs').checkLinks(names, guides, (page) =>
+  fs.readFileSync(path.join(dist, page), 'utf8')
+);
+console.log('PASS ' + count + ' local links across ' + guides.length + ' packaged guides');
+console.log('Prepared ' + dist + ' (unsigned Windows x64, ' + image.files.length + ' verified files)');

@@ -408,7 +408,10 @@ async function checkEditor(root, child, win, peerWindow, focus) {
   first.routing.snapshot = (...args) => ({ ...routing(...args), scope: 'personal' });
   assert(first.director.record('pilot', '자동 개입 종료', '인계 검토', '대기'));
   first.update();
-  await until(root, "state.director.needsReview && state.account.state === 'connected'");
+  await until(
+    root,
+    "state?.provider === 'codex' && state.director?.needsReview && state.account?.state === 'connected'"
+  );
   await js(root, "$('handoff').click()");
   await until(root, "!!$('shareScope')");
   await jumpFromPeer('오토파일럿 확인');

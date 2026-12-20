@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const M = require('../src/core/mission.js');
 const R = require('../src/core/runway.js');
 const D = require('../src/core/director.js');
+const I = require('../src/core/intervention.js');
 const { Meter } = require('../src/core/meter.cjs');
 const now = Date.UTC(2026, 11, 20, 3, 0, 0);
 function project(used = 32, weekly = 50) {
@@ -45,6 +46,81 @@ test('draft projections debit the assessment before both windows, without mutati
     assert.equal(estimate(state, { direction }).normal, 0);
   assert.equal(estimate(state, { direction: '대상 파일 확인. 운영 배포 금지.' }).normal, 4);
   assert.deepEqual(before, state);
+});
+function adapted(slot, value, { active = false, level = 4, used, paused = false } = {}) {
+  const { state } = project(used);
+  state.learning = { mode: 'auto' };
+  const effect = {
+    v: 1,
+    id: 1,
+    grant: 2,
+    at: now,
+    era: 0,
+    goalEpoch: 0,
+    slot,
+    style: 'advance',
+    tools: 1,
+    errors: 0,
+  };
+  const history = [
+    { actor: 'user', at: now, goal: state.goal, rating: { id: 1, value } },
+    { actor: 'pilot', at: now, goal: state.goal, effect },
+  ];
+  const adaptation = I.profile(history, state, paused, now);
+  Object.assign(state.director, { direction: draft.direction, level, adaptation });
+  if (active) {
+    Object.assign(state, { active, session: 'running', phase: 'ready', seen: true });
+    state.flight.enabled = true;
+  }
+  return state;
+}
+function calls(state, overrides = {}) {
+  const plan = estimate(state, { level: state.director.level, ...overrides });
+  return [plan.coach, plan.normal, plan.short];
+}
+test('a hold takes effect before advice for the next slot only, including level 3 handback', () => {
+  assert.deepEqual(calls(adapted('first', 'timing')), [0, 0, 0]);
+  assert.deepEqual(calls(adapted('follow', 'timing')), [1, 1, 0]);
+  assert.deepEqual(calls(adapted('first', 'timing', { active: true })), [1, 4, 0]);
+  assert.deepEqual(calls(adapted('follow', 'timing', { active: true })), [0, 0, 0]);
+  assert.deepEqual(calls(adapted('follow', 'direction', { active: true, level: 3 })), [0, 0, 0]);
+});
+test('a narrowed launch costs a normal turn, a narrowed follow-up uses remaining quota once', () => {
+  for (const rating of ['direction', 'intensity']) {
+    const state = adapted('first', rating);
+    assert.deepEqual(calls(state), [1, 1, 0]);
+    state.session = 'resume';
+    assert.deepEqual(calls(state), [1, 1, 0]);
+    const follow = adapted('follow', rating);
+    assert.deepEqual(calls(follow), rating === 'direction' ? [1, 1, 1] : [1, 2, 0]);
+    assert.deepEqual(calls(follow, { limit: 2 }), [1, 1, 0]);
+    follow.policy.limit = 1;
+    assert.deepEqual(calls(follow), [1, 0, 0]);
+    assert.deepEqual(calls(adapted('follow', rating, { used: 68 })), [1, 1, 1]);
+    assert.deepEqual(calls(adapted('follow', rating, { used: 73 })), [1, 1, 0]);
+    assert.deepEqual(calls(adapted('first', rating, { used: 76 })), [1, 0, 0]);
+    const active = adapted('follow', rating, { active: true });
+    assert.deepEqual(calls(active), rating === 'direction' ? [1, 0, 1] : [1, 1, 0]);
+    active.flight.intent = { failed: true };
+    assert.deepEqual(calls(active), [1, 0, 0]);
+  }
+});
+test('an existing failure narrows the manual prompt itself and leaves no automatic follow-up', () => {
+  const state = adapted('follow', 'direction', { active: true });
+  state.events = [{ seq: 1, kind: 'PostToolUseFailure', tool: 'Read' }];
+  assert.deepEqual(calls(state), [1, 0, 0]);
+  assert.match(estimate(state).why, /직접 입력/);
+  delete state.director.adaptation;
+  assert.deepEqual(calls(state), [1, 0, 0]);
+});
+test('draft edits and pausing ignore old adjustments without touching saved observations', () => {
+  const state = adapted('follow', 'timing', { active: true });
+  const before = structuredClone(state);
+  for (const patch of [{ level: 3 }, { direction: '다음 링크 확인' }, { goal: '다른 항목 확인' }])
+    assert.deepEqual(calls(state, patch), [1, 4, 0]);
+  assert.deepEqual(calls(adapted('first', 'timing', { paused: true })), [1, 4, 0]);
+  assert.deepEqual(state, before);
+  assert.deepEqual(calls(state), [0, 0, 0]);
 });
 test('normal projections agree with sequential meter debits across strict margins and a learned override', () => {
   for (const used of [0, 54, 60, 63.9, 65, 66, 68, 75, 76, 77, 83]) {

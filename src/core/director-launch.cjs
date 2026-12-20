@@ -19,7 +19,11 @@ function directorOptions(input) {
   check(!abstain(guide), '개입 금지 지시를 확인하세요.');
   return {
     level,
-    guide: { ...guide, investigate: input.investigate === true },
+    guide: {
+      ...guide,
+      investigate: input.investigate === true,
+      ...(input.single === true ? { single: true } : {}),
+    },
     config: { ...guide, direction: '', fallback: '' },
   };
 }

@@ -13,9 +13,10 @@ const {
 const { check } = require('./policy.cjs');
 const { secure } = require('./session-owner.cjs');
 const Trace = require('./decision-trace.js');
+const I = require('./intervention.js');
 
-// This is a record of intent and decisions only. An execution grant, session,
-// account identifier, terminal stream or provider response is never restored.
+// Decisions and bounded outcome counts never restore an execution grant, session,
+// account identifier, terminal stream or provider response.
 const limit = 80;
 const maxBytes = 4 * 1024 * 1024;
 const unavailable = '오토파일럿 기록의 업무 범위와 로컬 암호화를 확인하세요.';
@@ -32,6 +33,8 @@ function text(s, max) {
 function decision(row) {
   check(row && typeof row === 'object', invalid);
   const { at, actor, choice, context, reason, impact, evidence, outcome, goal } = row;
+  const extra = I.extension(row);
+  check(extra, invalid);
   const trace = row.trace === undefined ? null : Trace.restore(row.trace);
   check(
     (row.trace === undefined || (trace && goal !== undefined)) &&
@@ -55,6 +58,7 @@ function decision(row) {
     outcome: text(outcome, 900),
     ...(goal === undefined ? {} : { goal: text(goal, 300) }),
     ...(trace ? { trace } : {}),
+    ...extra,
   };
 }
 // Only the last confirmed accounting point, never a runnable grant. Rebuild
@@ -86,6 +90,7 @@ function record(data) {
       Number.isSafeInteger(revision) &&
       revision >= 0 &&
       Array.isArray(history) &&
+      (data.paused === undefined || data.paused === true) &&
       (needsReview === undefined || typeof needsReview === 'boolean') &&
       (inflight === undefined || interruption === undefined),
     invalid
@@ -93,12 +98,15 @@ function record(data) {
   // Each reopened director gets a fresh revision seed. Only the newest entry
   // can be checked against this save. Never sort by revision or wall clock.
   const rows = Array.from(history.slice(0, limit), decision);
+  const override = rows.find((row) => row.override !== undefined);
+  if (override) check(override.override === !!data.paused, invalid);
   const latest = rows[0]?.trace;
   if (latest) check(latest.revision === revision && latest.level === level, invalid);
   return {
     direction: text(direction, 2400),
     level,
     history: rows,
+    ...(data.paused ? { paused: true } : {}),
     revision,
     ...(needsReview ? { needsReview: true } : {}),
     ...(inflight !== undefined ? { inflight: checkpoint(inflight) } : {}),

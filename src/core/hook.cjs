@@ -119,7 +119,9 @@ async function record(dir, stream, mode) {
       if (/^[0-9a-f-]{36}$/.test(id) && raw.prompt === directorPrompt(id)) e.directorNonce = id;
     }
     if (e.kind === 'Stop') {
-      e.chain = raw.stop_hook_active === true;
+      // Missing is a first Stop. Never coerce a malformed chain marker to one.
+      const active = raw.stop_hook_active;
+      e.chain = active === undefined ? false : typeof active === 'boolean' ? active : null;
       const work = [raw.background_tasks, raw.session_crons];
       e.idle = work.every((a) => Array.isArray(a) && a.length === 0);
       e.background = work.some((a) => Array.isArray(a) && a.length > 0);

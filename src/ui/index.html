@@ -560,6 +560,20 @@
           <small id="directorLast" role="status" hidden></small>
           <small id="directorPreviewHint" role="status" hidden></small>
         </div>
+        <details id="directorAdaptation" hidden>
+          <summary><b>개입 조정</b> <span id="adaptMode"></span> <span id="adaptSummary"></span></summary>
+          <div id="adaptPlans" aria-live="polite">
+            <div id="adaptFirst"><b>첫 시작·재개</b><span></span><small></small></div>
+            <div id="adaptFollow"><b>턴 종료 후</b><span></span><small></small></div>
+          </div>
+          <div class="directorRow">
+            <small id="adaptScope"></small>
+            <button id="adaptSettings" type="button">프로젝트 학습 설정<i data-i="right"></i></button>
+            <button id="adaptPause" type="button"></button>
+          </div>
+          <small id="adaptNotice" role="status"></small>
+          <ol id="adaptSamples" aria-label="최근 개입 결과와 내 평가"></ol>
+        </details>
         <div class="directorColumns">
           <section class="directorMission" aria-label="목표와 개입 범위">
             <label for="directorGoal">최종 목표</label>
@@ -719,6 +733,7 @@
     <script src="scenario.js"></script>
     <script src="oversight.js"></script>
     <script src="criteria.js"></script>
+    <script src="intervention.js"></script>
     <script src="lens.js"></script>
     <script src="story.js"></script>
     <script src="runway.js"></script>
@@ -756,6 +771,7 @@
     <script src="trace-ui.js"></script>
     <script src="evidence-ui.js"></script>
     <script src="mission-ui.js"></script>
+    <script src="intervention-ui.js"></script>
     <script src="director-ui.js"></script>
     <script src="sessions.js"></script>
     <script src="work.js"></script>

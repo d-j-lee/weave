@@ -32,6 +32,7 @@ with sync_playwright() as pw:
     click("#stop")
     evidence = js("[state.goal, state.tasks, state.criteria, state.events]")
     assert js("state.session && state.learning.revision > 0 && state.helpers.length > 0")
+    previous = js("state.learning")
     click("#openBoard")
     click("#newRun")
     click("#unitRouting")
@@ -42,7 +43,10 @@ with sync_playwright() as pw:
     expect(loc("#routeHelp")).to_contain_text("이전 Claude 대화")
     click("#routeSave")
     page.wait_for_function("() => state.routing.scope==='work' && state.routing.kind==='personal'")
-    assert not js("state.session || state.helpers.length || state.learning.revision")
+    assert not js("state.session || state.helpers.length || Object.values(state.learning.rows).some(a => a.length)")
+    assert js("state.learning.revision") > previous["revision"]
+    assert js("state.learning.era") > 0 and js("state.learning.era") != previous["era"]
+    assert js("state.learning.mode") == previous["mode"]
     assert js("[state.goal, state.tasks, state.criteria, state.events]") == evidence
     click("#routeBack")
     expect(loc("#soloMode")).to_be_disabled()
@@ -136,6 +140,7 @@ with sync_playwright() as pw:
     # A switch from the other subscription must invalidate only the old Claude session.
     page.reload()
     loc("#lensStream .has-fail").first.wait_for()
+    previous = js("state.learning")
     page.fill("#demoInput", unsent)
     click("#stop")
     click("#subscriptions")
@@ -160,7 +165,10 @@ with sync_playwright() as pw:
     click("#choose-claude")
     click("#close")
     assert js("state.otherSession && state.provider === 'claude' && state.routing.privateClaude")
-    assert not js("state.session || state.helpers.length || state.learning.revision")
+    assert not js("state.session || state.helpers.length || Object.values(state.learning.rows).some(a => a.length)")
+    assert js("state.learning.revision") > previous["revision"]
+    assert js("state.learning.era") > 0 and js("state.learning.era") != previous["era"]
+    assert js("state.learning.mode") == previous["mode"]
     expect(loc("#resume")).not_to_be_visible()
     expect(loc("#demoInput")).to_have_value(unsent)
     assert not errors and requests == [url, url], (errors, requests)

@@ -270,3 +270,121 @@ test('traces share the private history cap, preserve legacy rows and bind to the
     assert.deepEqual(fs.readFileSync(store.file), damaged);
   }
 });
+
+const effect = {
+  v: 1,
+  id: 15,
+  grant: 12,
+  at: 92,
+  era: 5,
+  goalEpoch: 3,
+  slot: 'follow',
+  style: 'inspect',
+  tools: 3,
+  errors: 1,
+};
+const observation = { ...entry, goal: '결제 검증', at: 93, effect, adjustment: 'inspect' };
+const assessment = {
+  ...entry,
+  goal: observation.goal,
+  actor: 'user',
+  at: 95,
+  rating: { id: effect.id, value: 'timing' },
+};
+
+test('intervention policy is recomputed from private owner-bound receipts without restoring authority', (t) => {
+  const I = require('../src/core/intervention.js');
+  const { ws } = setup(t);
+  // Object equality models an account adapter for a single host process.
+  Object.assign(ws.routing, { same: Object.is, privateClaude: true });
+  const owner = ws.routing.actor;
+  const store = new DirectorStore(ws, cipher);
+  const setting = { ...entry, actor: 'user', goal: observation.goal };
+  const history = [
+    { ...setting, override: true },
+    assessment,
+    observation,
+    { ...setting, at: 90, override: false },
+    { ...setting, at: 89, cut: true },
+    { ...observation, at: 88, effect: { ...effect, id: 8, at: 87 } },
+    entry,
+  ];
+  const expected = { ...record, history, paused: true };
+  store.save({
+    ...expected,
+    grant: { id: 'private' },
+    adaptation: { enabled: true, first: { policy: 'private' } },
+    history: history.map((row) => ({
+      ...row,
+      ...(row.effect && { effect: { ...row.effect, prompt: 'private', session: 'private' } }),
+      ...(row.rating && { rating: { ...row.rating, notes: 'private' } }),
+    })),
+  });
+  const bytes = fs.readFileSync(store.file);
+  assert.doesNotMatch(cipher.decryptString(bytes), /private|never@example|adaptation/);
+  ws.routing.actor = { ...owner };
+  assert.equal(store.available, false);
+  const other = new DirectorStore(ws, cipher);
+  assert.throws(() => other.load(), /기존 기록/);
+  assert.throws(() => other.save(record));
+  assert.deepEqual(fs.readFileSync(store.file), bytes);
+
+  ws.routing.actor = owner;
+  const restored = new DirectorStore(ws, cipher).load();
+  assert.deepEqual(restored, expected);
+  const state = {
+    provider: 'claude',
+    goal: observation.goal,
+    goalEpoch: 3,
+    learning: { mode: 'auto', era: 5 },
+  };
+  const p = I.profile(restored.history, state, restored.paused, 101);
+  assert.equal(p.enabled, false);
+  assert.equal(p.follow.policy, 'hold');
+  assert.deepEqual(
+    p.samples.map((x) => x.id),
+    [effect.id]
+  );
+
+  // The user's pause must outlive its individual receipt in the 80-row log.
+  const full = Array(80).fill(entry);
+  store.save({ ...record, paused: true, history: [...full, { ...setting, override: true }] });
+  assert.deepEqual(new DirectorStore(ws, cipher).load(), { ...record, paused: true, history: full });
+  const resumed = [
+    { ...setting, override: false },
+    { ...setting, override: true },
+  ];
+  store.save({ ...record, history: resumed });
+  assert.deepEqual(new DirectorStore(ws, cipher).load(), { ...record, history: resumed });
+});
+
+test('invalid intervention receipts, operators and pause flags cannot be saved or silently restored', (t) => {
+  const { store, ws } = setup(t);
+  store.save(record);
+  const saved = JSON.parse(cipher.decryptString(fs.readFileSync(store.file)));
+  for (const bad of [
+    { paused: false },
+    { paused: 'true' },
+    { history: [entry, { ...entry, actor: 'user', override: true }] },
+    { paused: true, history: [entry, { ...entry, actor: 'user', override: false }] },
+    ...[
+      { ...observation, actor: 'user' },
+      { ...observation, at: effect.at - 1 },
+      { ...observation, effect: { ...effect, errors: effect.tools + 1 } },
+      { ...observation, adjustment: 'start' },
+      { ...assessment, actor: 'pilot' },
+      { ...assessment, rating: { id: effect.id, value: 'constructor' } },
+      { ...assessment, override: false },
+      { ...entry, actor: 'user', cut: false },
+      { ...entry, actor: 'user', override: 'true' },
+    ].map((row) => ({ history: [row] })),
+  ]) {
+    assert.throws(() => store.save({ ...record, ...bad }), /기록 형식/, JSON.stringify(bad));
+    const broken = cipher.encryptString(JSON.stringify({ ...saved, ...bad }));
+    fs.writeFileSync(store.file, broken);
+    const locked = new DirectorStore(ws, cipher);
+    assert.throws(() => locked.load(), /기존 기록/, JSON.stringify(bad));
+    assert.throws(() => locked.save(record));
+    assert.deepEqual(fs.readFileSync(store.file), broken);
+  }
+});

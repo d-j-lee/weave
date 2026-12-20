@@ -148,7 +148,7 @@ class Workspace {
       const prior = this.provider === 'claude' ? data : data.alternate;
       const empty = {
         session: preserveTarget ? prior.session : null,
-        learning: require('./adapt.js').empty(),
+        learning: require('./adapt.js').reset(prior.learning),
       };
       this.journal.set(this.provider === 'claude' ? empty : { alternate: empty });
       this.generation++;

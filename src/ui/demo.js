@@ -180,7 +180,10 @@ window.makeExample = (index = 0, fork, pool) => {
           'ex' + state.learning.revision,
           ...cases[cmd.key]
         );
-      } else state.learning = WeaveAdapt.edit(state.learning, cmd, state);
+      } else {
+        state.learning = WeaveAdapt.edit(state.learning, cmd, state);
+        if (['reset', 'mode', 'switch'].includes(cmd.op)) director.stop('프로젝트 학습 설정 변경');
+      }
       emit();
       return true;
     },
@@ -223,7 +226,8 @@ window.makeExample = (index = 0, fork, pool) => {
       };
       // Match Workspace.replaceClaudeMeter, including when Claude is inactive.
       // The project journal, tests, criteria and unsent drafts stay with the project.
-      const empty = { session: null, helpers: [], learning: WeaveAdapt.empty() };
+      const prior = state.provider === 'claude' ? state : alt;
+      const empty = { session: null, helpers: [], learning: WeaveAdapt.reset(prior.learning) };
       if (state.provider === 'claude') Object.assign(state, empty);
       else {
         alt = empty;

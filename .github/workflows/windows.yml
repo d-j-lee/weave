@@ -5,6 +5,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      candidate:
+        description: 'Optional RC tag matching package.json. Blank runs verification only.'
+        required: false
+        type: string
 concurrency:
   group: weave-verification-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -106,3 +111,42 @@ jobs:
         run: |
           printf 'Windows %s, preview %s\n' "$WINDOWS" "$PREVIEW"
           test "$WINDOWS" = success && test "$PREVIEW" = success
+
+  candidate:
+    name: Publish verified Windows candidate
+    if: needs.quality.result == 'success' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.candidate != ''
+    needs: quality
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    concurrency: weave-release-candidate
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      # Do not check out or execute project code in this write-enabled job.
+      - name: Verify the current main build and publish its four files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.candidate }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+$ ]]
+          version=$(gh api "repos/$GH_REPO/contents/package.json?ref=$GITHUB_SHA" --jq .content | base64 -d | jq -er .version)
+          test "$TAG" = "v$version"
+          gh run download "$GITHUB_RUN_ID" --name Weave-unsigned-windows-x64 --dir candidate
+          cd candidate
+          files=(Weave-Windows-x64.zip Weave-Preview.html Weave-Acceptance.html)
+          for file in "${files[@]}"; do test -s "$file"; done
+          sha256sum "${files[@]}" > expected.txt
+          tr -d '\r' < SHA256SUMS.txt | cmp expected.txt -
+          test "$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+          # Abort on an existing tag or an API error. Never repoint a tag.
+          tags=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$TAG" --jq 'length')
+          test "$tags" = 0
+          gh release create "$TAG" --target "$GITHUB_SHA" --draft --prerelease \
+            --title "Weave $version · Windows x64" \
+            --notes "서명 없는 Windows x64 배포 후보입니다. Weave-Preview.html로 오프라인 체험을 먼저 열 수 있습니다. 설치 전 Weave-Acceptance.html에서 ZIP을 대조하고 현장 점검을 진행하세요. 실계정과 회사 단말 정책은 별도 확인이 필요합니다. [빌드 및 검증]($GITHUB_SERVER_URL/$GH_REPO/actions/runs/$GITHUB_RUN_ID)" \
+            "${files[@]}" SHA256SUMS.txt
+          gh release edit "$TAG" --draft=false --prerelease --latest=false

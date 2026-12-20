@@ -77,7 +77,7 @@ const learningUI = (() => {
         )
       );
       btn.dataset.live = String(p.active > 0);
-      btn.title = '프로젝트 학습 · 관측 ' + p.samples + '건 · 적용 ' + p.active + '건';
+      btn.title = `프로젝트 학습 · 관측 ${p.samples}건 · ${p.active}/${A.keys.length}개 항목 적용`;
     }
     if ($('dialog').open && $('learnPanel') && rerender) rerender();
   }
@@ -128,19 +128,19 @@ const learningUI = (() => {
   }
   let rerender;
   function open(key = 'cost') {
-    const owner = api,
-      project = state.cwd;
     const panel = wrap('');
     panel.id = 'learnPanel';
+    const current = detailGuard.track(panel);
     const list = wrap('learnList'),
       detail = wrap('learnDetail');
     const mode = node('select');
     mode.id = 'learnMode';
     mode.setAttribute('aria-label', '프로젝트 학습 방식');
+    mode.setAttribute('aria-describedby', 'learnPolicy');
     for (const [value, label] of [
       ['auto', '자동 적용'],
       ['observe', '관찰만'],
-      ['off', '학습 끄기'],
+      ['off', '학습 중지'],
     ])
       mode.add(new Option(label, value));
     const header = node('div', 'learnHead');
@@ -152,32 +152,49 @@ const learningUI = (() => {
       space(),
       mode
     );
-    const policy = node('p', 'learnPolicy');
-    panel.append(header, wrap('learnLayout', list, detail), policy);
+    const policy = node('small', 'learnLine');
+    policy.id = 'learnPolicy';
+    policy.style.marginBottom = '12px';
+    const retention = node(
+      'p',
+      'learnPolicy',
+      (isCodex() ? '' : '학습 기록을 삭제해도 과거 판단과 개입 결과는 남고 이후 학습에서 제외됩니다. ') +
+        `위 항목별로 30일 이내 최근 ${A.limit}건 집계 · 터미널 원문과 코드 저장 없음` +
+        (example ? ' · 실험은 메모리에서만 진행됩니다.' : '')
+    );
+    panel.append(header, policy, wrap('learnLayout', list, detail), retention);
     let version = -1,
       axis = 0,
       cutoff = null,
       sig = '';
     const send = async (cmd) => {
-      if (owner !== api || state.cwd !== project || !panel.isConnected) return;
+      if (!current()) return;
       if (state.learning?.revision !== version)
         throw Error('새로운 관측이 있습니다. 갱신 후 다시 선택하세요.');
       if (await api.learn({ ...cmd, revision: version })) {
         cutoff = null;
         sig = '';
         render();
-      } else mode.value = profile().m.mode;
+      }
     };
-    mode.onchange = safe(() => send({ op: 'mode', mode: mode.value }));
+    mode.onchange = safe(async () => {
+      try {
+        await send({ op: 'mode', mode: mode.value });
+      } finally {
+        if (current()) mode.value = profile().m.mode;
+      }
+    });
     function render() {
-      if (owner !== api || project !== state.cwd) return close();
+      if (!current()) return;
       const p = profile();
-      const hash = JSON.stringify([p.m.revision, p.samples, key, state.flight?.armed]);
+      const paused = state.director?.adaptation?.paused;
+      const hash = JSON.stringify([p.m.revision, p.samples, key, paused]);
       if (sig === hash) return;
       sig = hash;
       version = p.m.revision;
       mode.value = p.m.mode;
-      statusText.textContent = '관측 ' + p.samples + '건 · 적용 ' + p.active + '건';
+      const providerName = isCodex() ? 'Codex' : 'Claude';
+      statusText.textContent = `${providerName} · 관측 ${p.samples}건 · ${p.active}/${A.keys.length}개 항목 적용`;
       list.replaceChildren();
       for (const k of A.keys) {
         const [symbol, title] = rules[k];
@@ -208,15 +225,19 @@ const learningUI = (() => {
         );
         list.append(b);
       }
-      policy.textContent =
-        (state.flight?.armed ? '설정 변경 시 자동 진행이 해제됩니다. ' : '') +
-        (p.m.mode === 'off'
-          ? '새 관측과 적용을 중단했습니다. '
-          : p.m.mode === 'observe'
-            ? '관측을 계속하며 기본 동작을 유지합니다. '
-            : '') +
-        '이 프로젝트에만 적용 · 30일 이내 항목별 최근 12건 · 터미널 원문과 코드 저장 없음' +
-        (example ? ' · 실험은 메모리에서만 진행됩니다.' : '');
+      const guidance = {
+        auto: isCodex()
+          ? '근거가 충분하면 아래 항목에 적용합니다.'
+          : paused
+            ? '오토파일럿 개입 결과는 관찰하되 개입 조정은 보류 중입니다.'
+            : '오토파일럿 개입 결과를 관찰해 근거가 충분하면 시점·방향·강도를 조정합니다.',
+        observe: isCodex()
+          ? '아래 항목을 관찰만 하고 적용하지 않습니다.'
+          : '오토파일럿 개입 결과도 관찰만 하고 적용하지 않습니다.',
+        off: '학습을 위한 관측과 적용을 중지했습니다.',
+      };
+      const canceled = isCodex() ? '자동 진행' : '자동 진행과 위임';
+      policy.textContent = `${guidance[p.m.mode]} 설정 변경·학습 기록 삭제 시 ${canceled}을 해제합니다. 시작한 턴은 계속됩니다.`;
       draw(p);
     }
     function draw(p, reuse) {
@@ -483,14 +504,7 @@ const learningUI = (() => {
         bottom
       );
     }
-    const reset = button(
-      '학습 기록 삭제',
-      async () => {
-        if (example) return send({ op: 'reset' });
-        await send({ op: 'reset' });
-      },
-      'tiny'
-    );
+    const reset = button('학습 기록 삭제', () => send({ op: 'reset' }), 'tiny');
     reset.id = 'learnReset';
     rerender = render;
     modal('프로젝트 학습', [panel], [reset, button('닫기', close, 'primary')]);

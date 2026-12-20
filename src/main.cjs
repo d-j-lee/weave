@@ -55,12 +55,14 @@ const assets = {
   '/continuity.js': ['ui/continuity.js', 'text/javascript'],
   '/director.js': ['core/director.js', 'text/javascript'],
   '/mission.js': ['core/mission.js', 'text/javascript'],
+  '/intervention.js': ['core/intervention.js', 'text/javascript'],
   '/director-engine.js': ['core/director-engine.js', 'text/javascript'],
   '/meter.js': ['core/meter.cjs', 'text/javascript'],
   '/preview-meter.js': ['ui/preview-meter.js', 'text/javascript'],
   '/preview-turns.js': ['ui/preview-turns.js', 'text/javascript'],
   '/director-demo.js': ['ui/director-demo.js', 'text/javascript'],
   '/mission-ui.js': ['ui/mission-ui.js', 'text/javascript'],
+  '/intervention-ui.js': ['ui/intervention-ui.js', 'text/javascript'],
   '/director-ui.js': ['ui/director-ui.js', 'text/javascript'],
   '/director.css': ['ui/director.css', 'text/css'],
   '/evidence.js': ['core/evidence.js', 'text/javascript'],
@@ -988,7 +990,7 @@ async function handle(slot, key, arg) {
         !ask(
           '프로젝트 학습 기록을 지울까요?',
           ws.cwd +
-            '\n\n학습에 쓰인 관측과 평가를 삭제하고 자동 진행을 해제합니다. 작업 기록, 검증 결과와 프로젝트 한도는 유지합니다.',
+            '\n\n현재 서비스의 학습 표본을 지우고 자동 진행과 위임을 해제합니다. 기존 판단과 개입 결과는 이력에 남지만 학습에서 제외됩니다. 검증 결과와 프로젝트 한도는 유지합니다.',
           '학습 기록 삭제'
         )
       )

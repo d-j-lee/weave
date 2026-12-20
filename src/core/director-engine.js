@@ -20,6 +20,7 @@
   }) {
     const Trace =
       typeof module === 'object' ? require('./decision-trace.js') : globalThis.WeaveDecisionTrace;
+    const I = typeof module === 'object' ? require('./intervention.js') : globalThis.WeaveIntervention;
     const stale = '판단 시점의 상태가 바뀌었습니다. 최신 브리핑을 확인하세요.';
     const storage = '오토파일럿 기록을 저장할 수 없어 자동 개입을 해제했습니다.';
     const expired = '위임 시간이 끝났습니다.';
@@ -85,6 +86,7 @@
         this.store = new DirectorStore(w, w.seal);
         this.policy = D.options();
         this.history = [];
+        this.paused = false;
         this.note = '';
         this.interruption = null;
         this.revision = randomInt(1, 2 ** 40);
@@ -98,6 +100,7 @@
           if (saved) {
             this.policy = D.options(saved);
             this.history = saved.history;
+            this.paused = saved.paused === true;
             this.interruption = saved.inflight || saved.interruption || null;
             this.needsReview = !!(this.interruption || saved.needsReview);
             this.note = this.interruption
@@ -146,6 +149,9 @@
         return JSON.stringify([
           s.seq,
           s.goal,
+          s.goalEpoch,
+          s.learning?.mode,
+          s.learning?.era,
           s.phase,
           s.active,
           s.session,
@@ -160,6 +166,9 @@
           r?.applied,
           r?.archived,
         ]);
+      }
+      adaptation(s) {
+        return I.constrain(I.profile(this.history, s, this.paused, this.now), this.grant?.bounds);
       }
       evaluate(s, trigger = 'update', armed = this.armed) {
         const advice = this.advice && this.evaluated === this.key(s) ? this.advice : null;
@@ -190,7 +199,10 @@
             auto: false,
             consensus: true,
           });
-        return d;
+        // The underlying policy and any handback are authoritative. Adaptive
+        // changes only narrow an otherwise eligible automatic intervention.
+        if (trigger === 'policy' || trigger === 'attach' || !this.history.length) return d;
+        return I.apply(d, this.adaptation(s), s.active ? 'follow' : 'first', this.policy.level);
       }
       // Only observations prepared for a receipt get a trace. The live UI
       // and hypothetical readiness checks use the plain projection.
@@ -256,6 +268,7 @@
           until: g?.until || 0,
           left: g?.left || 0,
           decision: this.evaluate(s),
+          adaptation: this.adaptation(s),
           history: this.history,
           note: s.resumeBlocked || this.note,
           persistent,
@@ -296,7 +309,13 @@
           goal: bounded(goal, 300),
           // A restart notice has no observation of the interrupted decision.
           ...(d.trace ? { trace: d.trace } : {}),
+          ...(d.effect ? { effect: d.effect } : {}),
+          ...(d.adjustment ? { adjustment: d.adjustment } : {}),
+          ...(d.rating ? { rating: d.rating } : {}),
+          ...(d.override === undefined ? {} : { override: d.override }),
+          ...(d.cut ? { cut: true } : {}),
         };
+        const paused = d.override ?? this.paused;
         const history = [item, ...this.history].slice(0, 80);
         const revision = this.revision + 1;
         const g = this.grant;
@@ -316,6 +335,7 @@
         try {
           this.store.save({
             ...this.policy,
+            ...(paused ? { paused: true } : {}),
             history,
             revision,
             ...(needsReview ? { needsReview } : {}),
@@ -333,6 +353,7 @@
         this.needsReview = needsReview;
         this.interruption = interruption;
         this.history = history;
+        this.paused = paused;
         this.revision = revision;
         if (!preserveReview || !needsReview) this.note = item.outcome;
         return true;
@@ -341,6 +362,10 @@
         this.pendingApproval = null;
         if (!this.active) return;
         const d = this.decision(this.facts());
+        if (actor === 'pilot' && this.grant?.completed) d.effect = this.grant.completed;
+        if (this.grant?.unexpectedEdit)
+          reason =
+            '확인 전용 요청 중 편집 도구 사용을 감지했습니다. 변경 사항을 확인하세요. · ' + reason;
         this.clear();
         this.record(
           actor,
@@ -383,6 +408,7 @@
         this.clear();
         const previous = {
           ...before,
+          ...(this.paused ? { paused: true } : {}),
           history: this.history,
           revision: this.revision,
           ...(this.interruption ? { interruption: this.interruption } : {}),
@@ -406,7 +432,13 @@
             .filter(Boolean)
             .join('\n'),
           '목표와 방향을 갱신했습니다. 새로 위임하기 전까지 직접 판단합니다.',
-          this.decision(D.withGoal(facts, goal)),
+          {
+            ...this.decision(D.withGoal(facts, goal), 'policy'),
+            cut:
+              goal !== oldGoal ||
+              policy.level !== before.level ||
+              policy.direction !== before.direction,
+          },
           { goal }
         );
         if (!ok) {
@@ -436,7 +468,62 @@
           throw e;
         }
       }
-      consent(op, limit, ask) {
+      interventionNotice(p) {
+        if (!p.enabled || this.policy.level < 3) return '';
+        const summary = (x) =>
+          this.policy.level === 3 && x.policy === 'inspect' ? '자동 요청 전에 직접 확인' : x.summary;
+        return [
+          '첫 자동 요청 · ' + summary(p.first),
+          '자동 후속 · ' + summary(p.follow),
+          '사용자의 승인 범위에서만 적용합니다. 한도와 개별 권한을 매번 다시 확인합니다.',
+        ].join('\n');
+      }
+      // One explicit assessment per delivered turn. Keep the old receipt
+      // intact, append a correction, and never treat feedback as consent.
+      feedback(s, req) {
+        const p = this.adaptation(s);
+        check(
+          !this.active &&
+            !this.pendingApproval &&
+            !s.flight?.armed &&
+            !s.pendingPermission &&
+            s.phase !== 'approval' &&
+            p.mode !== 'off',
+          stale
+        );
+        const d = this.decision(s, 'policy');
+        let choice, reason;
+        if (req.op === 'rate') {
+          const sample = p.samples.find((x) => x.id === req.id);
+          check(sample && I.validRating(req.rating) && sample.rating !== req.rating, stale);
+          d.rating = { id: sample.id, value: req.rating };
+          choice = '개입 평가 · ' + I.ratings[req.rating];
+          reason =
+            (sample.slot === 'first' ? '첫 자동 요청' : '자동 후속') +
+            ' · 도구 ' +
+            sample.tools +
+            '회 중 오류 ' +
+            sample.errors +
+            '회 · ' +
+            (sample.rating === 'none' ? '평가 전' : I.ratings[sample.rating]) +
+            ' → ' +
+            I.ratings[req.rating];
+        } else {
+          check(p.mode === 'auto' && req.paused === !p.paused, stale);
+          d.override = req.paused;
+          choice = req.paused ? '개입 조정 보류' : '개입 조정 재개';
+          reason = req.paused
+            ? '기존 규칙만 적용합니다. 관측은 유지합니다.'
+            : '다음 위임부터 현재 목표의 근거를 다시 대조합니다.';
+        }
+        check(
+          this.record('user', choice, reason, '실행하거나 새 권한을 부여하지 않았습니다.', d, {
+            preserveReview: true,
+          }),
+          storage
+        );
+      }
+      consent(op, limit, ask, bounds) {
         const connect = op === 'connect',
           start = op === 'start',
           arm = op === 'arm';
@@ -465,6 +552,7 @@
                   '회' +
                   (arm ? ' · 60분 동안 이 프로젝트가 백그라운드에 있어도 적용' : ''),
                 '방향 · ' + this.policy.direction,
+                (arm || start) && this.interventionNotice(bounds),
                 !start &&
                   '브리핑은 방향·목표·개입 단계, 업무와 완료 기준 각 앞 8개 제목·상태와 개수, 세션·검증 상태, 최근 이벤트 24개 종류와 도구명을 제한 모드 Claude에 보냅니다. 터미널 본문과 소스는 제외합니다. 브리핑마다 CLI 예산 상한 $1을 요청합니다. 실제 과금과 구독 사용량은 다를 수 있습니다.',
                 (start || (arm && this.policy.level >= 3)) &&
@@ -491,7 +579,8 @@
         let d = this.decision(s);
         let approval;
         try {
-          if (op === 'save') this.save(req);
+          if (op === 'rate' || op === 'pauseLearning') this.feedback(s, req);
+          else if (op === 'save') this.save(req);
           else if (op === 'reflect') {
             check(!this.active && !this.pendingApproval && req.seq === s.seq, stale);
             const { choice, reason, impact, outcome } = D.reflection(req);
@@ -578,7 +667,8 @@
               revision === this.revision &&
               this.store.available;
             const ready = () => current() && available() && key === this.key(this.facts());
-            const consent = this.consent(op, limit, ask);
+            const bounds = op === 'arm' || op === 'start' ? this.adaptation(s) : null;
+            const consent = this.consent(op, limit, ask, bounds);
             const confirmed = typeof consent?.then === 'function' ? await consent : consent;
             check(current(), stale);
             if (!confirmed) {
@@ -619,6 +709,9 @@
                 op,
                 authority,
                 since,
+                bounds,
+                group: randomInt(1, 2 ** 46),
+                goalEpoch: s.goalEpoch,
                 until: since + hour,
                 stage: 'waiting',
                 limit,
@@ -662,6 +755,7 @@
           this.now >= g.until ||
           !this.store.available ||
           w.journal.data.goal !== g.goal ||
+          w.journal.data.goalEpoch !== g.goalEpoch ||
           w.pty !== g.pty ||
           w.auto.armed ||
           w.coach.arm ||
@@ -743,6 +837,10 @@
             }
             return;
           }
+          if (g.op === 'arm') {
+            const held = I.holdReason(this.adaptation(s), s.active ? 'follow' : 'first', level);
+            if (held) return this.cancel(held, 'pilot');
+          }
           if (g.checked === key) {
             if (g.waiting) {
               changed = true;
@@ -805,7 +903,10 @@
           // No text is sent to an existing terminal by the scheduler.
           const current = this.facts();
           const candidate = (facts = this.facts()) =>
-            this.evaluate(busy ? { ...facts, phase: 'ready' } : facts);
+            this.evaluate(
+              busy ? { ...facts, phase: 'ready' } : facts,
+              facts.active ? 'attach' : 'update'
+            );
           const d = current.active ? candidate(current) : this.decision(current);
           if (!d.auto || !g.left) {
             if (once || d.consensus || d.action === 'complete') this.cancel(d.reason, 'pilot');
@@ -813,7 +914,9 @@
           }
           const input = {
             ...this.policy,
+            single: !current.active && d.adjustment === 'single',
             investigate:
+              (!current.active && d.adjustment === 'inspect') ||
               d.action === 'investigate' ||
               (this.evaluated === key && this.advice?.action === 'investigate'),
             authority: g.authority,
@@ -888,6 +991,93 @@
             this.w.update();
         }
       }
+      // Start observation only after relay has returned successfully. A
+      // direct prompt, foreign event, or ambiguous nested tool breaks attribution.
+      observeDelivery(e, output) {
+        const g = this.grant;
+        if (!g?.attached) return;
+        const flight = this.w.flight.grant;
+        const data = this.w.journal.data;
+        if (
+          e.nested ||
+          e.background ||
+          !e.session ||
+          e.session !== g.session ||
+          !flight?.directed ||
+          flight.owner !== g ||
+          flight.id !== g.session ||
+          !['auto', 'observe'].includes(data.learning?.mode) ||
+          this.w.problem ||
+          [
+            'SubagentStart',
+            'SubagentStop',
+            'Interrupt',
+            'SessionStart',
+            'SessionEnd',
+            'PermissionRequest',
+            'StopFailure',
+          ].includes(e.kind)
+        ) {
+          g.observation = null;
+          return;
+        }
+        const initial =
+          e.kind === 'UserPromptSubmit' &&
+          output?.hookSpecificOutput?.hookEventName === 'UserPromptSubmit';
+        const follow = e.kind === 'Stop' && output?.decision === 'block' && this.recordedStops.has(e);
+        if (initial || follow) {
+          const style = flight.delivery;
+          if (!style) return;
+          g.observation = {
+            v: 1,
+            id: this.revision,
+            grant: g.group,
+            at: this.now,
+            goalEpoch: g.goalEpoch ?? 0,
+            era: data.learning.era ?? 0,
+            slot: initial ? 'first' : 'follow',
+            style,
+            tools: 0,
+            errors: 0,
+          };
+        } else if (g.observation && ['PostToolUse', 'PostToolUseFailure'].includes(e.kind)) {
+          if (
+            g.observation.style === 'inspect' &&
+            e.kind === 'PostToolUse' &&
+            ['Write', 'Edit', 'MultiEdit', 'NotebookEdit'].includes(e.tool)
+          ) {
+            g.unexpectedEdit = true;
+            g.observation = null;
+            return;
+          }
+          g.observation.tools++;
+          if (e.kind === 'PostToolUseFailure') g.observation.errors++;
+        } else if (e.kind === 'Stop' || e.kind === 'UserPromptSubmit') g.observation = null;
+      }
+      // Called after host validation, before Flight consumes the next slot or
+      // clears its last grant. The next receipt writes both facts atomically.
+      finishTurn(e) {
+        const g = this.grant;
+        const x = g?.observation;
+        if (!x) return;
+        g.observation = null;
+        const now = this.now;
+        const data = this.w.journal.data;
+        if (
+          !this.valid(g) ||
+          !g.attached ||
+          e.session !== g.session ||
+          e.background ||
+          e.nested ||
+          (x.slot === 'follow') !== e.chain ||
+          now < x.at ||
+          now - x.at > hour ||
+          !['auto', 'observe'].includes(data.learning?.mode) ||
+          (data.learning.era ?? 0) !== x.era
+        )
+          return;
+        g.completed = I.effect({ ...x, at: now });
+      }
       // A Stop passes through the synchronous admission gate and later the
       // general observer. Never retry a failed receipt in the second pass.
       recordedStops = new WeakSet();
@@ -902,10 +1092,11 @@
           g.left <= 0
         )
           return stale;
+        if (g.unexpectedEdit) return stale;
         const d = this.decision(this.facts(), 'stop');
         if (!d.auto) return d.reason;
         if (!d.trace?.grant) return stale;
-        this.turn = { event: e, action: d.action, decision: d };
+        this.turn = { event: e, action: d.action, single: d.adjustment === 'single', decision: d };
         return '';
       }
       commitTurn(e, g) {
@@ -925,6 +1116,8 @@
           return false;
         this.recordedStops.add(e);
         const d = turn.decision;
+        d.effect = g.completed;
+        g.completed = null;
         this.debit(g, d);
         g.stage = 'turn';
         return this.record(
@@ -936,6 +1129,7 @@
         );
       }
       observe(e, output) {
+        this.observeDelivery(e, output);
         if (e.nested || !this.policy.direction || this.w.disposed) return;
         const g = this.grant;
         if (g?.attached && !this.w.flight.grant?.directed) {

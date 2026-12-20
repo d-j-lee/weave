@@ -77,7 +77,7 @@
       return '직접 요청 · 내용 생략';
     return text.length <= 180 ? text : text.slice(0, 179).toWellFormed() + '…';
   }
-  function create({ state, write, emit, push, onEvent }) {
+  function create({ state, write, emit, push, onEvent, delivery }) {
     let run;
     function finish() {
       clearTimeout(run?.timer);
@@ -99,12 +99,20 @@
     function interrupted() {
       return state.pendingPermission || ['approval', 'failed', 'ending'].includes(state.phase);
     }
+    function source(job) {
+      return { session: job.session, automatic: job.automatic || job.turn > 0 };
+    }
     function event(job, kind, tool = '', flags = {}) {
       push(kind, '', tool);
-      return (
-        live(job) &&
-        onEvent({ kind, tool, automatic: job.automatic || job.turn > 0, ...flags }) === true
-      );
+      return live(job) && onEvent({ kind, tool, ...source(job), ...flags }) === true;
+    }
+    function announce(job) {
+      const style = delivery?.();
+      let caption = job.turn ? '다음 단계 진행' : '';
+      if (job.turn && job.plan === failure) caption = '실패 원인 한 가지 확인';
+      else if (style === 'inspect') caption = '변경 없이 한 가지 확인 후 인계';
+      else if (style === 'single') caption = '한 단위만 진행하고 인계';
+      if (caption) write('  오토파일럿 · ' + caption + '\r\n');
     }
     function schedule(job) {
       // Each turn takes the same time regardless of how many tools are shown.
@@ -128,7 +136,10 @@
       const title = automatic ? (resume ? '승인한 작업 재개' : '승인한 작업 시작') : echo(prompt);
       write('\r\n❯ ' + title + '\r\n  오프라인 예시 · 실제 파일 접근이나 모델 호출 없음\r\n');
       event(job, 'UserPromptSubmit');
-      if (live(job)) schedule(job);
+      if (live(job)) {
+        if (automatic) announce(job);
+        schedule(job);
+      }
       return true;
     }
     function step() {
@@ -160,11 +171,7 @@
           job.turn++;
           job.index = 0;
           state.phase = 'busy';
-          write(
-            '  오토파일럿 · ' +
-              (job.plan === failure ? '실패 원인 한 가지 확인' : '다음 단계 진행') +
-              '\r\n'
-          );
+          announce(job);
         } else finish();
       } else {
         const [tool, path, result, kind = 'PostToolUse'] = item;
@@ -189,7 +196,7 @@
       state.phase = 'ready';
       write('  Esc · 예시 턴을 중지했습니다.\r\n');
       push('Interrupt', '', '');
-      onEvent({ kind: 'Interrupt', tool: '', automatic: job.automatic || job.turn > 0 });
+      onEvent({ kind: 'Interrupt', tool: '', ...source(job) });
       emit();
       return true;
     }

@@ -195,7 +195,8 @@ test('stale UI, denied native consent, Codex, credential text and new approvals 
   assert.ok(!w.director.active);
   w.selectProvider('codex');
   assert.equal(w.director.snapshot().direction, '');
-  await save();
+  assert.equal(w.director.snapshot().persistent, false);
+  await assert.rejects(save());
   await assert.rejects(cmd('brief'));
   w.selectProvider('claude');
   assert.equal(w.director.snapshot().direction, direction);

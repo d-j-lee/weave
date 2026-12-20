@@ -26,14 +26,121 @@
     attached: '세션 관찰',
     turn: '자동 턴 요청',
   });
-  const summary = (s, d = s.director) => {
+  // Keep the project grant and the independent session scheduler distinct.
+  // A reset timestamp is a time to check again, never fresh credit.
+  function capacity(s, d = s.director, now = Date.now()) {
+    const budget = O.budget(s, now);
+    const view = s.flight?.view;
+    const deadline = d?.armed ? d.until : now + 3600000;
+    const projectAt =
+      !budget.left && budget.limit
+        ? budget.charges.map((c) => c.time).sort((a, b) => a - b)[
+            budget.charges.length - budget.limit
+          ] + 86400000
+        : 0;
+    // Avoid presenting expired observations or a different login's figures.
+    const rows = (view?.rows || []).map((r) => {
+      const valid =
+        r.status === 'fresh' &&
+        !view.unverified &&
+        Number.isSafeInteger(r.at) &&
+        r.at >= 0 &&
+        r.at <= now &&
+        now - r.at < 600000 &&
+        Number.isSafeInteger(r.reset) &&
+        r.reset <= 8640000000000000 &&
+        r.reset > now &&
+        Number.isFinite(r.left) &&
+        r.left >= 0 &&
+        r.left <= 100;
+      if (!valid) return { label: r.label, verified: false };
+      const { label, left, at, reset, pending, held } = r;
+      return { label, verified: true, left, at, reset, pending, held };
+    });
+    const missing = !rows.length || rows.some((r) => !r.verified);
+    const subscriptionAt =
+      !missing && view.level !== 'normal' && view.normalAt > now ? view.normalAt : 0;
+    const checkAt = budget.limit ? Math.max(projectAt, subscriptionAt) : 0;
+    const constrained =
+      !budget.left ||
+      missing ||
+      view?.level !== 'normal' ||
+      !view.actions?.find((x) => x.kind === 'coach')?.ok;
+    const beyond = !!checkAt && checkAt >= deadline;
+    const why = !budget.limit
+      ? '이 프로젝트의 자동 호출이 꺼져 있습니다.'
+      : !budget.left
+        ? '최근 24시간의 프로젝트 호출 상한에 도달했습니다.'
+        : missing
+          ? '새 사용량을 확인해야 합니다.'
+          : view.level === 'short'
+            ? '일반 요청 여유가 생겨야 새 위임이 시작됩니다.'
+            : view.level === 'normal' && constrained
+              ? '브리핑 여유를 확인할 수 없습니다.'
+              : view.why;
+    return {
+      rows,
+      reserve: view?.reserve,
+      limit: budget.limit,
+      left: budget.left,
+      deadline,
+      projectAt,
+      subscriptionAt,
+      checkAt,
+      constrained,
+      missing,
+      beyond,
+      why,
+    };
+  }
+
+  function access(s, d) {
+    if (d.enabled) return '';
+    if (s.provider === 'codex')
+      return 'Codex는 세션 한도와 복귀를 지원합니다. 프로젝트 자동 개입은 Claude에서 설정하세요.';
+    if (!s.routing?.scope || s.routing.scope === 'unset')
+      return '계정과 범위에서 개인 또는 회사 업무를 지정하고 Claude 로그인을 확인하세요.';
+    if (s.routing.scope === 'work' && s.routing.kind === 'personal')
+      return '회사 업무의 자동 개입에는 회사 Claude가 필요합니다. 개인 계정으로 업무를 보내지 않습니다.';
+    if (s.routing.scope === 'personal' && s.routing.kind === 'company')
+      return '개인 프로젝트에 쓸 개인 Claude 설정 폴더를 확인하세요.';
+    if (s.routing.kind === 'unknown' || !s.routing.privateClaude)
+      return '이 프로젝트에 지정한 Claude 계정으로 로그인한 뒤 다시 확인하세요.';
+    if (d.persistent === false) return d.note || '계정 범위와 로컬 암호화를 확인하세요.';
+    return 'Claude Code 연결과 이벤트 보호 지원을 확인하세요.';
+  }
+
+  // Called before showing an approval. Match the host's mutually exclusive
+  // reservations without treating the director's own attachment as a conflict.
+  function conflict(s, d, run) {
+    if (d.armed || d.busy) return null;
+    if (s.flight?.armed)
+      return {
+        target: 'limits',
+        why: '세션 오토파일럿이 켜져 있습니다. 세션 위임이 끝난 뒤 프로젝트를 맡길 수 있습니다.',
+      };
+    if (s.armed) return { why: '편집 후 검토가 예약돼 있습니다. 작업실의 검토 예약을 확인하세요.' };
+    if (s.coach?.until || s.coach?.status === 'working')
+      return {
+        target: 'coach',
+        why: '턴 브리핑이 진행 중이거나 예약돼 있습니다. 개입 정책을 확인하세요.',
+      };
+    if (s.checks?.[0]?.status === 'running')
+      return { target: 'checks', why: '테스트 검증이 끝난 뒤 결과를 확인하세요.' };
+    if (run?.status === 'running')
+      return { target: 'board', why: '현재 위임 검토에서 배정과 실행 상태를 확인하세요.' };
+    return null;
+  }
+
+  const summary = (s, d = s.director, now = Date.now()) => {
     if (!d?.decision) return null;
     const a = d.decision;
     const row = (kind, title, message, target) => ({ kind, title, message, target });
     if (s.pendingPermission || s.phase === 'approval')
       return row('alert', '권한 확인', '요청한 작업과 대상 범위를 직접 확인하세요.', 'terminal');
-    if (s.problem || s.phase === 'failed' || s.flight?.status === 'error')
-      return row('alert', '연결 점검', a.reason, 'terminal');
+    if (s.problem || s.phase === 'failed') return row('alert', '연결 점검', a.reason, 'terminal');
+    if (s.flight?.status === 'error')
+      return row('alert', '저장 오류', s.flight.note || a.reason, 'limits');
     if (d.interruption)
       return row(
         'alert',
@@ -45,18 +152,15 @@
     if (d.busy)
       return row('live', '판단 중', d.note || '현재 목표와 사용량을 확인하고 있습니다.', 'history');
     if (d.armed && d.waiting) {
-      const limit = s.flight?.view;
-      const calls = O.budget(s).left;
-      return row(
-        'wait',
-        '변경 대기',
-        !calls
-          ? '프로젝트 자동 호출 여유를 기다립니다.'
-          : limit?.level !== 'normal'
-            ? limit?.why || '새 사용량을 기다립니다.'
-            : a.reason,
-        !calls || limit?.level !== 'normal' ? 'limits' : 'history'
-      );
+      const cap = capacity(s, d, now);
+      if (cap.constrained)
+        return row(
+          'wait',
+          '한도 대기',
+          cap.beyond ? '현재 추정으로는 여유가 생기기 전에 위임이 끝납니다.' : cap.why,
+          'forecast'
+        );
+      return row('wait', '변경 대기', a.reason, 'history');
     }
     if (a.proposedGoal && a.proposedGoal !== s.goal && !a.target)
       return row('review', '목표 검토', a.proposedGoal, 'proposal');
@@ -80,10 +184,24 @@
       return row('live', d.level < 3 ? '관찰 중' : '자동 개입', d.note || a.next, 'history');
     }
     if (d.needsReview) return row('review', '결과 확인', d.note || a.reason, 'history');
+    if (s.flight?.armed)
+      return row(
+        'live',
+        '세션 위임',
+        s.flight.note || '세션의 후속 턴과 복귀 설정이 적용 중입니다.',
+        'limits'
+      );
+    if (d.persistent === false && s.routing?.scope && s.routing.scope !== 'unset')
+      return row('alert', '기록 보호', access(s, d), 'provider');
     if (!d.direction && !d.history?.length) return null;
     if (s.phase === 'busy') return row('live', '작업 중', a.current, 'terminal');
     if (a.action === 'hold' || a.action === 'wait')
-      return row('wait', a.label, a.reason, a.target || 'decision');
+      return row(
+        'wait',
+        a.label,
+        a.reason,
+        a.target === 'limits' ? (s.armed ? 'decision' : 'forecast') : a.target || 'decision'
+      );
     return row('ready', s.active ? '다음 행동' : '시작 전', a.next, 'decision');
   };
 
@@ -96,13 +214,14 @@
     const fresh = input.goal.trim().replace(/[\r\n]+/g, ' ');
     const facts = D.withGoal(s, fresh);
     const a = D.evaluate(facts, policy, { run, now, armed: true });
-    const budget = O.budget(s, now).left;
+    const cap = capacity(s, s.director, now);
+    const budget = cap.left;
     const view = s.flight?.view;
     const busy = s.active && s.phase === 'busy';
     const coach = s.coach?.override || s.coach?.global;
     const base = { limit, budget, coach: 0, normal: 0, short: 0, impact: a.impact };
     const stop = (why) => ({ ...base, why });
-    if (!s.director?.enabled) return stop('업무 범위와 Claude 연결을 먼저 확인하세요.');
+    if (!s.director?.enabled) return stop(access(s, s.director || {}));
     if (!policy.level || L.abstain(policy) || coach?.mode === 'watch' || (coach && L.abstain(coach)))
       return stop('관찰 전용입니다. 로컬 근거만 갱신합니다.');
     if (!policy.direction) return stop('작업 방향과 멈출 조건을 적어 주세요.');
@@ -113,37 +232,11 @@
       ['failed', 'ending'].includes(s.phase)
     )
       return stop('세션에 남은 권한 요청이나 오류를 직접 확인하세요.');
-    if (
-      s.armed ||
-      s.coach?.until ||
-      s.flight?.armed ||
-      s.coach?.status === 'working' ||
-      run?.status === 'running' ||
-      s.checks?.[0]?.status === 'running' ||
-      s.helpers?.some((h) => h.status === 'running')
-    )
+    const occupied = conflict(s, s.director, run);
+    if (occupied) return stop(occupied.why);
+    if (s.helpers?.some((h) => h.status === 'running'))
       return stop('진행 중인 예약이나 작업을 먼저 확인하세요.');
-    if (!budget) return stop('최근 24시간의 프로젝트 호출 상한에 도달했습니다.');
-    if (
-      view?.unverified ||
-      view?.level !== 'normal' ||
-      !view?.rows?.length ||
-      view.rows.some(
-        (r) =>
-          r.status !== 'fresh' ||
-          !Number.isFinite(r.at) ||
-          r.at > now ||
-          now - r.at >= 600000 ||
-          !(r.reset > now)
-      )
-    )
-      return stop(
-        view?.level === 'normal'
-          ? '최신 사용량을 다시 확인하세요.'
-          : view?.level === 'short'
-            ? '일반 요청 여유가 생겨야 새 위임이 시작됩니다.'
-            : view?.why || '최신 사용량을 기다립니다.'
-      );
+    if (cap.constrained) return stop(cap.why);
     if (busy) return stop('진행 중인 턴의 새 근거와 종료 신호를 기다립니다.');
     if (s.active && s.phase !== 'ready') return stop('세션이 입력을 받을 때 다시 확인합니다.');
     const advice = view.actions?.find((x) => x.kind === 'coach');
@@ -191,5 +284,5 @@
             : '구독 여유 적용';
     return { ...base, normal: horizon.normal, short: horizon.short, why: prefix + ' · ' + why };
   }
-  return { estimate, summary, stages };
+  return { estimate, summary, stages, capacity, access, conflict };
 });

@@ -427,9 +427,6 @@
   width: auto;
   background: var(--surface);
 }
-#directorTerms {
-  margin-bottom: 8px;
-}
 @media (max-width: 740px) {
   #directorPreview {
     padding-inline: 6px;
@@ -679,9 +676,6 @@
   margin: 5px 0;
   font-size: 13px;
 }
-#directorInspect {
-  margin-top: 8px;
-}
 #directorReflection > summary {
   font-weight: 640;
   padding: 11px 0;
@@ -736,4 +730,46 @@
   #directorFilter select {
     flex: 1;
   }
+}
+/* Project quota details are read-only. Session recovery remains a separate approval. */
+#directorQuota {
+  margin-top: 7px;
+  font-size: 12px;
+  color: var(--sub);
+}
+#directorQuota > summary {
+  color: var(--brand);
+}
+#directorQuota > dl {
+  grid-template-columns: max-content minmax(0, 1fr);
+  margin: 7px 0;
+  font-variant-numeric: tabular-nums;
+}
+#directorQuota > dl dd {
+  color: var(--ink);
+}
+#directorCap,
+#directorRecovery .directorRow {
+  margin-top: 8px;
+}
+#directorForecast.quotaLate #forecastReason {
+  color: var(--ochre);
+  font-weight: 600;
+}
+#directorControls .directorGuidance {
+  margin-bottom: 8px;
+  gap: 4px 8px;
+}
+#directorTerms {
+  flex: 1 1 180px;
+  margin-bottom: 0;
+}
+#directorControls #directorResolve {
+  padding: 4px 8px;
+  font-size: 12px;
+  color: var(--brand);
+  border-color: var(--keyline);
+}
+#directorPanel .directorAdvanced small {
+  flex-basis: 100%;
 }

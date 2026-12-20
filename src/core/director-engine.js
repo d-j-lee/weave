@@ -88,6 +88,9 @@
         this.revision = randomInt(1, 2 ** 40);
         try {
           const saved = this.store.load();
+          if (!saved && this.store.legacy)
+            this.note =
+              '이전 기록은 로그인 계정을 확인할 수 없어 보존만 합니다. 작업 방향을 새로 입력하세요.';
           if (saved) {
             this.policy = D.options(saved);
             this.history = saved.history;
@@ -141,6 +144,7 @@
           s.phase,
           s.active,
           s.session,
+          s.resumeBlocked,
           s.routing?.epoch,
           s.tasks,
           s.criteria,
@@ -204,7 +208,9 @@
             advice: false,
             decision: D.evaluate(s, D.options(), { run: this.w.batch.run }),
             note: this.store.accountHold
-              ? '이전 기록을 보호하고 있습니다. 구독과 사용량에서 원래 Claude 로그인과 설정 폴더를 확인하세요.'
+              ? s.provider === 'codex'
+                ? '개인 업무 범위에서 원래 Codex 로그인을 확인하세요. 확인 전에는 기록을 열거나 변경하지 않습니다.'
+                : '이전 기록을 보호하고 있습니다. 구독과 사용량에서 원래 Claude 로그인과 설정 폴더를 확인하세요.'
               : this.store.blocked
                 ? this.note
                 : '업무 범위와 로컬 암호화 상태를 확인하세요.',
@@ -223,10 +229,11 @@
           left: g?.left || 0,
           decision: this.decision(s),
           history: this.history,
-          note: this.note,
+          note: s.resumeBlocked || this.note,
           persistent,
           advice: !!this.advice && this.evaluated === this.key(s),
-          enabled: persistent && eligible(s) && !!this.w.cap.hooks && !!this.w.cap.batch,
+          enabled:
+            persistent && !s.resumeBlocked && eligible(s) && !!this.w.cap.hooks && !!this.w.cap.batch,
         };
       }
       clear() {
@@ -464,6 +471,7 @@
             );
           } else {
             check(['arm', 'brief', 'start', 'connect'].includes(op));
+            check(!s.resumeBlocked, s.resumeBlocked);
             const available = () =>
               !this.active &&
               !w.flight.armed &&

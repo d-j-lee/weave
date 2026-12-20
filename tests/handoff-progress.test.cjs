@@ -217,3 +217,100 @@ test('a private note cannot inject Unicode paragraph breaks or directional marke
   );
   assert.doesNotMatch(text, /[\u2028\u2029\p{Bidi_Control}]/u);
 });
+
+test('resume plan scopes an interrupted run by stage, debit and verification without reading project text', () => {
+  const s = project();
+  s.director.armed = false;
+  s.director.interruption = { stage: 'turn', at: now, used: 2, limit: 5 };
+  s.flight.point = { same: true, time: now, config: { direction: secret } };
+  s.tasks.push({ waiting: false, title: secret });
+  for (const [obj, fields] of [
+    [s, ['events', 'goal', 'cwd', 'session', 'notes', 'terminal']],
+    [s.director, ['decision', 'direction', 'note']],
+    [s.director.history[0], ['reason', 'choice', 'outcome']],
+    ...s.criteria.map((c) => [c, ['title', 'note']]),
+    ...s.tasks.map((task) => [task, ['title', 'reason']]),
+  ]) {
+    for (const key of fields)
+      Object.defineProperty(obj, key, {
+        get() {
+          assert.fail('inspected ' + key);
+        },
+      });
+  }
+  const draft = H.resume(s, { now, example: true });
+  assert.match(draft, /예시 검증·개입 상태/);
+  assert.match(draft, /진행 가능 1건 · 응답 대기 1건/);
+  assert.match(draft, /2026-12-19 07:16 UTC · 자동 턴 요청 · 승인 5회 중 2회 차감 기록/);
+  assert.match(draft, /중복 실행을 피할 대조 방법/);
+  assert.match(draft, /권한 승인과 외부 전송은 하지 마세요/);
+  assert.doesNotMatch(draft, /PRIVATE|case-1|run-1|aaaaa|bbbbb|같은 목표와 세션의 진행 기록/);
+  for (const stage of ['waiting', 'advising', 'starting', 'attached']) {
+    s.director.interruption.stage = stage;
+    assert.doesNotMatch(H.resume(s, { now }), /단계 미확인/);
+  }
+  s.director.interruption = { stage: secret, at: secret, used: 13, limit: 5 };
+  const unknown = H.resume(s, { now, titles: 'false' });
+  assert.match(unknown, /시각 미확인 · 단계 미확인/);
+  assert.doesNotMatch(unknown, /PRIVATE|차감 기록/);
+  delete s.director.interruption;
+  assert.match(H.resume(s, { now }), /같은 목표와 세션의 진행 기록/);
+  s.flight.point.same = false;
+  assert.doesNotMatch(H.resume(s, { now }), /같은 목표와 세션의 진행 기록/);
+});
+
+test('optional resume labels quote one task and one unmet criterion without notes, replies or a second task', () => {
+  const s = project();
+  s.goal = '잠금 확인\n🔐\u202e';
+  s.criteria.push({ title: '우선 검증할 기준', status: 'blocked', note: secret });
+  s.tasks.push(
+    { waiting: false, title: '권한 "검토"', reason: secret },
+    { waiting: false, title: secret }
+  );
+  const before = structuredClone(s);
+  const minimal = H.resume(s, { now });
+  assert.doesNotMatch(minimal, /잠금|우선 검증|PRIVATE|검토/);
+  const titled = H.resume(s, { now, titles: true });
+  assert.match(titled, /목표 · "잠금 확인 🔐"/);
+  assert.match(titled, /먼저 확인할 기준 · "우선 검증할 기준"/);
+  assert.ok(titled.includes('다음 업무 · ' + JSON.stringify(s.tasks[1].title)));
+  assert.doesNotMatch(titled, /PRIVATE|\p{Bidi_Control}/u);
+  assert.deepEqual(s, before);
+  s.goal = s.criteria.at(-1).title = s.tasks[1].title = '😇'.repeat(30000);
+  const capped = H.resume(s, { now, titles: true });
+  assert.ok(capped.length < 2048 && capped.isWellFormed());
+});
+
+test('a resumed plan locates outstanding work using the latest live review and authority', () => {
+  const s = project();
+  const run = { status: 'ready', verdict: 'block', patchOK: false, reason: secret };
+  assert.match(H.resume(s, { run }), /적용이 차단/);
+  run.stale = true;
+  assert.match(H.resume(s, { run }), /변경안의 원본/);
+  run.awaiting = true;
+  assert.match(H.resume(s, { run }), /담당 범위/);
+  run.archived = true;
+  assert.match(H.resume(s, { run }), /통과한 사본/);
+  s.pendingPermission = true;
+  run.archived = false;
+  assert.match(H.resume(s, { run }), /권한 요청 범위/);
+  assert.doesNotMatch(H.resume(s, { run }), /PRIVATE/);
+});
+
+test('review drift detects same-count Git changes, hidden verdict transitions and checkpoint replacement', () => {
+  const s = project();
+  const review = { status: 'ready', verdict: 'clear' };
+  const repo = { branch: secret, files: [{ name: secret, status: 'M' }] };
+  s.director.interruption = { stage: 'starting', at: now, used: 1, limit: 3 };
+  const watch = H.watch(s, review, repo);
+  assert.deepEqual(watch(s, review, structuredClone(repo)), []);
+  repo.files[0].name = 'changed';
+  assert.deepEqual(watch(s, review, repo), ['Git']);
+  repo.files[0].name = secret;
+  repo.files[0].status = 'A';
+  review.verdict = 'block';
+  s.director.interruption.stage = 'turn';
+  s.checks[0].delta.added = 1;
+  assert.deepEqual(watch(s, review, repo), ['검증', '위임 검토', '개입', 'Git']);
+  assert.doesNotMatch(watch(s, review, repo).join(), /PRIVATE/);
+});

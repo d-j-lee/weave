@@ -149,3 +149,93 @@ test('reasoned human decisions have fixed outcomes, bounded text, no execution f
   ])
     assert.throws(() => D.reflection({ ...input, ...patch }));
 });
+
+test('waiting for a project grant stays in the project quota view, with grant and reset boundaries kept separate', () => {
+  const { state } = project(90, 90);
+  const director = {
+    ...state.director,
+    armed: true,
+    waiting: true,
+    until: now + 3600000,
+    decision: { action: 'hold', reason: 'quota', target: 'limits' },
+  };
+  const receipt = JSON.stringify(state);
+  const cap = M.capacity(state, director, now);
+  assert.deepEqual(
+    cap.rows.map((r) => r.left),
+    [10, 10]
+  );
+  assert.equal(cap.constrained, true);
+  assert.equal(cap.beyond, true);
+  assert.equal(cap.checkAt, now + 24 * 3600000);
+  assert.equal(M.summary(state, director, now).target, 'forecast');
+  assert.equal(M.summary(state, director, now).title, '한도 대기');
+  assert.equal(M.summary({ ...state, pendingPermission: true }, director, now).target, 'terminal');
+  assert.equal(M.capacity(state, { ...director, until: cap.checkAt }, now).beyond, true);
+  assert.equal(M.capacity(state, { ...director, until: cap.checkAt + 1 }, now).beyond, false);
+  assert.equal(JSON.stringify(state), receipt);
+  const expired = M.capacity(state, director, now + 600000);
+  assert.equal(expired.missing, true);
+  assert.equal(expired.subscriptionAt, 0);
+  assert.equal(expired.rows[0].left, undefined);
+  assert.ok(!expired.rows[0].verified);
+  const swapped = M.capacity(
+    { ...state, flight: { view: { ...state.flight.view, unverified: true } } },
+    director,
+    now
+  );
+  assert.equal(swapped.rows[1].left, undefined);
+  assert.equal(swapped.rows[1].at, undefined);
+});
+
+test('24-hour cap lowered below usage projects the first genuinely available call and never manufactures an automatic restart', () => {
+  const { state } = project();
+  state.policy = {
+    limit: 2,
+    charges: [1, 23.6, 18, 23.8].map((hours) => ({ time: now - hours * 3600000 })),
+  };
+  const cap = M.capacity(state, state.director, now);
+  assert.equal(cap.projectAt, now + 6 * 3600000);
+  assert.equal(cap.beyond, true);
+  assert.equal(cap.subscriptionAt, 0);
+  assert.deepEqual([cap.left, estimate(state).coach], [0, 0]);
+  state.policy.limit = 0;
+  const off = M.capacity(state, state.director, now);
+  assert.equal(off.checkAt, 0);
+  assert.equal(off.constrained, true);
+  assert.match(off.why, /꺼져/);
+  assert.equal(estimate(state).coach, 0);
+  assert.equal(M.capacity({ ...state, flight: null }, state.director, now).missing, true);
+});
+
+test('session ownership, account checks and active jobs always have a distinct route', () => {
+  const { state } = project();
+  const director = {
+    enabled: true,
+    decision: { action: 'hold', target: 'limits' },
+    direction: 'local',
+  };
+  const armed = { ...state, flight: { ...state.flight, armed: true } };
+  assert.equal(M.summary(armed, director, now).target, 'limits');
+  assert.equal(M.conflict(armed, director).target, 'limits');
+  assert.equal(M.conflict(armed, { ...director, armed: true, attached: true }), null);
+  assert.equal(M.conflict({ ...state, coach: { until: now + 60000 } }, director).target, 'coach');
+  assert.equal(M.conflict({ ...state, checks: [{ status: 'running' }] }, director).target, 'checks');
+  assert.equal(M.conflict(state, director, { status: 'running' }).target, 'board');
+  assert.equal(estimate(armed).coach, 0);
+  const hidden = {
+    ...director,
+    enabled: false,
+    persistent: false,
+    direction: '',
+    note: '계정 확인 필요',
+  };
+  assert.equal(M.summary(state, hidden, now).target, 'provider');
+  assert.match(M.access({ ...state, provider: 'codex' }, hidden), /세션 한도와 복귀/);
+  assert.match(
+    M.access({ ...state, routing: { scope: 'work', kind: 'personal' } }, hidden),
+    /회사 Claude/
+  );
+  assert.match(M.access({ ...state, routing: { scope: 'unset' } }, hidden), /개인 또는 회사/);
+  assert.equal(M.access(state, hidden), hidden.note);
+});

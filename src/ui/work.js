@@ -666,6 +666,7 @@ const workUI = (() => {
     shelfVersion++;
     $('recentList').replaceChildren();
     show($('recentShelf'), false);
+    show($('openGroup'), false);
   }
   async function loadShelf() {
     clearShelf();
@@ -675,6 +676,7 @@ const workUI = (() => {
       const rows = await api.recents();
       if (version !== shelfVersion || !rows.length) return;
       $('recentList').replaceChildren(...rows.slice(0, 3).map((r) => recentRow(rows, r)));
+      show($('openGroup'), rows.length > 1 && !!api.openSet);
       $('manageRecent').textContent = '전체 ' + rows.length + '개 관리';
     } catch (error) {
       if (version !== shelfVersion) return;
@@ -686,6 +688,104 @@ const workUI = (() => {
     if (!state) await loadShelf();
     if ($('dialog').open && item.isConnected) await manageRecent();
   }
+  async function openGroup() {
+    if (example || state || !api.openSet) return;
+    const rows = await api.recents();
+    if (state || example || rows.length < 2) return loadShelf();
+    const list = node('div', 'reopenChoices');
+    const choice = new Set();
+    const feedback = node('small', 'reopenFeedback');
+    feedback.setAttribute('role', 'status');
+    const launch = button(
+      '경로 확인',
+      async () => {
+        if (state || example || launch.disabled) return;
+        const ids = [...choice];
+        update(true);
+        try {
+          const result = await api.openSet({ ids });
+          if (!result) return;
+          close();
+          project(result.state);
+          await fetchList();
+          const summary = result.opened.length + '개 프로젝트를 열었습니다. 자동 실행은 꺼져 있습니다.';
+          if (!result.failed.length && !result.recovered) return tell(summary);
+          const content = [node('p', '', summary)];
+          if (result.recovered)
+            content.push(
+              node(
+                'p',
+                '',
+                '같은 시점의 복구본으로 연 기록 ' + result.recovered + '건 · 최근 작업을 대조하세요.'
+              )
+            );
+          if (result.failed.length) {
+            content.push(
+              node('p', '', '열지 못한 폴더는 위치와 접근 권한을 확인한 뒤 개별적으로 여세요.')
+            );
+            for (const row of rows)
+              if (result.failed.includes(row.id)) content.push(node('b', '', recentName(rows, row)));
+          }
+          modal('프로젝트 열기 결과', content, [
+            button(
+              '병렬 세션 보기',
+              () => {
+                close();
+                sessionUI.open();
+              },
+              'primary'
+            ),
+          ]);
+        } finally {
+          if (list.isConnected) update(false);
+        }
+      },
+      'primary'
+    );
+    function update(busy) {
+      launch.disabled = busy || choice.size < 2;
+      launch.textContent = busy ? '폴더 확인 중…' : '경로 확인 후 열기';
+      const selected = [...choice];
+      for (const el of list.querySelectorAll('input')) {
+        el.checked = choice.has(el.value);
+        el.disabled = busy || (!el.checked && choice.size >= W.limit);
+        const i = selected.indexOf(el.value);
+        el.parentElement.querySelector('small').textContent =
+          i < 0 ? '' : i === 0 ? '먼저 볼 프로젝트' : i + 1 + '번째';
+      }
+      feedback.textContent = busy
+        ? '열린 프로젝트를 준비합니다.'
+        : choice.size + '개 선택 · 최대 ' + W.limit + '개';
+    }
+    for (const r of rows) {
+      const row = node('label');
+      const input = node('input');
+      input.type = 'checkbox';
+      input.value = r.id;
+      input.onchange = () => {
+        if (!input.checked) choice.delete(r.id);
+        else if (choice.size < W.limit) choice.add(r.id);
+        update(false);
+      };
+      row.append(input, node('b', '', recentName(rows, r)), node('small'));
+      list.append(row);
+    }
+    update(false);
+    modal(
+      '여러 프로젝트 함께 열기',
+      [
+        node(
+          'p',
+          '',
+          '먼저 볼 폴더부터 선택하세요. 각 프로젝트의 기록과 설정을 열고 세션 시작과 위임은 직접 결정합니다.'
+        ),
+        list,
+        feedback,
+      ],
+      [launch]
+    );
+  }
+  on('openGroup', openGroup);
   async function manageRecent() {
     const box = node('div', 'recentManager', '최근 목록을 읽고 있습니다…');
     const clear = button(

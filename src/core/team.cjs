@@ -173,14 +173,15 @@ class Team {
         this.pendingPlan = usage.accountInfo(reply).plan;
       });
       this.live();
+      const observedAt = this.ws.flight.clock();
       const data = this.pendingPlan
-        ? await this.rpc.request('account/rateLimits/read', {}, 12000)
+        ? await this.rpc.request('account/rateLimits/read', {}, usage.readTimeout)
         : null;
       this.live();
       const w = this.ws,
         m = w.meters.codex;
       try {
-        usage.update(w, raw, data, null, m);
+        usage.update(w, raw, data, null, m, observedAt, this);
         this.checked = true;
       } finally {
         this.pendingPlan = undefined;
@@ -348,7 +349,10 @@ class Team {
     )
       return this.invalidateAccount('계정이 바뀌어 협업을 멈췄습니다.');
     if (method === 'account/rateLimits/updated') {
-      if ((this.checked || this.pendingPlan) && !usage.matchesPlan(p, plan))
+      if (
+        ((this.checked || this.pendingPlan) && !usage.matchesPlan(p, plan)) ||
+        !usage.matchesAccount(this.ws.meters.codex, p, this)
+      )
         return this.invalidateAccount('Codex 구독 정보가 달라져 협업을 중지했습니다.');
       if (usage.partial(this.ws.meters.codex, p, this.ws.flight.clock()))
         this.fail('Codex 구독 사용 제한으로 협업을 중지했습니다.');
@@ -401,15 +405,7 @@ class Team {
     this.fail(reason);
   }
   checkLimit(err) {
-    if (
-      [
-        'usageLimitExceeded',
-        'rateLimitExceeded',
-        'projectSpendLimitExceeded',
-        'organizationSpendLimitExceeded',
-      ].includes(err?.codexErrorInfo)
-    )
-      this.ws.meters.codex.rateLimit(this.ws.flight.clock());
+    if (usage.limitError(err?.codexErrorInfo)) this.ws.meters.codex.rateLimit(this.ws.flight.clock());
   }
   fail(reason) {
     this.error ||= reason;

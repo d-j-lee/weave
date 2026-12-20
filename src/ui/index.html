@@ -273,6 +273,7 @@
                     <section id="recentShelf" hidden aria-labelledby="recentHeading">
                       <div class="recentHeading">
                         <h2 id="recentHeading">최근 프로젝트</h2>
+                        <button id="openGroup" class="plain" aria-haspopup="dialog" hidden>함께 열기</button>
                         <button id="manageRecent" class="plain" aria-haspopup="dialog">목록 관리</button>
                       </div>
                       <div id="recentList"></div>
@@ -491,7 +492,7 @@
       ><button id="returnInfo" hidden></button><span id="signal"><b class="dot"></b> 로컬</span
       ><span id="signalText"></span>
       <div class="space"></div>
-      <span id="cli"></span><span class="mono">Weave 0.24.0</span>
+      <span id="cli"></span><span class="mono">Weave 1.0.0-rc.1</span>
     </footer>
     <template id="directorTemplate">
       <section id="directorPanel">
@@ -504,7 +505,12 @@
           <strong>이전 위임이 중단됐습니다</strong>
           <p id="directorCheckpoint"></p>
           <small>실행 권한은 복원하지 않았습니다. 이미 시작된 작업은 파일과 세션 기록에서 결과를 확인하세요. 새 위임은 다시 승인해야 합니다.</small>
-          <button id="directorInspect">마지막 기록 보기</button>
+          <div class="directorRow">
+            <button id="directorInspect">마지막 기록 보기</button>
+            <button id="directorChanges">변경 파일</button>
+            <button id="directorChecks">검증 기록</button>
+            <button id="directorReflect">내 판단 남기기</button>
+          </div>
         </section>
         <div id="directorPreview" class="directorRow" hidden>
           <button id="directorTry" title="목표와 방향이 준비된 새 예시 프로젝트 열기"><i data-i="plus"></i>새 작업 체험</button>
@@ -545,6 +551,12 @@
               <div id="forecastMeter" aria-hidden="true"></div>
               <p id="forecastSteps"></p>
               <small id="forecastReason"></small>
+              <details id="directorQuota">
+                <summary>호출 한도와 산정 근거</summary>
+                <dl id="directorWindows"></dl>
+                <small id="directorResetHint"></small>
+                <button id="directorCap">프로젝트 호출 설정</button>
+              </details>
             </section>
           </section>
           <section id="directorDecision" aria-label="진행 브리핑과 권장 행동">
@@ -619,14 +631,18 @@
           <div id="directorEntries"></div>
         </details>
         <div class="directorRow directorAdvanced">
-          <strong>세부 설정</strong>
-          <button id="directorFlight">세션 한도와 복귀<i data-i="right"></i></button>
+          <strong>다른 개입 설정</strong>
+          <button id="directorFlight">세션 오토파일럿<i data-i="right"></i></button>
           <button id="directorCoach">턴 개입 정책<i data-i="right"></i></button>
+          <small>세션 오토파일럿은 기존 대화의 후속 턴과 한도 초기화 후 복귀를 맡습니다. 프로젝트 위임과 각각 따로 승인하며 동시에 실행할 수 없습니다.</small>
         </div>
       </section>
       <div id="directorControls">
         <div id="directorMessage" role="alert"></div>
-        <small id="directorTerms"></small>
+        <div class="directorRow directorGuidance">
+          <small id="directorTerms"></small>
+          <button id="directorResolve" type="button" hidden></button>
+        </div>
         <div class="directorRow">
           <label id="directorBudget">요청 상한
             <select id="directorLimit"></select>

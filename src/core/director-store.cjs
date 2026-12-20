@@ -2,8 +2,16 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { randomBytes } = require('node:crypto');
-const { binding, sameOwner } = require('./record-scope.cjs');
+const {
+  profileBinding,
+  binding,
+  sameOwner,
+  ownerFields,
+  acceptOwner,
+  protectedRecord,
+} = require('./record-scope.cjs');
 const { check } = require('./policy.cjs');
+const { secure } = require('./session-owner.cjs');
 
 // This is a record of intent and decisions only. An execution grant, session,
 // account identifier, terminal stream or provider response is never restored.
@@ -93,9 +101,11 @@ class DirectorStore {
   constructor(ws, cipher) {
     this.ws = ws;
     this.cipher = cipher;
-    this.scope = binding(ws);
+    const previous = profileBinding(ws);
+    this.scope = binding(ws, previous);
     this.prefix = ws.journal.file + '.director.';
     this.file = this.prefix + this.scope.slice(0, 32) + '.enc';
+    this.previous = previous === this.scope ? null : this.prefix + previous.slice(0, 32) + '.enc';
   }
   get accountHold() {
     try {
@@ -111,14 +121,7 @@ class DirectorStore {
         !this.ws.routing?.broken &&
         this.scope === binding(this.ws) &&
         !this.accountHold &&
-        this.cipher?.isEncryptionAvailable() === true &&
-        typeof this.cipher.encryptString === 'function' &&
-        typeof this.cipher.decryptString === 'function' &&
-        !(
-          process.platform === 'linux' &&
-          this.cipher.getSelectedStorageBackend &&
-          ['basic_text', 'unknown'].includes(this.cipher.getSelectedStorageBackend())
-        )
+        secure(this.cipher)
       );
     } catch {
       return false;
@@ -127,14 +130,22 @@ class DirectorStore {
   load() {
     try {
       const stat = fs.lstatSync(this.file, { throwIfNoEntry: false });
-      if (!stat) return null;
+      if (!stat) {
+        this.legacy = !!this.previous && fs.existsSync(this.previous);
+        this.inspected = true;
+        return null;
+      }
       check(
         this.available && stat.isFile() && stat.nlink === 1 && stat.size > 0 && stat.size <= maxBytes
       );
-      const saved = JSON.parse(this.cipher.decryptString(fs.readFileSync(this.file)));
+      const bytes = fs.readFileSync(this.file);
+      const raw = this.cipher.decryptString(bytes);
+      check(!bytes.equals(Buffer.from(raw)), unavailable);
+      const saved = JSON.parse(raw);
       check(saved.v === 1 && saved.scope === this.scope && saved.history.length <= limit);
+      check(acceptOwner(this.ws, this.scope, saved.owner), unavailable);
       const restored = record(saved);
-      check(sameOwner(this.ws, this.scope, true), unavailable);
+      this.inspected = true;
       return restored;
     } catch {
       // A failed restore must not turn the next edit into an implicit overwrite.
@@ -144,7 +155,9 @@ class DirectorStore {
   }
   save(data) {
     check(this.available, unavailable);
-    const payload = JSON.stringify({ v: 1, scope: this.scope, ...record(data) });
+    if (!this.inspected && protectedRecord(this.ws)) this.load();
+    const fields = ownerFields(this.ws, this.scope);
+    const payload = JSON.stringify({ v: 1, scope: this.scope, ...fields, ...record(data) });
     const tmp = this.file + '.' + randomBytes(8).toString('hex') + '.tmp';
     let fd;
     try {
@@ -161,7 +174,7 @@ class DirectorStore {
       fs.fsyncSync(fd);
       fs.closeSync(fd);
       fd = null;
-      check(sameOwner(this.ws, this.scope, true), unavailable);
+      check(this.available && acceptOwner(this.ws, this.scope, fields.owner), unavailable);
       fs.renameSync(tmp, this.file);
     } catch {
       if (typeof fd === 'number') {

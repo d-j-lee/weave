@@ -65,6 +65,8 @@ async function launchDirector(w, input) {
       expired
     );
     w.routing.assert(authority);
+    const blocked = require('./claude-owner.cjs').issue(w, true);
+    check(!blocked, blocked);
     check(w.bin.claude && w.bin.node && w.cap.hooks, 'Claude Code와 Hooks 연결을 확인하세요.');
     check(flight.cipher?.isEncryptionAvailable(), 'Windows 로컬 암호화를 확인하세요.');
   }

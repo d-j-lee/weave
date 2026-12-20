@@ -186,6 +186,7 @@ test('Claude receives only an inert launch request, then one privately bound dir
 test('same conversation can consume the final project turn without a second debit', async (t) => {
   const { w, launch, post, fire } = await setup(t);
   const id = randomUUID();
+  require('../src/core/claude-owner.cjs').remember(w, id);
   w.journal.set({ session: id, policy: { limit: 1, strict: false, charges: [] } });
   await launch({ level: 3, resume: true, max: 1 });
   assert.deepEqual(w.pty.args.slice(0, 2), ['--resume', id]);

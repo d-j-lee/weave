@@ -15,6 +15,7 @@ const directorUI = (() => {
     terminal: ['터미널 확인', '#jumpTerminal'],
     board: ['위임 검토', '#openBoard'],
     checks: ['검증 확인', '#jumpTests'],
+    changes: ['변경 파일', 'button[data-tab="git"]'],
     criteria: ['완료 기준 확인', '#goalChecks'],
     provider: ['계정과 구독', '#subscriptions'],
     limits: ['세션 한도 확인', '#autopilot'],
@@ -25,9 +26,14 @@ const directorUI = (() => {
   // control. Show the handback first, leaving the host's policy unchanged.
   const handedBack = (d) =>
     !d.armed && !d.busy && d.needsReview && ['continue', 'investigate'].includes(d.decision.action);
-  const destination = () =>
-    destinations[snapshot.decision.target] ||
-    ((handedBack(snapshot) || (example && api.trial)) && state.active && destinations.terminal);
+  function destination() {
+    const { target } = snapshot.decision;
+    if (target === 'limits' && !state.flight?.armed) return null;
+    return (
+      destinations[target] ||
+      ((handedBack(snapshot) || (example && api.trial)) && state.active && destinations.terminal)
+    );
+  }
   const put = (id, value) => putText($(id), value ?? '');
   const editing = () => $('dialog').open && !!$('directorPanel');
   const fields = ['Goal', 'Direction', 'Level'];
@@ -50,9 +56,18 @@ const directorUI = (() => {
 
   function status(d) {
     if (d.busy) return '판단 중';
-    if (d.armed) return (d.level <= 2 ? 'AI 관찰' : '자동 개입') + ' · ' + d.left + '회 남음';
+    if (d.armed) {
+      const mode = d.waiting
+        ? WeaveMission.capacity(state, d).constrained
+          ? '한도 대기'
+          : '변경 대기'
+        : d.level <= 2
+          ? 'AI 관찰'
+          : '자동 개입';
+      return mode + ' · ' + d.left + '회 남음';
+    }
     if (d.needsReview || (d.decision.consensus && d.direction)) return '확인 필요';
-    return d.enabled ? '로컬 관찰' : '로컬 전용';
+    return !d.enabled ? '로컬 전용' : state.flight?.armed ? '세션 위임 중' : '로컬 관찰';
   }
   function renderLauncher() {
     const d = snapshot;
@@ -208,7 +223,7 @@ const directorUI = (() => {
     return '';
   }
 
-  function previewControls(locked) {
+  function previewControls(locked, cap) {
     const preview = state.preview;
     show($('directorPreview'), example && !!preview);
     if (!example || !preview) return;
@@ -220,19 +235,34 @@ const directorUI = (() => {
     $('directorTry').disabled = locked || dirty;
     show($('directorStep'), !!preview.running);
     $('directorStep').disabled = locked;
-    const budget = WeaveChecks.budget(state);
-    const usage = (state.flight?.view?.rows || []).map(
-      (r) => r.label + ' ' + (r.status === 'fresh' ? Math.floor(r.left * 10) / 10 + '%' : '미확인')
+    const usage = cap.rows.map(
+      (r) => r.label + ' ' + (r.verified ? Math.floor(r.left * 10) / 10 + '%' : '미확인')
     );
-    put(
-      'directorUsage',
-      ['호출 잔여 ' + budget.left + '/' + budget.limit + '회', ...usage].join(' · ')
-    );
+    put('directorUsage', ['호출 잔여 ' + cap.left + '/' + cap.limit + '회', ...usage].join(' · '));
     put('directorLast', preview.last ? '최근 출력 · ' + preview.last : '');
     show($('directorLast'), !!preview.last);
     const hint = previewHint(preview);
     put('directorPreviewHint', hint);
     show($('directorPreviewHint'), !!hint);
+  }
+
+  let refreshAt;
+  function refreshBudget(cap) {
+    clearTimeout(refreshAt);
+    const now = Date.now();
+    const boundaries = [
+      cap.projectAt,
+      ...cap.rows.filter((r) => r.verified).flatMap((r) => [r.at + 600000, r.reset]),
+      ...WeaveChecks.budget(state, now).charges.map((c) => c.time + 86400000),
+    ];
+    const next = Math.min(...boundaries.filter((t) => t > now));
+    if (next - now > 86400000) return;
+    refreshAt = setTimeout(
+      () => {
+        if (editing() && owner === api) controls();
+      },
+      next - now + 10
+    );
   }
 
   function controls() {
@@ -250,22 +280,47 @@ const directorUI = (() => {
       WeaveLens.abstain(d) ||
       coach?.mode === 'watch' ||
       (coach && WeaveLens.abstain(coach));
-    const blocked = locked || dirty || !editable || !d.enabled || waiting || watch || !d.direction;
+    const conflictRun = WeaveMission.conflict(state, d, latestRun);
+    const blocked =
+      locked ||
+      dirty ||
+      !editable ||
+      !d.enabled ||
+      waiting ||
+      watch ||
+      !d.direction ||
+      !!conflictRun ||
+      !!state.problem ||
+      ['failed', 'ending'].includes(state.phase);
+    const cap = WeaveMission.capacity(state, d);
     const meter = state.flight?.view?.level;
-    const connect = !state.active && d.enabled && level > 0 && meter !== 'normal';
-    const noBudget =
-      meter !== 'normal' || state.flight?.view?.unverified || !WeaveChecks.budget(state).left;
-    previewControls(locked);
-    missionUI.forecast(d, dirty);
+    const connect =
+      stopped &&
+      !state.active &&
+      d.enabled &&
+      level > 0 &&
+      !conflictRun &&
+      (cap.missing || meter !== 'normal');
+    const noBudget = cap.constrained;
+    previewControls(locked, cap);
+    refreshBudget(cap);
+    missionUI.forecast(d, dirty, cap);
     missionUI.review(d, dirty, pending);
     put('directorLevelName', WeaveDirector.levels[level]);
     $('directorLevel').setAttribute('aria-valuetext', WeaveDirector.levels[level]);
     put('directorLevelHint', levelHints[level]);
     put('directorCount', $('directorDirection').value.length + ' / 2,400');
     for (const field of fields) $(`director${field}`).disabled = pending?.op === 'save' || !editable;
-    $('directorBrief').disabled = blocked || d.armed || noBudget;
+    $('directorBrief').disabled =
+      blocked ||
+      d.armed ||
+      noBudget ||
+      state.phase === 'busy' ||
+      !!state.helpers?.some((h) => h.status === 'running');
     $('directorAccept').disabled = $('directorDismiss').disabled = locked || dirty || !editable;
+    show($('directorDefer'), stopped && editable);
     $('directorDefer').disabled = locked || dirty || !editable;
+    show($('directorSave'), editable && (stopped || dirty));
     $('directorSave').disabled = locked || !dirty || conflict || !editable;
     $('directorSave').classList.toggle('primary', dirty);
     show($('directorReset'), dirty);
@@ -274,20 +329,33 @@ const directorUI = (() => {
     $('directorConnect').disabled = locked || dirty || d.armed || waiting;
     put(
       'directorMeter',
-      (meter && meter !== 'unknown' ? '일반 진행 여유 부족' : '사용률 미확인') +
-        ' · 보호 연결 후 측정값을 기다립니다. 요청은 직접 입력하세요.'
+      cap.missing
+        ? '보호된 세션을 열어 최신 측정값을 받습니다. 필요하면 직접 한 턴을 요청하세요.'
+        : '한도 여유를 확인하는 연결입니다. 작업 요청을 자동으로 보내지 않습니다.'
     );
-    show($('directorStart'), !state.active && !connect && d.level === 4 && d.enabled);
+    show(
+      $('directorStart'),
+      stopped && !state.active && !connect && !d.interruption && d.level === 4 && d.enabled
+    );
     $('directorStart').disabled =
       blocked ||
       d.armed ||
       noBudget ||
       !$('directorProposal').hidden ||
       !['resume', 'start'].includes(d.decision.action);
-    $('directorFollow').disabled =
-      $('directorFlight').disabled =
-      $('directorCoach').disabled =
-        dirty || locked;
+    const writing = !!$('reflectReason').value.trim();
+    const leaving = dirty || locked || writing;
+    for (const id of [
+      'directorFollow',
+      'directorFlight',
+      'directorCoach',
+      'directorChanges',
+      'directorChecks',
+    ])
+      $(id).disabled = leaving;
+    $('directorCap').disabled = leaving || d.armed;
+    $('directorReflect').disabled = locked || dirty || !editable;
+    $('directorResolve').disabled = locked || dirty;
     show($('directorBudget'), stopped && !dirty && level > 0 && d.enabled);
     show($('directorArm'), stopped && !dirty && level > 0 && d.enabled);
     put('directorArm', level < 3 ? 'AI 관찰 켜기' : '자동 개입 켜기');
@@ -301,25 +369,68 @@ const directorUI = (() => {
           ? '저장된 목표나 방향이 바뀌었습니다. 초안을 복사한 뒤 편집을 취소하고 변경 내용을 확인하세요.'
           : '')
     );
-    let terms;
+    guidance({ d, waiting, cap, writing, editable, conflictRun, watch, level });
+  }
+
+  function guidance({ d, waiting, cap, writing, editable, conflictRun, watch, level }) {
+    let terms, target;
     if (d.busy) terms = '판단 중에도 다음 요청을 중지할 수 있습니다.';
     else if (pending) terms = '요청을 확인하고 있습니다.';
     else if (dirty)
       terms = d.armed
         ? '저장하면 기존 위임을 해제합니다.'
         : '저장하지 않고 닫으면 편집 내용이 사라집니다.';
-    else if (!stopped)
-      terms = '중지하면 다음 자동 판단과 개입을 멈춥니다. 진행 중인 세션은 유지합니다.';
-    else if (!editable) terms = '로컬 기록 저장을 확인할 수 없어 관찰만 가능합니다.';
-    else if (!d.enabled)
-      terms = '자동 개입은 업무 범위와 Claude 계정을 확인한 프로젝트에서만 가능합니다.';
-    else if (waiting) terms = '터미널에서 권한 요청을 직접 확인하세요.';
-    else if (watch) terms = '관찰 전용입니다. 작업 방향과 턴 개입 정책을 확인하세요.';
-    else if (!d.direction) terms = '먼저 작업 방향을 작성하고 저장하세요.';
-    else if (noBudget) terms = '위임해도 사용 한도와 안전 여유가 확인될 때까지 요청을 보내지 않습니다.';
-    else if (level >= 3 && state.active && state.phase === 'ready')
+    else if (waiting) {
+      terms = '권한 요청은 터미널에서 직접 확인하세요.';
+      target = 'terminal';
+    } else if (d.armed) {
+      if (d.waiting && cap.constrained) {
+        terms = cap.beyond
+          ? '현재 추정으로는 여유가 생기기 전에 위임이 끝납니다. 만료 후에는 다시 승인하세요.'
+          : cap.missing && !state.active
+            ? '현재 호출 없이 대기합니다. 직접 한도를 확인하려면 중지 후 보호 세션을 여세요.'
+            : '사용량이 확인되면 승인 시간 안에 자동으로 판단을 재개합니다.';
+        target = 'forecast';
+      } else if (d.attached && state.phase === 'ready') {
+        terms = '터미널에 직접 요청하세요. 그 턴이 끝나면 진행 근거를 확인합니다.';
+        target = 'terminal';
+      } else terms = '중지하면 다음 자동 판단과 개입을 멈춥니다. 진행 중인 세션은 유지합니다.';
+    } else if (writing) {
+      terms = '작성 중인 판단은 기록하기 전까지 저장되지 않습니다.';
+      target = 'reflection';
+    } else if (!editable || !d.enabled) {
+      terms = WeaveMission.access(state, d);
+      target = 'provider';
+    } else if (conflictRun) {
+      terms = conflictRun.why;
+      target = conflictRun.target;
+    } else if (state.problem || ['failed', 'ending'].includes(state.phase)) {
+      terms = '현재 세션의 종료 상태와 오류를 확인하세요.';
+      target = 'terminal';
+    } else if (d.interruption) {
+      terms = '변경 파일과 검증 기록을 먼저 대조하세요. 새 위임은 별도 승인 후 최대 60분간 유효합니다.';
+      target = 'recovery';
+    } else if (watch) {
+      terms = '관찰 전용입니다. 작업 방향과 턴 개입 정책을 확인하세요.';
+      if (d.level && !WeaveLens.abstain(d)) target = 'coach';
+    } else if (!d.direction) {
+      terms = '먼저 작업 방향을 작성하고 저장하세요.';
+      target = 'direction';
+    } else if (cap.constrained) {
+      terms = !cap.limit
+        ? '프로젝트 자동 호출이 꺼져 있습니다. 호출 설정을 확인하세요.'
+        : cap.beyond
+          ? '예상 여유 회복이 60분 승인 범위를 넘깁니다. 여유가 생긴 뒤 다시 승인하세요.'
+          : '현재는 호출 없이 대기합니다. 승인 후 60분 안에 여유가 확인되면 자동으로 판단합니다.';
+      target = 'forecast';
+    } else if (d.needsReview) {
+      terms = '마지막 실행 근거를 대조하세요. 판단 기록에는 호출이나 새 실행 권한이 따르지 않습니다.';
+      target = 'reflection';
+    } else if (level >= 3 && state.active && state.phase === 'ready')
+      terms = '최대 60분 · 대기 중인 세션에 직접 요청하면 그 턴이 끝난 뒤 다음 행동을 판단합니다.';
+    else if (level >= 3 && state.active && state.phase === 'busy')
       terms =
-        '최대 60분 · 브리핑과 실행을 합산합니다. 대기 중인 세션에 직접 요청하면 턴이 끝날 때 다음 행동을 판단합니다.';
+        '최대 60분 · 진행 중인 턴에 연결합니다. 새 도구 사용과 종료 신호를 받은 뒤에만 다음 단계를 판단합니다.';
     else
       terms =
         '최대 60분 · ' +
@@ -329,6 +440,17 @@ const directorUI = (() => {
             ? '영향이 낮은 단계만 자동으로 진행합니다.'
             : '브리핑과 실행을 합산합니다. 세션을 시작하거나 다음 단계를 자동으로 진행할 수 있습니다.');
     put('directorTerms', terms);
+    const jump = $('directorResolve');
+    const label =
+      {
+        forecast: '한도 근거',
+        recovery: '중단 기록',
+        direction: '방향 작성',
+        reflection: '내 판단 남기기',
+      }[target] || destinations[target]?.[0];
+    show(jump, !!label && (!writing || target === 'reflection'));
+    jump.dataset.target = target || '';
+    if (label) put('directorResolve', label);
   }
 
   // Only the in-memory example asks here. A desktop request always goes through the native dialog.
@@ -366,8 +488,10 @@ const directorUI = (() => {
       state.routing?.scope,
       state.routing?.kind,
       state.routing?.epoch,
+      state.director?.persistent,
     ]);
     if (owner !== api || current !== scope || !state.director?.decision) {
+      clearTimeout(refreshAt);
       if (editing()) $('dialog').close();
       owner = api;
       scope = current;
@@ -485,12 +609,20 @@ const directorUI = (() => {
       });
       on('directorStep', () => api.previewStep());
     }
+    on('directorChanges', () => navigate('changes'));
+    on('directorChecks', () => navigate('checks'));
+    on('directorCap', () => verification.limits());
+    on('directorResolve', () => {
+      const target = $('directorResolve').dataset.target;
+      if (target === 'direction') return $('directorDirection').focus();
+      if (!navigate(target)) missionUI.reveal(target);
+    });
     on('directorFlight', flightUI.open);
     on('directorCoach', () => $('lensPolicy').click());
     on('directorFollow', () => {
       const link = destination();
       const target = link && document.querySelector(link[1]);
-      if (!target) return;
+      if (!target || target.hidden || target.disabled) return;
       $('dialog').close();
       target.click();
     });
@@ -503,6 +635,7 @@ const directorUI = (() => {
   $('dialog').addEventListener('close', () => {
     if (consent && !consent.current()) consent.cancel();
     if ($('dialog').open || !$('directorPanel')) return;
+    clearTimeout(refreshAt);
     $('body').replaceChildren();
     $('actions').replaceChildren();
     original = null;

@@ -1,7 +1,7 @@
 # Weave
 
 [![Windows verification](https://github.com/d-j-lee/weave/actions/workflows/windows.yml/badge.svg?branch=main)](https://github.com/d-j-lee/weave/actions/workflows/windows.yml?query=branch%3Amain)
-**Windows x64 · 0.24.0 alpha · 2026-12-20** · [한국어 안내](README.ko.md) · [Try the offline demo](https://github.com/d-j-lee/weave/archive/refs/heads/preview.zip) · [Contribute](CONTRIBUTING.md)
+**Windows x64 · 1.0.0-rc.1 · 2026-12-20** · [한국어 안내](README.ko.md) · [Try the offline demo](https://github.com/d-j-lee/weave/archive/refs/heads/preview.zip) · [Contribute](CONTRIBUTING.md)
 
 **A Windows workspace for Claude Code and Codex.** Run two sessions side by side, follow a failed test back to its output, and review a proposed patch before it reaches your working tree.
 
@@ -10,6 +10,14 @@
 ![Weave desktop showing a payment test that expected one approval and received four, the live terminal, and a linked decision panel](docs/media/workspace.png)
 
 *Offline example · Four concurrent requests produced four approvals. The failed test, original output and incomplete acceptance criteria stay visible together.*
+
+## Deploy the Windows candidate
+
+[Installation and rollback](docs/INSTALL.ko.md) · [Operator acceptance checks](docs/ACCEPTANCE.ko.md) · [Windows test history](https://github.com/d-j-lee/weave/actions/workflows/windows.yml?query=branch%3Amain)
+
+Extract the unsigned Windows x64 ZIP to a clean folder. Launch **Weave.exe** there or choose option 2 in **Weave-Setup.cmd** for a per-user Start Menu installation. Setup needs Node.js 24 x64 and PowerShell. Keep the extracted installer for verification, rollback and removal. The local diagnostic compares the package against its included inventory. Publisher signing and organization-specific deployment approval are separate.
+
+Open **함께 열기** when at least two recent projects are available. Pick up to five in order and confirm their paths. No agent starts automatically. If a view crashes, Weave attempts to restore its host and revokes its automatic reservations. Terminal output lost with the view is not replayed. The private handoff can prepare a status-only restart prompt for your review.
 
 ## Find the decision that needs you
 
@@ -20,7 +28,7 @@
 
 [See the recovery screen](docs/media/recovery.png) · [Upgrade notes](docs/WINDOWS.md#recovery)
 
-**Upgrading from 0.23.x.** A legacy session checkpoint cannot prove which profile it belongs to. Weave leaves it on disk and does not load it into a routed project. Review the session direction and grant again. Use separate Claude settings folders for separate logins. Weave cannot identify a login change in a shared folder across app restarts.
+**Upgrading from 0.24.0 or earlier.** Old grants do not survive a restart. Weave keeps classified directions and session checkpoints that lack an account proof on disk and does not import them. Confirm the account, re-enter the direction and explicitly start a new session. Future resumes require a matching owner. Check the original personal Codex account under **구독과 사용량 → 구독 확인** after restarting.
 
 ## What should happen while you're away?
 
@@ -148,4 +156,4 @@ npm start
 
 [Windows guide](docs/WINDOWS.md) · [Design](docs/Weave-Blueprint.ko.md) · [Test evidence and limits](docs/STATUS.md) · [Report a bug or propose a workflow](https://github.com/d-j-lee/weave/issues/new/choose) · [Security](SECURITY.md)
 
-Weave is an independent experimental project. Its source is public. The author has not selected a redistribution license for the project’s own code. [Third-party notices](THIRD-PARTY.md)
+Weave is an independent desktop project. Its source is public. The author has not selected a redistribution license for the project’s own code. [Third-party notices](THIRD-PARTY.md)

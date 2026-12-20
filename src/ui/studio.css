@@ -2169,3 +2169,51 @@ header #modes button:hover {
   margin-right: auto;
   color: var(--brand);
 }
+#recentShelf #openGroup {
+  color: var(--brand);
+  margin-left: auto;
+  font-size: 12px;
+}
+.reopenChoices {
+  display: grid;
+  max-height: 48vh;
+  overflow-y: auto;
+  gap: 5px;
+}
+.reopenChoices label {
+  margin: 0;
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  gap: 9px;
+  align-items: center;
+  padding: 12px 10px;
+  cursor: pointer;
+  border: 1px solid var(--rule-color);
+  border-radius: 7px;
+}
+.reopenChoices label:has(:checked) {
+  border-color: var(--brand);
+  background: color-mix(in srgb, var(--brand) 7%, transparent);
+}
+.reopenChoices input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--brand);
+}
+.reopenChoices b {
+  overflow-wrap: anywhere;
+}
+.reopenChoices small, .reopenFeedback {
+  color: var(--brand);
+}
+.liveReadiness {
+  padding: 12px 14px;
+  display: grid;
+  gap: 6px;
+  border-radius: 8px;
+  border: 1px solid var(--rule-color);
+  background: color-mix(in srgb, var(--brand) 4%, transparent);
+}
+.liveReadiness > strong { color: var(--brand); }
+.liveReadiness > small { color: var(--muted-ink); line-height: 1.55; }

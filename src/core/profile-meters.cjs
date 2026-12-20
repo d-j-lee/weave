@@ -31,7 +31,9 @@ class ProfileMeters {
       // A live PTY may still report the old account. Do not connect its output
       // to the new pool or accept new grants until the old activity has ended.
       check(!ws.active, '계정이 달라졌습니다. 진행 중인 작업을 종료하고 계정을 다시 확인하세요.');
-      ws.replaceClaudeMeter(meter, !initial);
+      // A status recheck can temporarily lose the login. Keep only the
+      // owner-guarded resume target so the original account can return.
+      ws.replaceClaudeMeter(meter, !initial, !reset && route.settings.scope !== 'unset');
     } catch (err) {
       route.reset(route.settings);
       ws.flight.cancel('계정 변경 · 자동 진행을 해제했습니다.');

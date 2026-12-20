@@ -15,14 +15,17 @@ function versions() {
   assert.equal(lock.packages[''].version, version);
   assert(index.includes('Weave ' + version + '<'), 'Update the workspace footer');
   assert(read('src/core/selftest.cjs').includes('Weave ' + version + ' /'), 'Update the self-test');
-  for (const file of ['docs/STATUS.md', 'docs/WINDOWS.md', 'docs/Weave-Blueprint.ko.md']) {
-    const heading = read(file).split(/\r?\n/, 5).join('\n');
-    assert.equal(heading.match(/\b\d+\.\d+\.\d+\b/)?.[0], version, file + ' version');
+  const release = /\b\d+\.\d+\.\d+(?:-(?:alpha|beta|rc)(?:\.\d+)?)?\b/;
+  for (const file of [
+    'docs/STATUS.md',
+    'docs/WINDOWS.md',
+    'docs/Weave-Blueprint.ko.md',
+    'README.md',
+    'README.ko.md',
+  ]) {
+    const heading = read(file).split(/\r?\n/, 9).join('\n');
+    assert.equal(heading.match(release)?.[0], version, file + ' version');
   }
-  // A README may omit the release number. Match an explicit release, not a CLI prerequisite.
-  const intro = read('README.md').split(/\r?\n/, 12).join('\n');
-  const release = intro.match(/\bv?(\d+\.\d+\.\d+)[ -](?:alpha|beta|rc)\b/i);
-  if (release) assert.equal(release[1], version, 'README.md release');
   console.log('PASS consistent application and documentation version ' + version);
 }
 

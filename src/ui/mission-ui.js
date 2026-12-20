@@ -8,7 +8,8 @@ const missionUI = (() => {
     checks: '검증 확인',
     criteria: '완료 기준',
     provider: '계정 확인',
-    limits: '한도 확인',
+    limits: '세션 한도',
+    forecast: '한도 근거',
     coach: '개입 설정',
     tasks: '할 일',
     handoff: '인계문',
@@ -83,23 +84,87 @@ const missionUI = (() => {
     if (!directorUI.navigate(hint.target)) directorUI.open(hint.target);
   });
 
-  function forecast(d, dirty) {
+  const date = new Intl.DateTimeFormat('ko-KR', {
+    month: 'numeric',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
+  const format = (at) => (Number.isFinite(new Date(at).getTime()) ? date.format(at) : '시각 미확인');
+  const percent = (value) => Math.floor(value * 100) / 100 + '%';
+  function ledger(cap, d) {
+    const allowed = !!d.enabled;
+    show($('directorQuota'), allowed);
+    const box = $('directorWindows');
+    if (!allowed) {
+      box.replaceChildren();
+      delete box.dataset.key;
+      put('directorResetHint', '');
+      return;
+    }
+    const stamp = JSON.stringify([cap.rows, cap.limit, cap.left, cap.projectAt, cap.reserve]);
+    if (box.dataset.key !== stamp) {
+      box.dataset.key = stamp;
+      const entries = cap.rows.map((r) => [
+        r.label,
+        r.verified
+          ? [
+              '잔여 ' + percent(r.left),
+              r.pending && '차감 대기 ' + r.pending + '%p',
+              r.held && '협업 예약 ' + r.held + '%p',
+              '측정 ' + time(r.at),
+              '초기화 예정 ' + format(r.reset),
+            ]
+              .filter(Boolean)
+              .join(' · ')
+          : '새 측정 필요',
+      ]);
+      entries.push([
+        '24시간',
+        [
+          cap.limit ? '프로젝트 잔여 ' + cap.left + '/' + cap.limit + '회' : '프로젝트 자동 호출 중지',
+          cap.projectAt && '다음 1회 ' + format(cap.projectAt) + ' 이후',
+        ]
+          .filter(Boolean)
+          .join(' · '),
+      ]);
+      box.replaceChildren(...entries.flatMap(([k, v]) => [node('dt', '', k), node('dd', '', v)]));
+    }
+    const hint = [
+      Number.isFinite(cap.reserve) && '안전 여유 ' + cap.reserve + '%p를 남깁니다.',
+      '잔여량은 미반영 차감과 협업 예약을 뺀 추정치입니다. 초기화 뒤 새 측정이 필요합니다.',
+    ];
+    put('directorResetHint', hint.filter(Boolean).join(' '));
+  }
+
+  function forecast(d, dirty, cap) {
     const limit = Number($('directorLimit').value);
     const spent = d.armed && !dirty;
-    const budget = WeaveChecks.budget(state);
-    const n = spent ? d.limit : limit;
+    ledger(cap, d);
+    const n = spent ? d.limit : !dirty && d.interruption ? d.interruption.limit : limit;
     let colors = [],
       caption,
       detail,
       why;
-    if (spent) {
+    if (!dirty && d.interruption && !d.armed) {
+      const point = d.interruption;
+      caption = '중단된 위임';
+      colors = Array(point.used).fill('spent');
+      detail = '마지막 차감 기록 ' + point.used + '/' + point.limit + '회';
+      why = '실행 결과를 확인하고 새로 위임하세요. 이전 승인은 만료됐습니다.';
+    } else if (spent) {
       const used = Math.max(0, n - d.left);
       colors = Array(used).fill('spent');
       caption = '현재 위임';
       detail = used + '회 사용 · ' + d.left + '회 남음';
       why =
         (d.until ? time(d.until) + '까지 · ' : '') +
-        (d.waiting ? '변경 대기 중' : '프로젝트 잔여 ' + budget.left + '회');
+        (d.waiting
+          ? cap.constrained
+            ? cap.why
+            : '새 작업 근거 대기'
+          : '프로젝트 잔여 ' + cap.left + '회');
     } else {
       caption = dirty ? '편집 중 · 위임 예상' : '위임 예상';
       try {
@@ -132,15 +197,30 @@ const missionUI = (() => {
         why = '목표와 작업 방향을 확인한 뒤 다시 계산합니다.';
       }
     }
+    if (
+      d.enabled &&
+      cap.constrained &&
+      cap.checkAt &&
+      (d.waiting || !d.armed) &&
+      (!d.interruption || dirty) &&
+      Number($('directorLevel').value) > 0
+    ) {
+      why += ' · ' + format(cap.checkAt) + ' 이후 재확인';
+      if (cap.beyond) why += spent ? ' · 승인 만료 이후' : ' · 60분 승인 범위 밖';
+    }
+    $('directorForecast').classList.toggle(
+      'quotaLate',
+      !!(d.enabled && cap.beyond && cap.constrained && !d.interruption && (d.waiting || !d.armed))
+    );
     put('forecastLabel', caption);
-    put('forecastTotal', spent ? '상한 ' + n + '회' : '프로젝트 잔여 ' + budget.left + '회');
+    put('forecastTotal', spent ? '상한 ' + n + '회' : '프로젝트 잔여 ' + cap.left + '회');
     put('forecastSteps', detail);
     put('forecastReason', why);
     const meter = $('forecastMeter');
     const sig = [n, ...colors].join('/');
     if (meter.dataset.sig !== sig) {
       meter.dataset.sig = sig;
-      meter.replaceChildren(...Array.from({ length: n }, (_, i) => node('b', colors[i] || 'empty')));
+      meter.replaceChildren(...Array.from({ length: n }, (_, i) => node('b', colors[i] || 'unused')));
     }
   }
 
@@ -216,11 +296,12 @@ const missionUI = (() => {
       recovery: 'directorRecovery',
       reflection: 'directorReflection',
       decision: 'directorPlan',
+      forecast: 'directorQuota',
     }[target];
     const el = id && $(id);
     if (!el || el.hidden) return;
     if (el.tagName === 'DETAILS') el.open = true;
-    el.scrollIntoView({ block: 'nearest' });
+    (target === 'forecast' ? $('directorForecast') : el).scrollIntoView({ block: 'nearest' });
     if (target === 'reflection') $('reflectReason').focus({ preventScroll: true });
     else {
       const focus = el.querySelector('summary,button:not(:disabled)') || el;
@@ -258,7 +339,16 @@ const missionUI = (() => {
       reveal('decision');
     });
     on('reflectSave', () => submit('reflect'));
-    on('directorInspect', () => reveal('history'));
+    on('directorInspect', () => {
+      $('historyClear').click();
+      reveal('history');
+      const receipt = $('directorEntries').querySelector('details');
+      if (receipt) {
+        receipt.open = true;
+        receipt.scrollIntoView({ block: 'nearest' });
+      }
+    });
+    on('directorReflect', () => reveal('reflection'));
     $('directorLimit').onchange = refresh;
   }
   return { render, forecast, review, reflection, recorded, reveal, init };

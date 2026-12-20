@@ -56,4 +56,24 @@ for (const f of [
   assert(fs.existsSync(path.join(root, f)));
 fs.copyFileSync(path.join(base, 'docs/WINDOWS.md'), path.join(dist, 'START-HERE.md'));
 fs.copyFileSync(path.join(base, 'THIRD-PARTY.md'), path.join(dist, 'THIRD-PARTY.md'));
-console.log('Prepared ' + dist + ' (unsigned x64 preview)');
+fs.copyFileSync(path.join(base, 'docs/INSTALL.ko.md'), path.join(dist, 'INSTALL.ko.md'));
+// Keep the offline operator checklist navigable inside the distribution.
+fs.copyFileSync(path.join(base, 'SECURITY.md'), path.join(dist, 'SECURITY.md'));
+fs.writeFileSync(
+  path.join(dist, 'ACCEPTANCE.ko.md'),
+  fs.readFileSync(path.join(base, 'docs/ACCEPTANCE.ko.md'), 'utf8')
+    .replace('(../SECURITY.md)', '(SECURITY.md)')
+    .replace('(STATUS.md)', '(https://github.com/d-j-lee/weave/blob/main/docs/STATUS.md)')
+);
+for (const file of ['Weave-Setup.cjs', 'Weave-Setup.cmd', 'Weave-Shortcut.ps1']) {
+  const value = fs.readFileSync(path.join(__dirname, 'installer', file), 'utf8');
+  fs.writeFileSync(
+    path.join(dist, file),
+    file.endsWith('.cmd') ? value.replace(/\r?\n/g, '\r\n') : value
+  );
+}
+const setup = require('./installer/Weave-Setup.cjs');
+const digest = setup.build(dist);
+const image = setup.verify(dist, digest);
+assert.equal(image.version, pkg.version);
+console.log('Prepared ' + dist + ' (unsigned Windows x64, ' + image.files.length + ' verified files)');

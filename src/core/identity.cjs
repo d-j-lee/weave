@@ -6,11 +6,14 @@ const cp = require('node:child_process');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
-const { createHmac, randomBytes } = require('node:crypto');
+const { createHash, createHmac, randomBytes } = require('node:crypto');
 const { check } = require('./policy.cjs');
 
 const salt = randomBytes(32);
 const identities = new WeakMap();
+// Keep account material inside the host. A challenge answer can be persisted
+// only inside the matching encrypted record. Live approval still uses same().
+const recordKeys = new WeakMap();
 const personal = new Set(['gmail.com', 'googlemail.com']);
 const plans = new Set(['pro', 'max', 'ultra', 'team', 'enterprise']);
 const unknown = (reason) => Object.freeze({ kind: 'unknown', reason });
@@ -116,6 +119,14 @@ function classify(raw, company, profile) {
   const result = Object.freeze(
     personal.has(domain) ? { kind: 'personal', reason: 'gmail' } : { kind: 'company', reason: 'domain' }
   );
+  recordKeys.set(
+    result,
+    createHash('sha256')
+      .update(
+        JSON.stringify(['weave:claude:owner:v1', user, domain, orgId, accountId, config, profile])
+      )
+      .digest()
+  );
   identities.set(
     result,
     createHmac('sha256', salt)
@@ -127,6 +138,12 @@ function classify(raw, company, profile) {
 
 function same(before, after) {
   return identities.has(before) && identities.get(before) === identities.get(after);
+}
+
+function recordProof(actor, challenge) {
+  const key = recordKeys.get(actor);
+  if (!key || !/^weave:record:v1:[a-f0-9]{64}:[a-f0-9]{32}$/.test(challenge)) return null;
+  return createHmac('sha256', key).update(challenge).digest('hex');
 }
 
 function restrictedEnv(base) {
@@ -193,4 +210,4 @@ async function probe(exe, domain = '', profile = '') {
     if (cwd) await fs.rm(cwd, { force: true, recursive: true, maxRetries: 3 }).catch(() => {});
   }
 }
-module.exports = { probe, same, normalizeDomain, workerEnv, restrictedEnv };
+module.exports = { probe, same, recordProof, normalizeDomain, workerEnv, restrictedEnv };

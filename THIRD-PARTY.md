@@ -1,6 +1,6 @@
 # Third-party notices
 
-Weave is an independent experimental desktop client. The source archive does not include third-party dependencies. Exact dependencies and integrity values appear in package-lock.json.
+Weave is an independent desktop client. The source archive does not include third-party dependencies. Exact dependencies and integrity values appear in package-lock.json.
 
 | Portable component | Version | License location in the unpacked distribution |
 | --- | --- | --- |

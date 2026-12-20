@@ -8,6 +8,7 @@ const { ReviewWindow, Journal } = require('./journal.cjs');
 const { config, EVENTS } = require('./hook.cjs');
 const git = require('./git.cjs');
 const work = require('./worklist.js');
+const claudeOwner = require('./claude-owner.cjs');
 const C = require('./criteria.js');
 const O = require('./oversight.js');
 const { Validation } = require('./validation.cjs');
@@ -140,10 +141,15 @@ class Workspace {
     this.phase = 'idle';
     this.update();
   }
-  replaceClaudeMeter(meter, reset = true) {
+  replaceClaudeMeter(meter, reset = true, preserveTarget = false) {
     check(!this.active);
     if (reset) {
-      const empty = { session: null, learning: require('./adapt.js').empty() };
+      const data = this.journal.data;
+      const prior = this.provider === 'claude' ? data : data.alternate;
+      const empty = {
+        session: preserveTarget ? prior.session : null,
+        learning: require('./adapt.js').empty(),
+      };
       this.journal.set(this.provider === 'claude' ? empty : { alternate: empty });
       this.generation++;
       this.helpers.clear();
@@ -162,6 +168,8 @@ class Workspace {
     this.flight.forget();
     for (const suffix of ['.flight', '.codex.flight'])
       for (const ext of ['', '.tmp']) fs.rmSync(this.journal.file + suffix + ext, { force: true });
+    require('./codex-owner.cjs').forget(this);
+    claudeOwner.forget(this);
     this.journal.clear();
     this.account = null;
     this.bindProvider();
@@ -241,6 +249,9 @@ class Workspace {
   }
   snapshot(includeDirector = true) {
     const { alternate, ...current } = this.journal.data;
+    const resumeBlocked =
+      this.provider === 'codex' ? require('./codex-owner.cjs').issue(this) : claudeOwner.issue(this);
+    if (resumeBlocked) current.session = null;
     const pendingPermissionId =
       this.provider === 'codex' ? (this.pty?.pendingPermissionId ?? null) : null;
     const state = {
@@ -261,6 +272,7 @@ class Workspace {
       flight: this.flight.snapshot(),
       learnedRisk: this.experience.alert(),
       ...current,
+      resumeBlocked,
       recovery: this.recovery.info,
       canProtect: this.recovery.available,
       testPanel: this.validation.panel,
@@ -273,7 +285,7 @@ class Workspace {
       seen: this.seen,
       observerMuted: this.observerMuted,
       phase: this.phase,
-      problem: this.problem,
+      problem: this.problem || (!this.pty && resumeBlocked) || '',
       helpers: [...this.helpers.values()].map(({ proc, cancel, ...h }) => h),
     };
     if (includeDirector && this.director) state.director = this.director.snapshot(state);
@@ -433,6 +445,19 @@ class Workspace {
     if (defer && !this.problem) this.pendingState = true;
     else this.update();
   }
+  rememberSession(id) {
+    // Only an ID we produced for a fresh terminal can establish ownership.
+    // Hooks for /clear, a nested task or an unrelated session cannot sign one.
+    if (id === this.pending && !this.seen && !this.resuming) {
+      this.routing?.assert(this.coreAuthority);
+      claudeOwner.remember(this, id);
+    }
+    this.journal.set({ session: id });
+    // Remove a stale protected marker only after a new manual session has
+    // actually replaced the old journal ID.
+    if (id === this.pending && !this.seen && !this.resuming && this.routing?.settings.scope === 'unset')
+      claudeOwner.forget(this);
+  }
   drain() {
     if (!this.inbox) return;
     this.coach.tick();
@@ -496,8 +521,8 @@ class Workspace {
             this.generation++;
             this.auto.set(false);
           }
-          if (e.kind === 'SessionStart' && uuid(e.session)) this.journal.set({ session: e.session });
-          else if (!this.seen && this.pending) this.journal.set({ session: this.pending });
+          if (e.kind === 'SessionStart' && uuid(e.session)) this.rememberSession(e.session);
+          else if (!this.seen && this.pending) this.rememberSession(this.pending);
           this.seen = true;
           this.phase =
             {
@@ -603,6 +628,7 @@ class Workspace {
     check(this.bin.claude, 'Windows 네이티브 claude.exe가 필요합니다.');
     const id = resume ? this.journal.data.session : preparedId || randomUUID();
     check(id, '이어갈 세션이 없습니다.');
+    if (resume) claudeOwner.checkResume(this, id);
     const dims = size({ cols, rows });
     if (!wakePrompt) {
       this.director.cancel('수동 세션 연결');
@@ -673,8 +699,9 @@ class Workspace {
       this.stopped = false;
 
       this.pending = id;
+      this.resuming = resume;
       if (this.inbox) this.interval = setInterval(() => this.drain(), 350);
-      else this.journal.set({ session: id });
+      else this.rememberSession(id);
       this.coach.started();
       if (this.observerMuted) this.invalidateCriteria('blind');
       this.record('Started');

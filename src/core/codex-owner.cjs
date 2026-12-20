@@ -79,4 +79,4 @@ function forget(w) {
   keys.delete(w);
   store.forget(w);
 }
-module.exports = { required, bind, proof, issue, remember, checkResume: store.checkResume, forget };
+module.exports = { required, verified, bind, proof, issue, remember, checkResume: store.checkResume, forget };

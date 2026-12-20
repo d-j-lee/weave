@@ -42,7 +42,7 @@ class Workspace {
     this.base = base;
     this.ptyFactory = ptyFactory;
     this.childFactory = childFactory;
-    this.journal = new Journal(path.join(base, 'history'), cwd);
+    this.journal = new Journal(path.join(base, 'history'), cwd, this);
     this.coach = new (require('./coach.cjs').Coach)(this, coachStore, coachInvoke);
     this.auto = new ReviewWindow();
     this.helpers = new Map();
@@ -148,7 +148,10 @@ class Workspace {
       const prior = this.provider === 'claude' ? data : data.alternate;
       const empty = {
         session: preserveTarget ? prior.session : null,
-        learning: require('./adapt.js').reset(prior.learning),
+        learning:
+          typeof this.routing?.same === 'function'
+            ? prior.learning
+            : require('./adapt.js').reset(prior.learning),
       };
       this.journal.set(this.provider === 'claude' ? empty : { alternate: empty });
       this.generation++;
@@ -162,6 +165,12 @@ class Workspace {
       this.bindOtherQuota();
       this.director = new (require('./director-runtime.cjs').Director)(this);
     }
+  }
+  learningFailed(reason) {
+    this.experience.clear();
+    this.director.cancel(reason, 'pilot');
+    this.flight.cancel(reason);
+    this.update();
   }
   forgetProfiles() {
     this.director.store.forget();
@@ -272,6 +281,7 @@ class Workspace {
       pilot: this.pilot,
       flight: this.flight.snapshot(),
       learnedRisk: this.experience.alert(),
+      learningReason: this.journal.learningReason,
       ...current,
       resumeBlocked,
       recovery: this.recovery.info,

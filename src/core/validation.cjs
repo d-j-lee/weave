@@ -57,11 +57,11 @@ class Validation {
     this.panel.phase = phase;
     this.ws.update();
   }
-  save(item, kind) {
+  save(item, kind, era) {
     const j = this.ws.journal;
     const checks = [item, ...j.data.checks.filter((x) => x.id !== item.id)].slice(0, 8);
     const learning =
-      kind === 'CheckFinished'
+      kind === 'CheckFinished' && !j.learningReason && era === j.data.learning.era
         ? require('./adapt.js').testResult(j.data.learning, item)
         : j.data.learning;
     j.set({ ...next(j.data, { kind }), checks, learning });
@@ -113,6 +113,7 @@ class Validation {
     let item,
       drifted = false,
       started = false;
+    let learningEra;
     try {
       await runtime(w.bin.node);
       const base = await w.batch.snapshot(names);
@@ -174,6 +175,7 @@ class Validation {
         target: trial.revision,
         status: 'running',
       };
+      learningEra = w.journal.data.learning.era;
       this.save(item, 'CheckStarted');
       started = true;
       this.reset();
@@ -231,7 +233,7 @@ class Validation {
       if (started && !w.disposed) {
         this.panel.phase = '';
         try {
-          this.save(item, 'CheckFinished');
+          this.save(item, 'CheckFinished', learningEra);
         } catch {
           item.status = 'error';
           w.journal.data = { ...w.journal.data, checks: [item, ...w.journal.data.checks.slice(1)] };

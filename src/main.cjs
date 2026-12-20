@@ -974,6 +974,7 @@ async function handle(slot, key, arg) {
             ? '회사 내부 업무는 회사 Claude에서만 진행합니다. 개인 Gmail Claude와 개인 Codex는 따로 검토한 공유 작업만 받습니다.'
             : '로컬에서 탐색하고 검증할 수 있습니다. Claude와 Codex 세션, 보조 검토와 위임은 중지됩니다.',
         'Claude 설정 폴더, 업무 구분 또는 회사 도메인이 바뀌면 이전 Claude 대화의 이어가기를 해제합니다. 업무 구분, 설정 폴더와 도메인을 이 PC에 암호화해 저장합니다.',
+        '학습 기록은 확인한 계정별로 따로 보관합니다.',
       ].join('\n\n');
       if (!ask('이 프로젝트의 계정 설정을 저장할까요?', detail, '설정 저장')) return null;
       check(isFront() && !ws.active && !opening);
@@ -1017,12 +1018,13 @@ async function handle(slot, key, arg) {
       );
       return ws.pty.submit(arg.message);
     case 'learn': {
+      check(arg?.era === ws.journal.data.learning.era, '학습 계정이 바뀌었습니다. 다시 확인하세요.');
       if (
         arg?.op === 'reset' &&
         !ask(
           '프로젝트 학습 기록을 지울까요?',
           ws.cwd +
-            '\n\n현재 서비스의 학습 표본을 지우고 자동 진행과 위임을 해제합니다. 기존 판단과 개입 결과는 이력에 남지만 학습에서 제외됩니다. 검증 결과와 프로젝트 한도는 유지합니다.',
+            '\n\n현재 서비스에서 확인한 계정의 학습 표본만 지우고 자동 진행과 위임을 해제합니다. 기존 판단과 개입 결과는 이력에 남지만 학습에서 제외됩니다. 검증 결과와 프로젝트 한도는 유지합니다.',
           '학습 기록 삭제'
         )
       )

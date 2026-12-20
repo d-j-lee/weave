@@ -21,7 +21,7 @@ For a bug, include the build or commit, environment and the smallest sequence th
 
 ## Change the code
 
-Read the [development notes](AGENTS.md), [design](docs/Weave-Blueprint.ko.md) and [validation record](docs/STATUS.md). Keep a change focused on one user-visible outcome. These are useful starting points.
+Read the [development notes](AGENTS.md), [design](docs/Weave-Blueprint.ko.md) and [validation record](docs/STATUS.md). Start on a work branch and open a pull request for one user-visible outcome. Keep each target branch independently usable, including its documentation and tests. These are useful starting points.
 
 | Area | Start here | Focused check |
 | --- | --- | --- |
@@ -41,10 +41,34 @@ For product changes, add a regression test where practical. Run `npm test` and `
 | Change | Additional check |
 | --- | --- |
 | First launch or project restoration | `npm run test:startup` and `npm run test:recent` |
-| Preview behavior | Rebuild with `npm run preview`. With Python Playwright and Chromium installed, run `python tools/preview-test.py` or the relevant scenario under `tools/`. |
+| Preview behavior | Rebuild with `npm run preview`. Run `python tools/browser-check.py preview` or a focused scenario under `tools/` with Playwright and Chromium installed. |
 | Terminal input or focus | Check Korean IME composition, Enter and paste on Windows. Confirm that switching projects preserves the draft in the original terminal. |
 
 Describe what passed, what failed and what you could not run. Distinguish simulated responses, native Windows behavior and authenticated CLI sessions. A live subscription is unnecessary for the automated checks. Record changed decisions and evidence in the relevant docs.
+
+## Review and merge
+
+All changes to `main` go through a pull request. For dependent work, target the prerequisite branch and identify it in the description. After the prerequisite lands, confirm the final base, inspect the diff again and wait for checks on the new candidate. If retargeting alone did not start fresh checks, reopen the PR or push the next reviewed change. A manual branch run only tests the selected ref. Keep one reversible change per review. Never include a partial migration that requires a later PR to keep existing projects usable.
+
+[Windows verification](.github/workflows/windows.yml) runs on pull requests, merge groups, pushes to main and manual dispatches. **Weave PR quality** requires both jobs to succeed.
+
+| Check | Evidence |
+| --- | --- |
+| `test` · Windows x64 | Node and Electron scenarios, five-project load, ConPTY, install and rollback, unpacked executable, actual ZIP and offline acceptance sheet |
+| `preview` · Linux | Rebuilt HTML and its asset parity, followed by the Chromium scenarios under `tools/` with browser networking disabled |
+
+To reproduce the browser checks in a Python 3.13 virtual environment, run these commands after building the preview. The acceptance suite also needs the ZIP and its matching acceptance HTML in `dist` from the same Windows build.
+
+```powershell
+python -m pip install --only-binary=:all: -r tools/browser-requirements.txt
+python -m playwright install --only-shell chromium
+python tools/browser-check.py preview
+python tools/browser-check.py acceptance
+```
+
+Keep Python assertions enabled. New `tools/*-test.py` files run in the preview suite, except for the paired archive test. For a timing change, run `npm run test:load` with the same harness on both revisions. Compare the paired switch and lookup, the first lookup after switching and the other queries separately. Report repeated p50 and p95 observations with their environment. A wrong view, an out-of-order terminal line or a mixed journal fails the run regardless of speed.
+
+Review the actual diff and check the user journey on the latest commit. Keep failed attempts and explain the fix. Name unverified live-account or hardware behavior and a recovery path. A passing workflow does not grant permission to merge or publish. The owner decides acceptance. To enforce this on GitHub, the owner can require a pull request and the **Weave PR quality** check in the main branch ruleset after the workflow has run. Repository rules are managed separately.
 
 Before opening a pull request, inspect the staged diff for real paths, logs, credentials and proprietary code. Leave out generated previews, packaged runtimes and local histories. Use synthetic examples for any screenshots.
 

@@ -61,7 +61,10 @@ function load(ws, legacy) {
     return { reason: '이 서비스의 학습 계정 수가 한도에 도달했습니다. 기존 기록을 보존합니다.' };
   const memory = entry ? A.restore(entry.memory) : fresh(legacy);
   check(!entry || memory.era === entry.memory?.era);
-  const dirty = entry && A.keys.some((k) => memory.rows[k].length !== entry.memory.rows[k].length);
+  // The director also links completed decisions to this era. Persist it on
+  // the first journal write even if the first usage sample has yet to arrive.
+  const dirty =
+    !entry || A.keys.some((k) => memory.rows[k].length !== entry.memory.rows[k].length);
   return { pair, rows, salt, key, tag, memory, dirty };
 }
 

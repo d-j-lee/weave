@@ -499,6 +499,17 @@ function costs(memory, value) {
   return memory;
 }
 
+test('the first journal write preserves the learning era even before a usage sample', async (t) => {
+  const { w } = await fixture(t);
+  const era = w.journal.data.learning.era;
+  assert.ok(era > 0);
+  w.record('Note', { message: '테스트' });
+  const reopened = new Journal(path.dirname(w.journal.file), w.cwd, w);
+  assert.equal(reopened.learningReason, '');
+  assert.equal(reopened.data.learning.era, era);
+  assert.deepEqual(reopened.data, w.journal.data);
+});
+
 test('live account changes isolate forecasts across failed journal recovery and per-owner reset', async (t) => {
   const { w } = await fixture(t);
   const { ProfileMeters } = require('../src/core/profile-meters.cjs');

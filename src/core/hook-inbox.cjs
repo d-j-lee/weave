@@ -10,8 +10,9 @@ const batch = 100;
 const conflict = (err) => ['EPERM', 'EBUSY', 'EACCES'].includes(err?.code);
 
 function list(dir, pending) {
-  const items = fs
-    .readdirSync(dir)
+  const names = fs.readdirSync(dir);
+  check(!names.includes('observation.gap'));
+  const items = names
     .filter((f) => /^\d{13}-[a-f0-9-]{36}\.json$/.test(f))
     .sort();
   if (pending) {

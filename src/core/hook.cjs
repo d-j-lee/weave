@@ -82,11 +82,24 @@ function config(node, dir, monitor = false) {
       : {}),
   };
 }
-function enqueue(dir, event) {
+function enqueue(dir, event, mode) {
   const file = path.join(dir, Date.now() + '-' + randomUUID());
-  fs.writeFileSync(file + '.tmp', JSON.stringify(event), { flag: 'wx', mode: 0o600 });
-  fs.renameSync(file + '.tmp', file + '.json');
-  return file;
+  try {
+    fs.writeFileSync(file + '.tmp', JSON.stringify(event), { flag: 'wx', mode: 0o600 });
+    fs.renameSync(file + '.tmp', file + '.json');
+    return file;
+  } catch (error) {
+    // A partially published observation is not a sample. Mark the whole
+    // connection with an empty file that does not need a rename or payload.
+    if (mode === 'observe') {
+      try {
+        fs.closeSync(fs.openSync(path.join(dir, 'observation.gap'), 'wx', 0o600));
+      } catch (gapError) {
+        if (gapError.code !== 'EEXIST') fs.rmSync(path.join(dir, 'relay.active'), { force: true });
+      }
+    }
+    throw error;
+  }
 }
 // A short-lived mailbox lets Stop return only the instruction approved by the host.
 async function record(dir, stream, mode) {
@@ -98,7 +111,7 @@ async function record(dir, stream, mode) {
   // Report a break in observation without keeping any input or inventing
   // a tool result. The status line is a separate, optional usage sample.
   const gap = () => {
-    if (mode === 'observe') enqueue(dir, { kind: 'ObservationGap' });
+    if (mode === 'observe') enqueue(dir, { kind: 'ObservationGap' }, mode);
   };
   try {
     for await (const part of stream) {
@@ -171,7 +184,7 @@ async function record(dir, stream, mode) {
     /^[0-9a-f-]{36}$/i.test(raw.session_id)
   )
     e.session = raw.session_id;
-  const file = enqueue(dir, e);
+  const file = enqueue(dir, e, mode);
   if (chat) {
     const { answer, permit, sent } = mailbox(dir, e.ticket);
     const end = now + replyWindow;

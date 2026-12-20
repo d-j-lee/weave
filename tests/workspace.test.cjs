@@ -501,6 +501,15 @@ test('persistent file conflict stops polling until a fresh connection and keeps 
   assert.ok(!desk.observerMuted && !desk.auto.armed);
 });
 
+test('an incomplete local publication requires a fresh connection', (t) => {
+  const { desk } = setup(t);
+  desk.start(dims);
+  fs.writeFileSync(path.join(desk.inbox, 'observation.gap'), '');
+  desk.drain();
+  assert.ok(desk.observerMuted);
+  assert.match(desk.problem, /다시 연결/);
+});
+
 test('an unreadable local record stops the queue without skipping ahead', (t) => {
   const { desk } = setup(t);
   desk.start(dims);

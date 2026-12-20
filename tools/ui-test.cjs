@@ -538,8 +538,23 @@ app.once('browser-window-created', (_, win) => {
         };
         assert(await js('desk.director(' + JSON.stringify(restore) + ').then(()=>false,()=>true)'));
         assert.equal((await js('desk.init()')).state.director.revision, saved.director.revision);
+        await click('#directorReflection > summary');
+        await js(
+          "(() => {const el=document.getElementById('reflectReason');el.value='다중 인스턴스 재검증 기록';el.dispatchEvent(new Event('input'))})()"
+        );
+        await until("!document.getElementById('reflectSave').disabled");
+        await click('#reflectSave');
+        await until(
+          "state.director.history[0]?.reason === '다중 인스턴스 재검증 기록' && document.querySelector('#directorHistory[open]') && !document.querySelector('#reflectReason').value"
+        );
+        const acknowledged = (await js('desk.init()')).state;
+        assert.equal(directorStore.load().history[0].reason, '다중 인스턴스 재검증 기록');
+        assert(!JSON.stringify(acknowledged.events).includes('다중 인스턴스 재검증 기록'));
+        assert.deepEqual(acknowledged.policy.charges, before.policy.charges);
+        assert(!acknowledged.director.armed && !acknowledged.active);
+        console.log('PASS private decision saved without sending or billing a turn');
         await click('#close');
-        restore.revision = saved.director.revision;
+        restore.revision = acknowledged.director.revision;
         await js('desk.director(' + JSON.stringify(restore) + ')');
         assert.equal((await js('desk.init()')).state.goal, before.goal);
         console.log('PASS native autopilot local save, Korean multiline history and stale revision');

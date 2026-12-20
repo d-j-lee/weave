@@ -1,7 +1,7 @@
 # Weave
 
 [![Windows verification](https://github.com/d-j-lee/weave/actions/workflows/windows.yml/badge.svg?branch=main)](https://github.com/d-j-lee/weave/actions/workflows/windows.yml?query=branch%3Amain)
-**Windows x64 · 0.23.1 alpha · 2026-12-20** · [한국어 안내](README.ko.md) · [Try the offline demo](https://github.com/d-j-lee/weave/archive/refs/heads/preview.zip) · [Contribute](CONTRIBUTING.md)
+**Windows x64 · 0.24.0 alpha · 2026-12-20** · [한국어 안내](README.ko.md) · [Try the offline demo](https://github.com/d-j-lee/weave/archive/refs/heads/preview.zip) · [Contribute](CONTRIBUTING.md)
 
 **A Windows workspace for Claude Code and Codex.** Run two sessions side by side, follow a failed test back to its output, and review a proposed patch before it reaches your working tree.
 
@@ -11,11 +11,22 @@
 
 *Offline example · Four concurrent requests produced four approvals. The failed test, original output and incomplete acceptance criteria stay visible together.*
 
+## Find the decision that needs you
+
+1. Read the line under the goal. Open it for completed, current and remaining work. Select **작업 흐름** to search by turn and jump to the original output. A failure cue helps you find evidence. Only a recorded check can establish the result.
+2. Switch projects with **Alt+8**. A pending Codex approval shows its remaining time. Opening the project leaves the decision with you. **Alt+7** lists the other requests.
+3. Try **▶ 체험 → 예시 상황 → 중단 후 다시 열기 → 자동 개입 켜기 → 위임 시작**. The host disappears during a turn. On return, check the last saved stage and two debits. No grant or automatic retry survives. Compare the files and test results before approving further work.
+4. Use **내 판단 남기기** to record your choice, reason and expected impact. Search the last 80 decisions by actor or impact. A handoff can include a status summary. Your private rationale stays out of it.
+
+[See the recovery screen](docs/media/recovery.png) · [Upgrade notes](docs/WINDOWS.md#recovery)
+
+**Upgrading from 0.23.x.** A legacy session checkpoint cannot prove which profile it belongs to. Weave leaves it on disk and does not load it into a routed project. Review the session direction and grant again. Use separate Claude settings folders for separate logins. Weave cannot identify a login change in a shared folder across app restarts.
+
 ## What should happen while you're away?
 
 Open **오토파일럿** beside the project goal. Write the outcome and the conditions that require your input. The local briefing tracks verified work, the current step and remaining work, even with no terminal open. Review a proposed goal before it takes effect. **Alt+7** takes you to decisions across open projects. Each decision records who acted, the evidence, expected impact and outcome.
 
-![Project autopilot showing a saved direction, autonomy slider, progress, proposed goal, decision and history](docs/media/director.png)
+![Project autopilot with one assessment and up to four session turns within the five-call grant](docs/media/director.png)
 
 **Try it offline.** Choose **▶ 체험** next to **오토파일럿**, or **예시 · Tour → English → Try autopilot**. A separate project opens with a goal and direction. Keep the default five calls and choose **자동 개입 켜기 → 위임 시작**. Follow the assessment, launch and two follow-up turns. Open **선택과 개입 기록** for decisions and **터미널 확인** for the four internal links checked and the one external link left open. The fifth call stays unused.
 

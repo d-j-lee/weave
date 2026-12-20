@@ -58,6 +58,10 @@
       this.pending = [0, 0];
       this.holds = new Map();
       this.covered = [0, 0];
+      // Receipt timestamps may precede a charge even when the mailbox drains later.
+      // Never keep a prompt, project identifier or account identity in these queues.
+      this.unmatched = [[], []];
+      this.lastDebitAt = 0;
       this.deferred = [[], []];
       this.lastProbeAt = 0;
       this.limited = false;
@@ -79,15 +83,50 @@
         records.shift();
       }
     }
+    book(i, at, amount) {
+      const entries = this.unmatched[i];
+      this.pending[i] += amount;
+      const last = entries.at(-1);
+      if (last?.at === at) last.amount += amount;
+      else {
+        entries.push({ at, amount });
+        if (last?.at > at) entries.sort((a, b) => a.at - b.at);
+      }
+      // Extremely long or noisy periods retain a conservative, bounded queue.
+      // Coalesce at the later time so an older reading can never release too much.
+      if (entries.length > deferredLimit) {
+        entries[1].amount += entries[0].amount;
+        entries.shift();
+      }
+    }
+    reconcile(i, at, delta, provisional) {
+      const entries = this.unmatched[i];
+      // Attribute an increase just once, to the oldest estimates that existed
+      // when this reading was made. Extra usage cannot prepay a newer request.
+      let n = 0;
+      while (n < entries.length && entries[n].at <= at && delta > 0) {
+        const item = entries[n];
+        const matched = Math.min(item.amount, delta);
+        this.covered[i] += matched;
+        item.amount -= matched;
+        delta -= matched;
+        if (!item.amount) n++;
+      }
+      if (n) entries.splice(0, n);
+      if (!provisional) {
+        this.pending[i] = Math.max(0, this.pending[i] - this.covered[i]);
+        this.covered[i] = 0;
+      }
+    }
     // Claude must start the approved prompt to get a fresh status line. Booking
     // it never fabricates a reading. Codex can measure first and uses take().
     reserveProbe(now = Date.now()) {
-      check(this.provider === 'claude' && Number.isSafeInteger(now) && now >= this.lastProbeAt);
+      check(this.provider === 'claude' && Number.isSafeInteger(now) && now >= this.lastDebitAt);
       this.spent++;
-      this.lastProbeAt = now;
+      this.lastDebitAt = this.lastProbeAt = now;
       for (const [i, k] of R.keys.entries()) {
         const estimate = R.costs.short[i];
-        if (this.windows[k]?.reset > now) this.pending[i] += Math.max(estimate, this.peak[i]);
+        if (this.windows[k]?.reset > now) this.book(i, now, Math.max(estimate, this.peak[i]));
         else this.defer(i, now, estimate);
       }
       this.notify();
@@ -124,17 +163,9 @@
           item.reset = Math.max(old.reset, item.reset);
           const delta = item.used - old.used;
           this.peak[i] = Math.max(this.peak[i], Math.ceil(delta * 10) / 10);
-          // Only reconcile reservations on a verified read. Never credit a later
-          // reservation with a usage increase that preceded it.
-          if (!beforeProbe) {
-            if (partial || this.unverified)
-              this.covered[i] = Math.min(this.pending[i], this.covered[i] + delta);
-            else {
-              this.pending[i] = Math.max(0, this.pending[i] - this.covered[i] - delta);
-              this.covered[i] = 0;
-            }
-          }
+          if (!beforeProbe) this.reconcile(i, now, delta, partial || this.unverified);
         } else {
+          this.unmatched[i].length = 0;
           this.pending[i] = 0;
           this.covered[i] = 0;
           this.peak[i] = 0;
@@ -144,7 +175,7 @@
           // or a reservation made before the secondary window was reported.
           const minutes = item.minutes ?? [300, 10080][i];
           const since = item.reset - (minutes + 5) * 60000; // Same tolerance as normalize.
-          for (const call of this.deferred[i]) if (call.at >= since) this.pending[i] += call.amount;
+          for (const call of this.deferred[i]) if (call.at >= since) this.book(i, call.at, call.amount);
           this.deferred[i].length = 0;
         }
         this.windows[k] = item;
@@ -190,6 +221,10 @@
       return R.project({ ...this, held, holdReserve }, reserve, now, learned);
     }
     take(kind, reserve, now = Date.now(), learned, hold) {
+      check(
+        Number.isSafeInteger(now) && now >= this.lastDebitAt,
+        '구독 사용량의 시각을 다시 확인하세요.'
+      );
       const v = this.view(reserve, now, learned, hold);
       const choice = v.actions.find((a) => a.kind === kind);
       check(
@@ -205,7 +240,8 @@
         if (!item.calls) this.holds.delete(hold);
       }
       this.spent++;
-      choice.estimate.forEach((x, i) => (this.pending[i] += x));
+      this.lastDebitAt = now;
+      choice.estimate.forEach((x, i) => this.book(i, now, x));
       if (this.provider === 'codex' && this.single) {
         const prediction = kind === 'normal' && Number.isFinite(learned?.[1]) ? learned[1] : 0;
         this.defer(1, now, Math.max(R.costs[kind][1], prediction));

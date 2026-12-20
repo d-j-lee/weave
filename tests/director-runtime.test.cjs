@@ -342,3 +342,51 @@ test('an encrypted write error leaves verified journal facts untouched', async (
   assert.equal(w.journal.data, before);
   assert.equal(w.director.snapshot().direction, direction);
 });
+
+test('first directed prompt without tool evidence ends through the real hook without billing a follow-up', async (t) => {
+  const x = await setup(t);
+  const { w, save, sample, post, cmd } = x;
+  await save();
+  sample();
+  await cmd('arm', { limit: 5 });
+  post('SessionStart');
+  await hook(w, 'UserPromptSubmit', { prompt: w.pty.args.at(-1) });
+  assert.equal(await hook(w, 'Stop'), '');
+  assert.equal(w.journal.data.policy.charges.length, 2);
+  assert.equal(w.director.active, false);
+  assert.equal(w.flight.armed, false);
+});
+
+test('same-profile account change hides prior directions before and after rebinding and preserves the owner record', async (t) => {
+  const { ProfileMeters } = require('../src/core/profile-meters.cjs');
+  for (const scope of ['personal', 'work']) {
+    const pool = new ProfileMeters();
+    const x = await setup(t);
+    const { w, route, save, cmd, actor } = x;
+    if (scope === 'work') {
+      actor.kind = 'company';
+      route.reset({ scope, domain: 'corp.example', profile: '' });
+    }
+    await pool.refresh(w);
+    await save();
+    const file = w.director.store.file;
+    const saved = fs.readFileSync(file);
+    const other = { kind: actor.kind };
+    route.probe = async () => other;
+    await route.refresh();
+    assert.equal(w.snapshot().director.direction, '');
+    assert.equal(w.snapshot().director.persistent, false);
+    await pool.refresh(w);
+    assert.deepEqual(w.snapshot().director.history, []);
+    assert.equal(w.director.policy.direction, '');
+    assert.match(w.snapshot().director.note, /원래 Claude 로그인/);
+    await assert.rejects(cmd('brief'));
+    await assert.rejects(save({ direction: '다른 로그인' }));
+    assert.deepEqual(fs.readFileSync(file), saved);
+    route.probe = async () => actor;
+    await pool.refresh(w);
+    assert.equal(w.snapshot().director.direction, direction);
+    assert.equal(w.snapshot().director.armed, false);
+    assert.equal(x.calls + x.launches, 0);
+  }
+});

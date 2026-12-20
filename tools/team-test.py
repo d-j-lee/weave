@@ -63,6 +63,52 @@ with sync_playwright() as pw:
         p.wait_for_timeout(180)
         for selector in ["header", "#board", "#flowmap", "#inspectNav"]:
             assert p.eval_on_selector(selector, "x=>x.scrollWidth<=x.clientWidth+1"), (selector, width)
+    # A new review can accept the exact candidate that a prior reviewer rejected.
+    # Drive the real engine and board with two different edit groupings.
+    p.evaluate("""async () => {
+      const file = 'calc.ts', line = 'return a;', heading = 'function run(a) {';
+      let builds = 0;
+      const review = new WeaveFlow.Flow({
+        notify() {},
+        inspect: async () => ({ok:true,stale:false}),
+        call: async (key,input,schema,signal,cap,ctx) => {
+          ctx.dispatched();
+          const summary = '모의 검토';
+          if (key === 'plan') return {data:{
+            summary, steps:['구현'], criteria:['경계값'], assignments:[{task:'계산',files:[file]}],
+            audit:'부호', verify:'경계값'
+          }};
+          if (key === 'build') {
+            const prefix = ++builds === 2 ? heading + '\\n' : '';
+            return {data:{summary, edits:[{file,before:prefix+line,after:prefix+'return a + 1;'}]}};
+          }
+          const rejected = builds === 1 && key === 'audit';
+          return {data:{
+            summary, file, line:2, verdict:rejected?'block':'clear',
+            evidence:rejected?'경계 입력의 결과 불일치':'추가 결함 없음',
+            action:rejected?'상한을 먼저 확인하세요.':'채택 가능', next:builds===1?'revise':'accept'
+          }};
+        }
+      });
+      latestRun = boardRun = await review.execute({
+        id:'repeated',goal:'계산 확인',unit:'personal',team:true,repair:true,
+        files:[{name:file,content:[heading,line,'}'].join('\\n')}],revision:'same'
+      });
+      priorIndex = -1;
+      chosenFile = 0;
+      boardPage = 'diff';
+      drawBoard();
+    }""")
+    assert p.evaluate("boardRun.unchanged && boardRun.blockedRound === 1")
+    result = p.inner_text("#judgment")
+    assert "v1 변경안과 동일" in result and "경계 입력의 결과 불일치" in result
+    assert "예시 변경안 적용" not in result
+    click("#judgment .source-link")
+    assert p.locator("#inspectBody .line-focus").count() == 1
+    p.locator(".judge-actions").get_by_text("수정 후 재검토").click()
+    feedback = p.input_value("#body textarea")
+    assert "상한을 먼저 확인하세요." in feedback and "채택 가능" not in feedback
+    print("PASS retained veto, evidence link and revision input after an identical result")
     assert not errors, errors
     assert not [r for r in requests if r.startswith(("http:", "https:"))]
     browser.close()

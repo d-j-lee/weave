@@ -106,6 +106,7 @@ function eligible(w) {
   );
   check(
     !w.flight.armed &&
+      !w.director?.active &&
       !w.coach.arm &&
       !w.coach.busy &&
       !w.auto.armed &&
@@ -132,6 +133,8 @@ class Team {
       const { claude, codex } = this.ws.meters;
       if (codex.limited) this.fail('Codex 구독 사용 제한으로 협업을 중지했습니다.');
       else if (claude.limited) this.fail('Claude Code 구독 사용 제한으로 협업을 중지했습니다.');
+      else if (codex.unverified)
+        this.fail('Codex 계정 또는 구독 한도를 확인할 수 없어 협업을 중지했습니다.');
     };
     this.cancel = () => this.close();
     signal.addEventListener('abort', this.cancel, { once: true });
@@ -164,11 +167,15 @@ class Team {
   async read() {
     const job = async () => {
       this.live();
-      const raw = await this.rpc.request('account/read', { refreshToken: false });
-      const data =
-        usage.accountInfo(raw).state === 'connected'
-          ? await this.rpc.request('account/rateLimits/read', {}, 12000)
-          : null;
+      // Latch inside the RPC parser. A login change can follow the first
+      // account reply in the same chunk, before this await resumes.
+      const raw = await this.rpc.request('account/read', { refreshToken: false }, 20000, (reply) => {
+        this.pendingPlan = usage.accountInfo(reply).plan;
+      });
+      this.live();
+      const data = this.pendingPlan
+        ? await this.rpc.request('account/rateLimits/read', {}, 12000)
+        : null;
       this.live();
       const w = this.ws,
         m = w.meters.codex;
@@ -176,6 +183,7 @@ class Team {
         usage.update(w, raw, data, null, m);
         this.checked = true;
       } finally {
+        this.pendingPlan = undefined;
         w.update();
       }
       check(!m.limited && !m.unverified, 'Codex 구독 한도 또는 사용 가능 여부를 확인하세요.');
@@ -246,12 +254,21 @@ class Team {
     projectCapacity(this.ws, n + 1);
     capacity(this.ws, 'claude', 1, undefined, now);
     capacity(this.ws, 'codex', n, undefined, now);
-    this.hold = holdDelegation(
+    const hold = holdDelegation(
       this.ws.meters,
       { claude: 1, codex: n },
       this.ws.flight.config.reserve,
       now
     );
+    // Meter broadcasts are synchronous. A stop during the acquisition
+    // callback can precede the assignment to this.hold.
+    try {
+      this.live();
+    } catch (error) {
+      hold.release();
+      throw error;
+    }
+    this.hold = hold;
     this.remainingCodex = n;
   }
   async decide() {
@@ -319,24 +336,20 @@ class Team {
       });
       return this.fail('Codex 협업 세션이 추가 권한을 요청해 중지했습니다.');
     }
+    const plan = this.pendingPlan || this.ws.account?.plan;
     if (
       method === 'account/updated' &&
-      this.checked &&
+      (this.checked || this.pendingPlan) &&
       !(
         p.reason === 'workspaceRoutingReady' &&
         p.authMode === 'chatgpt' &&
-        (!p.planType || p.planType === this.ws.account?.plan)
+        (!p.planType || p.planType === plan)
       )
-    ) {
-      this.ws.account = { state: 'changed' };
-      this.ws.meters.codex.unverified = true;
-      this.ws.meters.codex.notify();
-      this.ws.update();
-      return this.fail('계정이 바뀌어 협업을 멈췄습니다.');
-    }
+    )
+      return this.invalidateAccount('계정이 바뀌어 협업을 멈췄습니다.');
     if (method === 'account/rateLimits/updated') {
-      if (this.checked && !usage.matchesPlan(p, this.ws.account?.plan))
-        return this.fail('Codex 구독 정보가 달라져 협업을 중지했습니다.');
+      if ((this.checked || this.pendingPlan) && !usage.matchesPlan(p, plan))
+        return this.invalidateAccount('Codex 구독 정보가 달라져 협업을 중지했습니다.');
       if (usage.partial(this.ws.meters.codex, p, this.ws.flight.clock()))
         this.fail('Codex 구독 사용 제한으로 협업을 중지했습니다.');
       return;
@@ -378,6 +391,14 @@ class Team {
     clearTimeout(t.timer);
     this.active.delete(p.threadId);
     t.resolve(data);
+  }
+  invalidateAccount(reason) {
+    this.error ||= reason;
+    this.ws.account = { state: 'changed' };
+    this.ws.meters.codex.unverified = true;
+    this.ws.meters.codex.notify();
+    this.ws.update();
+    this.fail(reason);
   }
   checkLimit(err) {
     if (

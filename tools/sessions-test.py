@@ -21,7 +21,7 @@ with sync_playwright() as pw:
     prompt = loc("#demoInput")
 
     def fits():
-        for selector in ["#dialog", "#body", "#sessionDesk", ".sessionRow", ".sessionForm"]:
+        for selector in ["#dialog", "#body", "#sessionDesk", ".sessionPriority", ".sessionRow", ".sessionForm"]:
             assert loc(selector).evaluate_all("xs => xs.every(x=> x.scrollWidth<=x.clientWidth+2)"), selector
 
     original = "원본에서 작성 중인 한글"
@@ -89,4 +89,60 @@ with sync_playwright() as pw:
     fits()
     assert requests == [url] and not errors, (requests,errors)
     print("PASS five simulated sessions, drafts, provider isolation, shortcut, palette and both themes")
+
+    page.reload()
+    loc("#lensStream .has-fail").first.wait_for()
+    click("#openSessions")
+    expect(loc(".sessionFirst")).to_contain_text("identity-api")
+    expect(loc(".sessionFirst")).to_contain_text("권한 확인")
+    loc(".sessionRow.current .sessionMore").click()
+    expect(loc("#scopeAll")).to_have_attribute("aria-pressed", "true")
+    expect(loc("#queueProject")).to_have_value("demo-0")
+    assert all("ledger-api" in row for row in loc("#inboxRows .issue").all_inner_texts())
+    assert js("state.name") == "ledger-api"
+    click("#close")
+    click("#tryDirector")
+    page.select_option("#directorScenario", "limited")
+    click("#directorArm")
+    click("#directorConfirm")
+    page.wait_for_function("() => state.director.waiting && !state.director.busy")
+    assert js("!state.active && !state.policy.charges.length")
+    click("#close")
+    click("#openSessions")
+    expect(loc(".sessionRow.current .sessionPilot")).to_contain_text("한도 대기")
+    expect(loc(".sessionRow.current .sessionPilot")).to_contain_text("잔여 5회")
+    rows.first.locator(".sessionSwitch").click()
+    click("#openSessions")
+    trial = rows.filter(has_text="guide-links")
+    expect(trial.locator(".sessionPilot")).to_contain_text("잔여 5회")
+    assert "사용 안내의 링크를 확인한다." not in dialog.inner_text()
+    for width in [320, 390, 820, 1440]:
+        page.set_viewport_size({"width": width, "height": 840})
+        fits()
+    trial.locator(".sessionSignal").click()
+    expect(loc("#directorPanel")).to_be_visible()
+    assert js("state.director.armed && !state.session && !state.policy.charges.length")
+    click("#directorStop")
+    click("#close")
+    click("#openSessions")
+    expect(loc(".sessionPilot")).to_have_count(0)
+    assert js("!state.session && !state.policy.charges.length")
+    # Supply a timed Codex roster entry only. No real permission ticket is available.
+    js("""async () => {
+      const list = await api.worklist()
+      const peer = list.items.find(p => p.name === 'identity-api')
+      peer.provider = 'codex'
+      peer.permissionUntil = Date.now() + 107000
+      sessionUI.sync(list, p => p.name)
+    }""")
+    expect(loc(".sessionFirst")).to_contain_text("개인 Codex")
+    expect(loc(".sessionFirst .sessionDeadline")).to_contain_text("남은 시간")
+    first = loc(".sessionFirst .sessionDeadline").inner_text()
+    expect(loc(".sessionFirst .sessionDeadline")).not_to_have_text(first)
+    assert js("!state.session && !state.policy.charges.length")
+    click(".sessionAll")
+    expect(loc("#scopeAll")).to_have_attribute("aria-pressed", "true")
+    expect(loc("#queueProject")).to_have_value("")
+    assert requests == [url, url] and not errors, (requests, errors)
+    print("PASS project-filtered inbox, hidden usage wait, deadlines and approval-free navigation")
     browser.close()

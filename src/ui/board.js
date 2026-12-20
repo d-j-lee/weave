@@ -584,9 +584,10 @@ function judge(r) {
           : !b.patchOK
             ? '패치 확인 실패'
             : '';
-  const finding = ['audit', 'verify', 'decide']
-    .map((k) => r.nodes[k].data)
-    .find((d) => d?.verdict === verdict);
+  const held = r.unchanged && verdict === 'block';
+  const finding =
+    (held && r.blockedFinding) ||
+    ['audit', 'verify', 'decide'].map((k) => r.nodes[k].data).find((d) => d?.verdict === verdict);
   const problem = r.syntax?.errors?.[0];
   const critical = problem
     ? {
@@ -598,7 +599,7 @@ function judge(r) {
       }
     : verdict === 'clear'
       ? decision
-      : finding || decision;
+      : finding || (!held && decision);
   content.append(
     elem(
       'div',
@@ -611,11 +612,14 @@ function judge(r) {
     node(
       'h2',
       '',
-      b.unchanged && !past
-        ? '이전 차단 사유가 남아 있습니다.'
+      held
+        ? r.blockedRound
+          ? 'v' + r.blockedRound + ' 변경안과 동일 · 적용 차단 유지'
+          : '이전 차단 사유가 남아 있습니다.'
         : critical?.summary || precheckReason[r.precheck] || '결과를 확인하세요.'
     )
   );
+  if (held && !problem && r.blockedFinding) content.append(node('p', 'warn', r.blockedFinding.summary));
   if (critical) {
     const refs = elem('div', 'row evidence-row', evidence(critical, r));
     if (example) {
@@ -633,7 +637,11 @@ function judge(r) {
       'p',
       '',
       critical?.action ||
-        (r.precheck ? '원본과 변경 내용을 확인한 뒤 다시 위임하세요.' : '재검토하세요.')
+        (held
+          ? '이전 검토 근거에 따라 변경 내용을 수정하고 다시 검토하세요.'
+          : r.precheck
+            ? '원본과 변경 내용을 확인한 뒤 다시 위임하세요.'
+            : '재검토하세요.')
     )
   );
   content.append(action);
@@ -648,7 +656,9 @@ function judge(r) {
             '판단 대기')
       )
     );
-    if (decision !== critical) content.append(node('p', '', decision.action));
+    if (held && decision.next === 'accept')
+      content.append(muted('이번 채택 제안으로 이전 검토의 차단 사유를 해제할 수 없습니다.'));
+    else if (decision !== critical) content.append(node('p', '', decision.action));
   }
   content.append(node('strong', 'review-title', '검증 근거'));
   const proof = button('', () => proofSheet(r), 'review-row');
@@ -847,7 +857,7 @@ function revisionForm() {
   a.rows = 6;
   a.maxLength = 1200;
   a.value = [
-    flowLib.question(b.nodes),
+    flowLib.question(b.nodes, b.blockedFinding),
     ...(verification.measured(b)
       ? [
           '복사본 검증 결과 · ' +

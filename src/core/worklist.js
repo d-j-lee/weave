@@ -15,6 +15,7 @@
     const since = s.coach?.since || 1;
     const f = s.flight;
     return {
+      pilot: pilot(s),
       approval: s.active && s.phase === 'approval',
       failed: !!s.problem || s.phase === 'failed',
       wake: f?.armed && ['cooldown', 'parking', 'parked', 'waking'].includes(f.status),
@@ -28,55 +29,68 @@
       ),
     };
   }
-  function attention(s, run, f = facts(s)) {
-    const result = (rank, label, target, detail) => ({ rank, label, target, detail });
-    if (f.approval)
-      return result(0, '권한 확인', 'term', '터미널에서 요청 내용과 대상 경로를 확인하세요.');
-    if (f.failed) return result(1, '세션 점검', 'term', '세션 연결과 마지막 오류를 확인하세요.');
-    if (f.wake)
-      return result(
-        2,
-        s.flight.status === 'waking' ? '재개 확인' : '초기화 대기',
-        'monitor',
-        '구독 여유와 자동 복귀 시점을 확인하세요.'
-      );
-    if (f.quota) return result(1, '한도 주의', 'monitor', '진행 지점과 구독 한도를 확인하세요.');
-    if (run?.team && run.awaiting)
-      return result(1, '배정 확인', 'board', 'Claude의 파일 배정과 검토 기준을 확인하세요.');
-    if (run?.status === 'failed')
-      return result(1, '위임 중단', 'board', '위임 중 중단된 단계와 원인을 확인하세요.');
-    if (run?.status === 'ready' && !run.applied && run.stale)
-      return result(
-        1,
-        '기준 변경',
-        'board',
-        '검토 이후 원본이 바뀌었습니다. 변경 범위를 다시 확인하세요.'
-      );
-    if (f.tool)
-      return result(
-        1,
-        '실패 단서',
-        'monitor',
-        '최근 턴에 실패 기록이 있습니다. 출력과 재실행 결과를 대조하세요.'
-      );
-    const { issue, checking, gap, review } = f;
-    if (issue) return result(1, issue, 'validation', '최근 검증 결과와 대상 코드의 상태를 확인하세요.');
-    if (checking) return result(4, '검증 중', 'validation', '검증 진행 상황을 확인하세요.');
-    if (run?.status === 'ready' && !run.applied) {
-      if (run.verdict === 'block' || !run.patchOK)
-        return result(1, '적용 차단', 'board', '검토 근거와 적용 조건을 확인하세요.');
-      if (O.gate(s, run))
-        return result(2, '비교 검증 필요', 'board', '같은 테스트로 원본과 변경안을 비교하세요.');
-      return result(2, '변경안 검토', 'board', '원본과 변경안을 대조한 뒤 적용 여부를 결정하세요.');
+  // A project grant may be waiting without any terminal, or already attached to
+  // a session. Send only timing, counters and a bounded stage to peer windows.
+  const timestamp = (n) => (Number.isSafeInteger(n) && n > 0 && n <= 8640000000000000 ? n : 0);
+  function pilot(s) {
+    const d = s.director;
+    if (!d?.armed && !d?.busy) return null;
+    const f = s.flight;
+    const level = f?.view?.level;
+    let stage = 'watch';
+    if (d.busy) stage = 'assessing';
+    else if (f?.armed) stage = f.status === 'armed' ? 'input' : 'running';
+    else if (d.waiting) {
+      if (level === 'unknown' || f?.view?.unverified) stage = 'measurement';
+      else if (level === 'limited' || level === 'wait') stage = 'quota';
+      else stage = 'waiting';
     }
-    if (gap.blocked)
-      return result(2, '기준 막힘', 'criteria', '막힌 완료 기준과 남은 조건을 확인하세요.');
-    if (gap.stale)
-      return result(2, '근거 재확인', 'criteria', '기준을 확인한 뒤 작업 상태가 바뀌었습니다.');
-    if (s.director?.needsReview)
-      return result(2, '오토파일럿 확인', 'director', '프로젝트에서 제안과 판단 근거를 확인하세요.');
-    if (s.coach?.result?.decision === 'human')
-      return result(2, '판단 요청', 'monitor', 'AI가 직접 판단할 항목을 제시했습니다.');
+    return { stage, left: count(d.left, 10), until: timestamp(d.until) };
+  }
+  const pilotLabels = {
+    assessing: '판단 중',
+    watch: '변화 관찰',
+    waiting: '조건 대기',
+    quota: '한도 대기',
+    measurement: '사용률 대기',
+    input: '직접 요청 대기',
+    running: '턴 진행',
+  };
+  const pilotLabel = (stage) => (Object.hasOwn(pilotLabels, stage) ? pilotLabels[stage] : '');
+  // Navigation and status must point to the same actionable concern across the
+  // rail, return sheet, command palette, Alt+7 and Alt+8. Localize short labels
+  // only here. The owner always validates the live signal again on navigation.
+  function attention(s, run, f = facts(s), ids = signals(s, run, f)) {
+    const result = (rank, label, target, detail) => ({ rank, label, target, detail });
+    const id = ids[0];
+    if (id) {
+      const [level, title, detail, target] = catalog[id];
+      const label =
+        {
+          approval: '권한 확인',
+          wake: s.flight?.status === 'waking' ? '재개 확인' : '초기화 대기',
+          testError: f.issue,
+          stale: '기준 변경',
+          blocked: '적용 차단',
+          proposal: '변경안 검토',
+          decision: '변경안 판단',
+          criteria: '기준 막힘',
+          reviewFailed: '검토 오류',
+          human: '판단 요청',
+        }[id] || title;
+      const rank = id === 'approval' ? 0 : level === 'risk' || id === 'assignment' ? 1 : 2;
+      return result(rank, label, target, detail);
+    }
+    if (f.checking) return result(4, '검증 중', 'validation', '검증 진행 상황을 확인하세요.');
+    if (f.pilot)
+      return result(
+        4,
+        '개입 · ' + pilotLabel(f.pilot.stage),
+        'director',
+        '프로젝트의 개입 상태와 남은 승인 횟수를 확인하세요.'
+      );
+    const { review } = f;
+    if (run?.archived || run?.applied) run = null;
     if (
       s.helpers?.some((h) => h.status === 'running') ||
       run?.status === 'running' ||
@@ -117,6 +131,18 @@
       '자동 진행을 다시 켜기 전에 저장 상태를 점검하세요.',
       'flight',
     ],
+    directorMeter: [
+      'risk',
+      '사용률 확인',
+      '오토파일럿이 최신 사용률을 기다립니다. 보호 세션과 측정 상태를 확인하세요.',
+      'director',
+    ],
+    directorLimit: [
+      'risk',
+      '개입 한도 대기',
+      '추가 요청 없이 대기 중입니다. 구독 잔량과 승인 만료 시각을 확인하세요.',
+      'director',
+    ],
     quota: ['risk', '한도 주의', '구독 잔여량과 다음 요청에 필요한 여유를 확인하세요.', 'flight'],
     delegateFailure: ['risk', '위임 중단', '중단된 단계와 원인을 확인하세요.', 'board'],
     validation: ['risk', '테스트 실패', '실패한 테스트와 검증한 코드 범위를 대조하세요.', 'validation'],
@@ -153,7 +179,9 @@
     if (f.failed) hits.add('failed');
     if (s.flight?.status === 'error') hits.add('flightError');
     // A scheduled wait already has a recovery path. An actual limit takes priority.
-    if (f.quota && (!f.wake || s.flight.view.level === 'limited')) hits.add('quota');
+    if (f.pilot?.stage === 'measurement') hits.add('directorMeter');
+    else if (f.pilot?.stage === 'quota') hits.add('directorLimit');
+    else if (f.quota && (!f.wake || s.flight.view.level === 'limited')) hits.add('quota');
     else if (f.wake) hits.add('wake');
     if (f.tool) hits.add('tool');
     if (f.issue) {
@@ -185,6 +213,7 @@
     // A changing project name, delta or arrival order of signals must not reorder
     // ties. Keep the project list's stable order within each category.
     const projects = new Map();
+    const deadlines = new Map();
     for (const item of items) {
       if (
         typeof item?.id !== 'string' ||
@@ -192,7 +221,16 @@
         !Array.isArray(item.signals)
       )
         continue;
-      if (!projects.has(item.id)) projects.set(item.id, new Set());
+      if (!projects.has(item.id)) {
+        projects.set(item.id, new Set());
+        if (
+          item.provider === 'codex' &&
+          item.active &&
+          item.pulse?.phase === 'approval' &&
+          timestamp(item.permissionUntil)
+        )
+          deadlines.set(item.id, item.permissionUntil);
+      }
       const ids = projects.get(item.id);
       for (const id of item.signals)
         if (typeof id === 'string' && Object.hasOwn(catalog, id)) ids.add(id);
@@ -200,7 +238,15 @@
     const rows = [];
     for (const id of order) {
       const [level, title, detail, target] = catalog[id];
-      for (const [projectId, ids] of projects)
+      // Timed Codex requests expire even when the project is hidden. Untimed
+      // Claude requests retain their original order, as do equal deadlines.
+      const peers =
+        id === 'approval' && deadlines.size
+          ? [...projects].sort(
+              ([a], [b]) => (deadlines.get(a) ?? Infinity) - (deadlines.get(b) ?? Infinity)
+            )
+          : projects;
+      for (const [projectId, ids] of peers)
         if (ids.has(id)) rows.push({ projectId, id, level, title, detail, target });
     }
     return rows;
@@ -208,6 +254,7 @@
   function entry(id, s, run, away) {
     const f = facts(s);
     const ids = signals(s, run, f);
+    const activity = pulse(s, run, away);
     return {
       id,
       name: s.name,
@@ -216,19 +263,23 @@
       ...(['company', 'personal', 'unknown'].includes(s.routing?.kind)
         ? { actor: s.routing.kind }
         : {}),
-      ...attention(s, run, f),
+      ...attention(s, run, f, ids),
+      ...(f.approval && s.provider === 'codex' && timestamp(s.pendingPermissionUntil)
+        ? { permissionUntil: s.pendingPermissionUntil }
+        : {}),
+      ...(f.pilot ? { pilot: f.pilot } : {}),
       ...(ids.length ? { signals: ids } : {}),
-      pulse: pulse(s, run, away),
+      pulse: activity,
       count: s.tasks?.length || 0,
       active: !!s.active,
       briefing: s.coach?.status === 'working' || !!s.director?.busy,
-      delta: Number.isSafeInteger(away) ? Math.max(0, s.seq - away) : 0,
+      delta: Number.isSafeInteger(away) ? Math.max(0, s.seq - Math.max(away, s.read || 0)) : 0,
       reserved:
         count(s.remaining, 5) +
         count(s.coach?.remaining, 3) +
         Number(!!s.coach?.investigation) +
-        Math.max(count(s.flight?.remaining, 12), s.director?.armed ? count(s.director.left, 10) : 0) +
-        count(s.flight?.wakesLeft, 3),
+        Math.max(activity.remaining, s.director?.armed ? f.pilot.left : 0) +
+        activity.wakesLeft,
     };
   }
   const editTools = ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'];
@@ -286,6 +337,9 @@
       remaining: armed ? count(f.remaining, 12) : 0,
       wakesLeft: armed ? count(f.wakesLeft, 3) : 0,
       checking: s.checks?.[0]?.status === 'running',
+      ...(armed && ['parking', 'parked', 'cooldown'].includes(f.status) && timestamp(f.wakeAt)
+        ? { wakeAt: f.wakeAt }
+        : {}),
     };
   }
   function contribute(types, e) {
@@ -460,5 +514,17 @@
     }
     return { tasks };
   }
-  return { attention, signals, queue, entry, pulse, limit, changes, digest, modify, restore };
+  return {
+    attention,
+    signals,
+    queue,
+    entry,
+    pulse,
+    pilotLabel,
+    limit,
+    changes,
+    digest,
+    modify,
+    restore,
+  };
 });

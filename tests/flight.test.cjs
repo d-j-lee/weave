@@ -325,7 +325,9 @@ test('Gmail, a different company login or missing identity at reset prevent laun
     assert.equal(x.children.length, 1);
     assert.equal(x.desk.journal.data.policy.charges.length, 0);
     assert.equal(x.fl.point.wakes, 0);
-    assert.equal(x.fl.snapshot().point.session, x.id);
+    assert.equal(x.fl.point.session, x.id);
+    assert.equal(x.fl.snapshot().point, null);
+    assert.doesNotMatch(JSON.stringify(x.fl.snapshot()), /PRIVATE/);
   }
 });
 
@@ -732,5 +734,178 @@ test('temporary collaboration holds cannot park a live terminal, including durin
     assert(!x.fl.armed);
     assert(!x.children[0].killed);
     hold.release();
+  }
+});
+
+test('a pending confirmation is bound to the original PTY, generation, phase and scheduler', (t) => {
+  for (const transition of ['pty', 'generation', 'phase', 'helper', 'disabled', 'backwards']) {
+    const x = setup(t);
+    const original = x.desk.pty;
+    assert.throws(
+      () =>
+        x.fl.arm(plan, () => {
+          if (transition === 'pty') x.desk.pty = {};
+          if (transition === 'generation') x.desk.generation++;
+          if (transition === 'phase') x.desk.phase = 'busy';
+          if (transition === 'helper') x.desk.coach.arm = {};
+          if (transition === 'disabled') x.fl.enabled = false;
+          if (transition === 'backwards') x.advance(-1);
+          return true;
+        }),
+      /세션이 바뀌었습니다/
+    );
+    x.desk.pty = original;
+    x.desk.coach.arm = null;
+    assert(!x.fl.armed);
+    assert(!fs.existsSync(x.fl.file));
+    assert.equal(x.meter.spent, 0);
+  }
+});
+
+test('an expiring receipt, cancelled grant or peer limit during local debit cannot emit a follow-up', (t) => {
+  for (const transition of ['late', 'cancel', 'quota', 'listener']) {
+    const x = setup(t);
+    x.begin();
+    const consume = x.desk.consume.bind(x.desk);
+    x.desk.consume = (...args) => {
+      const ok = consume(...args);
+      if (transition === 'late') x.fl.clock = () => x.clock() + 600001;
+      if (transition === 'cancel') x.fl.cancel('사용자 중지');
+      if (transition === 'quota') x.meter.rateLimit(x.clock());
+      return ok;
+    };
+    if (transition === 'listener') {
+      const once = () => {
+        x.meter.listeners.delete(once);
+        x.meter.rateLimit(x.clock());
+      };
+      x.meter.listeners.add(once);
+    }
+    assert.equal(x.fire('Stop'), undefined);
+    assert.equal(x.meter.spent, Number(transition === 'listener'));
+    assert.equal(x.desk.journal.data.policy.charges.length, 1);
+    assert(!x.fl.armed);
+  }
+});
+
+test('a clock reversal or an expired slot behind a peer cannot keep a live wake', (t) => {
+  for (const transition of ['reversed', 'queue', 'during']) {
+    const x = low(t);
+    x.advance(8200);
+    const delay = x.fl.wakeAt - x.clock();
+    if (transition === 'reversed') x.advance(-8300);
+    else if (transition === 'queue') {
+      x.meter.waking = x.fl.wakeAt + 330000;
+      x.advance(delay + 300001);
+    } else {
+      const consume = x.desk.consume.bind(x.desk);
+      x.desk.consume = (...args) => {
+        const ok = consume(...args);
+        x.fl.clock = () => x.clock() + 300001;
+        return ok;
+      };
+      x.advance(delay);
+    }
+    assert(!x.fl.armed);
+    assert.equal(x.children.length, 1);
+    assert.equal(x.meter.spent, 0);
+    assert.equal(x.desk.journal.data.policy.charges.length, Number(transition === 'during'));
+  }
+});
+
+test('a queued hook or suspended write during the parking checkpoint preserves the terminal', (t) => {
+  for (const transition of ['queued', 'sleep']) {
+    const x = low(t);
+    x.fl.cipher = {
+      ...cipher,
+      encryptString(s) {
+        if (JSON.parse(s).status === 'parking') {
+          if (transition === 'queued')
+            fs.writeFileSync(
+              path.join(x.desk.inbox, Date.now() + '-' + crypto.randomUUID() + '.json'),
+              '{}'
+            );
+          else x.fl.clock = () => x.clock() + 1800000;
+        }
+        return cipher.encryptString(s);
+      },
+    };
+    x.advance(8200);
+    assert(!x.fl.armed);
+    assert(!x.children[0].killed);
+    assert.equal(x.desk.pty, x.children[0]);
+  }
+});
+
+test('switching logins of the same kind cannot reveal or overwrite the original checkpoint', async (t) => {
+  for (const scope of ['work', 'personal']) {
+    const x = await managed(t, scope);
+    const first = x.actor;
+    x.begin();
+    x.fl.cancel('PRIVATE note');
+    const saved = fs.readFileSync(x.fl.file);
+    x.actor = Object.freeze({ kind: first.kind });
+    await x.route.refresh();
+    x.desk.coreAuthority = x.route.pinClaude();
+    assert.doesNotMatch(JSON.stringify(x.desk.snapshot().flight), /PRIVATE/);
+    assert.throws(() => x.arm(), /로그인 계정/);
+    const { Flight } = require('../src/core/flight.cjs');
+    const second = new Flight(x.desk, x.meter, cipher, x.clock);
+    assert.equal(second.status, 'hold');
+    assert.equal(second.point, undefined);
+    assert.equal(second.config.direction, '');
+    second.dispose();
+    assert.deepEqual(fs.readFileSync(x.fl.file), saved);
+    x.actor = first;
+    await x.route.refresh();
+    const original = new Flight(x.desk, x.meter, cipher, x.clock);
+    assert.equal(original.snapshot().config.direction, plan.direction);
+    assert.equal(original.armed, false);
+    original.dispose();
+  }
+});
+
+test('the last project call permits precisely one Claude dispatch or reset probe', (t) => {
+  for (const wake of [true, false]) {
+    const x = setup(t);
+    x.desk.journal.set({ policy: { strict: false, limit: 1, charges: [] } });
+    x.begin();
+    if (wake) {
+      x.post('Meter', { rates: sample(x.clock(), 94) });
+      x.fire('Stop');
+      x.advance(8001);
+      x.advance(x.fl.wakeAt - x.clock());
+      assert.equal(x.children.length, 2);
+      assert.equal(x.children[1].args.at(-1), wakePrompt);
+      x.post('SessionStart');
+      x.fire('UserPromptSubmit');
+      x.post('Meter', { rates: sample(x.clock(), 2, 51) });
+    } else {
+      assert.equal(x.fire('Stop').decision, 'block');
+      x.fire('PostToolUse', { tool: 'Read' });
+    }
+    assert.equal(x.fire('Stop', { chain: !wake }), undefined);
+    assert.equal(x.desk.journal.data.policy.charges.length, 1);
+    assert.equal(x.meter.spent, 1);
+    assert(!x.fl.armed);
+  }
+});
+
+test('a suspended checkpoint write never replies to an expired request or stop ticket', (t) => {
+  for (const kind of ['UserPromptSubmit', 'Stop']) {
+    const x = setup(t);
+    if (kind === 'Stop') x.begin();
+    else x.arm();
+    x.fl.cipher = {
+      ...cipher,
+      encryptString(s) {
+        if (JSON.parse(s).status === 'active') x.fl.clock = () => x.clock() + 2100;
+        return cipher.encryptString(s);
+      },
+    };
+    assert.equal(x.fire(kind), undefined);
+    assert(!x.fl.armed);
+    assert.equal(x.meter.spent, Number(kind === 'Stop'));
+    assert.equal(x.desk.journal.data.policy.charges.length, Number(kind === 'Stop'));
   }
 });

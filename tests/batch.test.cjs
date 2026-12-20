@@ -93,6 +93,66 @@ test('a changed source between confirmation and apply cannot be overwritten', as
   assert(fs.readFileSync(target, 'utf8').endsWith('// outside'));
   assert(r.stale);
 });
+
+test('a late clean refresh cannot overwrite a newer stale result or an apply boundary', async (t) => {
+  const { make } = setup(t);
+  const b = make();
+  await b.launch(req, () => true);
+  const r = await waitFor(b);
+  const snapshot = b.snapshot.bind(b);
+  const first = Promise.withResolvers();
+  b.snapshot = () => first.promise;
+  const older = b.refresh(r.id);
+  b.snapshot = async () => ({ revision: 'different' });
+  assert.equal(await b.refresh(r.id), false);
+  first.resolve({ revision: r.revision });
+  assert.equal(await older, false);
+  assert.equal(r.stale, true);
+  const second = Promise.withResolvers();
+  b.snapshot = () => second.promise;
+  const beforeApply = b.refresh(r.id);
+  b.snapshot = snapshot;
+  assert(await b.integrate(r.id, false, () => true));
+  second.resolve({ revision: r.revision });
+  assert.equal(await beforeApply, false);
+  assert.equal(r.stale, false);
+  assert.equal(r.applied, true);
+  assert(await b.integrate(r.id, true, () => true));
+});
+
+test('a rejected candidate cannot become applicable by changing edit context or retrying after a different proposal', async (t) => {
+  const { make, target, content } = setup(t);
+  const heading = content.split('\n')[0];
+  let pass = 0;
+  const b = make(async (role) => {
+    if (role === 'plan') pass++;
+    const value = data(role, role === 'audit' && pass === 1 ? 'block' : 'clear');
+    if (role === 'audit') value.evidence = pass === 1 ? 'original veto' : 'new opinion';
+    if (role === 'build') {
+      if (pass === 2) value.edits[0].after = '  return check(key);';
+      if (pass > 2) {
+        value.edits[0].before = heading + '\n' + before;
+        value.edits[0].after = heading + '\n' + after;
+      }
+    }
+    return { data: value };
+  });
+  for (let i = 1; i <= 4; i++) {
+    await b.launch({ ...req, previous: b.run?.id }, () => true);
+    const r = await waitFor(b);
+    assert.equal(r.status, 'ready', r.error);
+    assert.equal(r.verdict, i === 2 ? 'clear' : 'block');
+    if (i > 2) {
+      assert.equal(r.unchanged, true);
+      assert.equal(r.blockedRound, 1);
+      assert.equal(r.blockedFinding.evidence, 'original veto');
+      assert.equal(r.nodes.audit.data.evidence, 'new opinion');
+      assert.equal(r.nodes.decide.data.verdict, 'clear');
+      await assert.rejects(b.integrate(r.id, false, () => true));
+    }
+  }
+  assert.equal(fs.readFileSync(target, 'utf8'), content);
+});
 test('reverse cannot overwrite an intervening user edit', async (t) => {
   const { target, make } = setup(t);
   const b = make();

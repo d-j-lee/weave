@@ -151,7 +151,7 @@ class Workspace {
       this.coach.since = this.journal.data.seq + 1;
     }
     this.meters.claude = meter;
-    if (this.provider === 'claude') this.bindProvider();
+    if (this.provider === 'claude' || reset) this.bindProvider();
     else {
       this.bindOtherQuota();
       this.director = new (require('./director-runtime.cjs').Director)(this);
@@ -203,7 +203,11 @@ class Workspace {
   // archive availability, the inactive provider and learning panels for peers.
   entry(id, away) {
     const f = this.flight;
-    const flight = { ...f.activity(), view: f.enabled ? f.view() : null };
+    const flight = {
+      ...f.activity(),
+      view: f.enabled || this.director.armed ? f.view() : null,
+      wakeAt: f.wakeAt,
+    };
     return work.entry(
       id,
       {
@@ -212,6 +216,9 @@ class Workspace {
         routing: this.routing?.snapshot(),
         phase: this.phase,
         problem: this.problem,
+        // Only the absolute deadline leaves this view. The permission ticket
+        // and the requested operation never travel in the project roster.
+        pendingPermissionUntil: this.provider === 'codex' ? this.pty?.pendingPermissionUntil : null,
         active: !!this.pty,
         seen: this.seen,
         observerMuted: this.observerMuted,
@@ -223,6 +230,8 @@ class Workspace {
           busy: this.director.busy,
           needsReview: !!this.director.needsReview && this.director.store.available,
           armed: this.director.armed,
+          waiting: !!this.director.grant?.waiting,
+          until: this.director.grant?.until || 0,
           left: this.director.grant?.left || 0,
         },
       },

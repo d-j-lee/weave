@@ -12,7 +12,7 @@ const { directorOptions, deadline } = require('./director-launch.cjs');
 const History = require('./flight-history.cjs');
 const hour = 3600000;
 const probeTimeout = 120000;
-const accountHold = 'Claude 로그인 계정과 업무 범위를 다시 확인하세요. 자동 진행을 중지했습니다.';
+const accountHold = '로그인 계정과 업무 범위를 다시 확인하세요. 자동 진행을 중지했습니다.';
 const wakePrompt =
   'Weave 재개 확인입니다. 도구를 호출하거나 파일을 변경하지 말고, 직전의 미완료 단계와 다음 확인 항목만 두 줄로 답하세요.';
 const directive =
@@ -49,7 +49,7 @@ class Flight {
     this.ws = ws;
     this.clock = clock;
     this.cipher = cipher;
-    this.file = ws.journal.file + (ws.provider === 'codex' ? '.codex.flight' : '.flight');
+    Object.assign(this, History.location(ws));
     this.meter = meter || new Meter();
     this.config = R.defaults();
     this.status = 'off';
@@ -65,11 +65,28 @@ class Flight {
     };
     this.meter.listeners.add(this.changed);
     try {
-      if (fs.existsSync(this.file)) {
-        check(cipher?.isEncryptionAvailable() && fs.statSync(this.file).size < 32768);
+      const stat = fs.lstatSync(this.file, { throwIfNoEntry: false });
+      if (!stat && this.scope && fs.existsSync(this.legacy)) {
+        this.status = 'hold';
+        this.note = '이전 진행 지점은 계정 범위를 확인할 수 없어 보존만 합니다. 새 방향을 입력하세요.';
+      }
+      if (stat && !History.accountMatches(ws, this.scope)) {
+        this.status = 'hold';
+        this.note = '기존 진행 지점의 로그인 계정을 확인하세요.';
+        return;
+      }
+      if (stat) {
+        check(
+          cipher?.isEncryptionAvailable() &&
+            stat.isFile() &&
+            stat.nlink === 1 &&
+            stat.size > 0 &&
+            stat.size < 32768
+        );
         const p = JSON.parse(cipher.decryptString(fs.readFileSync(this.file)));
         check(
-          uuid(p.session) &&
+          (this.scope ? p.scope === this.scope : !p.scope) &&
+            uuid(p.session) &&
             Number.isSafeInteger(p.time) &&
             typeof p.note === 'string' &&
             typeof p.goal === 'string'
@@ -78,13 +95,15 @@ class Flight {
           p.directed === true
             ? directorOptions({ ...p.config, direction: 'Weave' }).config
             : R.options(p.config);
-        const { history, ...point } = p;
+        const { history, scope, ...point } = p;
+        check(History.accountMatches(ws, this.scope, true));
         this.history = History.restore(history);
-        this.point = point;
+        this.point = { ...point, config: this.config };
         this.note = '저장한 진행 지점 · 재시작 후 자동 실행은 해제됩니다.';
         this.status = 'saved';
       }
     } catch {
+      this.blocked = true;
       this.status = 'error';
       this.note = '이어가기 기록을 해독할 수 없습니다. 자동 진행을 중지했습니다.';
     }
@@ -127,15 +146,28 @@ class Flight {
       wakesLeft: this.grant && this.config.wake ? this.config.cycles - this.grant.wakes : 0,
     };
   }
+  canShowCheckpoint() {
+    const { routing, provider, account } = this.ws;
+    if (this.scope !== History.scope(this.ws) || routing?.broken) return false;
+    if (!routing) return true;
+    if (provider === 'codex')
+      return routing.settings.scope === 'personal' && account?.state === 'connected';
+    return (
+      routing.privateClaude &&
+      routing.settings.scope !== 'unset' &&
+      History.accountMatches(this.ws, this.scope)
+    );
+  }
   snapshot() {
-    const x = this.point,
+    const allowed = this.canShowCheckpoint();
+    const x = allowed ? this.point : null,
       g = this.grant;
     const same =
       x && x.session === this.ws.journal.data.session && x.goal === this.ws.journal.data.goal;
     return {
       ...this.activity(),
-      note: this.note,
-      config: this.config,
+      note: allowed ? this.note : '',
+      config: allowed ? this.config : R.defaults(),
       until: this.grant?.until || 0,
       wakeAt: this.wakeAt,
       view: this.view(),
@@ -178,18 +210,35 @@ class Flight {
       criteria: C.summary(w.journal.data).text,
       check: O.summary(w.journal.data.checks?.[0]),
     };
+    let temporary;
     try {
-      check(this.cipher?.isEncryptionAvailable());
+      check(!this.blocked && this.scope === History.scope(w) && this.cipher?.isEncryptionAvailable());
       // Only transitions append evidence. Frequent tool saves reuse these records.
       const history = kind
         ? History.append(kind === 'arm' ? [] : this.history, point, kind, view || this.view(), reason)
         : this.history;
-      const bytes = this.cipher.encryptString(JSON.stringify({ ...point, history }));
-      fs.writeFileSync(this.file + '.tmp', bytes, { mode: 0o600 });
-      fs.renameSync(this.file + '.tmp', this.file);
+      const bytes = this.cipher.encryptString(
+        JSON.stringify({ ...point, history, ...(this.scope ? { scope: this.scope } : {}) })
+      );
+      check(Buffer.isBuffer(bytes) && bytes.length > 0 && bytes.length < 32768);
+      const tmp = this.file + '.' + crypto.randomBytes(8).toString('hex') + '.tmp';
+      const fd = fs.openSync(tmp, 'wx', 0o600);
+      temporary = tmp;
+      try {
+        fs.writeFileSync(fd, bytes);
+      } finally {
+        fs.closeSync(fd);
+      }
+      fs.renameSync(tmp, this.file);
+      if (kind === 'arm') History.accountMatches(w, this.scope, true);
       this.point = point;
       this.history = history;
     } catch {
+      if (temporary) {
+        try {
+          fs.rmSync(temporary, { force: true });
+        } catch {}
+      }
       this.grant = null;
       this.signal();
       this.status = 'error';
@@ -200,7 +249,8 @@ class Flight {
   }
   forget() {
     this.cancel('기록 삭제');
-    for (const p of [this.file, this.file + '.tmp']) fs.rmSync(p, { force: true });
+    History.forget(this.ws);
+    this.blocked = false;
     this.point = null;
     this.history = [];
     this.status = 'off';
@@ -235,28 +285,61 @@ class Flight {
     }
   }
   reserveTurn(kind) {
-    const now = this.clock(),
+    const g = this.grant,
+      now = this.clock(),
       reserve = this.config.reserve,
       learned = this.forecast();
-    const view = this.meter.view(reserve, now, learned);
-    if (!view.actions.some((a) => a.kind === kind && a.ok) || !this.ws.consume('turn')) return false;
-    this.meter.take(kind, reserve, now, learned);
-    return true;
+    const fits = (at) =>
+      this.meter.view(reserve, at, learned).actions.some((a) => a.kind === kind && a.ok);
+    if (
+      !g ||
+      now < g.since ||
+      now >= g.until ||
+      !this.currentAccount() ||
+      !fits(now) ||
+      !this.ws.consume('turn')
+    )
+      return false;
+    // A local debit writes to disk, then notifies the workspace. Recheck time,
+    // ownership and quota after that boundary. A cancelled debit stays counted.
+    const at = this.clock();
+    if (
+      this.grant !== g ||
+      at < now ||
+      at >= g.until ||
+      this.ws.disposed ||
+      !this.currentAccount() ||
+      !fits(at)
+    )
+      return false;
+    this.meter.take(kind, reserve, at, learned);
+    const after = this.view();
+    return (
+      this.grant === g &&
+      this.currentAccount() &&
+      !this.ws.disposed &&
+      this.clock() < g.until &&
+      !this.meter.limited &&
+      !after.unverified &&
+      after.rows.every((r) => r.status === 'fresh' && r.left > after.reserve)
+    );
   }
   currentAccount() {
     const grant = this.grant;
-    if (!grant?.authority) return true;
     try {
-      this.ws.routing.assert(grant.authority);
+      if (this.ws.provider === 'codex') this.ws.routing?.assertDirect();
+      if (grant?.authority) this.ws.routing.assert(grant.authority);
       return true;
     } catch {
       return false;
     }
   }
-  eligibility() {
+  eligibility(paid = false) {
     const w = this.ws,
       d = w.journal.data;
     if (!this.currentAccount()) return accountHold;
+    if (this.grant && this.clock() < this.grant.since)
+      return '시스템 시각이 승인 이전으로 바뀌었습니다. 시간을 확인하세요.';
     if (
       this.grant &&
       (this.grant.id !== d.session || this.grant.goal !== d.goal || this.grant.until <= this.clock())
@@ -278,18 +361,34 @@ class Flight {
       return '관찰 전용 지시를 확인하세요.';
     // The launch has already paid for the first hook, possibly the last
     // available turn. No later hook inherits this allowance.
-    if (!this.grant?.initial && !O.budget(d, this.clock()).left)
+    if (!paid && !this.grant?.initial && !O.budget(d, this.clock()).left)
       return '프로젝트 자동 호출 한도를 소진했습니다.';
     return O.hold(d) || C.summary(d).hold;
   }
   // An initial prompt uses the first approved turn. Attaching to an existing
   // operator turn starts with the full allowance for later Stop responses.
   prepareGrant({ authority, id, goal, until, guide, initial, attached = false }) {
+    if (!this.scope && this.ws.routing && !this.point) {
+      // A session may acquire a profile after its workspace was first opened.
+      // An existing bound file must be loaded and validated before any write.
+      const next = History.location(this.ws);
+      check(!fs.existsSync(next.file), '계정 설정을 다시 열어 진행 지점을 확인하세요.');
+      Object.assign(this, next);
+    }
+    check(
+      !this.blocked && this.scope === History.scope(this.ws),
+      '진행 지점의 계정 범위와 기록을 확인하세요.'
+    );
+    check(
+      History.accountMatches(this.ws, this.scope),
+      '기존 진행 지점의 로그인 계정이나 설정 폴더를 확인하세요.'
+    );
     this.wakeAt = 0;
     this.grant = {
       authority,
       id,
       goal,
+      since: this.clock(),
       until,
       ...(guide ? { directed: true, guide, owner: this.ws.director?.grant } : {}),
       ...(initial ? { initial, finish: this.config.max === 1 } : {}),
@@ -340,11 +439,33 @@ class Flight {
       check(!reason, reason);
       const view = this.view();
       check(['short', 'normal'].includes(view.level), view.why);
-      if (!confirm(guide || config, view, d.goal)) {
+      const { pty, generation, phase, provider } = w;
+      const { session, goal } = d;
+      const opened = this.clock();
+      if (confirm(guide || config, view, goal) !== true) {
         this.config = saved;
         return false;
       }
-      check(w.journal.data === d && w.pty && !w.disposed && !w.closing, '세션이 바뀌었습니다.');
+      check(
+        w.journal.data === d &&
+          d.goal === goal &&
+          d.session === session &&
+          w.pty === pty &&
+          w.provider === provider &&
+          w.generation === generation &&
+          w.phase === phase &&
+          w.seen &&
+          this.enabled &&
+          !this.armed &&
+          !w.disposed &&
+          !w.closing &&
+          !w.coach.arm &&
+          !w.auto.armed &&
+          this.clock() >= opened &&
+          (provider !== 'codex' || !pty.busy) &&
+          (!requiresPin || w.coreAuthority === authority),
+        '세션이 바뀌었습니다.'
+      );
       // A modal may remain open through sleep or a window reset. Never activate
       // a plan on the strength of the pre-dialog measurement alone.
       const current = this.view();
@@ -477,7 +598,9 @@ class Flight {
       if (initial) delete g.initial;
       g.started = true;
       g.turnAt = this.clock();
-      g.progress = true;
+      // The director supplied this prompt. Wait for a tool event before
+      // spending another call. Manual session prompts retain their semantics.
+      g.progress = !g.directed;
       const guide = g.guide || this.config;
       if (guide.investigate) g.finish = true;
       const short = !initial && v.level !== 'normal';
@@ -487,6 +610,16 @@ class Flight {
         'start',
         v
       );
+      if (this.grant !== g) return;
+      if (
+        !this.valid(e) ||
+        this.eligibility(!!initial) ||
+        (initial && this.clock() >= initial.expires) ||
+        (g.owner && !w.director?.valid?.(g.owner)) ||
+        w.closing ||
+        !w.pty
+      )
+        return this.cancel('첫 요청 확인 기한이나 세션 상태가 달라졌습니다.', 'timing');
       return {
         hookSpecificOutput: {
           hookEventName: 'UserPromptSubmit',
@@ -623,14 +756,12 @@ class Flight {
         decision.text = g.guide.direction + '\n' + investigate;
       }
     }
-    if (!this.reserveTurn(decision.kind)) return this.cancel('한도 소진 또는 저장 실패', 'eligibility');
+    const reserved = this.reserveTurn(decision.kind);
     // Charging notifies every meter listener synchronously. Losing the
     // relay or the operator's grant during notification must win over Stop.
     if (this.grant !== g) return;
-    if (
-      g.directed &&
-      (!this.valid(e) || this.clock() >= g.until || (g.owner && !w.director?.valid?.(g.owner)))
-    )
+    if (!reserved) return this.cancel('한도 소진 또는 저장 실패', 'eligibility');
+    if (!this.valid(e) || this.eligibility(true) || (g.owner && !w.director?.valid?.(g.owner)))
       return this.cancel('한도 예약 중 오토파일럿 승인이 달라졌습니다.', 'eligibility');
     // Distinguish initiating the wake check from choosing a real follow-up.
     const kind = g.probe
@@ -656,6 +787,9 @@ class Flight {
       kind,
       v
     );
+    if (this.grant !== g) return;
+    if (!this.valid(e) || this.eligibility(true) || !w.pty || w.closing)
+      return this.cancel('응답 기한이나 세션 상태가 달라졌습니다.', 'timing');
     g.reduced = decision.kind === 'short' && !g.handled;
     if (decision.kind === 'short' && (!this.config.wake || g.wakes >= this.config.cycles || g.handled))
       g.finish = true;
@@ -685,6 +819,7 @@ class Flight {
     this.signal();
     if (!this.armed) return;
     if (!this.currentAccount()) return this.cancel(accountHold, 'session');
+    if (now < g.since) return this.cancel('승인 이후 시스템 시각이 바뀌었습니다.', 'timing');
     if (now >= g.until || w.disposed) return this.cancel('승인 기간이 끝났습니다.', 'timing');
     if (g.initial && now >= g.initial.expires)
       return this.cancel('첫 요청 확인 시간 초과 · 직접 확인하세요.', 'timing');
@@ -710,9 +845,26 @@ class Flight {
         view.rows.some((x) => x.status !== 'fresh' || x.held)
       )
         return this.cancel(reason || '대기 조건이 달라졌습니다.', 'eligibility');
+      const target = w.pty;
       this.save('parking', '세션 연결 정리 중', 'parking');
-      w.pty.kill();
+      const at = this.clock();
+      if (this.grant !== g) return;
+      if (
+        w.pty !== target ||
+        w.closing ||
+        w.phase !== 'ready' ||
+        at < now ||
+        at - g.parkAt > 15000 ||
+        at >= this.wakeAt ||
+        this.eligibility() ||
+        (w.provider !== 'codex' &&
+          (!w.inbox || fs.readdirSync(w.inbox).some((n) => n.endsWith('.json'))))
+      )
+        return this.cancel('세션을 닫기 전 대기 조건이 바뀌었습니다.', 'activity');
+      target.kill();
     } else if (this.status === 'parked' && now >= this.wakeAt) {
+      if (now - this.wakeAt > 5 * 60000)
+        return this.cancel('예약 시각 경과 · 직접 복귀하세요.', 'timing');
       if (this.meter.waking > now) return;
       if (g.authority) return (g.rechecking ??= this.#verifyWake(g));
       this.#wake(g);
@@ -748,16 +900,39 @@ class Flight {
     const v = this.view();
     // wake already applies the short estimate and peak to every non-expired window.
     if (v.wake > now) return this.cancel('다른 한도의 안전 여유가 부족합니다.', 'quota');
-    if (v.unverified || v.rows.some((x) => x.status === 'unknown'))
+    if (
+      now < this.meter.lastDebitAt ||
+      v.unverified ||
+      v.rows.some((x) => x.status === 'unknown' || x.at > now)
+    )
       return this.cancel('다른 한도 확인이 필요합니다.', 'freshness');
     // Claude starts with the prompt. Codex validates the resumed thread and
     // account asynchronously and charges only when ready to send the probe.
     if (w.provider !== 'codex') {
       if (!w.consume('turn')) return this.cancel('프로젝트 한도 소진', 'exhausted');
-      // Reserve before launching Claude. An elapsed period still needs fresh
-      // usage before any follow-up, even when the CLI fails to report it.
-      this.meter.reserveProbe(now);
+      // A delayed journal write or another workspace changing the shared meter
+      // must not authorize an old wake. Do not bill the last project call twice.
       if (this.grant !== g) return;
+      const at = this.clock();
+      const current = this.view();
+      if (
+        at < now ||
+        at - this.wakeAt > 5 * 60000 ||
+        this.eligibility(true) ||
+        w.pty ||
+        this.meter.limited ||
+        this.meter.waking > at ||
+        current.wake > at ||
+        current.unverified ||
+        current.rows.some((x) => x.status === 'unknown' || x.at > at)
+      )
+        return this.cancel('복귀 준비 중 시각이나 구독 상태가 달라졌습니다.', 'eligibility');
+      // Publish the cooldown before notifying other projects of the charge.
+      this.meter.waking = at + 60000;
+      this.meter.reserveProbe(at);
+      if (this.grant !== g) return;
+      if (this.meter.limited || this.eligibility(true) || w.pty)
+        return this.cancel('복귀 요청 전 승인 또는 한도 조건이 바뀌었습니다.', 'eligibility');
     }
     // One explicitly approved reconciliation prompt, never an assumed full allowance.
     g.wakes++;
@@ -765,10 +940,21 @@ class Flight {
     g.refreshed = false;
     g.warned = null;
     g.probe = false;
-    g.probeAt = now;
+    g.probeAt = this.clock();
+    const scheduled = this.wakeAt;
     this.wakeAt = 0;
-    this.meter.waking = now + 60000;
+    this.meter.waking = g.probeAt + 60000;
     this.save('waking', '기존 세션에서 재개 확인 · 새 사용률 대기', 'probe', v);
+    const launchTime = this.clock();
+    if (
+      this.grant !== g ||
+      launchTime < now ||
+      launchTime - scheduled > 5 * 60000 ||
+      this.meter.limited ||
+      this.eligibility(w.provider !== 'codex') ||
+      w.pty
+    )
+      return this.cancel('예약 시각 또는 복귀 조건이 달라졌습니다.', 'timing');
     w.start({ ...this.startOptions, resume: true }, wakePrompt, g.authority);
     this.signal();
   }

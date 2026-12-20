@@ -251,7 +251,12 @@
     return t('연결됨', 'Connected');
   }
 
-  function guard(f, t) {
+  function guard(f, d, t) {
+    // Only scheduling facts are shareable. The private policy, advice and
+    // decision trace never participate in this projection.
+    if (d?.interruption) return t('이전 위임 중단', 'Previous delegation interrupted');
+    if (d?.busy === true) return t('프로젝트 판단 중', 'Project assessment in progress');
+    if (d?.armed === true && !f?.armed) return t('프로젝트 위임 중', 'Project delegation active');
     if (f?.armed === false) return t('자동 진행 예약 없음', 'No automatic continuation scheduled');
     if (f?.armed !== true) return '';
     if (['cooldown', 'parking', 'parked'].includes(f.status))
@@ -280,13 +285,15 @@
       check = verification(s, t);
     const provider = s.provider === 'claude' ? 'Claude Code' : s.provider === 'codex' ? 'Codex' : '';
     const issue = s.phase === 'failed' || !!s.problem;
-    const approval = s.active === true && s.phase === 'approval';
+    const approval = s.active === true && (s.phase === 'approval' || s.pendingPermission === true);
     const session = approval
       ? t('권한 확인 대기', 'Awaiting permission review')
       : issue
         ? t('세션 점검 필요', 'Session needs attention')
         : phase(s, t);
-    const quota = s.flight?.enabled === true && ['limited', 'wait'].includes(s.flight.view?.level);
+    const quota =
+      (s.flight?.enabled === true || s.director?.armed === true) &&
+      ['limited', 'wait'].includes(s.flight?.view?.level);
     const review = delegation(run, t);
     let next;
     if (approval)
@@ -299,12 +306,22 @@
         '세션 연결과 마지막 오류를 점검하세요.',
         'Check the session connection and the latest error.'
       );
+    else if (s.director?.interruption)
+      next = t(
+        '중복 실행을 피하려면 중단 시점의 결과와 현재 파일을 대조하세요.',
+        'Compare the last recorded outcome with the current files before repeating any work.'
+      );
     else if (quota)
       next = t(
         '구독 여유와 진행 지점을 확인하세요.',
         'Check the remaining subscription allowance and the saved checkpoint.'
       );
     else if (review.next) next = review.next;
+    else if (s.director?.needsReview === true)
+      next = t(
+        '최근 개입 결과와 남은 완료 기준을 확인하세요.',
+        'Review the last intervention and the remaining acceptance criteria.'
+      );
     else if (criteria.next && !s.checks?.length) next = criteria.next;
     else
       next =
@@ -317,7 +334,12 @@
     };
     add(
       t('핵심 세션', 'Primary session'),
-      parts(provider, session, guard(s.flight, t), quota && t('한도 확인 필요', 'Check usage limits'))
+      parts(
+        provider,
+        session,
+        guard(s.flight, s.director, t),
+        quota && t('한도 확인 필요', 'Check usage limits')
+      )
     );
     add(t('마지막 확인 이후', 'Since the last review'), activity(s, t));
     add(t('완료 기준', 'Acceptance criteria'), criteria.text);

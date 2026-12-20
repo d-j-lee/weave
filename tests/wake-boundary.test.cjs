@@ -193,3 +193,74 @@ test('an unreported Claude probe cannot remain pending beyond a genuine later pe
   m.sample(claude(3, 4, later + 300 * minute, later + 400 * minute), later);
   assert.deepEqual(m.pending, [0, 1]);
 });
+
+test('delayed Claude measurements cannot pay for a newer project’s turn', () => {
+  const m = new Meter();
+  m.sample(claude(68, 50), start);
+  m.take('normal', 15, start + 50);
+  m.sample(claude(74, 51), start + 20);
+  const view = m.view(15, start + 60);
+  assert.deepEqual(m.pending, [8, 2]);
+  assert.deepEqual(
+    view.rows.map((x) => x.left),
+    [18, 47]
+  );
+  assert.equal(view.level, 'wait');
+  assert.throws(() => m.take('short', 15, start + 70));
+  m.sample(claude(74, 51), start + 80);
+  assert.deepEqual(m.pending, [8, 2]);
+  m.sample(claude(76, 53), start + 90);
+  assert.deepEqual(m.pending, [6, 0]);
+});
+
+test('a delayed increase credits the older debit only, even after an intervening sparse update', () => {
+  for (const partial of [true, false]) {
+    const { read, meter } = setup();
+    read(start, primary(), secondary());
+    meter.take('delegate', 15, start + 10);
+    meter.take('normal', 15, start + 30);
+    const raw = {
+      five_hour: { ...claude(29, 33).five_hour, minutes: 300 },
+      seven_day: { ...claude(29, 33).seven_day, minutes: 10080 },
+    };
+    meter.sample(raw, start + 20, { partial });
+    assert.deepEqual(meter.pending, partial ? [12, 3] : [8, 2]);
+    read(start + 40, primary(29), secondary(33));
+    assert.deepEqual(meter.pending, [8, 2]);
+    read(start + 50, primary(32), secondary(34));
+    assert.deepEqual(meter.pending, [5, 1]);
+  }
+});
+
+test('clock rollback denies newer reservations without throwing away older estimates', () => {
+  const m = new Meter();
+  m.sample(claude(10, 10), start);
+  m.take('coach', 15, start + 10);
+  const reversed = start + 5;
+  assert.equal(m.view(15, reversed).level, 'unknown');
+  assert.throws(() => m.take('normal', 15, reversed));
+  assert.throws(() => m.reserveProbe(reversed));
+  assert.deepEqual(m.pending, [1, 0.25]);
+  assert.equal(m.view(15, start + 11).level, 'normal');
+  assert.equal(m.sample(claude(1, 2), Number.NaN), false);
+  assert.deepEqual(m.pending, [1, 0.25]);
+});
+
+test('one thousand provisional matches leave a bounded receipt queue and clean rollover', () => {
+  const m = new Meter();
+  m.sample(claude(0, 1), start);
+  // Even if an untrusted sequence of tiny adjustments arrives between dispatches,
+  // each timestamp can be matched at most once.
+  for (let i = 1; i <= 40; ++i) {
+    m.take('coach', 15, start + i);
+    for (let j = 1; j <= 25; ++j) m.sample(claude(i - 1 + j / 25, 1), start + i, { partial: true });
+  }
+  assert.deepEqual(m.pending, [40, 10]);
+  m.sample(claude(40, 1), start + 41);
+  assert.equal(m.pending[0], 0);
+  assert.deepEqual(m.unmatched[0], []);
+  const next = start + 600 * minute;
+  m.sample(claude(5, 2, next + minute, next + minute), next);
+  assert.deepEqual(m.pending, [0, 0]);
+  assert.deepEqual(m.unmatched, [[], []]);
+});

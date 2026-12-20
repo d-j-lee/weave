@@ -20,11 +20,41 @@
   }) {
     const stale = '판단 시점의 상태가 바뀌었습니다. 최신 브리핑을 확인하세요.';
     const storage = '오토파일럿 기록을 저장할 수 없어 자동 개입을 해제했습니다.';
+    const expired = '위임 시간이 끝났습니다.';
     const hour = 3600000;
-    const bounded = (s, max = 900) =>
-      String(s || '')
-        .replace(/[\x00-\x08\x0b-\x0c\x0e-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, ' ')
-        .slice(0, max);
+    const lastPhase = {
+      waiting: '다음 판단을 기다리던 위임의 종료 기록이 없습니다.',
+      advising: '요청한 브리핑의 결과가 기록되지 않았습니다.',
+      starting: '첫 요청을 예약한 뒤 세션의 시작 여부를 확인하지 못했습니다.',
+      attached: '연결했던 세션에서 다음 요청을 확인하기 전에 기록이 끊겼습니다.',
+      turn: '진행 중이던 턴의 종료 기록이 없습니다.',
+    };
+    function reviewPoint({ stage, used, limit }) {
+      const reason = lastPhase[stage];
+      const next = ['turn', 'starting'].includes(stage)
+        ? '중복 실행을 피하려면 변경 파일과 최근 검증 결과를 대조한 뒤 다시 위임하세요.'
+        : '마지막 판단과 구독 여유를 확인한 뒤 필요하면 다시 위임하세요.';
+      return {
+        action: 'ask',
+        label: '중단 지점 확인',
+        reason,
+        next,
+        impact: stage === 'starting' || stage === 'turn' ? 'high' : 'medium',
+        auto: false,
+        consensus: true,
+        evidence: ['중단 전 차감 기록 ' + used + '/' + limit + '회 · 실제 처리 여부는 미확인'],
+      };
+    }
+    function bounded(s, max = 900) {
+      // Errors and earlier project facts can come from outside the policy
+      // form. Screen before truncation, so trimming cannot split a credential.
+      const value = String(s || '').replace(
+        /[\p{Bidi_Control}\x00-\x08\x0b-\x0c\x0e-\x1f\x7f-\x9f]/gu,
+        ' '
+      );
+      if (hasCredential(value)) return '인증 정보가 포함될 수 있어 내용을 생략했습니다.';
+      return value.slice(0, max).toWellFormed();
+    }
     function goalText(s) {
       const goal = text(s, 300).replace(/[\r\n\t]+/g, ' ');
       check(
@@ -54,16 +84,37 @@
         this.policy = D.options();
         this.history = [];
         this.note = '';
+        this.interruption = null;
         this.revision = randomInt(1, 2 ** 40);
         try {
           const saved = this.store.load();
           if (saved) {
             this.policy = D.options(saved);
             this.history = saved.history;
-            this.note = '방향과 판단 기록을 복원했습니다. 자동 개입은 해제 상태입니다.';
+            this.interruption = saved.inflight || saved.interruption || null;
+            this.needsReview = !!(this.interruption || saved.needsReview);
+            this.note = this.interruption
+              ? '이전 위임을 해제했습니다. 자동으로 재실행하지 않습니다.'
+              : saved.needsReview
+                ? saved.history[0]?.outcome || '마지막 판단을 확인하세요.'
+                : '방향과 판단 기록을 복원했습니다. 자동 개입은 해제 상태입니다.';
+            // A missing end marker has no known cause. Append one receipt on
+            // reopening, then keep the notice until the operator responds.
+            if (saved.inflight) {
+              const point = reviewPoint(saved.inflight);
+              this.record(
+                'pilot',
+                point.label,
+                point.reason,
+                this.note,
+                { ...point, current: '프로젝트 다시 열기', remaining: point.next },
+                { goal: saved.history[0]?.goal || '' }
+              );
+            }
           }
-        } catch (e) {
-          this.note = e.message;
+        } catch {
+          this.store.blocked = true;
+          this.note = '오토파일럿 기록을 복원하지 못했습니다. 기존 기록을 보존합니다.';
         }
       }
       get armed() {
@@ -112,6 +163,10 @@
           now: this.now,
         });
         if (d.proposedGoal === s.goal || this.dismissed === d.proposedGoal) d.proposedGoal = '';
+        if (this.interruption && !this.armed && !d.consensus) {
+          const point = reviewPoint(this.interruption);
+          return { ...d, ...point, evidence: [...point.evidence, ...d.evidence] };
+        }
         if (
           d.proposedGoal &&
           advice &&
@@ -137,6 +192,10 @@
             revision: this.revision,
             armed: false,
             busy: false,
+            waiting: false,
+            attached: false,
+            limit: 0,
+            interruption: null,
             left: 0,
             until: 0,
             history: [],
@@ -144,12 +203,20 @@
             enabled: false,
             advice: false,
             decision: D.evaluate(s, D.options(), { run: this.w.batch.run }),
-            note: this.store.blocked ? this.note : '업무 범위와 로컬 암호화 상태를 확인하세요.',
+            note: this.store.accountHold
+              ? '이전 기록을 보호하고 있습니다. 구독과 사용량에서 원래 Claude 로그인과 설정 폴더를 확인하세요.'
+              : this.store.blocked
+                ? this.note
+                : '업무 범위와 로컬 암호화 상태를 확인하세요.',
           };
         return {
           ...this.policy,
           revision: this.revision,
           armed: !!g,
+          waiting: !!g?.waiting,
+          attached: !!g?.attached,
+          limit: g?.limit || 0,
+          interruption: this.interruption && { ...this.interruption },
           needsReview: !!this.needsReview,
           busy: this.busy,
           until: g?.until || 0,
@@ -163,11 +230,16 @@
         };
       }
       clear() {
-        this.job?.abort();
+        const job = this.job;
+        const grant = this.grant;
+        this.pendingApproval = null;
         this.job = null;
         this.grant = null;
         this.turn = null;
-        if (this.w.flight.grant?.directed) this.w.flight.cancel('프로젝트 위임 해제');
+        job?.abort();
+        const flight = this.w.flight.grant;
+        if (grant && flight?.directed && (!flight.owner || flight.owner === grant))
+          this.w.flight.cancel('프로젝트 위임 해제');
       }
       record(
         actor,
@@ -175,7 +247,7 @@
         reason,
         outcome,
         d = this.decision(this.facts()),
-        goal = this.w.journal.data.goal
+        { goal = this.w.journal.data.goal, resolve = false, final = false } = {}
       ) {
         const item = {
           at: this.now,
@@ -190,22 +262,43 @@
         };
         const history = [item, ...this.history].slice(0, 80);
         const revision = this.revision + 1;
+        const g = this.grant;
+        const interruption = g || resolve ? null : this.interruption;
+        const needsReview =
+          !!interruption ||
+          (actor === 'pilot' &&
+            !!(
+              d.proposedGoal ||
+              d.consensus ||
+              d.action === 'complete' ||
+              choice === '자동 개입 종료'
+            ));
         try {
-          this.store.save({ ...this.policy, history, revision });
+          this.store.save({
+            ...this.policy,
+            history,
+            revision,
+            ...(needsReview ? { needsReview } : {}),
+            ...(interruption ? { interruption } : {}),
+            ...(g && !final
+              ? { inflight: { stage: g.stage, at: item.at, used: g.limit - g.left, limit: g.limit } }
+              : {}),
+          });
         } catch {
           this.clear();
           this.note = storage;
+          this.needsReview = true;
           return false;
         }
-        this.needsReview =
-          actor === 'pilot' &&
-          !!(d.proposedGoal || d.consensus || d.action === 'complete' || choice === '자동 개입 종료');
+        this.needsReview = needsReview;
+        this.interruption = interruption;
         this.history = history;
         this.revision = revision;
         this.note = item.outcome;
         return true;
       }
       cancel(reason, actor = 'user') {
+        this.pendingApproval = null;
         if (!this.active) return;
         const d = this.decision(this.facts());
         this.clear();
@@ -241,7 +334,13 @@
         const previousReview = this.needsReview;
         const oldGoal = this.w.journal.data.goal;
         this.clear();
-        const previous = { ...before, history: this.history, revision: this.revision };
+        const previous = {
+          ...before,
+          history: this.history,
+          revision: this.revision,
+          ...(this.interruption ? { interruption: this.interruption } : {}),
+          ...(previousReview ? { needsReview: true } : {}),
+        };
         const facts = this.facts();
         this.policy = policy;
         this.advice = null;
@@ -257,8 +356,8 @@
             .filter(Boolean)
             .join('\n'),
           '목표와 방향을 갱신했습니다. 새로 위임하기 전까지 직접 판단합니다.',
-          this.decision({ ...facts, goal }),
-          goal
+          this.decision(D.withGoal(facts, goal)),
+          { goal, resolve: true }
         );
         if (!ok) {
           this.policy = before;
@@ -270,6 +369,7 @@
         } catch (e) {
           this.policy = before;
           this.needsReview = previousReview;
+          this.interruption = previous.interruption || null;
           this.history = previous.history;
           this.revision = previous.revision;
           this.note = '목표 저장 실패 · 이전 방향을 유지합니다.';
@@ -331,9 +431,18 @@
         check(this.store.available, storage);
         const s = this.facts(),
           d = this.decision(s);
+        let approval;
         try {
           if (op === 'save') this.save(req);
-          else if (op === 'accept') {
+          else if (op === 'reflect') {
+            check(!this.active && !this.pendingApproval && req.seq === s.seq, stale);
+            const { choice, reason, impact, outcome } = D.reflection(req);
+            check(!hasCredential(reason), '판단 이유에서 인증 정보를 제외하세요.');
+            check(
+              this.record('user', choice, reason, outcome, { ...d, impact }, { resolve: true }),
+              storage
+            );
+          } else if (op === 'accept') {
             check(d.proposedGoal, stale);
             this.save({ ...this.policy, goal: d.proposedGoal }, true);
           } else if (op === 'dismiss' || op === 'defer') {
@@ -348,21 +457,24 @@
                 op === 'dismiss' ? '초안 제외' : '판단 보류',
                 d.reason,
                 '현재 목표를 유지하고 자동 개입을 멈췄습니다.',
-                d
+                d,
+                { resolve: true }
               ),
               storage
             );
           } else {
             check(['arm', 'brief', 'start', 'connect'].includes(op));
-            check(
+            const available = () =>
               !this.active &&
-                !w.flight.armed &&
-                !w.coach.arm &&
-                !w.auto.armed &&
-                !w.batch.active &&
-                !w.batch.locked &&
-                !w.coach.busy &&
-                !w.validation.busy,
+              !w.flight.armed &&
+              !w.coach.arm &&
+              !w.auto.armed &&
+              !w.batch.active &&
+              !w.batch.locked &&
+              !w.coach.busy &&
+              !w.validation.busy;
+            check(
+              !this.pendingApproval && available(),
               '기존 예약이나 실행 중인 작업을 먼저 확인하세요.'
             );
             check(
@@ -387,9 +499,21 @@
             if (op === 'start')
               check(level === 4 && !s.active && ['start', 'resume'].includes(d.action), d.reason);
             const authority = w.privateGrant(true);
+            // Capture a value before presenting the dialog. The live batch
+            // and even members of a snapshot can change while it is open.
+            const key = this.key(s);
+            approval = this.pendingApproval = {};
+            const current = () =>
+              approval === this.pendingApproval &&
+              w.director === this &&
+              !w.disposed &&
+              front() &&
+              revision === this.revision &&
+              this.store.available;
+            const ready = () => current() && available() && key === this.key(this.facts());
             const consent = this.consent(op, limit, ask);
             const confirmed = typeof consent?.then === 'function' ? await consent : consent;
-            check(w.director === this && !w.disposed && front() && revision === this.revision, stale);
+            check(current(), stale);
             if (!confirmed) {
               this.record(
                 'user',
@@ -401,30 +525,32 @@
               return this.snapshot();
             }
             w.drain();
-            check(
-              front() &&
-                revision === this.revision &&
-                !this.active &&
-                this.key(s) === this.key(this.facts()),
-              stale
-            );
+            check(ready(), stale);
             w.routing.assert(authority);
             if (op === 'connect') {
               await w.startChecked(
                 { cols: 110, rows: 32, protect: true, observer: true, resume: !!s.session },
-                () => front() && revision === this.revision
+                ready
               );
+              check(w.director === this && !w.disposed && revision === this.revision, stale);
               this.record(
                 'user',
                 '보호 세션 열기',
                 '사용률 측정과 이벤트 연결',
-                '작업 지시는 보내지 않았습니다.'
+                '작업 지시는 보내지 않았습니다.',
+                undefined,
+                { resolve: true }
               );
             } else {
+              this.pendingApproval = null;
+              const since = this.now;
               const g = {
                 op,
                 authority,
-                until: this.now + hour,
+                since,
+                until: since + hour,
+                stage: 'waiting',
+                limit,
                 left: limit,
                 goal: s.goal,
                 session: s.session,
@@ -446,6 +572,7 @@
           }
           return this.snapshot();
         } finally {
+          if (approval === this.pendingApproval) this.pendingApproval = null;
           w.update();
         }
       }
@@ -456,6 +583,7 @@
           this.grant !== g ||
           w.disposed ||
           w.director !== this ||
+          this.now < g.since ||
           this.now >= g.until ||
           !this.store.available ||
           w.journal.data.goal !== g.goal ||
@@ -479,7 +607,7 @@
         if (!this.valid(g) || (g.attached && !this.w.flight.grant?.directed))
           return this.cancel(
             this.now >= g.until
-              ? '위임 시간이 끝났습니다.'
+              ? expired
               : g.attached && !this.w.flight.armed
                 ? this.w.flight.note
                 : stale,
@@ -489,6 +617,7 @@
       }
       async cycle(g) {
         const w = this.w;
+        if (!g || this.grant !== g || this.busy || g.attached) return;
         if (!this.valid(g)) return this.cancel(stale, 'pilot');
         let changed = false;
         const job = (this.job = new AbortController());
@@ -528,7 +657,14 @@
             }
             return;
           }
-          if (g.checked === key) return;
+          if (g.checked === key) {
+            if (g.waiting) {
+              changed = true;
+              g.waiting = false;
+              this.note = '대기 조건이 해제됐습니다. 새 작업 근거가 생기면 다시 판단합니다.';
+            }
+            return;
+          }
           changed = true;
           g.waiting = false;
           g.checked = key;
@@ -543,6 +679,7 @@
               onDispatch: () => {
                 check(valid() && g.left > 0, stale);
                 g.left--;
+                g.stage = 'advising';
                 check(
                   this.record(
                     'pilot',
@@ -560,19 +697,21 @@
             this.evaluated = key;
             this.dismissed = null;
             const d = this.decision(this.facts());
-            check(this.record('pilot', d.label, d.reason, d.next, d), storage);
-            if (!g.left && !once)
-              this.note = '승인한 호출을 모두 사용했습니다. 추가 요청을 멈췄습니다.';
-            if (
+            const final =
               once ||
               !g.left ||
               d.consensus ||
               d.action === 'complete' ||
               ['ask', 'complete', 'hold'].includes(result.action) ||
               result.consensus ||
-              result.impact === 'high'
-            ) {
+              result.impact === 'high';
+            g.stage = 'waiting';
+            check(this.record('pilot', d.label, d.reason, d.next, d, { final }), storage);
+            if (final) {
+              if (!g.left && !once)
+                this.note = '승인한 호출을 모두 사용했습니다. 추가 요청을 멈췄습니다.';
               this.clear();
+              w.update();
               return;
             }
           }
@@ -608,6 +747,7 @@
               stale
             );
             g.attached = true;
+            g.stage = busy ? 'turn' : 'attached';
             check(
               this.record(
                 'pilot',
@@ -628,6 +768,7 @@
                 check(this.grant === g && this.job === job && g.left > 0, stale);
                 g.left--;
                 g.attached = true;
+                g.stage = 'starting';
                 check(
                   this.record(
                     'pilot',
@@ -643,18 +784,19 @@
             if (this.grant !== g) return;
             g.pty = w.pty;
             g.session = w.pending || w.journal.data.session;
-            check(g.attached && g.pty && w.flight.grant?.directed, stale);
+            check(g.attached && g.pty && w.flight.grant?.directed && valid(), stale);
           }
         } catch (error) {
           if (this.grant === g) {
-            this.cancel(error.message || stale, 'pilot');
+            this.cancel(this.now >= g.until ? expired : error.message || stale, 'pilot');
             if (g.op !== 'arm') throw error;
           }
         } finally {
           if (this.job === job) {
             this.job = null;
             if (changed) this.w.update();
-          }
+          } else if (changed && !this.active && this.note === storage && this.w.director === this)
+            this.w.update();
         }
       }
       beforeTurn() {
@@ -670,6 +812,7 @@
         const g = this.grant;
         if (g?.attached && output?.decision === 'block' && this.turn) {
           g.left--;
+          g.stage = 'turn';
           this.record(
             'pilot',
             this.turn.label,
@@ -687,6 +830,7 @@
           this.record('pilot', d.label, d.reason, d.next, d);
           this.w.update();
         } else if (e.kind === 'UserPromptSubmit' && g?.attached) {
+          g.stage = 'turn';
           this.record(
             'pilot',
             '진행 확인',

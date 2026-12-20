@@ -328,3 +328,113 @@ test('a failed encrypted save cannot publish a decision that was never checkpoin
   assert.deepEqual(x.history(), before);
   assert.deepEqual(x.open().snapshot().history, before);
 });
+
+function profile(x, name = 'work', scope = 'work') {
+  const w = x.f.ws;
+  w.routing = {
+    folder: 'project',
+    settings: { scope, domain: scope === 'work' ? 'company.example' : '' },
+    meterKey: () => 'PRIVATE-folder-' + name,
+    privateClaude: true,
+    assert() {},
+    assertDirect() {
+      assert.equal(scope, 'personal');
+    },
+  };
+  w.coreAuthority = { pin: {}, unit: 'private' };
+  w.account = { state: 'connected' };
+}
+
+test('a profile-bound checkpoint survives a round trip without disclosing it to other profiles or scopes', (t) => {
+  const x = setup(t);
+  profile(x);
+  x.arm({ reserve: 23 });
+  x.f.cancel('PRIVATE note');
+  const file = x.f.file;
+  assert.doesNotMatch(file, /PRIVATE|company\.example/);
+  assert.doesNotMatch(JSON.stringify(x.read()), /PRIVATE-folder|company\.example/);
+  for (const [name, scope] of [
+    ['personal', 'personal'],
+    ['work', 'personal'],
+    ['alternative', 'work'],
+  ]) {
+    profile(x, name, scope);
+    const other = x.open();
+    assert.notEqual(other.file, file);
+    assert.equal(other.snapshot().point, null);
+    assert.deepEqual(other.config, R.defaults());
+    assert.doesNotMatch(JSON.stringify(x.f.snapshot()), /PRIVATE/);
+    assert.doesNotMatch(JSON.stringify(other.snapshot()), /PRIVATE/);
+    other.dispose();
+  }
+  profile(x);
+  const restored = x.open();
+  assert.equal(restored.file, file);
+  assert.equal(restored.armed, false);
+  assert.equal(restored.config.reserve, 23);
+  assert.equal(restored.snapshot().point.goal, x.data.goal);
+  assert.deepEqual(restored.snapshot().history, x.history());
+  assert.doesNotMatch(JSON.stringify(restored.snapshot()), /"scope"/);
+  restored.dispose();
+});
+
+test('legacy and copied flight files never import directives into a routed context, erasure covers all scoped files', (t) => {
+  const x = setup(t);
+  const legacy = x.f.file;
+  profile(x);
+  x.arm();
+  x.f.cancel('done');
+  const saved = fs.readFileSync(x.f.file);
+  const { scope, ...oldRecord } = x.read();
+  fs.writeFileSync(legacy, x.f.cipher.encryptString(JSON.stringify(oldRecord)));
+  const oldBytes = fs.readFileSync(legacy);
+  profile(x, 'other');
+  const next = x.open();
+  assert.equal(next.status, 'hold');
+  assert.equal(next.snapshot().point, null);
+  assert(!next.config.direction);
+  assert.deepEqual(fs.readFileSync(legacy), oldBytes);
+  fs.writeFileSync(next.file, saved); // Still encrypted and valid, but owned by the previous profile.
+  const corrupt = x.open();
+  assert.equal(corrupt.status, 'error');
+  assert.equal(corrupt.snapshot().point, null);
+  corrupt.enabled = true;
+  assert.throws(() => corrupt.arm({ ...R.defaults(), direction: '새 지시' }, () => true));
+  assert.deepEqual(fs.readFileSync(next.file), saved);
+  const codex = x.open('codex');
+  const stale = codex.file + '.aaaaaaaaaaaaaaaa.tmp';
+  fs.writeFileSync(stale, saved);
+  const neighbor = x.f.file + '.keep';
+  fs.writeFileSync(neighbor, 'leave');
+  next.forget();
+  for (const p of [next.file, legacy, x.f.file, stale]) assert(!fs.existsSync(p));
+  assert.equal(fs.readFileSync(neighbor, 'utf8'), 'leave');
+  next.dispose();
+  corrupt.dispose();
+  codex.dispose();
+});
+
+test('the personal Codex checkpoint ignores Claude profile names and stays hidden outside personal mode', (t) => {
+  const x = setup(t, { provider: 'codex' });
+  profile(x, 'default', 'personal');
+  x.arm();
+  x.f.cancel('done');
+  profile(x, 'other', 'personal');
+  const next = x.open();
+  assert.equal(next.file, x.f.file);
+  assert.equal(next.snapshot().point.goal, x.data.goal);
+  x.f.ws.account = { state: 'changed' };
+  assert.doesNotMatch(JSON.stringify(next.snapshot()), /PRIVATE/);
+  for (const scope of ['work', 'unset']) {
+    profile(x, 'work', scope);
+    assert.doesNotMatch(JSON.stringify(next.snapshot()), /PRIVATE/);
+    const blocked = x.open();
+    assert.notEqual(blocked.file, next.file);
+    assert.equal(blocked.point, undefined);
+    assert.equal(blocked.config.direction, '');
+    blocked.dispose();
+  }
+  profile(x, 'default', 'personal');
+  assert.equal(next.snapshot().point.goal, x.data.goal);
+  next.dispose();
+});

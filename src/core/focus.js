@@ -129,7 +129,8 @@
     }));
     const changes = W.changes(s, s.read || 0);
     // Keep a measured failure visible even after a session ends or a later screen prints PASS.
-    const notice = priorityNotice(s, reason, gate, waiting);
+    const notice =
+      priorityNotice(s, reason, gate, waiting) || (!failed && !waiting ? projectNotice(s) : null);
     const origin =
       notice?.origin ||
       (analysis.code === 'risk' || analysis.code === 'check' ? '터미널 분석' : '로컬 분석');
@@ -195,6 +196,52 @@
       blockDelivery,
     };
   }
+  // Keep the decision rail aligned with the owner when no permission, verified
+  // failure, assignment or terminal warning takes priority. No model text here.
+  function projectNotice(s) {
+    const d = s.director;
+    if (!d) return null;
+    const origin = '프로젝트 오토파일럿';
+    if (d.interruption)
+      return {
+        origin,
+        title: '이전 위임이 중단됐습니다',
+        level: 'check',
+        detail: '실행 권한을 해제했습니다. 마지막으로 차감된 요청의 결과를 대조하세요.',
+        action: '목표 아래에서 중단 기록을 열어 재실행이 필요한지 확인하세요.',
+      };
+    if (d.armed && d.waiting)
+      return {
+        origin,
+        title: '추가 호출 없이 대기 중입니다',
+        level: 'quiet',
+        detail: !O.budget(s).left
+          ? '프로젝트 자동 호출 한도가 소진됐습니다.'
+          : s.flight?.view?.level !== 'normal'
+            ? s.flight?.view?.why || '최신 구독 사용량이 필요합니다.'
+            : '진행 중인 작업이나 검증 결과를 기다립니다.',
+        action: '새 근거가 확인되면 승인 범위에서 다시 판단합니다.',
+      };
+    if (d.armed && d.attached && s.phase === 'ready')
+      return {
+        origin,
+        title: '직접 요청을 기다립니다',
+        level: 'quiet',
+        detail:
+          '연결된 세션의 다음 요청을 입력하세요. 현재 대화에 새 지시를 자동으로 입력하지 않습니다.',
+        action: '턴 종료 시 진행 근거와 한도를 다시 평가합니다.',
+      };
+    if (d.needsReview && !d.armed && !d.busy && !d.decision?.consensus)
+      return {
+        origin,
+        title: '결과를 확인할 차례입니다',
+        level: 'check',
+        detail: '이번 위임이 끝났습니다. 자동 진행 종료만으로 완료 기준이 충족되지는 않습니다.',
+        action: '터미널 출력과 개입 기록을 대조한 뒤 다음 판단을 남기세요.',
+      };
+    return null;
+  }
+
   function priorityNotice(s, reason, gate, waiting) {
     if (waiting) return null;
     if (s.problem)
@@ -215,18 +262,12 @@
     const record = s.checks?.[0];
     if (O.hold(s)) {
       const [title, action] = {
-        running: [
-          '복사본에서 검증 중입니다',
-          '검증이 끝나면 실행 범위와 누락된 항목을 확인하세요.',
-        ],
+        running: ['복사본에서 검증 중입니다', '검증이 끝나면 실행 범위와 누락된 항목을 확인하세요.'],
         failed: [
           '실행한 테스트가 실패했습니다',
           '실패한 테스트의 입력과 기대값을 대조한 뒤 수정 범위를 정하세요.',
         ],
-        stale: [
-          '검증 이후 코드가 바뀌었습니다',
-          '대상 파일을 확인하고 같은 조건으로 다시 실행하세요.',
-        ],
+        stale: ['검증 이후 코드가 바뀌었습니다', '대상 파일을 확인하고 같은 조건으로 다시 실행하세요.'],
         incomplete: ['검증 범위를 확인하세요', '누락, 건너뜀, 추가된 테스트를 대조하세요.'],
         interrupted: [
           '검증이 완료되지 않았습니다',
@@ -269,9 +310,7 @@
       if (e.nested || !Number.isInteger(age) || age < 0 || age >= 30) continue;
       const slot = bars[29 - age];
       slot.total++;
-      if (
-        ['PostToolUseFailure', 'StopFailure', 'ReviewFailed', 'PermissionRequest'].includes(e.kind)
-      )
+      if (['PostToolUseFailure', 'StopFailure', 'ReviewFailed', 'PermissionRequest'].includes(e.kind))
         slot.risk++;
       else if (
         e.kind === 'PostToolUse' &&
@@ -318,11 +357,7 @@
         ? '브리핑 중'
         : adviceHold ||
           allowance ||
-          (!caps.batch
-            ? '제한 모드 확인 필요'
-            : !reserved
-              ? '예약 안 함'
-              : c.remaining + '회 남음');
+          (!caps.batch ? '제한 모드 확인 필요' : !reserved ? '예약 안 함' : c.remaining + '회 남음');
     const review =
       safety ||
       allowance ||

@@ -56,6 +56,7 @@ const directorUI = (() => {
   }
   function renderLauncher() {
     const d = snapshot;
+    missionUI.render(state, d);
     show($('director'), !!d);
     show($('tryDirector'), !!(example && !api.secondary && d && !d.direction && !d.armed && !d.busy));
     show($('directorQuickStop'), !!(d?.armed || d?.busy));
@@ -104,13 +105,30 @@ const directorUI = (() => {
 
   function renderHistory(rows) {
     const box = $('directorEntries');
-    const stamp = [snapshot.revision, rows.length, rows[0]?.at].join('/');
+    const kind = $('historyKind').value;
+    const query = $('historySearch').value.trim().normalize('NFC').toLowerCase();
+    const count = rows.length;
+    const stamp = JSON.stringify([snapshot.revision, count, rows[0]?.at, kind, query]);
     if (stamp === historyStamp) return;
     historyStamp = stamp;
-    put('directorTotal', rows.length + '건 · 최신순');
+    rows = rows.filter(
+      (row) =>
+        (kind === 'all' || row.actor === kind || (kind === 'high' && row.impact === 'high')) &&
+        (!query ||
+          [row.goal, row.choice, row.reason, row.context, row.outcome, ...row.evidence].some((value) =>
+            value?.normalize('NFC').toLowerCase().includes(query)
+          ))
+    );
+    put('directorTotal', (rows.length === count ? '' : rows.length + ' / ') + count + '건 · 최신순');
     if (!rows.length) {
       box.replaceChildren(
-        node('small', '', '작업 방향을 저장하면 사용자 선택과 자동 판단이 여기에 남습니다.')
+        node(
+          'small',
+          '',
+          count
+            ? '일치하는 판단 기록이 없습니다.'
+            : '작업 방향을 저장하면 사용자 선택과 자동 판단이 여기에 남습니다.'
+        )
       );
       return;
     }
@@ -174,6 +192,8 @@ const directorUI = (() => {
   }
 
   function previewHint(preview) {
+    if (preview.scenario === 'interrupted' && !snapshot.armed && !preview.running)
+      return '자동 개입을 켜면 첫 도구 사용 직후 프로젝트 중단과 복귀를 재현합니다.';
     if (state.phase === 'approval' && state.provider === 'claude')
       return preview.last ? '' : '터미널에 /deny 를 입력하면 예시 권한 요청을 거절합니다.';
     if (preview.running)
@@ -236,6 +256,8 @@ const directorUI = (() => {
     const noBudget =
       meter !== 'normal' || state.flight?.view?.unverified || !WeaveChecks.budget(state).left;
     previewControls(locked);
+    missionUI.forecast(d, dirty);
+    missionUI.review(d, dirty, pending);
     put('directorLevelName', WeaveDirector.levels[level]);
     $('directorLevel').setAttribute('aria-valuetext', WeaveDirector.levels[level]);
     put('directorLevelHint', levelHints[level]);
@@ -361,6 +383,7 @@ const directorUI = (() => {
   async function command(op) {
     if (owner !== api || !snapshot || (pending && op !== 'stop')) return;
     const req = { op, revision: snapshot.revision };
+    if (op === 'reflect') Object.assign(req, missionUI.reflection(snapshot));
     if (op === 'save') {
       req.direction = $('directorDirection').value;
       req.level = Number($('directorLevel').value);
@@ -377,6 +400,10 @@ const directorUI = (() => {
       if (pending !== req || owner !== api) return;
       if (result && result.revision >= snapshot.revision) snapshot = result;
       if (editing() && op === 'save') reset();
+      if (editing() && op === 'reflect') {
+        renderHistory(snapshot.history);
+        missionUI.recorded();
+      }
     } catch (e) {
       if (pending !== req || owner !== api) return;
       error = e.message || String(e);
@@ -390,7 +417,16 @@ const directorUI = (() => {
     }
   }
 
-  function open() {
+  function navigate(target) {
+    const link = destinations[target];
+    const el = link && document.querySelector(link[1]);
+    if (!el || el.disabled || el.hidden) return false;
+    $('dialog').close();
+    el.click();
+    return true;
+  }
+
+  function open(focus) {
     if (!snapshot || owner !== api) return;
     const template = $('directorTemplate').content.cloneNode(true);
     template.querySelectorAll('[data-i]').forEach((i) => paint(i, i.dataset.i));
@@ -404,6 +440,15 @@ const directorUI = (() => {
     );
     historyStamp = '';
     reset();
+    missionUI.init(() => snapshot, controls, command);
+    const filter = () => renderHistory(snapshot.history);
+    $('historySearch').oninput = filter;
+    $('historyKind').onchange = filter;
+    on('historyClear', () => {
+      $('historySearch').value = '';
+      $('historyKind').value = 'all';
+      filter();
+    });
     for (const field of fields)
       $(`director${field}`).oninput = () => {
         dirty = changed(original);
@@ -451,6 +496,7 @@ const directorUI = (() => {
     });
     renderDecision();
     $('body').scrollTop = 0;
+    if (typeof focus === 'string') missionUI.reveal(focus);
   }
 
   on('director', open);
@@ -462,5 +508,5 @@ const directorUI = (() => {
     original = null;
   });
   on('directorQuickStop', () => command('stop'));
-  return { sync, open, confirm };
+  return { sync, open, confirm, navigate };
 })();

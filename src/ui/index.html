@@ -147,6 +147,26 @@
                 <button id="tryDirector" aria-label="오토파일럿 체험" aria-haspopup="dialog" title="오토파일럿 체험 · 오프라인 예시에서 목표와 개입 범위 설정하기" hidden><i data-i="play"></i>체험</button>
               </div>
               <nav aria-label="목표부터 인계까지" id="journey"></nav>
+              <section id="mission" aria-label="프로젝트 현황" hidden>
+                <div class="missionLine">
+                  <button id="missionExpand" class="plain" aria-expanded="false" aria-controls="missionDetail">
+                    <i data-i="chevron"></i><b id="missionLabel"></b><span id="missionCue"></span>
+                  </button>
+                  <button id="missionAction" class="plain"><span></span><i data-i="right"></i></button>
+                </div>
+                <div id="missionDetail" hidden>
+                  <dl>
+                    <dt>확인됨</dt><dd id="missionDone"></dd>
+                    <dt>지금</dt><dd id="missionNow"></dd>
+                    <dt>남은 일</dt><dd id="missionLeft"></dd>
+                  </dl>
+                  <div class="missionLine">
+                    <small id="missionLatest"></small>
+                    <button class="plain" id="missionHistory" aria-haspopup="dialog">개입 기록</button>
+                    <button class="plain" id="missionDecide" aria-haspopup="dialog">내 판단 남기기</button>
+                  </div>
+                </div>
+              </section>
               <button id="returnStrip" hidden aria-haspopup="dialog">
                 <i data-i="pulse"></i><b>복귀 요약</b><span></span><i data-i="right"></i>
               </button>
@@ -154,7 +174,7 @@
           </div>
 
           <div class="lens-tools" id="progressTools">
-            <strong>작업 흐름</strong><span id="groupTotal"></span>
+            <strong><button id="turnIndex" type="button" aria-haspopup="dialog" title="턴별 요약과 원문 찾기" disabled>작업 흐름<i data-i="chevron"></i></button></strong><span id="groupTotal"></span>
             <div class="space"></div>
             <button id="pinList" class="tiny" aria-haspopup="dialog" aria-label="모은 근거" title="모은 근거 보기"><i data-i="pin"></i><span>근거</span><b>0</b></button>
             <button id="essential" class="tiny" aria-pressed="false" title="요청·변경·검증과 주요 응답만 보기"><i data-i="filter"></i>핵심만</button>
@@ -471,7 +491,7 @@
       ><button id="returnInfo" hidden></button><span id="signal"><b class="dot"></b> 로컬</span
       ><span id="signalText"></span>
       <div class="space"></div>
-      <span id="cli"></span><span class="mono">Weave 0.23.1</span>
+      <span id="cli"></span><span class="mono">Weave 0.24.0</span>
     </footer>
     <template id="directorTemplate">
       <section id="directorPanel">
@@ -480,6 +500,12 @@
           <span id="directorScope"></span>
           <span id="directorStatus" role="status"></span>
         </div>
+        <section id="directorRecovery" role="status" hidden>
+          <strong>이전 위임이 중단됐습니다</strong>
+          <p id="directorCheckpoint"></p>
+          <small>실행 권한은 복원하지 않았습니다. 이미 시작된 작업은 파일과 세션 기록에서 결과를 확인하세요. 새 위임은 다시 승인해야 합니다.</small>
+          <button id="directorInspect">마지막 기록 보기</button>
+        </section>
         <div id="directorPreview" class="directorRow" hidden>
           <button id="directorTry" title="목표와 방향이 준비된 새 예시 프로젝트 열기"><i data-i="plus"></i>새 작업 체험</button>
           <label for="directorScenario">예시 상황</label>
@@ -490,6 +516,7 @@
             <option value="approval">권한 요청</option>
             <option value="failure">도구 실패</option>
             <option value="stalled">진행 근거 없음</option>
+            <option value="interrupted">중단 후 다시 열기</option>
           </select>
           <small id="directorUsage"></small>
           <button id="directorStep" hidden><i data-i="right"></i>다음 이벤트</button>
@@ -513,6 +540,12 @@
             <input id="directorLevel" type="range" min="0" max="4" step="1" value="4" aria-describedby="directorLevelHint" />
             <div class="directorScale" aria-hidden="true"><span>관찰</span><span>매번 확인</span><span>완전 자율</span></div>
             <small id="directorLevelHint"></small>
+            <section id="directorForecast" aria-label="위임 범위와 예상 호출">
+              <div class="directorRow"><b id="forecastLabel"></b><span id="forecastTotal"></span></div>
+              <div id="forecastMeter" aria-hidden="true"></div>
+              <p id="forecastSteps"></p>
+              <small id="forecastReason"></small>
+            </section>
           </section>
           <section id="directorDecision" aria-label="진행 브리핑과 권장 행동">
             <div class="directorRow">
@@ -557,8 +590,32 @@
             <small id="directorNote"></small>
           </section>
         </div>
+        <details id="directorReflection">
+          <summary>내 판단 남기기</summary>
+          <div class="directorRow">
+            <label>선택<select id="reflectChoice"></select></label>
+            <label>예상 영향<select id="reflectImpact">
+              <option value="low">낮음</option><option value="medium">보통</option><option value="high">높음</option>
+            </select></label>
+          </div>
+          <label for="reflectReason">무엇을 보고 이렇게 결정했나요?</label>
+          <textarea id="reflectReason" rows="2" maxlength="500" placeholder="예: 동시 요청 결과는 확인했다. 다중 인스턴스 시험 뒤에 인계한다."></textarea>
+          <div class="directorRow">
+            <small id="reflectPrivacy"></small>
+            <button id="reflectRefresh" hidden>최신 상태 대조</button>
+            <button id="reflectSave">판단 기록</button>
+          </div>
+        </details>
         <details id="directorHistory">
           <summary>선택과 개입 기록 <span id="directorTotal"></span></summary>
+          <div class="directorRow" id="directorFilter">
+            <select id="historyKind" aria-label="판단 기록 분류">
+              <option value="all">전체</option><option value="user">사용자</option>
+              <option value="pilot">오토파일럿</option><option value="high">영향 높음</option>
+            </select>
+            <input type="search" id="historySearch" maxlength="120" aria-label="판단 기록 검색" placeholder="목표, 선택, 이유, 근거 검색" />
+            <button id="historyClear">초기화</button>
+          </div>
           <div id="directorEntries"></div>
         </details>
         <div class="directorRow directorAdvanced">
@@ -620,6 +677,7 @@
     <script src="desk.js"></script>
     <script src="runway.js"></script>
     <script src="director.js"></script>
+    <script src="mission.js"></script>
     <script src="adapt.js"></script>
     <script src="handbook.js"></script>
     <script src="app.js"></script>
@@ -640,6 +698,7 @@
     <script src="workspace.js"></script>
     <script src="desk-ui.js"></script>
     <script src="monitor.js"></script>
+    <script src="mission-ui.js"></script>
     <script src="director-ui.js"></script>
     <script src="sessions.js"></script>
     <script src="work.js"></script>

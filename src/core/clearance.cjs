@@ -73,9 +73,17 @@
 
   function inspect(value, domain, path = false) {
     check(value.isWellFormed() && !hidden.test(value), stop('숨김 문자 또는 방향 제어'));
+    // Check the original markers too. Normalization can compose combining
+    // accents with an ASCII letter at the end of a protected domain.
     const plain = value
       .replace(/[！-～]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
       .replace(/[。｡]/g, '.');
+    inspectPlain(plain, domain, path);
+    const normalized = plain.normalize('NFKC');
+    if (normalized !== plain) inspectPlain(normalized, domain, path);
+  }
+
+  function inspectPlain(plain, domain, path) {
     if (path) {
       check(!/(?:^|\/)\.{1,2}(?:\/|$)|[\\:\r\n]|^\//.test(plain), invalid);
       check(!sensitivePath.test(plain.replace(/([a-z\d])([A-Z])/g, '$1-$2')), stop('민감한 파일명'));

@@ -1,0 +1,219 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const H = require('../src/core/handoff.js');
+const O = require('../src/core/oversight.js');
+const { report } = require('../src/core/share.js');
+
+const now = Date.UTC(2026, 11, 19, 7, 16);
+const secret = 'PRIVATE\nproject';
+const id = 'case-1';
+const run = { id: 'run-1', checkId: id, status: 'ready' };
+const meta = (failed) => ({
+  node: '24.24.0',
+  total: 5,
+  passed: 5 - failed,
+  failed,
+  skipped: 0,
+  code: Number(failed > 0),
+  elapsed: 12,
+});
+const comparison = () => ({
+  id,
+  runId: run.id,
+  time: now,
+  entry: 'PRIVATE.js',
+  names: ['PRIVATE.js', 'PRIVATE.test.js'],
+  revision: 'a'.repeat(64),
+  target: 'b'.repeat(64),
+  before: meta(2),
+  result: meta(0),
+  delta: { fixed: 2, regressed: 0, missing: 0, added: 0 },
+  status: 'passed',
+});
+const project = () => ({
+  seq: 3,
+  read: 2,
+  events: [],
+  active: true,
+  seen: true,
+  session: 'a',
+  provider: 'claude',
+  routing: { scope: 'personal', kind: 'personal', epoch: 0 },
+  phase: 'ready',
+  criteria: [
+    { status: 'verified', title: secret, note: secret, proof: { id, revision: secret } },
+    { status: 'verified', title: secret, note: secret, source: { name: secret } },
+    { status: 'verified', title: secret, note: secret },
+    { status: 'stale', title: secret, source: { name: secret }, note: secret },
+  ],
+  tasks: [{ id: 't', title: secret, reason: secret, waiting: true }],
+  checks: [comparison()],
+  testMatch: 'original',
+  director: {
+    history: [{ actor: 'pilot', at: now, choice: secret, reason: secret, outcome: secret }],
+    decision: { next: secret },
+    direction: secret,
+    note: secret,
+    revision: 12,
+    armed: true,
+  },
+  flight: { enabled: false, armed: false, view: { level: 'wait', why: secret } },
+  goal: secret,
+  cwd: secret,
+  notes: secret,
+});
+
+test('the opt-in handoff checkpoint separates verification, evidence types and review, without exporting policy or authority', () => {
+  const s = project();
+  const frozen = structuredClone(s);
+  const text = H.checkpoint(s, { now });
+  assert.deepEqual(s, frozen);
+  assert.match(text, /확인 근거 · 테스트 연결 1건 · 파일 연결 1건 · 직접 판단 1건/);
+  assert.match(text, /3\/4 확인 · 재확인 1/);
+  assert.match(text, /최근 검증 · 변경안 비교 · 통과 · 3\/5 → 5\/5/);
+  assert.match(text, /현재 원본 · 변경안 미적용/);
+  assert.match(text, /통과한 사본과 현재 작업 파일을 대조/);
+  assert.match(text, /구독 한도 · 자동 진행 전/);
+  assert.match(text, /최근 판단 · 오토파일럿 · 2026-12-19 07:16 UTC/);
+  assert.match(text, /실행 권한이 없습니다/);
+  assert.doesNotMatch(text, /PRIVATE|case-1|run-1|aaaaa|bbbbb/);
+  s.testMatch = 'target';
+  assert.match(H.checkpoint(s), /이전 근거를 다시 확인하세요/);
+  s.criteria.pop();
+  assert.match(H.checkpoint(s), /완료 기준과 남은 업무의 범위를 대조/);
+  s.tasks = [];
+  assert.match(H.checkpoint(s), /인수 대상을 최종 확인/);
+  s.director.interruption = { stage: 'turn', at: now, used: 1, limit: 5 };
+  assert.match(H.checkpoint(s), /중복 실행 전에/);
+  s.pendingPermission = true;
+  assert.match(H.checkpoint(s), /권한 요청 범위/);
+  assert.match(H.draft(s, { files: [] }), /권한 확인 필요/);
+  assert.doesNotMatch(H.draft(s, { files: [] }), /검증·개입 상태/);
+});
+
+test('a test status alone never carries a bad comparison across a restart as passed', () => {
+  const x = comparison();
+  assert.equal(O.restore({ checks: [x] }).checks[0].status, 'passed');
+  for (const bad of [
+    { before: undefined },
+    { delta: undefined },
+    { before: { ...meta(2), code: 0 } },
+    { before: { ...meta(2), node: '24.1.0' } },
+    { before: { ...meta(2), skipped: 1, passed: 2 } },
+    { delta: { ...x.delta, added: 1, missing: 1 } },
+    { delta: { ...x.delta, regressed: 1 } },
+    { delta: { ...x.delta, fixed: 1 } },
+    { runId: '' },
+  ]) {
+    const record = { ...x, ...bad, reviewed: true };
+    const restored = O.restore({ checks: [record] });
+    assert.equal(restored.checks[0].status, 'incomplete');
+    assert(O.attention(restored));
+    assert(O.gate(restored, run));
+    assert.match(H.checkpoint({ checks: [record] }), /불충분/);
+    assert.doesNotMatch(
+      H.draft({ checks: [record], events: [], seq: 0, read: 0 }, { files: [] }),
+      /통과/
+    );
+  }
+  const s = project();
+  s.checks = [{ status: 'passed', names: [secret] }];
+  assert.match(H.checkpoint(s), /판정 근거 미확인/);
+  assert.doesNotMatch(H.checkpoint(s), /통과|PRIVATE/);
+  s.checks = [{ ...x, status: 'running' }];
+  assert.match(H.checkpoint(s), /검증 중/);
+  assert.doesNotMatch(H.checkpoint(s), /예기치 않은 중단|5\/5/);
+});
+
+test('frozen private draft detects edits, file scope and late decisions independently of terminal redraws', () => {
+  const s = project();
+  const r = { ...run },
+    watch = H.watch(s, r);
+  s.terminal = secret;
+  s.flight.view.used = 99;
+  s.director.history[0].choice = secret;
+  assert.deepEqual(watch(s, r), []);
+  s.goal = 'new';
+  s.tasks[0].waiting = false;
+  s.criteria[0].status = 'stale';
+  s.testMatch = 'target';
+  r.applied = true;
+  s.pendingPermission = true;
+  s.director.revision++;
+  s.seq++;
+  assert.deepEqual(watch(s, r), [
+    '목표',
+    '완료 기준',
+    '할 일',
+    '검증',
+    '위임 검토',
+    '세션',
+    '개입',
+    '기록',
+  ]);
+  const fresh = H.watch(s, r);
+  s.checks[0].reviewed = true;
+  assert.deepEqual(fresh(s, r), ['검증']);
+  s.flight.view.level = 'normal';
+  assert.deepEqual(fresh(s, r), ['검증', '개입']);
+  assert.doesNotMatch(H.checkpoint(s), /구독 한도 ·/);
+  assert.doesNotMatch(watch(s, r).join(), /PRIVATE/);
+});
+
+test('private handoff stays with its original project, provider, login epoch, scope and session', () => {
+  const s = project(),
+    key = H.boundary(s);
+  for (const change of [
+    { session: 'b' },
+    { cwd: 'other' },
+    { provider: 'codex' },
+    { routing: { ...s.routing, epoch: 1 } },
+    { routing: { ...s.routing, scope: 'work' } },
+    { routing: { ...s.routing, kind: 'company' } },
+  ])
+    assert.notEqual(H.boundary({ ...s, ...change }), key);
+  assert.equal(H.boundary({ ...s, routing: { ...s.routing, locked: true } }), key);
+  const c = { ...s, provider: 'codex', account: { state: 'connected' } };
+  assert.notEqual(H.boundary(c), H.boundary({ ...c, account: { state: 'login' } }));
+});
+
+test('team snapshots describe the project grant and interruption separately from the PTY with fixed phrases only', () => {
+  const s = project();
+  for (const key of ['history', 'direction', 'note', 'decision']) {
+    Object.defineProperty(s.director, key, {
+      get() {
+        assert.fail('read ' + key);
+      },
+    });
+  }
+  const english = () => report(s, null, { lang: 'en' });
+  assert.match(report(s), /프로젝트 위임 중 · 한도 확인 필요/);
+  assert.match(english(), /Project delegation active · Check usage limits/);
+  assert.doesNotMatch(english(), /No automatic continuation scheduled|PRIVATE/);
+  s.director.armed = false;
+  s.director.interruption = { stage: secret, at: now, used: 1, limit: 5 };
+  assert.match(report(s), /중복 실행을 피하려면/);
+  assert.match(english(), /Previous delegation interrupted/);
+  assert.doesNotMatch(english(), /PRIVATE/);
+  s.pendingPermission = true;
+  assert.match(report(s), /권한 요청의 대상/);
+  assert.match(english(), /Check the target and scope of the permission/);
+  delete s.director.interruption;
+  s.pendingPermission = false;
+  s.director.needsReview = true;
+  assert.match(english(), /Review the last intervention/);
+});
+
+test('a private note cannot inject Unicode paragraph breaks or directional markers into the draft', () => {
+  const text = H.draft(
+    {
+      seq: 1,
+      read: 0,
+      goal: '시작\u2028목표\u2029항목',
+      events: [{ seq: 1, kind: 'Note', message: '판단\u061c\u200f마침' }],
+    },
+    { files: [] }
+  );
+  assert.doesNotMatch(text, /[\u2028\u2029\p{Bidi_Control}]/u);
+});

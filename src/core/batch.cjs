@@ -360,10 +360,7 @@ class Batch {
             );
             t.authority = authority;
             this.teams.set(signal, t);
-            t.onDisconnect = (reason) => {
-              if (this.run === run && run.awaiting && this.engine.running)
-                this.engine.continuePlan?.(reason);
-            };
+            t.onDisconnect = (reason) => this.engine.interrupt(run, 'failed', reason);
             await t.plan(run.maxBuilders);
             if (t.maxBuilders === 1) {
               input =
@@ -456,13 +453,6 @@ class Batch {
         return { patch, syntax, rehearsal, recheck, ...(await recheck()) };
       },
       notify: (run) => {
-        // A server may close after the plan's last event but before Flow
-        // installs its approval callback. Never publish that stale gate.
-        if (run.awaiting && run.id === this.run?.id) {
-          const team = this.teams.get(this.run.controller.signal);
-          if (team?.closed)
-            return this.engine.continuePlan?.(team.error || '협업 연결이 종료되었습니다.');
-        }
         if (!ws.disposed) ws.send('flow', run);
       },
     });
@@ -545,6 +535,21 @@ class Batch {
       const run = this.engine.execute({
         unit: authority?.unit,
         brief: authority?.brief,
+        // The coordinator can receive generated text in addition to the
+        // approved original. Check it before reserving the final personal call.
+        screenFinal:
+          team && authority?.pin?.kind === 'personal'
+            ? (payload) => {
+                this.ws.routing.assert(authority);
+                try {
+                  require('./clearance.cjs').checkPayload(payload, this.ws.routing.settings.domain);
+                } catch {
+                  throw Error(
+                    '개인 Claude 전송 차단 · 생성된 협업 결과의 민감 정보 표시를 확인하세요.'
+                  );
+                }
+              }
+            : undefined,
         id: randomUUID(),
         reference,
         goal,
@@ -582,11 +587,14 @@ class Batch {
   async refresh(id) {
     const r = this.match(id);
     if (r.status !== 'ready' || this.locked) return false;
+    const pending = (this.refreshing = {});
+    const revision = r.applied ? r.after : r.revision;
     let stale = true;
     try {
-      stale = (await this.snapshot(r.names)).revision !== (r.applied ? r.after : r.revision);
+      stale = (await this.snapshot(r.names)).revision !== revision;
     } catch {}
-    if (r === this.run && !this.locked && stale !== r.stale) {
+    if (r !== this.run || this.locked || this.ws.disposed || this.refreshing !== pending) return false;
+    if (stale !== r.stale) {
       r.stale = stale;
       this.engine.emit();
     }
@@ -612,6 +620,7 @@ class Batch {
       '실행 중인 세션과 보조 작업을 먼저 종료하세요.'
     );
     this.locked = true;
+    this.refreshing = null;
     try {
       const original = reverse ? r.after : r.revision;
       const verify = async () => {

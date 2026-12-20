@@ -18,6 +18,7 @@ const monitor = (() => {
   let essential = false;
   let quote = null,
     history = [],
+    frameNumber = 0,
     capturedSeq = -1,
     lastCapture = 0;
   function remember() {
@@ -47,6 +48,7 @@ const monitor = (() => {
     history.unshift({
       lines,
       at: live.at,
+      serial: live.serial,
       type: live.type,
       truncated: live.truncated || lines.length < live.lines.length,
       title,
@@ -104,6 +106,8 @@ const monitor = (() => {
     );
   }
   function wipe() {
+    discardTurnSheet();
+    $('turnIndex').disabled = true;
     deskUI.clear();
     decode = L.reader();
     summarize = WeaveStory.reader();
@@ -252,7 +256,12 @@ const monitor = (() => {
       expandedRanges.clear();
     }
     searchOrigin = null;
-    live = { ...snap, groups: decode(snap.lines, snap.type), at: clock() };
+    live = {
+      ...snap,
+      groups: decode(snap.lines, snap.type),
+      at: clock(),
+      serial: ++frameNumber,
+    };
     remember();
     if (!fixed && live.groups.length && pendingJump) {
       pendingJump = false;
@@ -482,6 +491,137 @@ const monitor = (() => {
     if (!storyCache.has(d)) storyCache.set(d, summarize(d.groups));
     return storyCache.get(d);
   }
+  // The directory owns one local frame only while it is open. A newer draw can
+  // reuse the same line numbers for an entirely different command.
+  function discardTurnSheet() {
+    if (!$('turnSheet')) return;
+    if ($('dialog').open) $('dialog').close();
+    $('body').replaceChildren();
+    $('actions').replaceChildren();
+  }
+  $('dialog').addEventListener('close', () => {
+    if (!$('dialog').open) discardTurnSheet();
+  });
+  const turnName = (t, d) =>
+    t.no ? '턴 ' + String(t.no).padStart(2, '0') : d.type === 'alternate' ? '대화형 화면' : '이전 출력';
+  function turnSheet() {
+    const frame = data();
+    if (paused || !frame.groups.length) return;
+    const rows = story(frame).turns.map(WeaveStory.outline);
+    const sheet = node('div');
+    sheet.id = 'turnSheet';
+    const tabs = node('div', 'turnFilters');
+    tabs.setAttribute('role', 'group');
+    tabs.setAttribute('aria-label', '출력 단서별로 보기');
+    const items = node('ol', 'turnList');
+    items.tabIndex = 0;
+    items.setAttribute('aria-label', '턴별 요약');
+    const footer = label('', 'turnPage');
+    footer.setAttribute('role', 'status');
+    const size = 6;
+    let list = rows,
+      end = rows.length;
+    const back = action('이전', () => {
+      end -= size;
+      render();
+    });
+    const forward = action('다음', () => {
+      end += size;
+      render();
+    });
+    const source = (id, text, kind) =>
+      action(
+        text,
+        () => {
+          if (!sheet.isConnected || !$('dialog').open || paused) return;
+          if (frame !== data()) fixed = frame;
+          discardTurnSheet();
+          locate(id);
+          $('event-' + id)
+            ?.querySelector('.block-head')
+            ?.focus({ preventScroll: true });
+        },
+        kind
+      );
+    function entry({ turn, failure, retry, reply, cue, edit, check }) {
+      const row = node('li', 'turnItem');
+      const title = source(turn.first, '', 'turnPrompt');
+      title.append(label(turnName(turn, frame)), label(turn.subject), icon('right'));
+      row.append(title);
+      const details = node('div', 'turnDetails');
+      if (turn.read) details.append(label('탐색 ' + turn.read));
+      if (edit) details.append(source(edit.id, '변경 ' + turn.edit, 'turnEdit'));
+      if (check) details.append(source(check.id, '검증 ' + turn.checks, 'turnCheck'));
+      if (failure) details.append(source(failure.id, '실패 단서 ' + turn.failed, 'turnFault'));
+      if (retry) {
+        const delta = source(retry.id, retry.change, 'turnDelta');
+        delta.dataset.mark = retry.mark;
+        details.append(delta, source(retry.before, '이전 근거', 'turnBefore'));
+      }
+      if (details.childElementCount) row.append(details);
+      const excerpt = (item, labelText, value, style) => {
+        const line = source(item.id, '', 'turnExcerpt ' + style);
+        line.append(label(labelText), label(value));
+        row.append(line);
+      };
+      if (failure)
+        excerpt(
+          failure,
+          '실패 단서',
+          [failure.main, failure.measure].filter(Boolean).join(' · '),
+          'turnIssue'
+        );
+      if (cue && cue !== reply) excerpt(cue, '확인 단서', cue.cue, 'turnCue');
+      if (reply)
+        excerpt(
+          reply,
+          reply.cue ? '확인 단서' : '응답',
+          reply.cue || reply.main,
+          reply.cue ? 'turnCue' : ''
+        );
+      return row;
+    }
+    function render() {
+      const start = Math.max(0, end - size);
+      items.replaceChildren(...list.slice(start, end).map(entry));
+      items.scrollTop = items.scrollHeight;
+      back.disabled = !start;
+      forward.disabled = end === list.length;
+      putText(footer, start + 1 + '–' + end + ' / ' + list.length);
+    }
+    for (const [key, name] of [
+      ['', '전체'],
+      ['failure', '실패 단서'],
+      ['retry', '결과 변화'],
+      ['cue', '질문·보류'],
+    ]) {
+      const view = key ? rows.filter((r) => r[key]) : rows;
+      const tab = action(name, () => {
+        for (const choice of tabs.children) choice.setAttribute('aria-pressed', String(choice === tab));
+        list = view;
+        end = list.length;
+        render();
+      });
+      tab.append(label(String(view.length)));
+      tab.dataset.filter = key;
+      tab.disabled = !view.length;
+      tab.setAttribute('aria-pressed', String(!key));
+      tabs.append(tab);
+    }
+    sheet.append(
+      label(
+        (frame.at || '') +
+          (frame.truncated ? ' · 최근 출력 일부' : ' · 수집 화면') +
+          ' 기준입니다. 요청과 응답은 출력에서 추정하며 항목을 누르면 원문으로 이동합니다.',
+        'turnHint'
+      ),
+      tabs,
+      items
+    );
+    modal('턴별 작업 흐름', [sheet], [back, footer, forward]);
+    render();
+  }
+  on('turnIndex', turnSheet);
   // Reconcile nodes in their existing parents. Unchanged sections keep focus,
   // selection and scroll position even when the last line is rewritten.
   function reconcile(parent, next) {
@@ -559,14 +699,19 @@ const monitor = (() => {
       summary.id = 'turn-' + t.first;
       summary.setAttribute('aria-expanded', String(full));
       summary.disabled = !!(query || filter);
-      const name = t.no
-        ? '턴 ' + String(t.no).padStart(2, '0')
-        : d.type === 'alternate'
-          ? '대화형 화면'
-          : '이전 출력';
-      summary.append(icon('chevron'), label(name, 'turnNo'));
-      if (!full) summary.append(label(t.subject, 'turnSubject'));
-      else if (t === latest) summary.append(label(fixed ? '고정' : '최근', 'now'));
+      summary.append(icon('chevron'), label(turnName(t, d), 'turnNo'));
+      if (!full) {
+        const { failure, reply, cue } = WeaveStory.outline(t);
+        const subject = el('span', 'turnTeaser', label(t.subject, 'turnSubject'));
+        const detail = failure
+          ? '실패 단서 · ' + failure.main
+          : cue
+            ? '확인 단서 · ' + cue.cue
+            : reply?.main;
+        if (detail && detail !== t.subject)
+          subject.append(label(detail, 'turnOutcome' + (failure ? ' problem' : '')));
+        summary.append(subject);
+      } else if (t === latest) summary.append(label(fixed ? '고정' : '최근', 'now'));
       summary.append(
         label(t.summary || t.items.length + '개 구간', 'turnStats' + (t.failed ? ' warning' : ''))
       );
@@ -613,20 +758,24 @@ const monitor = (() => {
       reconcile(section, children);
       timeline.push(section);
     }
+    turnHeader(d, model);
+    return timeline;
+  }
+  function turnHeader(d, model) {
     const head = $('storyHead');
-    const count = model.turns.filter((t) => t.no).length;
+    const latest = model.turns.at(-1);
+    const count = model.turns.length - Number(model.turns[0]?.no === 0);
+    $('turnIndex').disabled = !model.turns.length || paused;
     putText(
       $('groupTotal'),
       (count ? count + '턴 · ' : '') +
-        groups.length +
-        (essential && !query && !filter ? ' / ' + d.groups.length : '') +
+        (essential && !query && !filter ? matches().length + ' / ' : '') +
+        d.groups.length +
         '개 구간'
     );
-    show(
-      head,
-      !!(query || filter || (latest?.delta && latest.items.some((x) => x.before !== null)))
-    );
+    show(head, !!(query || filter || (latest?.delta && latest.items.some((x) => x.before !== null))));
     head.replaceChildren();
+    head.classList.toggle('regression', !!(!query && !filter && latest?.delta === '통과 → 실패 표시'));
     if (query || filter)
       head.append(
         label('검색·분류 결과 ' + matches().length + '건'),
@@ -650,7 +799,6 @@ const monitor = (() => {
         action('최근 근거', () => locate(delta.id), 'tiny')
       );
     }
-    return timeline;
   }
 
   function card(g, item) {
@@ -909,6 +1057,18 @@ const monitor = (() => {
     else stream.scrollTop = oldScroll;
     restore();
   }
+  // Preserve the operator's frozen excerpt. Only signal the first later
+  // capture, including when both frames share the same displayed second.
+  function tailStatus() {
+    const newer = !!fixed && live.serial > fixed.serial;
+    const button = $('freezeTail');
+    button.classList.toggle('hasFreshFrame', newer);
+    if (newer) {
+      putText($('liveNote'), '고정됨 · 새 화면');
+      const hint = (fixed.at || '') + '에 고정한 뒤 화면이 갱신되었습니다. 실시간 복귀로 확인하세요.';
+      if (button.title !== hint) button.title = hint;
+    } else if (button.title) button.removeAttribute('title');
+  }
   function tail() {
     const d = data(),
       lines = [];
@@ -924,6 +1084,7 @@ const monitor = (() => {
         ? '고정됨 · ' + (fixed.at || '')
         : (d.type === 'alternate' ? '대화형' : '일반') + ' · ' + (d.at || '대기');
     $('freezeTail').textContent = paused ? '다시 관찰' : fixed ? '실시간 복귀' : '화면 고정';
+    tailStatus();
     $('tailLine').textContent = lines.at(-1)?.[0].trim() || '출력 대기';
     if (!$('tailRows').hidden)
       $('tailRows').replaceChildren(...lines.map(([l, i]) => lineNode(l, i)));
@@ -1437,7 +1598,7 @@ const monitor = (() => {
       lastView = data();
       lastActive = state.active;
       tail();
-    }
+    } else if (fixed) tailStatus();
     const priority = studio.sync(a, story(live).turns.at(-1), revealSource, modeLabel[p().mode]);
     deskUI.sync(a, () => live.groups, revealSource);
     renderBrief(a, force, priority);
@@ -1876,6 +2037,8 @@ const monitor = (() => {
       ) {
         opened = previous.opened;
         stream.replaceChildren(...previous.nodes);
+        // Also restore counts and retry links belonging to this exact frame.
+        turnHeader(data(), story(data()));
         for (const b of stream.querySelectorAll('.pinEvidence')) b.recheck();
         foldLabel();
         stream.scrollTop = previous.top;

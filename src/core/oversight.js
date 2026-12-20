@@ -121,8 +121,28 @@
             out.delta[k] = x.delta[k];
           }
         }
-        if (out.status === 'passed')
-          verify(out.result?.code === 0 && out.result.passed === out.result.total);
+        if (out.status === 'passed') {
+          const { before, result, delta } = out;
+          verify(result?.code === 0 && result.passed === result.total);
+          // A green candidate alone cannot certify a comparison. Keep older
+          // partial records readable, but require a new check before reuse.
+          const supported = out.runId
+            ? before &&
+              delta &&
+              before.node === result.node &&
+              before.total === result.total &&
+              before.code === Number(before.failed > 0) &&
+              !before.skipped &&
+              delta.fixed === before.failed &&
+              !delta.missing &&
+              !delta.added &&
+              !delta.regressed
+            : !before && !delta && out.target === out.revision;
+          if (!supported) {
+            out.status = 'incomplete';
+            delete out.reviewed;
+          }
+        }
         return out;
       }),
     };

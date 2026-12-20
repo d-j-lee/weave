@@ -392,5 +392,43 @@
       );
     return result(action, reason, next, { auto: level >= 3 && ctx.armed === true });
   }
-  return { levels, options, valid, evaluate };
+  // A human decision is a private retrospective. It can never start a session,
+  // mark an acceptance criterion verified, or edit a prompt or proposal.
+  const dispositions = Object.freeze({
+    reviewed: '결과 검토',
+    verify: '추가 검증 필요',
+    defer: '결정 연기',
+    handoff: '인계 준비',
+  });
+  function reflection(input) {
+    const { disposition, impact, reason } = input || {};
+    if (
+      typeof disposition !== 'string' ||
+      !Object.hasOwn(dispositions, disposition) ||
+      !impacts.includes(impact) ||
+      typeof reason !== 'string' ||
+      !reason.trim() ||
+      reason.length > 500 ||
+      !reason.isWellFormed() ||
+      controls.test(reason)
+    )
+      throw Error('선택과 영향, 판단 이유를 1~500자로 확인하세요.');
+    return {
+      choice: dispositions[disposition],
+      impact,
+      reason: reason.trim().replace(/\r\n?/g, '\n'),
+      outcome: {
+        reviewed: '검토 기록을 남겼습니다. 완료 기준의 확인 상태는 유지됩니다.',
+        verify: '추가 검증이 필요한 이유를 기록했습니다. 검증을 실행하지 않았습니다.',
+        defer: '판단을 미룬 이유를 기록했습니다. 자동 진행은 해제 상태입니다.',
+        handoff: '인계 준비를 기록했습니다. 외부로 전송한 내용은 없습니다.',
+      }[disposition],
+    };
+  }
+  // Forecast and durable history must agree with Workspace.setGoal even
+  // before its journal write. Invalidate a copy and preserve the old evidence.
+  function withGoal(s, goal) {
+    return goal === s.goal ? s : { ...s, goal, criteria: C.invalidate(s.criteria || [], 'goal') };
+  }
+  return { levels, options, valid, evaluate, dispositions, reflection, withGoal };
 });

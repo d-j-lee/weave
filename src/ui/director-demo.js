@@ -317,6 +317,19 @@
       // Only fixture captions reach the preview. Keep the event journal metadata-only.
       last = e.summary || (e.kind === 'Interrupt' ? '예시 턴을 중지했습니다.' : '');
       const g = flight.grant;
+      // Simulate the loss of a host after the first tool result. Drop all
+      // in-memory execution authority and reopen from the last receipt alone.
+      if (mode === 'interrupted' && g && e.kind === 'PostToolUse') {
+        mode = 'normal';
+        meter.setScenario(mode);
+        Object.assign(s, { active: false, seen: false, phase: 'idle' });
+        director.clear();
+        rebind();
+        last = '위임 도중 예시 프로젝트를 다시 열었습니다. 세션 요청을 자동으로 반복하지 않습니다.';
+        api.write('  오프라인 예시 · 중단 후 프로젝트 다시 열기\r\n');
+        push('Closed');
+        return false;
+      }
       let output;
       if (g) {
         if (!director.valid(g.owner)) flight.cancel('위임 상태 변경');
@@ -326,7 +339,7 @@
           if (g.started) flight.cancel('새 직접 요청 · 기존 진행 해제');
           else {
             g.started = true;
-            g.progress = true;
+            g.progress = false;
             flight.note = '방향과 중단 조건을 요청에 연결했습니다.';
           }
         } else if (e.kind === 'PostToolUse' || e.kind === 'PostToolUseFailure') {
@@ -437,7 +450,9 @@
       },
       scenario(value) {
         check(
-          ['normal', 'cold', 'limited', 'approval', 'failure', 'stalled'].includes(value) &&
+          ['normal', 'cold', 'limited', 'approval', 'failure', 'stalled', 'interrupted'].includes(
+            value
+          ) &&
             !turns.running &&
             !director.busy &&
             (!director.armed || director.grant.waiting),

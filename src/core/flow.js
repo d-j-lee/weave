@@ -5,6 +5,7 @@
   else root.WeaveFlow = lib;
 })(globalThis, () => {
   'use strict';
+  const approvalWindow = 10 * 60000;
   const roles = {
     plan: {
       name: '설계',
@@ -271,7 +272,7 @@
   function prompt(key, ctx) {
     return renderPrompt(key, delivery(key, ctx));
   }
-  function renderPrompt(key, ctx, screen) {
+  function renderPrompt(key, ctx, screen, screenFinal) {
     const { goal, rules, files, plan, proposal, feedback, audits } = ctx;
     const shared = ctx.unit === 'shared';
     const coordinator = key === 'plan' || key === 'decide';
@@ -290,6 +291,9 @@
     }
     if (audits) payload.independentReviews = audits;
     if (ctx.team && !coordinator) screen?.(payload);
+    // The personal coordinator receives new material after allocation, including
+    // worker reports and both independent reviews. Screen the final projection.
+    if (ctx.team && key === 'decide') screenFinal?.(payload);
     return [
       '당신은 한국어로 응답하는 소프트웨어 엔지니어다.',
       roles[key].task,
@@ -315,17 +319,55 @@
     if (ok !== true) return 'patch';
     return null;
   }
+  // Diff context and edit grouping can change while the candidate stays identical.
+  // Reconstruct only the compared files in memory from their common original.
+  // Never add the full source to the compact history or renderer snapshots.
+  function rejectedCandidate(history, revision, files, output) {
+    return history.findLast((prior) => {
+      if (
+        prior.revision !== revision ||
+        prior.verdict !== 'block' ||
+        (!prior.unchanged && ['stale', 'patch', 'rehearsal'].includes(prior.precheck))
+      )
+        return false;
+      return output.every((file, i) => {
+        const changes = prior.diffs.find((d) => d.name === file.name)?.changes;
+        if (!changes) return !file.changes.length;
+        if (!file.changes.length) return false;
+        const lines = files[i].content.split('\n');
+        for (let j = changes.length - 1; j >= 0; j--) {
+          const c = changes[j];
+          lines.splice(c.start, c.old.length, ...c.replacement);
+        }
+        return file.content === lines.join('\n');
+      });
+    });
+  }
+  function pastRound(r) {
+    return {
+      round: r.round,
+      nodes: r.nodes,
+      verdict: r.verdict,
+      precheck: r.precheck,
+      unchanged: r.unchanged,
+      blockedRound: r.blockedRound,
+      blockedFinding: r.blockedFinding,
+      diffs: r.diffs,
+      syntax: r.syntax,
+      rehearsal: r.rehearsal,
+      revision: r.revision,
+    };
+  }
   function view(run) {
     const { files, proposal, patch, source, controller, ...publicRun } = run;
     return JSON.parse(JSON.stringify(publicRun));
   }
-  function question(nodes) {
-    return ['audit', 'verify', 'decide']
-      .map((k) => nodes[k].data)
+  const issue = (d) => d.file + ' L' + d.line + ' · ' + d.evidence + ' → ' + d.action;
+  function question(nodes, held) {
+    const findings = [held, ...['audit', 'verify', 'decide'].map((k) => nodes[k].data)]
       .filter((d) => d && d.verdict !== 'clear')
-      .map((d) => d.file + ' L' + d.line + ' · ' + d.evidence + ' → ' + d.action)
-      .join('\n')
-      .slice(0, 2400);
+      .map(issue);
+    return [...new Set(findings)].join('\n').slice(0, 2400);
   }
   // Per invocation, not a billing limit. A repair reuses the approved plan.
   function estimate({ team, repair, fileCount, maxBuilders = 2, left = Infinity }) {
@@ -378,7 +420,8 @@
         this.running && r?.id === id && r.awaiting && this.continuePlan,
         '진행할 배정안이 바뀌었습니다.'
       );
-      if (this.now() >= r.approveBy) {
+      const now = this.now();
+      if (!Number.isSafeInteger(now) || now < r.approveBy - approvalWindow || now >= r.approveBy) {
         const reason = '배정안 확인 시간이 지났습니다. 다시 시작하세요.';
         this.continuePlan(reason);
         throw Error(reason);
@@ -387,8 +430,10 @@
       return true;
     }
     async waitForPlan(r) {
+      const opened = this.now();
+      ensure(Number.isSafeInteger(opened + approvalWindow), '배정 확인 시간을 확인하세요.');
       r.awaiting = true;
-      r.approveBy = this.now() + 10 * 60000;
+      r.approveBy = opened + approvalWindow;
       await new Promise((resolve, reject) => {
         const done = (err) => {
           clearTimeout(timer);
@@ -402,7 +447,7 @@
         const cancel = () => done(Error('협업을 중단했습니다.'));
         const timer = setTimeout(
           () => done(Error('배정안 확인 시간이 지났습니다. 다시 시작하세요.')),
-          10 * 60000
+          approvalWindow
         );
         r.controller.signal.addEventListener('abort', cancel, { once: true });
         this.continuePlan = (reason) => done(reason ? Error(reason) : null);
@@ -414,12 +459,17 @@
         if (n.state === 'running') n.state = 'cancelled';
     }
     stop() {
-      const r = this.current;
-      if (!this.running) return;
-      r.status = 'cancelled';
+      this.interrupt(this.current, 'cancelled', '실행을 중단했습니다. 원본 변경 없음.');
+    }
+    interrupt(r, status, reason) {
+      // A transport may disappear during a local check, with no request left
+      // to reject. Retire that specific run before any delayed result can land.
+      if (r !== this.current || !this.running) return;
+      r.status = status;
       r.end = this.now();
-      r.error = '실행을 중단했습니다. 원본 변경 없음.';
+      r.error = String(reason).slice(0, 300);
       r.controller.abort();
+      if (r.team) r.awaiting = false;
       this.cancelNodes(r);
       this.emit();
     }
@@ -439,6 +489,7 @@
       brief,
       checkpoint = false,
       maxBuilders = 2,
+      screenFinal,
     }) {
       ensure(!this.running, '이미 실행 중인 작업이 있습니다.');
       ensure(!team || [1, 2].includes(maxBuilders), '구현 세션 상한을 확인하세요.');
@@ -479,22 +530,7 @@
         files,
         feedback,
         nodes: nodes(),
-        history: prior
-          ? [
-              ...prior.history,
-              {
-                round: prior.round,
-                nodes: prior.nodes,
-                verdict: prior.verdict,
-                precheck: prior.precheck,
-                unchanged: prior.unchanged,
-                diffs: prior.diffs,
-                syntax: prior.syntax,
-                rehearsal: prior.rehearsal,
-                revision: prior.revision,
-              },
-            ].slice(-3)
-          : [],
+        history: prior ? [...prior.history, pastRound(prior)].slice(-3) : [],
         status: 'running',
         controller: new AbortController(),
         started: this.now(),
@@ -538,11 +574,12 @@
         if (!reference && !team && !tracked) r.calls++;
         this.emit();
         try {
+          guard();
           const response = reference
             ? { data: reference(key), cost: 0 }
             : await this.call(
                 key,
-                renderPrompt(key, ctx, this.screen),
+                renderPrompt(key, ctx, this.screen, screenFinal),
                 schema(key, team),
                 r.controller.signal,
                 cap,
@@ -699,14 +736,16 @@
           r.syntax = result.syntax;
           r.rehearsal = result.rehearsal;
           if (r.syntax?.errors.length) r.verdict = 'block';
-          const previous = r.history.at(-1);
-          if (
-            previous?.verdict === 'block' &&
-            (previous.unchanged || !['stale', 'patch', 'rehearsal'].includes(previous.precheck)) &&
-            JSON.stringify(previous.diffs) === JSON.stringify(r.diffs)
-          ) {
+          const previous = rejectedCandidate(r.history, revision, files, output);
+          if (previous) {
             r.verdict = 'block';
             r.unchanged = true;
+            r.blockedRound = previous.blockedRound ?? previous.round;
+            r.blockedFinding =
+              previous.blockedFinding ??
+              ['audit', 'verify', 'decide']
+                .map((k) => previous.nodes[k].data)
+                .find((d) => d?.verdict === 'block');
           }
           if (
             pass === 0 &&
@@ -727,21 +766,10 @@
                 break;
               }
             }
-            r.history = [
-              ...r.history,
-              {
-                nodes: r.nodes,
-                verdict: r.verdict,
-                diffs: r.diffs,
-                syntax: r.syntax,
-                rehearsal: r.rehearsal,
-                revision: r.revision,
-                round: r.round,
-              },
-            ].slice(-3);
+            r.history = [...r.history, pastRound(r)].slice(-3);
             r.feedback = [
               ...(team ? ['Claude 수정 지시 · ' + decision.action] : []),
-              question(r.nodes),
+              question(r.nodes, r.blockedFinding),
               ...(r.syntax?.errors || []).map((e) => e.file + ' L' + e.line + ' ' + e.message),
             ]
               .join('\n')
@@ -749,6 +777,8 @@
             r.syntax = null;
             r.rehearsal = null;
             r.unchanged = false;
+            delete r.blockedRound;
+            delete r.blockedFinding;
             r.nodes = { ...nodes(), plan: r.nodes.plan };
             r.round++;
             r.verdict = 'unknown';
@@ -762,11 +792,8 @@
         r.end = this.now();
       } catch (err) {
         if (r.controller.signal.aborted || r !== this.current) return;
-        r.status = 'failed';
-        r.end = this.now();
-        r.controller.abort();
-        r.error = String(err.message).slice(0, 300);
-        this.cancelNodes(r);
+        this.interrupt(r, 'failed', err.message);
+        return view(r);
       }
       this.emit();
       return view(r);

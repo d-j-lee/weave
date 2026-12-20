@@ -61,7 +61,11 @@ function project(t, meters) {
     x.notify = (method, params) => send({ method, params });
     child.stdin.on('data', (chunk) => {
       const { id, method, params } = JSON.parse(chunk);
-      const reply = (result) => queueMicrotask(() => send({ id, result }));
+      const reply = (result) =>
+        queueMicrotask(() => {
+          send({ id, result });
+          if (method === 'account/read') x.afterAccount?.();
+        });
       switch (method) {
         case 'initialize':
           return reply({});
@@ -84,6 +88,7 @@ function project(t, meters) {
         case 'account/read':
           return reply({ account: { type: 'chatgpt', planType: 'pro', email: 'team@example.org' } });
         case 'account/rateLimits/read':
+          x.onLimits?.();
           return reply({
             ordinaryUsageAllowed: true,
             rateLimits: {
@@ -285,4 +290,76 @@ test('cancelling a team and relaunching cannot consume another project or replac
   assert.equal(peer.awaiting, true);
   b.batch.dispose();
   assert.equal(meters.codex.listeners.size + meters.claude.listeners.size, 0);
+});
+
+for (const [method, update] of [
+  ['account/updated', { reason: 'login', authMode: 'chatgpt' }],
+  ['account/rateLimits/updated', { rateLimits: { planType: 'business' } }],
+]) {
+  test(
+    'shared account uncertainty retires pending approvals and active workers · ' + method,
+    async (t) => {
+      const meters = pools();
+      const a = project(t, meters);
+      const b = project(t, meters);
+      const waiting = await a.pause();
+      const working = await b.pause();
+      b.batch.engine.release(working.id);
+      await until(() => b.turns.length === 2);
+      a.notify(method, update);
+      await tick();
+      for (const run of [waiting, working]) {
+        assert.equal(run.status, 'failed');
+        assert.match(run.error, /계정|구독/);
+        assert.equal(run.awaiting, false);
+      }
+      assert.equal(meters.codex.unverified, true);
+      assert.equal(meters.claude.limited, false);
+      assert.equal(meters.codex.holds.size + meters.claude.holds.size, 0);
+      assert.deepEqual(b.interrupts, b.turns);
+      assert.equal(a.turns.length, 0);
+      // A fresh read cannot restore a prior grant.
+      meters.codex.unverified = false;
+      meters.codex.notify();
+      assert.throws(() => a.batch.engine.release(waiting.id));
+    }
+  );
+}
+
+for (const timing of ['afterAccount', 'onLimits']) {
+  test('login change before the first plan retires approval · ' + timing, async (t) => {
+    const meters = pools();
+    const x = project(t, meters);
+    x[timing] = () => x.notify('account/updated', { reason: 'login', authMode: 'chatgpt' });
+    await x.batch.launch(
+      { team: true, checkpoint: true, goal: '범위 확인', names, cap: 1 },
+      () => true
+    );
+    await until(() => !x.batch.active);
+    assert.equal(x.batch.run.status, 'failed');
+    assert.match(x.batch.run.error, /계정/);
+    assert.equal(x.claude, undefined);
+    assert.equal(x.turns.length, 0);
+    assert.equal(meters.codex.unverified, true);
+    assert.equal(meters.claude.spent, 0);
+  });
+}
+
+test('a synchronous cancellation while publishing a new hold frees both reservations', async (t) => {
+  const meters = pools();
+  const x = project(t, meters);
+  const run = await x.pause();
+  const cancel = () => {
+    if (meters.claude.holds.size) x.batch.engine.stop();
+  };
+  meters.claude.listeners.add(cancel);
+  x.batch.engine.release(run.id);
+  await tick();
+  meters.claude.listeners.delete(cancel);
+  assert.equal(run.status, 'cancelled');
+  assert.equal(x.turns.length, 0);
+  assert.equal(meters.claude.holds.size + meters.codex.holds.size, 0);
+  assert.equal(meters.claude.spent, 1);
+  assert.equal(meters.codex.spent, 0);
+  assert.equal(meters.claude.listeners.size + meters.codex.listeners.size, 0);
 });

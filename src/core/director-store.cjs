@@ -1,7 +1,8 @@
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
-const { createHash, randomBytes } = require('node:crypto');
+const { randomBytes } = require('node:crypto');
+const { binding, sameOwner } = require('./record-scope.cjs');
 const { check } = require('./policy.cjs');
 
 // This is a record of intent and decisions only. An execution grant, session,
@@ -10,19 +11,6 @@ const limit = 80;
 const maxBytes = 4 * 1024 * 1024;
 const unavailable = '오토파일럿 기록의 업무 범위와 로컬 암호화를 확인하세요.';
 const invalid = '오토파일럿 기록 형식을 확인하세요.';
-function binding(ws) {
-  const route = ws.routing;
-  const fields = [
-    ws.journal.file,
-    route?.folder,
-    ws.provider,
-    route?.meterKey?.(),
-    route?.profileFolder,
-    route?.settings?.scope,
-    route?.settings?.domain,
-  ];
-  return createHash('sha256').update(JSON.stringify(fields)).digest('hex');
-}
 function text(s, max) {
   check(
     typeof s === 'string' &&
@@ -57,16 +45,37 @@ function decision(row) {
     ...(goal === undefined ? {} : { goal: text(goal, 300) }),
   };
 }
+// Only the last confirmed accounting point, never a runnable grant. Rebuild
+// the object field-by-field so stray session/account/command data cannot stick.
+function checkpoint(data) {
+  const { stage, at, used, limit } = data || {};
+  check(
+    ['waiting', 'advising', 'starting', 'attached', 'turn'].includes(stage) &&
+      Number.isSafeInteger(at) &&
+      at >= 0 &&
+      at <= 8640000000000000 &&
+      Number.isInteger(limit) &&
+      limit >= 1 &&
+      limit <= 10 &&
+      Number.isInteger(used) &&
+      used >= 0 &&
+      used <= limit,
+    invalid
+  );
+  return { stage, at, used, limit };
+}
 function record(data) {
   check(data && typeof data === 'object', invalid);
-  const { direction, level, history, revision } = data;
+  const { direction, level, history, revision, inflight, interruption, needsReview } = data;
   check(
     Number.isInteger(level) &&
       level >= 0 &&
       level <= 4 &&
       Number.isSafeInteger(revision) &&
       revision >= 0 &&
-      Array.isArray(history),
+      Array.isArray(history) &&
+      (needsReview === undefined || typeof needsReview === 'boolean') &&
+      (inflight === undefined || interruption === undefined),
     invalid
   );
   // Entries arrive newest first. Keep that order even after a system clock adjustment.
@@ -75,6 +84,9 @@ function record(data) {
     level,
     history: Array.from(history.slice(0, limit), decision),
     revision,
+    ...(needsReview ? { needsReview: true } : {}),
+    ...(inflight !== undefined ? { inflight: checkpoint(inflight) } : {}),
+    ...(interruption !== undefined ? { interruption: checkpoint(interruption) } : {}),
   };
 }
 class DirectorStore {
@@ -85,12 +97,20 @@ class DirectorStore {
     this.prefix = ws.journal.file + '.director.';
     this.file = this.prefix + this.scope.slice(0, 32) + '.enc';
   }
+  get accountHold() {
+    try {
+      return !sameOwner(this.ws, this.scope);
+    } catch {
+      return true;
+    }
+  }
   get available() {
     try {
       return (
         !this.blocked &&
         !this.ws.routing?.broken &&
         this.scope === binding(this.ws) &&
+        !this.accountHold &&
         this.cipher?.isEncryptionAvailable() === true &&
         typeof this.cipher.encryptString === 'function' &&
         typeof this.cipher.decryptString === 'function' &&
@@ -113,7 +133,9 @@ class DirectorStore {
       );
       const saved = JSON.parse(this.cipher.decryptString(fs.readFileSync(this.file)));
       check(saved.v === 1 && saved.scope === this.scope && saved.history.length <= limit);
-      return record(saved);
+      const restored = record(saved);
+      check(sameOwner(this.ws, this.scope, true), unavailable);
+      return restored;
     } catch {
       // A failed restore must not turn the next edit into an implicit overwrite.
       this.blocked = true;
@@ -139,6 +161,7 @@ class DirectorStore {
       fs.fsyncSync(fd);
       fs.closeSync(fd);
       fd = null;
+      check(sameOwner(this.ws, this.scope, true), unavailable);
       fs.renameSync(tmp, this.file);
     } catch {
       if (typeof fd === 'number') {
@@ -181,4 +204,4 @@ class DirectorStore {
     check(!failed, '일부 오토파일럿 기록을 지우지 못했습니다. 파일 권한을 확인하세요.');
   }
 }
-module.exports = { DirectorStore };
+module.exports = { DirectorStore, binding };

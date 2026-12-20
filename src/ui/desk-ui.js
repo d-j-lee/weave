@@ -146,7 +146,7 @@ const deskUI = (() => {
       const value = remain
         ? Math.floor(remain / 60) + ':' + String(remain % 60).padStart(2, '0')
         : '만료';
-      timer.textContent = '남은 시간 ' + value;
+      putText(timer, '남은 시간 ' + value);
       timer.classList.toggle('urgent', remain <= 60);
     }
   }
@@ -219,6 +219,10 @@ const deskUI = (() => {
       name: name(p),
       here: p.id === list.self,
       service: p.provider === 'codex' ? 'Codex' : 'Claude',
+      scope: p.scope === 'work' ? '회사' : p.scope === 'personal' ? '개인' : '미분류',
+      deadline: p.permissionUntil
+        ? new Date(p.permissionUntil).toLocaleTimeString('ko-KR', { hour12: false })
+        : '',
     }));
     allRows = WeaveWork.queue(list.items);
     if (!projects.some((p) => p.id === filterProject)) filterProject = '';
@@ -329,7 +333,16 @@ const deskUI = (() => {
       row.dataset.issue = e.id;
       row.dataset.item = (p?.id || 'local') + '/' + e.id;
       row.dataset.level = e.level;
-      const origin = p ? p.name + ' · ' + p.service + (p.here ? ' · 현재' : '') : e.origin;
+      const origin = p
+        ? [
+            p.name,
+            p.scope + ' ' + p.service,
+            p.here && '현재',
+            e.id === 'approval' && p.deadline && p.deadline + '까지',
+          ]
+            .filter(Boolean)
+            .join(' · ')
+        : e.origin;
       row.append(
         node('b', 'issueNo mono', String(i + 1).padStart(2, '0')),
         box(
@@ -357,9 +370,9 @@ const deskUI = (() => {
       if (row) row.scrollIntoView({ block: 'nearest' });
     }
   }
-  function inbox(all = false) {
+  function inbox(all = false, projectId = '') {
     viewingAll = all === true || (!entries.length && !!allRows.length);
-    filterProject = '';
+    filterProject = viewingAll && projects.some((p) => p.id === projectId) ? projectId : '';
     const list = box('issueList');
     list.id = 'inboxRows';
     const scope = (value) => {

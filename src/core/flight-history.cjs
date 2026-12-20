@@ -1,4 +1,5 @@
 'use strict';
+const { binding, sameOwner, forgetOwners } = require('./record-scope.cjs');
 
 // Display evidence only. No decision in the scheduler may read this history.
 const limit = 12;
@@ -100,4 +101,59 @@ function append(history, point, kind, view, reason) {
   if (last?.kind === kind && last.left === left && last.level === level) return history;
   return [...history.slice(1 - limit), entry];
 }
-module.exports = { restore, append };
+// Bound checkpoint files never share a name with legacy, provider-only files.
+// Personal Codex does not change when a project switches Claude profiles.
+function scope(ws) {
+  if (!ws.routing) return null;
+  if (ws.provider !== 'codex') return binding(ws);
+  return binding({
+    provider: 'codex',
+    journal: ws.journal,
+    routing: { folder: ws.routing.folder, settings: { scope: ws.routing.settings?.scope } },
+  });
+}
+function location(ws) {
+  const legacy = ws.journal.file + (ws.provider === 'codex' ? '.codex.flight' : '.flight');
+  const key = scope(ws);
+  return { scope: key, legacy, file: key ? legacy + '.' + key.slice(0, 32) + '.enc' : legacy };
+}
+function accountMatches(ws, key, remember = false) {
+  const route = ws.routing;
+  if (!key) return true;
+  if (!route || route.broken) return false;
+  if (ws.provider === 'codex') return route.settings?.scope === 'personal';
+  if (typeof route.same !== 'function') return true;
+  return route.privateClaude && route.settings.scope !== 'unset' && sameOwner(ws, key, remember);
+}
+function forget(ws) {
+  const fs = require('node:fs'),
+    path = require('node:path'),
+    dir = path.dirname(ws.journal.file),
+    prefix = path.basename(ws.journal.file) + '.';
+  // Project erasure includes the other provider, inactive scopes and interrupted writes.
+  let failed = false;
+  let names;
+  try {
+    names = fs.readdirSync(dir);
+  } catch (err) {
+    if (err.code !== 'ENOENT') throw err;
+    names = [];
+  }
+  for (const name of names) {
+    if (
+      !name.startsWith(prefix) ||
+      !/^(?:codex\.)?flight(?:\.[0-9a-f]{32}\.enc)?(?:\.(?:[0-9a-f]{16}\.)?tmp)?$/.test(
+        name.slice(prefix.length)
+      )
+    )
+      continue;
+    try {
+      fs.rmSync(path.join(dir, name), { force: true });
+    } catch {
+      failed = true;
+    }
+  }
+  if (failed) throw Error('일부 세션 진행 지점을 지우지 못했습니다. 파일 권한을 확인하세요.');
+  forgetOwners(ws);
+}
+module.exports = { restore, append, scope, location, accountMatches, forget };

@@ -262,6 +262,23 @@ test('a foreign assignment, unapproved release or out-of-scope edit cannot reach
   );
 });
 
+test('a backwards clock cannot extend a pending allocation approval', async () => {
+  const { flow, sent } = makeFlow();
+  let now = 10000000;
+  flow.now = () => now;
+  const task = flow.execute(request());
+  await new Promise(setImmediate);
+  assert(flow.current.awaiting);
+  now--;
+  assert.throws(() => flow.release('delegation'), /시간/);
+  assert.equal((await task).status, 'failed');
+  assert.equal(flow.current.awaiting, false);
+  assert.deepEqual(
+    sent.map((r) => r.key),
+    ['plan']
+  );
+});
+
 test('personal team prompts retain the existing full-context contract, including prior feedback', () => {
   const ctx = {
     ...request(),

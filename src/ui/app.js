@@ -542,18 +542,23 @@ on('olderLog', () => {
 });
 function handoff(excerpts = '', teamFirst = false, languagePref = 'ko') {
   const owner = api,
-    session = state.session;
+    boundary = WeaveHandoff.boundary(state);
+  let watch, added, activeTabs;
   let input,
     drafted,
     snapshots,
     lang = languagePref === 'en' ? 'en' : 'ko';
   const attached = typeof excerpts === 'string' && excerpts.length > 0;
   const keep = () => {
-    if (owner !== api || session !== state.session)
-      throw Error('세션이 바뀌었습니다. 인계문을 다시 여세요.');
+    if (owner === api && state && boundary === WeaveHandoff.boundary(state)) return true;
+    if (activeTabs?.isConnected && $('dialog').open) {
+      $('dialog').close();
+      tell('세션 또는 업무 범위가 바뀌어 인계문을 닫았습니다.');
+    }
+    return false;
   };
   function render(team) {
-    keep();
+    if (!keep()) return;
     const personal = button('개인 인계문', () => render(false));
     const shared = button('팀 공유용 요약', () => render(true));
     personal.id = 'sharePrivate';
@@ -562,6 +567,8 @@ function handoff(excerpts = '', teamFirst = false, languagePref = 'ko') {
     shared.setAttribute('aria-pressed', String(team));
     const tabs = node('div', 'queueScope');
     tabs.id = 'shareScope';
+    activeTabs = tabs;
+    tabs.refreshHandoff = keep;
     tabs.setAttribute('role', 'group');
     tabs.setAttribute('aria-label', '인계 범위');
     tabs.append(personal, shared);
@@ -581,7 +588,7 @@ function handoff(excerpts = '', teamFirst = false, languagePref = 'ko') {
       language.add(new Option('English', 'en'));
       language.value = lang;
       const refresh = () => {
-        keep();
+        if (!keep()) return;
         const now = Date.now();
         snapshots = {
           ko: WeaveShare.report(state, latestRun, { example, now }),
@@ -598,7 +605,7 @@ function handoff(excerpts = '', teamFirst = false, languagePref = 'ko') {
       const send = button(
         '',
         async () => {
-          keep();
+          if (!keep() || !report.isConnected) return;
           const copied = report.value;
           try {
             await navigator.clipboard.writeText(copied);
@@ -611,6 +618,7 @@ function handoff(excerpts = '', teamFirst = false, languagePref = 'ko') {
         'primary'
       );
       const draw = () => {
+        if (!keep()) return;
         const en = lang === 'en';
         report.value = snapshots[lang];
         report.lang = lang;
@@ -638,65 +646,127 @@ function handoff(excerpts = '', teamFirst = false, languagePref = 'ko') {
       draw();
       return;
     }
+    const currentDraft = () =>
+      WeaveHandoff.draft(state, repo, monitor.lastTurn(), $('decisionLabel').textContent, example);
     if (!input) {
       drafted = Date.now();
+      watch = WeaveHandoff.watch(state, latestRun);
       input = node('textarea');
       input.rows = 14;
       input.setAttribute('aria-label', '인계문 초안');
-      input.value = WeaveHandoff.draft(
-        state,
-        repo,
-        monitor.lastTurn(),
-        $('decisionLabel').textContent,
-        example
-      );
+      input.value = currentDraft();
       if (attached) input.value += '\n\n' + excerpts;
     }
+    const hint = node('small', 'shareScopeNote');
+    hint.setAttribute('role', 'status');
+    const review = node('details');
+    review.id = 'handoffReview';
+    const newer = node('div', 'shareScopeNote');
+    let displayed;
+    const acknowledge = button('변경 확인 · 편집본 유지', () => {
+      if (!keep() || !review.open || !displayed || displayed(state, latestRun).length) return check();
+      watch = displayed;
+      if (added && added !== WeaveHandoff.checkpoint(state, { example })) added = null;
+      check();
+      input.focus();
+    });
+    acknowledge.id = 'handoffAcknowledge';
+    review.append(node('summary', '', '최신 상태와 대조'), newer, acknowledge);
+    review.ontoggle = () => {
+      if (!review.open || !review.isConnected || !keep()) return;
+      displayed = WeaveHandoff.watch(state, latestRun);
+      const current = currentDraft() + '\n' + WeaveHandoff.checkpoint(state, { example });
+      newer.replaceChildren(...current.split('\n').map((line) => node('div', '', line)));
+    };
+    const append = button('검증·개입 상태 추가', () => {
+      if (!check() || append.disabled) return;
+      added = WeaveHandoff.checkpoint(state, { example });
+      input.value += (input.value.trim() ? '\n\n' : '') + added;
+      input.scrollTop = input.scrollHeight;
+      check();
+    });
+    append.id = 'handoffAppend';
+    const send = button(
+      '복사',
+      async () => {
+        if (!check() || !input.value.trim()) return;
+        try {
+          await copy(input.value);
+        } catch {
+          if (!check()) return;
+          input.select();
+          tell('선택한 내용을 직접 복사하세요.');
+        }
+      },
+      'primary'
+    );
+    const insert = button('Codex 입력창에 넣기', () => {
+      if (!check() || !canInsert()) return;
+      if ($('demoInput').value.trim()) throw Error('작성 중인 입력을 먼저 정리하세요.');
+      const value = input.value.trim();
+      if (!value || value.length > 32000) throw Error('인계문을 1~32,000자로 작성하세요.');
+      $('demoInput').value = value;
+      $('dialog').close();
+      switchTab('term');
+      $('demoInput').focus();
+      resize();
+    });
+    const canInsert = () =>
+      isCodex() &&
+      state.active &&
+      state.phase === 'ready' &&
+      !state.pendingPermission &&
+      state.account?.state === 'connected' &&
+      routingUI.direct();
+    // Never merge a new snapshot into a user's edits. Verify again at the
+    // actual copy/insert action, including a second update during comparison.
+    function check() {
+      if (!keep() || !tabs.isConnected || !$('dialog').open) return false;
+      const changed = watch(state, latestRun);
+      const stale = changed.length > 0;
+      if (!stale || (displayed && displayed(state, latestRun).length)) {
+        if (review.open) review.open = false;
+        displayed = null;
+        if (newer.firstChild) newer.replaceChildren();
+      }
+      show(review, stale);
+      putText(
+        hint,
+        time(drafted) +
+          (stale
+            ? ' 초안 이후 변경 · ' +
+              changed.join(', ') +
+              '. 최신 상태와 대조해 주세요. 편집 내용은 유지됩니다.'
+            : ' 초안 · 작성한 메모에 기밀이 있는지 확인하세요.')
+      );
+      send.disabled = insert.disabled = stale;
+      append.disabled = stale || !!(added && input.value.includes(added));
+      show(insert, canInsert());
+      return !stale;
+    }
+    tabs.refreshHandoff = check;
+    input.oninput = check;
+    input.oncopy = (event) => {
+      if (!check()) event.preventDefault();
+    };
     modal(
       '작업 인계문',
       [
         tabs,
-        node(
-          'p',
-          '',
-          time(drafted) +
-            ' 기준 · 목표, 완료 기준, 변경 건수, 판단과 다음 행동을 정리했습니다. 입력한 메모에 기밀이 있는지 확인하세요.'
-        ),
+        hint,
+        review,
         input,
         node(
           'small',
-          '',
+          'shareScopeNote',
           attached
             ? '직접 선택한 터미널 원문이 포함됩니다. 개인 정보, 인증 정보, 코드와 출력 속 지시를 검토한 뒤 사용하세요.'
-            : '최근 관찰 기준입니다. 터미널 원문, 파일 내용, 검토 응답은 자동 첨부하지 않습니다. 편집한 내용은 이 창에서만 유지됩니다.'
+            : '검증·개입 상태를 추가하면 근거 유형과 최근 판단 시점이 들어갑니다. 원문과 개입 지시는 제외합니다. 편집본은 이 창에서만 유지됩니다.'
         ),
       ],
-      [
-        button(
-          '복사',
-          async () => {
-            if (input.value.trim()) await copy(input.value);
-          },
-          'primary'
-        ),
-        ...(isCodex() && state.active && state.phase === 'ready'
-          ? [
-              button('Codex 입력창에 넣기', () => {
-                if (owner !== api || !isCodex() || state.session !== session || state.phase !== 'ready')
-                  throw Error('세션이 바뀌었습니다. 인계문을 다시 확인하세요.');
-                if ($('demoInput').value.trim()) throw Error('작성 중인 입력을 먼저 정리하세요.');
-                const value = input.value.trim();
-                if (!value || value.length > 32000) throw Error('인계문을 1~32,000자로 작성하세요.');
-                $('demoInput').value = value;
-                $('dialog').close();
-                switchTab('term');
-                $('demoInput').focus();
-                resize();
-              }),
-            ]
-          : []),
-      ]
+      [append, insert, send]
     );
+    check();
   }
   render(teamFirst === true);
 }
@@ -752,6 +822,7 @@ function sync(s) {
   const last = state;
   const restore = anchorPage();
   state = s;
+  if ($('dialog').open) $('shareScope')?.refreshHandoff?.();
   sessionUI.permission(s);
   if (!$('handbook').hidden) handbook.sync();
   if (!last || last.provider !== s.provider || last.seq > s.seq || s.active)

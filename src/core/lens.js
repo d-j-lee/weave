@@ -155,7 +155,13 @@
       .filter(Boolean)
       .join(' · ');
   }
+  // Codex renders a trailer after a command. A nonzero code is a clue even
+  // after a PASS line. Zero alone cannot confirm a test result.
+  const trailer = /^↳ (completed|failed|declined|cancelled|interrupted)(?: · (-?\d+))?$/;
+  const editLine = /^편집 · \S/;
   function failed(s) {
+    const end = trailer.exec(s.trim());
+    if (end) return end[1] !== 'completed' || (end[2] != null && Number(end[2]) !== 0);
     const q = clean(s);
     if (
       /^(?:> Task \S+ FAILED$|--- FAIL:|BUILD FAILED\b|(?:ℹ|#) fail [1-9]\d*\b|Caused by: [\w.$]+(?:Error|Exception)\b)/i.test(
@@ -181,9 +187,9 @@
     if (/^> Task :\S+/.test(t)) return failed(q) ? 'fail' : '';
     if (/^[❯›]\s*\S/.test(t) || /^>\s+\S/.test(t)) return 'ask';
     if (failed(line)) return 'fail';
-    if (/^(Read|Grep|Search|Glob|WebSearch|WebFetch|Explore|List|LS)\s*[(（]/i.test(q))
-      return 'read';
+    if (/^(Read|Grep|Search|Glob|WebSearch|WebFetch|Explore|List|LS)\s*[(（]/i.test(q)) return 'read';
     if (
+      editLine.test(t) ||
       /^(Edit|Write|Update|MultiEdit|NotebookEdit|Create|Patch|Delete)\s*[(（]/i.test(q) ||
       /^diff --git |^@@ /.test(q)
     )
@@ -282,12 +288,14 @@
       kind,
       tone,
       echo: kind === 'ask' && /^>\s+/.test(text.trim()),
+      end: trailer.test(text.trim()) || editLine.test(text.trim()),
       positive: kind === 'test' && passed(text),
     };
   }
   function digest(lines, type = 'normal', cache = null) {
     const out = [];
     let g = null,
+      ended = false,
       turn = 0;
     for (let i = 0; i < lines.length; i++) {
       const raw = lines[i];
@@ -298,15 +306,21 @@
         if (g && g.lines.at(-1)?.trim()) g.lines.push('');
         continue;
       }
-      let k = summary && ['test', 'run', 'fail'].includes(g?.kind) ? '' : fact.kind;
+      const attached = !ended && ['test', 'run', 'fail'].includes(g?.kind);
+      let k = summary && attached ? '' : fact.kind;
       // npm script echoes start with > inside the command output.
-      if (fact.echo && ['test', 'run'].includes(g?.kind)) k = '';
+      if (fact.echo && attached && g.kind !== 'fail') k = '';
       if (k === 'ask') turn++;
-      if (k === 'fail' && ['test', 'run', 'fail'].includes(g?.kind)) k = '';
-      if (k === 'test' && fact.positive && g?.kind === 'test') k = '';
+      if (k === 'fail' && attached) k = '';
+      if (k === 'test' && fact.positive && attached && g.kind !== 'fail') k = '';
+      if (ended && !k) k = 'reply';
+      ended = fact.end;
       if (!k && !g) k = type === 'alternate' ? 'screen' : 'reply';
       const same = k && g?.kind === k && ['read', 'edit'].includes(k);
       if ((k && !same) || g.lines.length >= 120) {
+        // Preserve the command boundary across display chunks. A later test
+        // result belongs to that invocation, not another run of the same text.
+        const from = !k && attached && g.kind !== 'fail' ? g.from || g.id : null;
         g = {
           id: i + 1,
           kind: k || g.kind,
@@ -319,6 +333,7 @@
           fail: '',
           title: '',
         };
+        if (from) g.from = from;
         out.push(g);
       }
       g.lines.push(l);
@@ -338,7 +353,7 @@
       if (cache) {
         // Match the entire group and kind. The same heading may conceal changed
         // assertions, timestamps or code. Rebuild ids and turn links on every pass.
-        const key = el.kind + JSON.stringify(el.lines);
+        const key = el.kind + (el.from || '') + JSON.stringify(el.lines);
         const old = cache.prior?.groups.get(key) || cache.groups.get(key);
         if (old) {
           out[i] =

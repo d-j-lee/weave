@@ -978,3 +978,193 @@
     }
   }
 }
+
+/* Keep one entry point in the existing work log. The on-demand directory
+   keeps the complete captured text in xterm and mounts six summaries at most. */
+#progressTools #turnIndex {
+  gap: 3px;
+  padding: 2px 0;
+  min-height: 32px;
+  color: var(--ink);
+  border: 0;
+  font: inherit;
+  letter-spacing: inherit;
+  background: transparent;
+}
+#progressTools #turnIndex:hover:enabled,
+#progressTools #turnIndex i {
+  color: var(--brand);
+}
+#progressTools #turnIndex svg {
+  width: 13px;
+  height: 13px;
+}
+#monitor #storyHead.regression {
+  background: var(--risk-surface);
+  color: var(--danger);
+}
+#monitor .turnTeaser {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+  gap: 2px;
+}
+#monitor .turnTeaser span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 12px;
+}
+#monitor .turnOutcome {
+  color: var(--muted-ink);
+}
+#monitor .turnOutcome.problem {
+  color: var(--danger);
+}
+#dialog[open]:has(#turnSheet) {
+  width: min(760px, 96vw);
+  padding: 18px clamp(12px, 3vw, 24px);
+}
+#turnSheet {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+#turnSheet .turnHint {
+  font-size: 12px;
+  color: var(--sub);
+  line-height: 1.65;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+#turnSheet .turnFilters {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+#turnSheet .turnFilters button {
+  min-height: 34px;
+  padding: 4px 10px;
+  font-size: 13px;
+  color: var(--sub);
+  gap: 6px;
+}
+#turnSheet .turnFilters button[aria-pressed='true'] {
+  color: var(--brand-strong);
+  background: var(--brand-surface);
+  border-color: currentColor;
+}
+#turnSheet .turnFilters span {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+#turnSheet .turnList {
+  list-style: none;
+  max-height: min(56dvh, 540px);
+  overflow-y: auto;
+  margin: 0;
+  padding: 0;
+  overscroll-behavior: contain;
+  border-block: 1px solid var(--rule-color);
+}
+#turnSheet .turnItem {
+  padding: 8px 0;
+}
+#turnSheet .turnItem + .turnItem {
+  border-top: 1px solid var(--rule-color);
+}
+#turnSheet :is(.turnPrompt, .turnExcerpt) {
+  display: grid;
+  grid-template-columns: 68px minmax(0, 1fr);
+  gap: 6px;
+  text-align: left;
+  white-space: normal;
+  width: 100%;
+  padding: 5px 8px;
+  border: 0;
+  line-height: 1.55;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+#turnSheet .turnPrompt {
+  grid-template-columns: 68px minmax(0, 1fr) 16px;
+  font-size: 14px;
+  font-weight: 650;
+}
+#turnSheet .turnPrompt i {
+  color: var(--brand);
+}
+#turnSheet :is(.turnPrompt, .turnExcerpt) span:first-child {
+  color: var(--brand);
+  font-weight: 600;
+  font-size: 12px;
+}
+#turnSheet .turnDetails {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  padding: 2px 8px 2px 82px;
+  font-size: 12px;
+  color: var(--sub);
+  gap: 4px;
+}
+#turnSheet .turnDetails > * {
+  padding: 4px 7px;
+  min-height: 27px;
+  border-color: var(--rule-color);
+  font-variant-numeric: tabular-nums;
+}
+#turnSheet .turnDetails > span {
+  padding-left: 0;
+}
+#turnSheet .turnDetails button {
+  color: var(--link);
+}
+#turnSheet .turnDetails .turnDelta {
+  color: var(--positive);
+  background: var(--pass-surface);
+}
+#turnSheet .turnDetails :is(.turnFault, [data-mark='bad']) {
+  color: var(--danger);
+  background: var(--risk-surface);
+}
+#turnSheet .turnExcerpt {
+  font-size: 13px;
+  color: var(--sub);
+}
+#turnSheet .turnIssue span:first-child {
+  color: var(--danger);
+}
+#turnSheet .turnCue span:first-child {
+  color: var(--ochre);
+}
+#dialog:has(#turnSheet) .actions {
+  justify-content: center;
+  margin-top: 12px;
+  gap: 12px;
+}
+#dialog .turnPage {
+  color: var(--sub);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 540px) {
+  #progressTools #turnIndex {
+    gap: 1px;
+  }
+  #turnSheet .turnFilters {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  #turnSheet .turnDetails {
+    padding-left: 8px;
+  }
+  #turnSheet .turnDetails button {
+    min-height: 32px;
+  }
+}
+#monitor .lens-tail #freezeTail.hasFreshFrame {
+  background: var(--brand-surface);
+  border-color: var(--brand);
+  color: var(--brand-strong);
+}

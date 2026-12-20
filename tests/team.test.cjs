@@ -197,7 +197,7 @@ function setup(t, opts = {}) {
               const output =
                 role === 'build'
                   ? {
-                      summary: f.name,
+                      summary: opts.workerReport || f.name,
                       edits: [
                         {
                           file: opts.wrong ? names[1] : f.name,
@@ -208,6 +208,7 @@ function setup(t, opts = {}) {
                     }
                   : {
                       ...finding,
+                      evidence: opts.reviewEvidence || finding.evidence,
                       verdict: opts.veto && x.round === 1 && role === 'audit' ? 'block' : 'clear',
                     };
               const item = { type: 'agentMessage', text: JSON.stringify(output) };
@@ -861,6 +862,56 @@ test('sensitive generated edits are stopped before the shared audit and test thr
   assert.equal(x.threads.length, 2);
   assert(!x.rpc.join('').includes('PRIVATE_RETURN'));
   assert(!r.error.includes('PRIVATE_RETURN'));
+  x.clean();
+});
+
+for (const field of ['workerReport', 'reviewEvidence']) {
+  test('generated markers cannot reach the public-only Gmail judgment · ' + field, async (t) => {
+    const marker = 'generated.finance.office.example';
+    const x = await routed(t, 'work', { [field]: marker });
+    const { ticket } = await x.preview();
+    const r = await x.start({ ...shared, ticket });
+    x.batch.engine.release(r.id);
+    await x.done();
+    assert.equal(r.status, 'failed');
+    assert.match(r.error, /개인 Claude 전송 차단/);
+    assert(!r.error.includes(marker));
+    assert.equal(x.claude.length, 1);
+    assert.deepEqual(r.counts, { claude: 1, codex: 4 });
+    assert(!x.rpc.join('').includes(marker));
+    assert.equal(budget(x.w.journal.data).charges.length, 5);
+    assert.equal(x.w.meters.codex.holds.size + x.w.meters.claude.holds.size, 0);
+    await assert.rejects(x.batch.integrate(r.id, false, yes));
+    x.clean();
+  });
+}
+
+test('disconnect during the final local check invalidates the run even after the last model response', async (t) => {
+  const x = setup(t);
+  const gate = Promise.withResolvers();
+  const pending = Promise.withResolvers();
+  x.batch.engine.inspect = async () => {
+    gate.resolve();
+    return pending.promise;
+  };
+  const r = await x.start();
+  x.batch.engine.release(r.id);
+  await gate.promise;
+  assert.equal(r.nodes.decide.state, 'done');
+  assert.equal(r.status, 'running');
+  x.server.emit('close', 1);
+  pending.resolve({
+    ok: true,
+    stale: false,
+    patch: 'fake',
+    rehearsal: { forward: true, reverse: true },
+  });
+  await new Promise(setImmediate);
+  assert.equal(r.status, 'failed');
+  assert.match(r.error, /연결/);
+  assert(!r.patchOK);
+  assert.deepEqual(r.counts, { claude: 2, codex: 4 });
+  await assert.rejects(x.batch.integrate(r.id, false, yes));
   x.clean();
 });
 

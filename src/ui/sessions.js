@@ -53,7 +53,15 @@ const sessionUI = (() => {
     } else review.textContent = '권한 검토';
     review.onclick = id ? safe(() => api.reviewPermission({ id })) : null;
   }
-  const activity = (p) => {
+  const pilotText = (p) =>
+    [
+      '오토파일럿 ' + WeaveWork.pilotLabel(p.stage),
+      '잔여 ' + p.left + '회',
+      p.until && time(p.until) + '까지',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+  const activity = (p, directed) => {
     const out = [];
     if (p.helpers) out.push('보조 ' + p.helpers);
     if (p.team !== 'none')
@@ -61,12 +69,23 @@ const sessionUI = (() => {
         p.team === 'assignment' ? '배정 검토' : (p.team === 'team' ? '협업 ' : '위임 ') + p.workers
       );
     if (p.checking) out.push('검증 중');
-    if (flights[p.flight])
+    if (flights[p.flight] && !directed)
       out.push(
         '자동 ' +
           flights[p.flight] +
           (p.remaining ? ' · ' + p.remaining + '턴' : '') +
-          (p.wakesLeft ? ' · 복귀 ' + p.wakesLeft + '회' : '')
+          (p.wakesLeft ? ' · 복귀 ' + p.wakesLeft + '회' : '') +
+          (p.wakeAt
+            ? ' · ' +
+              new Date(p.wakeAt).toLocaleString('ko-KR', {
+                month: 'numeric',
+                day: 'numeric',
+                hour: '2-digit',
+                minute: '2-digit',
+                hour12: false,
+              }) +
+              ' 재확인 예정'
+            : '')
       );
     return out.join('  /  ');
   };
@@ -77,6 +96,7 @@ const sessionUI = (() => {
     const owner = api,
       box = node('section'),
       totals = node('div', 'sessionTotals'),
+      priority = node('div', 'sessionPriority'),
       rows = node('div', 'sessionRows'),
       result = node('div', 'sessionCompare'),
       create = node('div', 'sessionCreate'),
@@ -85,6 +105,7 @@ const sessionUI = (() => {
     result.setAttribute('role', 'status');
     result.hidden = true;
     let comparison,
+      priorityKey,
       pending = false,
       creating = false;
     const live = () => $('dialog').open && box.isConnected && owner === api;
@@ -93,6 +114,13 @@ const sessionUI = (() => {
       $('dialog').close();
       await action();
     };
+    // Reuse the desk's one-second timer. Never make the host rebroadcast
+    // every second, and never infer permission from the countdown.
+    function deadline(container, until) {
+      const label = node('span', 'sessionDeadline mono');
+      label.dataset.until = String(until);
+      container.append(label);
+    }
     function resetComparison() {
       comparison = null;
       result.replaceChildren();
@@ -198,6 +226,8 @@ const sessionUI = (() => {
           (p.active ? phases[x.phase] : x.phase === 'failed' ? '오류' : '연결 전')
       );
       who.append(title, phase);
+      if (p.permissionUntil) deadline(who, p.permissionUntil);
+      if (p.pilot) who.append(node('div', 'sessionPilot', pilotText(p.pilot)));
       const summary = node('div', 'sessionStats');
       for (const [key, value] of [
         ['완료', x.turns],
@@ -218,11 +248,12 @@ const sessionUI = (() => {
       const sub = [
         stamp && '최근 ' + stamp,
         x.partial && '기록 일부',
-        activity(x),
-        p.reserved && '예약 ' + p.reserved + '회',
+        activity(x, !!p.pilot),
+        !p.pilot && p.reserved && !x.remaining && '예약 ' + p.reserved + '회',
       ].filter(Boolean);
       facts.append(summary, node('div', 'sessionMeta', sub.join(' · ') || '최근 기록 없음'));
-      const issue = WeaveWork.queue([p])[0];
+      const issues = WeaveWork.queue([p]);
+      const issue = issues[0];
       if (issue) {
         const jump = act(
           issue.title,
@@ -230,7 +261,23 @@ const sessionUI = (() => {
           'sessionSignal'
         );
         jump.title = issue.detail;
-      }
+        if (issues.length > 1) {
+          const more = act(
+            '외 ' + (issues.length - 1) + '건',
+            () => {
+              if (live()) deskUI.inbox(true, p.id);
+            },
+            'sessionMore'
+          );
+          more.title = label + '의 확인할 일 ' + issues.length + '건 모두 보기';
+          more.setAttribute('aria-label', more.title);
+        }
+      } else if (p.pilot && p.target === 'director')
+        act(
+          '개입 관리',
+          () => leave(() => owner.switchWork({ id: p.id, attention: true })),
+          'sessionManage'
+        );
       if (!here) {
         act(
           '전환',
@@ -301,21 +348,76 @@ const sessionUI = (() => {
     }
     const initialNote = note.textContent;
     input.oninput = () => (note.textContent = initialNote);
+    const metricValues = [];
     function update() {
       const list = roster.items;
+      const inbox = WeaveWork.queue(list);
       const metrics = [
         ['연결 세션', list.filter((p) => p.active).length + ' / ' + list.length],
         ['실행 중인 보조·위임', list.reduce((n, p) => n + p.pulse.helpers + p.pulse.workers, 0)],
-        ['확인할 일', WeaveWork.queue(list).length],
+        ['확인할 일', inbox.length],
         ['자동 예약', list.reduce((n, p) => n + p.reserved, 0) + '회'],
       ];
-      totals.replaceChildren(
-        ...metrics.map(([key, v]) => {
+      for (const [i, [key, value]] of metrics.entries()) {
+        if (!metricValues[i]) {
           const cell = node('div', '', key);
-          cell.append(node('b', '', String(v)));
-          return cell;
-        })
-      );
+          const metric = node('b');
+          metricValues.push(metric);
+          cell.append(metric);
+          totals.append(cell);
+        }
+        putText(metricValues[i], value);
+      }
+      const issue = inbox[0];
+      const first = issue && list.find((p) => p.id === issue.projectId);
+      const hash = first
+        ? JSON.stringify([
+            first.id,
+            nameFor(first),
+            issue.id,
+            first.permissionUntil,
+            first.scope,
+            first.actor,
+            first.provider,
+          ])
+        : '';
+      if (hash !== priorityKey) {
+        priorityKey = hash;
+        const hadFocus = priority.contains(document.activeElement);
+        priority.replaceChildren();
+        if (first) {
+          const jump = button(
+            '',
+            () => leave(() => owner.switchWork({ id: first.id, signal: issue.id })),
+            'sessionFirst'
+          );
+          jump.append(
+            node('small', '', issue.level === 'info' ? '경과' : '우선 확인'),
+            node('strong', '', nameFor(first) + ' · ' + issue.title),
+            node(
+              'span',
+              'sessionMeta',
+              routingUI.label(first.scope, first.actor, first.provider) || 'Claude Code'
+            )
+          );
+          if (first.permissionUntil) deadline(jump, first.permissionUntil);
+          jump.append(icon('right'));
+          jump.title = issue.detail;
+          priority.append(jump);
+        } else priority.append(node('span', 'sessionHint', '현재 확인을 기다리는 항목이 없습니다.'));
+        const all = button(
+          '전체 보기',
+          () => {
+            if (live()) deskUI.inbox(true);
+          },
+          'tiny sessionAll'
+        );
+        all.setAttribute('aria-label', '전체 프로젝트 확인할 일 보기');
+        priority.append(all);
+        // An intervening request must never inherit the keyboard focus of
+        // a different project. Keep focus on the stable overview action.
+        if (hadFocus) all.focus({ preventScroll: true });
+      }
       for (const [id, item] of keys)
         if (!list.some((p) => p.id === id)) {
           item.row.remove();
@@ -345,34 +447,41 @@ const sessionUI = (() => {
             ?.focus({ preventScroll: true });
         keys.set(p.id, { row, hash });
       });
-      fork.disabled = creating || list.length >= WeaveWork.limit;
-      input.disabled = service.disabled = fork.disabled;
-      fork.textContent = creating
-        ? '준비 중…'
-        : fork.disabled
-          ? '세션 ' + WeaveWork.limit + '개 사용 중'
-          : example
-            ? '예시 세션 만들기'
-            : '병렬 세션 만들기';
+      if (live() && box.querySelector('[data-until]')) deskUI.tick();
+      const unavailable = creating || list.length >= WeaveWork.limit;
+      if (fork.disabled !== unavailable)
+        input.disabled = service.disabled = fork.disabled = unavailable;
+      putText(
+        fork,
+        creating
+          ? '준비 중…'
+          : fork.disabled
+            ? '세션 ' + WeaveWork.limit + '개 사용 중'
+            : example
+              ? '예시 세션 만들기'
+              : '병렬 세션 만들기'
+      );
     }
     box.append(
       totals,
+      priority,
+      rows,
       node(
         'div',
         'sessionHint',
-        '마지막 확인 또는 전환 이후의 활동 · 완료한 턴, 편집 실행, 실패와 검토를 집계합니다.'
+        '마지막 확인 또는 전환 이후의 턴 종료, 편집, 실패와 검토입니다. 항목을 열어도 실행 권한은 바뀌지 않습니다.'
       ),
-      rows,
       result,
       create
     );
     desk = { live, update };
     update();
     modal('병렬 세션', [box]);
+    deskUI.tick();
   }
   on('openSessions', open);
   $('dialog').addEventListener('close', () => {
-    if (!$('dialog').open) desk = null;
+    if (!desk?.live()) desk = null;
   });
-  return { sync, open, permission };
+  return { sync, open, permission, pilotText };
 })();

@@ -273,3 +273,52 @@
     font-size: 19px;
   }
 }
+.sessionPriority,
+#sessionDesk .sessionFirst {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+#sessionDesk .sessionFirst {
+  background: transparent;
+  border: 0;
+  padding: 4px 2px;
+  height: auto;
+  text-align: left;
+  justify-content: flex-start;
+  white-space: normal;
+  flex-wrap: wrap;
+  font-size: 14px;
+}
+#sessionDesk .sessionFirst small {
+  font-size: 12px;
+  color: var(--ochre);
+  font-weight: 600;
+}
+#sessionDesk .sessionFirst:hover strong,
+#sessionDesk .sessionMore,
+#sessionDesk .sessionManage {
+  color: var(--brand-strong);
+}
+#sessionDesk .sessionAll {
+  flex: none;
+}
+.sessionPilot,
+.sessionDeadline {
+  color: var(--brand-strong);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.sessionDeadline {
+  color: var(--danger);
+}
+#sessionDesk .sessionWho,
+#sessionDesk .sessionFacts,
+#sessionDesk .sessionActions,
+#sessionDesk .sessionFirst strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

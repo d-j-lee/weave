@@ -34,6 +34,25 @@ const workUI = (() => {
     }
     boardMode(false);
     switchTab(target);
+    // A timed permission lives in the foreground project only. Focus its
+    // review control after terminal layout without clicking or acknowledging it.
+    if (target === 'term' && state.pendingPermission && state.pendingPermissionId) {
+      const ticket = state.pendingPermissionId,
+        source = api;
+      requestAnimationFrame(() => {
+        const review = $('reviewPermission');
+        if (
+          api === source &&
+          state?.pendingPermissionId === ticket &&
+          !$('dialog').open &&
+          !review.hidden &&
+          !review.disabled &&
+          tab === 'term' &&
+          !workspace.hidden
+        )
+          review.focus();
+      });
+    }
   };
   const current = () => snapshot.items.find((x) => x.id === snapshot.self);
   // Keep a separate cursor for every project, including each in-memory demo.
@@ -147,7 +166,7 @@ const workUI = (() => {
         a.pauseAll = async () => {
           for (const o of demos) {
             const s = o.inspect();
-            if (s.director?.armed) await o.director({ op: 'stop' });
+            if (s.director) await o.director({ op: 'stop' });
             if (s.armed) o.arm(false);
             if (s.coach.remaining || s.coach.status === 'working') await o.cancelCoach();
           }
@@ -485,9 +504,8 @@ const workUI = (() => {
       cursor = pending.get(source);
     const since = includeEarlier ? state.read : (cursor?.since ?? state.read);
     const d = W.digest(state, since, through);
-    const p = W.attention(state, latestRun),
+    const p = W.entry(source.id || 'local', state, latestRun),
       t = queue()[0];
-    p.provider = state.provider;
     const group = node('div', 'recap');
     const stats = node('div', 'recapStats');
     for (const [k, v] of [
@@ -528,6 +546,16 @@ const workUI = (() => {
     };
     const next = node('div', 'recapNext');
     next.append(status(p), node('p', '', p.detail));
+    if (p.pilot) next.append(node('small', '', sessionUI.pilotText(p.pilot)));
+    if (p.permissionUntil)
+      next.append(
+        node(
+          'small',
+          '',
+          '권한 검토 기한 · ' +
+            new Date(p.permissionUntil).toLocaleTimeString('ko-KR', { hour12: false })
+        )
+      );
     if (t) next.append(node('small', '', (t.waiting ? '응답 대기 · ' : '이어 할 일 · ') + t.title));
     group.append(next);
     const gap = WeaveCriteria.summary(state);
@@ -753,18 +781,29 @@ const workUI = (() => {
         list.append(b);
         choices.push(b);
       };
+      const priority = new Map();
+      for (const { projectId } of W.queue(snapshot.items))
+        if (!priority.has(projectId)) priority.set(projectId, priority.size);
       const order = snapshot.items
         .map((p, i) => ({ ...p, i }))
-        .sort((a, b) => a.rank - b.rank || b.delta - a.delta);
+        .sort(
+          (a, b) =>
+            (priority.get(a.id) ?? Infinity) - (priority.get(b.id) ?? Infinity) ||
+            a.rank - b.rank ||
+            b.delta - a.delta
+        );
       for (const p of order) {
         const tag = p.id === snapshot.self ? '현재 · ' : '';
         const n = choices.length;
         const codex = p.provider === 'codex';
         const service = codex ? 'Codex' : 'Claude';
         const activity = [
+          p.scope === 'work' ? '회사' : p.scope === 'personal' ? '개인' : '미분류',
           service,
           p.active ? '세션 활성' : '세션 대기',
-          p.briefing && '브리핑 중',
+          p.permissionUntil &&
+            new Date(p.permissionUntil).toLocaleTimeString('ko-KR', { hour12: false }) + '까지',
+          p.pilot ? sessionUI.pilotText(p.pilot) : p.briefing && '브리핑 중',
           p.count && '할 일 ' + p.count,
         ]
           .filter(Boolean)

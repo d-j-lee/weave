@@ -10,6 +10,10 @@
       .trim();
   const trim = (s, n = 138) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
   const file = (s) => s.split(/[\\/]/).at(-1);
+  // A local excerpt for navigation only. It cannot grant authority or set
+  // the session's permission / completion state.
+  const followUp =
+    /[?？]$|확인(?:이|해|을)?\s*필요|남(?:았|아|겨|은)|보류|미검증|미확인|검증하지 못|결정해|주의|위험|\b(?:pending|unverified|blocked|remaining|todo|risk|needs? review)\b/i;
   const names = {
     read: '탐색',
     ask: '요청',
@@ -107,6 +111,8 @@
         }
       }
       if (g.values) measure = '기대 ' + g.values.expected + ' / 실제 ' + g.values.received;
+      if (g.hits && /^completed · -?\d+$/.test(result))
+        main = '명령 종료 코드 ' + result.split(' · ')[1];
     } else if (g.kind === 'reply' || g.kind === 'screen') {
       main = lines[0] || title;
       sub =
@@ -165,6 +171,7 @@
       before,
       cmd,
       paths,
+      ...(g.kind === 'reply' && { cue: trim(lines.findLast((s) => followUp.test(s)) || '') }),
     };
   }
   // Shared lines come only from a verified exact match in one session's reader.
@@ -176,7 +183,14 @@
   function build(groups, summaries) {
     const turns = [],
       byId = new Map(),
-      prior = new Map();
+      prior = new Map(),
+      signals = new Map();
+    // A 120-line display boundary is not a new command. Keep one winning
+    // signal per invocation, preferring failure over any later PASS label.
+    for (const g of groups) {
+      const id = g.from || g.id;
+      if (g.hits || (g.pass && !signals.get(id)?.hits)) signals.set(id, g);
+    }
     let turn;
     for (const g of groups) {
       if (!turn || g.turn !== turn.no) {
@@ -199,8 +213,10 @@
         base = summarize(g);
         summaries?.set(g.lines, base);
       }
-      const cmd = base.cmd;
-      const previous = cmd && prior.get(cmd);
+      const cmd = g.from ? byId.get(g.from)?.cmd || '' : base.cmd;
+      if (g.from) base = { ...base, cmd, from: g.from };
+      const result = signals.get(g.from || g.id) === g;
+      const previous = result && cmd && prior.get(cmd);
       const item =
         previous?.mark && base.mark && previous.mark !== base.mark
           ? {
@@ -212,13 +228,13 @@
           : base.id === g.id
             ? base
             : { ...base, id: g.id };
-      if (cmd && item.mark) prior.set(cmd, item);
+      if (result && cmd && item.mark) prior.set(cmd, item);
       if (item.change) turn.delta = item.change;
       if (g.kind === 'edit') turn.edit += Math.max(1, item.paths.length);
       if (g.kind === 'read') turn.read += Math.max(1, item.paths.length);
-      if (g.kind === 'test') turn.checks++;
-      if (g.hits) turn.failed++;
-      else if (g.pass) turn.passed++;
+      if (g.kind === 'test' && !g.from) turn.checks++;
+      if (result && g.hits) turn.failed++;
+      else if (result && g.pass) turn.passed++;
       turn.items.push(item);
       byId.set(item.id, item);
     }
@@ -234,6 +250,20 @@
       t.key = t.first + '|' + t.subject;
     }
     return { turns, byId };
+  }
+  // Omit raw terminal lines. Every selected item points into the same captured
+  // frame, including the original output of a command that later changed.
+  function outline(turn) {
+    const row = { turn };
+    for (const item of turn.items) {
+      if (item.kind === 'edit') row.edit = item;
+      if (item.kind === 'test' && (!item.from || item.mark)) row.check = item;
+      if (item.mark === 'bad') row.failure = item;
+      if (item.before !== null) row.retry = item;
+      if (item.kind === 'reply') row.reply = item;
+      if (item.cue) row.cue = item;
+    }
+    return row;
   }
   // Only consecutive exploratory steps are compacted. Never join across a prompt or
   // suppress a warning, an edit, a check, or the most recent activity.
@@ -276,5 +306,5 @@
       )
       .map((f) => f.name);
   }
-  return { build, reader, collapse, relatedFiles };
+  return { build, reader, outline, collapse, relatedFiles };
 });

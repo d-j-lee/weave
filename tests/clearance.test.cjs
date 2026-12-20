@@ -48,6 +48,8 @@ test('company domain matches full names and subdomains while respecting label bo
     'sso.dev.ACME.Example:443',
     'https://acme.example/guide',
     'read ＡＣＭＥ。ＥＸＡＭＰＬＥ',
+    'sso.𝐚𝐜𝐦𝐞.example',
+    'acme.example\u0301',
     'topic=acme.example',
   ])
     rejects(value, /회사 도메인/);
@@ -65,6 +67,7 @@ test('block credential and connection material in either brief or any source', (
     '-----BEGIN OPENSSH PRIVATE KEY-----',
     'AWS_SECRET_ACCESS_KEY=fake',
     'DB_PASSWORD = "fictional example"',
+    '𝐏𝐀𝐒𝐒𝐖𝐎𝐑𝐃 = "sample"',
     'const apiKey = "sample";',
     '"client_secret": "sample"',
     'GITHUB_TOKEN=fixture',

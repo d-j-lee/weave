@@ -18,6 +18,7 @@
   const valid = (n) => typeof n === 'number' && Number.isFinite(n);
   function normalize(input, now, provider) {
     const out = {};
+    if (!Number.isSafeInteger(now) || now < 0) return out;
     for (const [i, k] of keys.entries()) {
       const v = input?.[k];
       if (
@@ -125,7 +126,11 @@
           : labels[i];
       if (!x) return { label, status: 'unknown' };
       const status =
-        x.reset <= now ? 'elapsed' : now - x.at >= 10 * minute || x.at > now ? 'stale' : 'fresh';
+        x.reset <= now
+          ? 'elapsed'
+          : now - x.at >= 10 * minute || x.at > now || now < data.lastDebitAt
+            ? 'stale'
+            : 'fresh';
       const pending = data.pending?.[i] || 0;
       const held = data.held?.[i] || 0;
       return {
@@ -154,7 +159,8 @@
         .filter((x, i) => x.reset > now && margin(x.left, reserve + cost('normal', i)) <= 0)
         .map((x) => x.reset)
     );
-    const incomplete = data.unverified || rows.some((x) => x.status !== 'fresh');
+    const unverified = !!data.unverified || now < data.lastDebitAt;
+    const incomplete = unverified || rows.some((x) => x.status !== 'fresh');
     const actions = Object.keys(costs).map((k) => {
       const estimate = active.map((_, i) => cost(k, i));
       const ok =
@@ -198,7 +204,7 @@
       ...(data.holdReserve ? { holdReserve: data.holdReserve } : {}),
       ...(requestedReserve < reserve ? { requestedReserve } : {}),
       actions,
-      ...(data.unverified ? { unverified: true } : {}),
+      ...(unverified ? { unverified: true } : {}),
     };
   }
   const holds = {

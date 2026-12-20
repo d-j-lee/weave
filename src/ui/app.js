@@ -601,7 +601,15 @@ function setPresented(next) {
   restore?.();
   requestFit();
 }
-let logLimit = 12;
+let logLimit = 12,
+  logStart = null;
+// Keep the requested event in view even when focus moves to the project
+// menu. Once it leaves the journal, use the manually selected page size.
+function logWindow() {
+  if (logStart === null) return logLimit;
+  const i = state.events.findIndex((event) => event.seq === logStart);
+  return i < 0 ? logLimit : Math.max(logLimit, state.events.length - i);
+}
 const journalDate = new Intl.DateTimeFormat('ko-KR');
 const journalStamp = new Intl.DateTimeFormat('ko-KR', { dateStyle: 'short', timeStyle: 'medium' });
 // Only mounted rows can be reused. Sequence numbers are local to a journal
@@ -627,14 +635,7 @@ function log() {
     if (item) previous.set(item.seq, child);
   }
   const items = [node('p', '', txt)];
-  // A return link can target the oldest visible row. New arrivals must not
-  // evict the reader's keyboard focus while that event is still retained.
-  const target = rowDetails.get(document.activeElement);
-  if (target && timeline.contains(document.activeElement)) {
-    const index = state.events.findIndex((e) => e.seq === target.seq);
-    if (index >= 0) logLimit = Math.max(logLimit, state.events.length - index);
-  }
-  const events = state.events.slice(-logLimit);
+  const events = state.events.slice(-logWindow());
   for (const read of [false, true]) {
     const group = events.filter((e) => e.seq <= state.read === read);
     if (group.length && read) items.push(node('h3', 'muted', '확인한 기록'));
@@ -666,7 +667,7 @@ function log() {
 function revealEvent(seq) {
   const index = state.events.findIndex((e) => e.seq === seq);
   if (index === -1) return tell('보관 범위를 벗어났습니다. 최신 복귀 요약을 확인하세요.');
-  logLimit = Math.max(logLimit, state.events.length - index);
+  logStart = seq;
   switchTab('log');
   const row = $('timeline').querySelector('[data-seq="' + seq + '"]');
   if (!row) return;
@@ -677,7 +678,8 @@ function revealEvent(seq) {
   row.addEventListener('blur', () => row.classList.remove('eventTarget'), { once: true });
 }
 on('olderLog', () => {
-  logLimit += 40;
+  logLimit = logWindow() + 40;
+  logStart = state.events[Math.max(0, state.events.length - logLimit)]?.seq ?? null;
   log();
 });
 function handoff(excerpts = '', teamFirst = false, languagePref = 'ko') {
@@ -1163,6 +1165,7 @@ function updateHistory(s, last) {
     last.routing?.epoch !== s.routing?.epoch
   ) {
     logLimit = 12;
+    logStart = null;
     restoreOnReturn = null;
     $('timeline').replaceChildren();
   }

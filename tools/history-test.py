@@ -22,14 +22,25 @@ with sync_playwright() as pw:
       const rows = Array.from({length:300}, (_,i)=>event(i+1));
       const apply = (seq, read) => sync({...owner, seq, read, events:rows.slice()});
       const row = n => document.querySelector('#timeline [data-seq="'+n+'"]');
-      rows.pop();
-      apply(299, 110);
-      const collapsed = !row(175);
+      rows.splice(-2);
+      apply(298, 110);
+      revealEvent(45);
+      sync({...owner,seq:345,read:110,events:Array.from({length:300},(_,i)=>event(i+46))});
+      const expired = !row(45) && document.querySelectorAll('#timeline [data-seq]').length===12;
+      apply(298, 110);
+      const collapsed = expired && !row(175);
       revealEvent(175);
       const linked = row(175);
+      rows.push(event(299));
+      apply(299, 110);
+      const keptLink = collapsed && linked === row(175) && linked === document.activeElement;
+      const menu = $('workMenu');
+      menu.focus({preventScroll:true});
+      setPresented(false);
       rows.push(event(300));
       apply(300, 110);
-      const keptLink = collapsed && linked === row(175) && linked === document.activeElement;
+      setPresented(true);
+      const switched = menu===document.activeElement && linked===row(175);
       for (let i=0; i<8 && !$('olderLog').hidden; i++) $('olderLog').click();
       revealEvent(175);
       const target = row(175), y = target.getBoundingClientRect().top;
@@ -74,12 +85,13 @@ with sync_playwright() as pw:
       sync({...state,routing:{...state.routing,epoch:'new-test-account'}});
       const isolated = !sameSeq.isConnected && row(323)!==sameSeq && !row(175);
       sync({...owner,seq:1,read:0,events:[event(1)]});
-      return {samples,keptLink,isolated,retained,focused,drift,returnDrift,exact,marked,replaced,draft,
+      return {samples,keptLink,switched,isolated,retained,focused,drift,returnDrift,exact,marked,replaced,draft,
         reset:!row(175) && !!row(1) && !target.isConnected};
     }""")
     values = result.pop("samples")
     print(f"Expanded journal, {len(values)} arrivals after warmup, median {statistics.median(values):.2f} ms")
     assert result["keptLink"] and result["retained"] == 22 and result["focused"] and result["drift"] < 3, result
+    assert result["switched"], result
     assert result["isolated"] and result["exact"] and result["marked"] and result["replaced"] and result["reset"], result
     assert result["draft"] == "전송 전 한글 초안" and not errors and requests == [url], (errors, requests)
     print("Return drift", result["returnDrift"], "px")

@@ -66,7 +66,7 @@ const monitor = (() => {
           fixed = { ...snap, groups: L.digest(snap.lines, snap.type) };
           resetList();
           opened.clear();
-          $('dialog').close();
+          leaveDialog();
           refresh(true);
           scrollEnd();
         },
@@ -96,7 +96,7 @@ const monitor = (() => {
           () => {
             fixed = null;
             resetList();
-            $('dialog').close();
+            leaveDialog();
             refresh(true);
             scrollEnd();
           },
@@ -1620,7 +1620,7 @@ const monitor = (() => {
         if (id !== state.session || rev !== version || seq !== state.seq || state.phase !== 'ready')
           throw Error('세션 상태가 바뀌었습니다. 다시 확인하세요.');
         if (await subscriptions.draft(input.value)) {
-          $('dialog').close();
+          leaveDialog();
           terminal();
         }
       },
@@ -1667,7 +1667,7 @@ const monitor = (() => {
       action(
         '브리핑 발췌에 넣기',
         () => {
-          $('dialog').close();
+          leaveDialog();
           briefDialog(true);
         },
         'primary'

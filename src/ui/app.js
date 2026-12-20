@@ -128,7 +128,13 @@ function button(label, fn, c = '') {
   b.onclick = safe(fn);
   return b;
 }
+// An explicit local destination takes precedence over an older peer jump.
+function leaveDialog() {
+  workUI.cancelJump();
+  $('dialog').close();
+}
 function modal(title, content, actions = []) {
+  if ($('dialog').open) workUI.cancelJump();
   if (tab === 'web') api.hide();
   $('title').textContent = title;
   $('body').replaceChildren(...content);

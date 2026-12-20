@@ -17,7 +17,7 @@ const deskUI = (() => {
     b.append(...kids);
     return b;
   };
-  const dismiss = () => $('dialog').close();
+  const dismiss = leaveDialog;
   function pref(key, value) {
     try {
       if (value === undefined) return localStorage.getItem('weave-ui-' + key);

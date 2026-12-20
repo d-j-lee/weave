@@ -31,9 +31,13 @@ const sessionUI = (() => {
     if (desk?.live()) desk.update();
   }
   function permission(s) {
-    const review = $('reviewPermission'),
-      id = s.pendingPermissionId;
+    const id = s.pendingPermissionId;
     if (ticket === id) return;
+    // Chromium remembers the pre-dialog focus even while a modal is open.
+    // Bind each ticket to its own element so a replacement cannot inherit it.
+    const previous = $('reviewPermission');
+    const review = previous.cloneNode(false);
+    previous.replaceWith(review);
     ticket = id;
     clearInterval(timer);
     show(review, !!(s.pendingPermission && id));
@@ -111,7 +115,7 @@ const sessionUI = (() => {
     const live = () => $('dialog').open && box.isConnected && owner === api;
     const leave = async (action) => {
       if (!live()) return;
-      $('dialog').close();
+      leaveDialog();
       try {
         await action();
       } catch (error) {

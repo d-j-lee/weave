@@ -48,6 +48,7 @@ const workUI = (() => {
         if (
           api === source &&
           state?.pendingPermissionId === ticket &&
+          (!state.pendingPermissionUntil || state.pendingPermissionUntil > Date.now()) &&
           !$('dialog').open &&
           !review.hidden &&
           !review.disabled &&
@@ -59,6 +60,59 @@ const workUI = (() => {
     }
   };
   const current = () => snapshot.items.find((x) => x.id === snapshot.self);
+  // A detached window can bring this project forward while a modal owns an
+  // unsaved draft. Keep one destination here, never the draft in a peer view.
+  let deferred;
+  function cancelJump() {
+    if (!deferred) return;
+    clearTimeout(deferred.timer);
+    deferred = null;
+    show($('pendingJump'), false);
+    putText($('pendingJump').firstElementChild, '');
+  }
+  $('cancelJump').onmousedown = (event) => event.preventDefault();
+  on('cancelJump', () => {
+    const resume = document.activeElement === $('cancelJump') && deferred?.focus;
+    cancelJump();
+    if (resume?.isConnected && $('dialog').contains(resume)) resume.focus({ preventScroll: true });
+  });
+  function destination(item, signal) {
+    return signal ? W.queue([item]).find((row) => row.id === signal) : item;
+  }
+  function matches(jump, item) {
+    const row = destination(item, jump.signal);
+    return (
+      presented &&
+      snapshot.self === jump.project &&
+      api === jump.owner &&
+      WeaveReturn.scope(state) === jump.scope &&
+      jump.ticket === state.pendingPermissionId &&
+      (!jump.ticket || (jump.until === state.pendingPermissionUntil && jump.until > Date.now())) &&
+      row?.target === jump.target &&
+      (row.title || row.label) === jump.label
+    );
+  }
+  function deferJump(target, signal) {
+    const row = destination(current(), signal);
+    if (row?.target !== target) return;
+    const jump = {
+      target,
+      signal,
+      label: row.title || row.label,
+      focus: document.activeElement,
+      project: snapshot.self,
+      owner: api,
+      scope: WeaveReturn.scope(state),
+      ticket: state.pendingPermissionId,
+      until: state.pendingPermissionUntil,
+    };
+    if (!matches(jump, current())) return;
+    deferred = jump;
+    if (jump.ticket) jump.timer = setTimeout(cancelJump, jump.until - Date.now());
+    const deadline = jump.ticket ? ' · ' + time(jump.until) + ' 만료' : '';
+    putText($('pendingJump').firstElementChild, '닫은 뒤 이동 · ' + jump.label + deadline);
+    show($('pendingJump'));
+  }
   // Keep a separate cursor for every project, including each in-memory demo.
   // Opening a briefing or following a link never acknowledges its records.
   function returnStatus() {
@@ -104,7 +158,7 @@ const workUI = (() => {
     show($('returnInfo'));
     return summary;
   }
-  function arrival({ since, through, target, presence, directorRevision, directorStream }) {
+  function arrival({ since, through, target, signal, presence, directorRevision, directorStream }) {
     if (!state) return;
     if (directorStream !== state.director?.stream) directorRevision = null;
     if (presence === 'away') {
@@ -123,7 +177,9 @@ const workUI = (() => {
     }
     returnStatus();
     if (presence) return;
-    if (target) go(target);
+    cancelJump();
+    if (target && $('dialog').open) deferJump(target, signal);
+    else if (target) go(target);
     else if (!$('dialog').open && !workspace.hidden && !main.hidden && tab === 'web')
       safe(() => api.reveal?.(bounds()))();
     if (!example && latestRun?.status === 'ready') safe(() => api.recheck(latestRun.id))();
@@ -261,6 +317,7 @@ const workUI = (() => {
             arrival({
               since,
               target,
+              signal,
               directorRevision: state.director?.revision,
               directorStream: state.director?.stream,
             });
@@ -328,9 +385,12 @@ const workUI = (() => {
     if (snapshot.self === list.self && list.order < snapshot.order) return;
     snapshot = list;
     setPresented(list.presented !== false);
+    if (deferred && (!state || !matches(deferred, current()))) cancelJump();
     if (!state || !list.items.length || !presented) return;
     sessionUI.sync(list, displayName);
-    const hash = JSON.stringify(list, (key, value) => (key === 'pulse' || key === 'order' ? undefined : value));
+    const hash = JSON.stringify(list, (key, value) =>
+      key === 'pulse' || key === 'order' ? undefined : value
+    );
     if (lastHash === hash) return;
     lastHash = hash;
     $('projectName').textContent = headerLabel();
@@ -379,6 +439,11 @@ const workUI = (() => {
         ?.focus({ preventScroll: true });
   }
   function update(last) {
+    if (
+      deferred &&
+      (!last || last.seq > state.seq || !matches(deferred, W.entry(deferred.project, state, latestRun)))
+    )
+      cancelJump();
     if (last && last.seq > state.seq) pending.delete(api);
     if (!last && !example && state.seq > state.read)
       pending.set(api, { since: state.read, switched: false });
@@ -625,7 +690,7 @@ const workUI = (() => {
           '개입 기록',
           () => {
             if (api !== source || scope !== WeaveReturn.scope(state)) return;
-            close();
+            leaveDialog();
             directorUI.open('history');
           },
           'plain'
@@ -670,7 +735,7 @@ const workUI = (() => {
     }
     if (d.count) group.append(stats);
     const follow = (target) => {
-      close();
+      leaveDialog();
       go(target);
     };
     const next = node('div', 'recapNext');
@@ -696,7 +761,7 @@ const workUI = (() => {
       for (const step of d.steps) {
         const li = node('li');
         const b = button('', () => {
-          close();
+          leaveDialog();
           revealEvent(step.seq);
         });
         b.title = '해당 기록으로 이동 · ' + step.seq;
@@ -1037,7 +1102,7 @@ const workUI = (() => {
         const b = button(
           '',
           async () => {
-            close();
+            leaveDialog();
             await f();
           },
           'jumpChoice'
@@ -1199,7 +1264,7 @@ const workUI = (() => {
         e.preventDefault();
         const previous = choices[cursor].dataset.resume;
         if (e.shiftKey && previous) {
-          close();
+          leaveDialog();
           safe(() => jump(previous))();
         } else choices[cursor].click();
       }
@@ -1275,6 +1340,14 @@ const workUI = (() => {
   on('returnInfo', () => recap());
   on('returnStrip', () => recap());
   $('dialog').addEventListener('close', () => {
+    if ($('dialog').open) return;
+    if (deferred) {
+      const jump = deferred;
+      cancelJump();
+      // The roster can trail the owner's state. Check the live signal too,
+      // even if a replacement points at the very same tab.
+      if (state && matches(jump, W.entry(jump.project, state, latestRun))) go(jump.target);
+    }
     if (!$('dialog').open && state && !workspace.hidden && !main.hidden && tab === 'web')
       safe(() => api.reveal?.(bounds()))();
   });
@@ -1316,6 +1389,7 @@ const workUI = (() => {
   document.addEventListener('focusin', keyHint);
   document.addEventListener('focusout', () => requestAnimationFrame(keyHint));
   return {
+    cancelJump,
     clearShelf,
     loadShelf,
     manageRecent,

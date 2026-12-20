@@ -287,7 +287,7 @@ function separate(s) {
     throw error;
   }
 }
-function activate(s, target) {
+function activate(s, target, signal) {
   check(s && !s.closed && !s.wc.isDestroyed(), '프로젝트가 닫혔습니다.');
   const prev = front;
   if (prev !== s && s !== companion) {
@@ -303,7 +303,7 @@ function activate(s, target) {
   present(s);
   const arrival = visits.select(owner(s), s, target);
   broadcast();
-  if (arrival) send(s, 'arrival', arrival);
+  if (arrival) send(s, 'arrival', signal ? { ...arrival, signal } : arrival);
 }
 function detach(s, crashed = false) {
   if (companion && (companion === s || (front === s && projects().length === 2))) {
@@ -743,7 +743,7 @@ async function handle(slot, key, arg) {
       check(row, '확인할 일이 바뀌었습니다. 최신 목록에서 다시 선택하세요.');
       target = row.target;
     } else if (arg.attention === true) target = dest.ws.entry(dest.id, dest.away).target;
-    activate(dest, target);
+    activate(dest, target, arg.signal);
     return true;
   }
   if (key === 'closeWork') {

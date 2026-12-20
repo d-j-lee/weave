@@ -1,5 +1,11 @@
 # 1.0.0-rc.1 · 2026-12-20 검증과 인계
 
+## 변경 검토
+
+[PR 검사](../.github/workflows/windows.yml)는 Windows에서 실행·설치·복원과 ZIP 인수 페이지를, Linux에서 [오프라인 브라우저 시나리오](../tools/browser-check.py)를 실행한다. 두 작업이 모두 성공해야 **Weave PR quality**가 통과한다. 실행 결과는 해당 커밋의 Checks에서 확인한다. [검토 절차](../CONTRIBUTING.md#review-and-merge)와 저장소의 병합 제한 설정, 현장 인수는 별개다.
+
+[다섯 프로젝트 검사](../tools/load-test.cjs)는 전환 대상 창과 목록의 프로젝트 ID, 최신 이벤트 시각을 대조한다. 모의 터미널 24만 줄의 내용과 순서, 프로젝트별 최근 300건과 디스크 사본을 확인한다. 120회 조회 중 전환 직후 40회와 나머지 80회를 구분한다. 전환 시작부터 다음 조회까지 40쌍을 각각 재며 서로 다른 단계의 p95를 더하지 않는다. 백분위는 오름차순 표본의 최근접 순위(표본 수와 비율의 곱을 올림)로 계산한다.
+
 ## 1.0.0-rc.1 · 배포 후보와 현장 인수 구분
 
 [설치·업데이트·되돌리기](INSTALL.ko.md) · [현장 인수 점검표](ACCEPTANCE.ko.md) · [동작과 한계](Weave-Blueprint.ko.md)
@@ -37,7 +43,7 @@
 - Electron 45 헤드리스에서 화면 32개, 시작 1개, 최근 프로젝트 5개, 병렬 세션 8개 검증 그룹 통과. 예시에서 3턴을 마친 뒤에도 네이티브 프로젝트는 열리지 않으며 네이티브 프로젝트에는 예시 조작이 숨겨진다.
 - 오프라인 Chromium에서 14개 시나리오 통과. 단일 HTML의 스크립트와 스타일 58개가 데스크톱 원본과 일치한다. 웹 테스트에서는 실제 모델이나 CLI를 실행하지 않는다.
 - [브라우저 회귀 검증](../tools/director-parity-test.py)은 기본 5회 중 4회 차감, 3회 상한, 사용률 미수신, 한도 복귀, 중지, 권한 거절, 도구 실패와 무진행, 확인 중 프로젝트 전환을 다룬다. [계정 검증](../tools/routing-test.py)은 세션 중 설정 잠금과 업무 구분 변경 후 기존 Claude 대화의 재개 차단을 점검한다.
-- [Windows 검증 이력](https://github.com/d-j-lee/weave/actions/workflows/windows.yml?query=branch%3Amain)은 매 푸시마다 별도로 갱신된다. 실구독의 장시간 한도와 실제 모델 응답 품질은 시험 대상에서 제외한다.
+- [Windows 검증 이력](https://github.com/d-j-lee/weave/actions/workflows/windows.yml?query=branch%3Amain)은 main 반영 시 갱신한다. 검토 중에는 각 PR의 최신 실행을 확인한다. 실구독의 장시간 한도와 실제 모델 응답 품질은 시험 대상에서 제외한다.
 
 ## 0.23.0 · 프로젝트 오토파일럿
 

@@ -5,7 +5,7 @@ from playwright.sync_api import sync_playwright
 
 with sync_playwright() as pw:
     browser = pw.chromium.launch(executable_path=os.environ.get('WEAVE_TEST_CHROMIUM'))
-    p = browser.new_page(viewport={'width': 1440, 'height': 900})
+    p = browser.new_page(offline=True, viewport={'width': 1440, 'height': 900})
     p.set_default_timeout(7500)
     errors, requests = [], []
     p.on('pageerror', lambda e: errors.append(str(e)))

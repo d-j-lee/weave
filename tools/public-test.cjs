@@ -50,6 +50,18 @@ function documentation() {
   for (const file of pages.filter((f) => /^(?:docs\/)?README[.-](?:en|ko)\.md$/i.test(f)))
     assert(linked.has(file), 'README.md needs a local link to ' + file);
   console.log('PASS ' + count + ' local links across ' + pages.length + ' Markdown files');
+
+  // A link can work in the repository but escape the ZIP after the guide moves.
+  const { packagedGuides, media } = require('./package-guides.cjs');
+  const docs = packagedGuides(read);
+  const guides = Object.keys(docs);
+  for (const file of media) assert(paths.has('docs/' + file), 'Missing guide asset ' + file);
+  const offline = require('./check-links.cjs').checkLinks(
+    new Set([...guides, ...media]),
+    guides,
+    (name) => docs[name]
+  );
+  console.log('PASS ' + offline.count + ' offline links across ' + guides.length + ' package guides');
 }
 
 function preview() {

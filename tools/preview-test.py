@@ -32,13 +32,16 @@ with sync_playwright() as pw:
     assert p.locator('#console .xterm').count()==1
     # Keep the first turn, including its failure, above a usable prompt. Checking
     # only the top of the textarea misses a footer covering the submit button.
-    for width, height in [(1030,700), (1030,720), (1152,700), (1366,700), (1280,831),
+    for width, height in [(1030,700), (1024,720), (1030,720), (1152,700), (1366,700), (1280,831),
                           (1024,831), (1024,768), (1280,720), (1366,768), (1280,800), (1280,832),
                           (1536,864), (1440,881), (1024,900), (1440,900), (1280,960),
                           (1920,1080), (1440,920)]:
         p.set_viewport_size({'width':width, 'height':height})
         p.evaluate("document.fonts.ready")
         p.evaluate("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+        assert p.locator('#prompt').evaluate('''el =>
+            el.getBoundingClientRect().bottom <= document.querySelector('footer').getBoundingClientRect().top
+        '''), (width, height, 'prompt border')
         for selector in ['#lensStream .has-fail .block-head', '#demoInput', '#demoSubmit']:
             assert p.locator(selector).first.evaluate('''el => {
                 const r = el.getBoundingClientRect();
@@ -51,7 +54,7 @@ with sync_playwright() as pw:
             assert p.locator('#lensStream [data-kind=reply] .group-sub').first.evaluate(
                 'el => el.scrollWidth <= el.clientWidth + 1'
             ), (width, height, 'reply clipped')
-    print('passed first-turn failure, prompt and submit hit testing at eighteen desktop sizes')
+    print('passed first-turn failure, prompt and submit hit testing at nineteen desktop sizes')
     assert p.locator('.reviewRow .gist').count()==2
     contains('#decisions','24시간')
     p.evaluate('window.originalTerm=term')

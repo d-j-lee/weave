@@ -257,6 +257,11 @@
     if (d?.interruption) return t('이전 위임 중단', 'Previous delegation interrupted');
     if (d?.busy === true) return t('프로젝트 판단 중', 'Project assessment in progress');
     if (d?.armed === true && !f?.armed) return t('프로젝트 위임 중', 'Project delegation active');
+    if (f?.wakeReview)
+      return t(
+        '자동 복귀 해제 · 자동 진행은 재승인 필요',
+        'Automatic return cancelled · New approval required for automatic continuation'
+      );
     if (f?.armed === false) return t('자동 진행 예약 없음', 'No automatic continuation scheduled');
     if (f?.armed !== true) return '';
     if (f.confirming === true) return t('요청 출력 확인 중', 'Checking local request output');

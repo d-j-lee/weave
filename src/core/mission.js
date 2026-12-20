@@ -199,6 +199,8 @@
       return row('live', d.level < 3 ? '관찰 중' : '자동 개입', d.note || a.next, 'history');
     }
     if (d.needsReview) return row('review', '결과 확인', d.note || a.reason, 'history');
+    if (s.flight?.wakeReview)
+      return row('review', '자동 복귀 해제', R.cooldownHints.wakeReview, 'limits');
     if (s.flight?.armed) {
       const hold = R.cooldownHold(s.flight);
       if (hold) return row('wait', '복귀 보류', R.cooldownHints[hold], 'limits');

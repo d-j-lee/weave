@@ -767,10 +767,61 @@ test('a hold released during cooldown can still park, a cancelled grant cannot',
     x.advance(7100);
     assert.equal(x.fl.status, mode === 'release' ? 'parked' : 'hold');
     assert.equal(!!x.children[0].killed, mode === 'release');
+    if (mode === 'retain')
+      assert.deepEqual(x.desk.entry('one', 0).signals, ['quota', 'wakeReview']);
     if (mode !== 'release') hold?.release();
+    if (mode === 'retain' || mode === 'laterReset') {
+      expectWake(x, 'wakeReview');
+      assert.equal(x.desk.entry('one', 0).reserved, 0);
+    } else assert(!x.fl.snapshot().wakeReview);
     assert.equal(x.fl.armed, mode === 'release');
     assert.equal(x.desk.journal.data.policy.charges.length, after ? 1 : 0);
   }
+});
+
+test('a cancelled return notice belongs only to the current idle session', (t) => {
+  for (const transition of ['cancel', 'PermissionRequest', 'UserPromptSubmit', 'SessionEnd', 'arm']) {
+    const x = low(t);
+    if (transition === 'cancel') {
+      x.fl.cancel('직접 중지');
+      assert(!x.fl.snapshot().wakeReview);
+      continue;
+    }
+    x.meter.sample(sample(x.clock(), 94, 50, 5400000), x.clock());
+    x.advance(8100);
+    assert.equal(x.fl.snapshot().wakeReview, true);
+    assert.equal(x.desk.entry('one', 0).reserved, 0);
+    if (transition === 'arm') {
+      x.advance(5400000);
+      x.meter.sample(sample(x.clock()), x.clock());
+      x.arm();
+    } else {
+      x.post(transition);
+      if (transition !== 'SessionEnd') x.post('Stop');
+    }
+    assert(!x.fl.snapshot().wakeReview);
+    assert(!x.desk.entry('one', 0).signals?.includes('wakeReview'));
+  }
+});
+
+test('a return notice cannot follow a checkpoint across restart or account change', async (t) => {
+  const x = await managed(t, 'personal');
+  x.begin();
+  x.post('Meter', { rates: sample(x.clock(), 94) });
+  x.fire('Stop');
+  x.meter.sample(sample(x.clock(), 94, 50, 5400000), x.clock());
+  x.advance(8100);
+  assert(x.fl.snapshot().wakeReview);
+  assert.doesNotMatch(cipher.decryptString(fs.readFileSync(x.fl.file)), /wakeReview/);
+  const { Flight } = require('../src/core/flight.cjs');
+  const reopened = new Flight(x.desk, x.meter, cipher, x.clock);
+  assert.equal(reopened.status, 'saved');
+  assert(!reopened.snapshot().wakeReview);
+  reopened.dispose();
+  x.actor = Object.freeze({ kind: 'personal' });
+  await x.route.refresh();
+  assert(!x.fl.snapshot().wakeReview);
+  assert(!x.desk.entry('one', 0).signals?.includes('wakeReview'));
 });
 
 test('a stale reading refreshes the live cooldown even when level and reset are unchanged', (t) => {
@@ -895,7 +946,7 @@ test('parking rechecks the ten-minute observation boundary after writing the che
     assert.equal(x.desk.pty, fresh ? null : x.children[0]);
     assert.equal(x.desk.journal.data.policy.charges.length, 0);
     const item = x.desk.entry('one', 0);
-    assert.deepEqual(item.signals, [fresh ? 'wake' : 'quota']);
+    assert.deepEqual(item.signals, fresh ? ['wake'] : ['quota', 'wakeReview']);
     assert.equal(item.pulse.wakeAt, fresh ? x.fl.wakeAt : undefined);
   }
 });

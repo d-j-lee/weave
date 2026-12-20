@@ -54,6 +54,7 @@ const continuityUI = (() => {
     };
   }
   function mini(f) {
+    if (f.wakeReview) return R.cooldownHints.wakeReview;
     if (f.confirming) return f.note;
     const hold = R.cooldownHold(f);
     if (hold) return hold === 'wakeHeld' ? '협업 보호분 확인 중' : '복귀 조건 재확인 필요';
@@ -228,7 +229,7 @@ const continuityUI = (() => {
     exhausted: '승인 단계 종료',
     failure: '실패 대처 보류',
     signal: '완료 또는 중단 신호',
-    quota: '한도 여유 부족',
+    quota: '한도 조건 미충족',
     freshness: '사용량 재확인 필요',
     timing: '예약 또는 확인 시간 경과',
   };

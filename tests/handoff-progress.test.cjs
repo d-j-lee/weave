@@ -186,6 +186,14 @@ test('handoff changes follow the return decision and output check, not every met
   view.wake += 60000;
   assert.deepEqual(wait(s), ['개입']);
   check('복귀 보류 · 조건 변경');
+  const beforeCancel = H.watch(s);
+  Object.assign(s.flight, { armed: false, status: 'hold', wakeReview: true });
+  assert.deepEqual(beforeCancel(s), ['개입']);
+  check('자동 복귀 해제');
+  assert.match(H.checkpoint(s), /다시 승인/);
+  assert.match(report(s), /자동 복귀 해제/);
+  assert.match(report(s, null, { lang: 'en' }), /New approval required/);
+  Object.assign(s.flight, { armed: true, wakeReview: false });
   s.director.armed = true;
   s.flight.status = 'active';
   s.phase = 'busy';

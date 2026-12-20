@@ -249,6 +249,7 @@
     );
   }
   function flightNotice(f) {
+    if (f?.wakeReview) return 'wakeReview';
     if (!f?.armed) return '';
     return f.confirming === true ? 'confirming' : R.cooldownHold(f);
   }
@@ -259,6 +260,7 @@
     if (notice === 'confirming') return '요청 출력 확인 중';
     if (notice === 'wakeHeld') return '복귀 보류 · 협업 보호분';
     if (notice === 'wakeChanged') return '복귀 보류 · 조건 변경';
+    if (notice === 'wakeReview') return '자동 복귀 해제 · 자동 진행은 재승인 필요';
     if (d?.armed) return '프로젝트 위임 중';
     if (s.flight?.armed)
       return s.flight.status === 'cooldown' ? '대기 전환 중' : '세션 자동 진행 예약 중';

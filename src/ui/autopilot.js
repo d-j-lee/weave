@@ -149,7 +149,7 @@ const flightUI = (() => {
     if (key !== stamp) {
       stamp = key;
       const blockedWake = continuityUI.cooldownHold(f);
-      let stateText = statusLabel(f, blockedWake);
+      let stateText = f.wakeReview ? '자동 복귀 해제' : statusLabel(f, blockedWake);
       if (f.armed && !blockedWake && !f.confirming)
         stateText += f.wakeAt ? ' · ' + time(f.wakeAt) : ' · ' + f.remaining + '회';
       const head = row(
@@ -163,7 +163,7 @@ const flightUI = (() => {
       el.replaceChildren(head);
       el.dataset.level = f.armed && f.wakeAt ? 'wait' : v.level;
       el.dataset.armed = String(!!f.armed);
-      el.title = blockedWake || f.note || v.why;
+      el.title = f.wakeReview ? summary : blockedWake || f.note || v.why;
       if (f.enabled || f.point) {
         const info = row('flightMini');
         for (const r of v.rows) {
@@ -548,6 +548,8 @@ const flightUI = (() => {
             '다음 요청부터 ' +
               (wake.checked ? days.value : 1) +
               '일 이내 · 프로젝트별 자동 호출 한도도 적용';
+      if (liveState.wakeReview)
+        status.textContent = R.cooldownHints.wakeReview + (why ? ' · ' + why : '');
       point.replaceChildren();
       point.hidden = !current.point;
       if (current.point) {

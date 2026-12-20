@@ -198,6 +198,7 @@
     human: ['ask', '브리핑 판단 요청', '직접 판단이 필요한 사항과 제안을 검토하세요.', 'monitor'],
     wakeHeld: ['info', '복귀 보류 · 협업 보호분', R.cooldownHints.wakeHeld, 'flight'],
     wakeChanged: ['info', '복귀 보류 · 조건 변경', R.cooldownHints.wakeChanged, 'flight'],
+    wakeReview: ['info', '자동 복귀 해제', R.cooldownHints.wakeReview, 'flight'],
     confirming: [
       'info',
       pilotLabels.confirming,
@@ -224,6 +225,7 @@
     else if (f.pilot?.stage === 'quota') hits.add('directorLimit');
     else if (f.quota && (!f.wake || s.flight.view.level === 'limited')) hits.add('quota');
     else if (f.wake) hits.add(f.hold || 'wake');
+    if (s.flight?.wakeReview) hits.add('wakeReview');
     if (f.confirming) hits.add('confirming');
     if (f.tool) hits.add('tool');
     if (f.issue) {

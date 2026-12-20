@@ -225,6 +225,7 @@
   const cooldownHints = Object.freeze({
     wakeHeld: '협업 보호분이 남아 있으면 자동 복귀를 예약하지 않습니다. 협업 후 한도를 확인하세요.',
     wakeChanged: '기존 복귀 시각을 유지할 수 없습니다. 최신 사용률과 초기화 시각을 확인하세요.',
+    wakeReview: '한도 조건이 달라져 자동 복귀를 해제했습니다. 계속 맡기려면 한도를 확인하고 다시 승인하세요.',
   });
   const holds = {
     blocked: '사람의 판단이 필요합니다.',

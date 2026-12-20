@@ -1219,6 +1219,14 @@ const workUI = (() => {
         ['test', '테스트 검증과 복구', () => go('validation')],
         ['settings', '프로젝트 자동 호출 한도', verification.limits],
         ['pen', '판단 기록 남기기', () => edit('note')],
+        [
+          'layout',
+          '현재 구간 확대와 복귀',
+          () => {
+            if ($('handbook').hidden) $('focus').click();
+          },
+          'Alt F',
+        ],
         ['terminal', '원본 터미널', () => go('term'), 'Alt 1'],
         ['branch', 'Git 변경 파일', () => go('git'), 'Alt 2'],
         ['globe', '웹 브라우저', () => go('web'), 'Alt 3'],

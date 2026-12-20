@@ -430,5 +430,14 @@
   function withGoal(s, goal) {
     return goal === s.goal ? s : { ...s, goal, criteria: C.invalidate(s.criteria || [], 'goal') };
   }
-  return { levels, options, valid, evaluate, dispositions, reflection, withGoal };
+  return {
+    levels,
+    labels: Object.freeze(labels),
+    options,
+    valid,
+    evaluate,
+    dispositions,
+    reflection,
+    withGoal,
+  };
 });

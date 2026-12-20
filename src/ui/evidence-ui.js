@@ -26,6 +26,9 @@ const evidenceUI = (() => {
       state.pendingPermissionId,
       state.pendingPermissionUntil,
       state.director?.revision,
+      WeaveDecisionTrace.capture(state, state.director?.decision, state.director),
+      state.director?.history?.length,
+      state.director?.history?.[0]?.at,
       state.director?.decision?.action,
       state.director?.decision?.target,
       state.director?.decision?.impact,
@@ -71,6 +74,7 @@ const evidenceUI = (() => {
     for (const el of view.box.querySelectorAll('button, select'))
       if (el.id !== 'evidenceRefresh') el.disabled = true;
     $('evidenceSource').disabled = true;
+    show($('evidenceTimeline'), false);
     return false;
   }
   function sync() {
@@ -233,6 +237,19 @@ const evidenceUI = (() => {
     on('evidenceRefresh', () => {
       if (inScope(view)) open();
     });
+    const director = state.director;
+    const series = WeaveDecisionPath.build(state);
+    traceUI.mount(
+      series,
+      director,
+      graph,
+      () => current(view),
+      (id) => paintGraph(view, id),
+      (index) => {
+        const row = director.history[index];
+        if (row) directorUI.open('history', { index, row, revision: director.revision });
+      }
+    );
     paintGraph(view, target, false);
     picker.focus();
     view.timer = setInterval(sync, 1000);

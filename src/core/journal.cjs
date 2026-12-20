@@ -35,6 +35,7 @@ const initial = () => ({
   provider: 'claude',
   alternate: { session: null, learning: require('./adapt.js').empty() },
   goal: '',
+  goalEpoch: 0,
   events: [],
   tasks: [],
   criteria: [],
@@ -89,6 +90,7 @@ function restore(d, project) {
   check(Number.isSafeInteger(read) && read >= 0 && read <= d.seq);
   check(d.provider === undefined || ['claude', 'codex'].includes(d.provider));
   check(typeof d.goal === 'string' && d.goal.length <= 300 && !d.goal.includes('\0'));
+  check(d.goalEpoch === undefined || (Number.isSafeInteger(d.goalEpoch) && d.goalEpoch >= 0));
   check(Array.isArray(d.events) && d.events.length <= 300);
   const events = [];
   let through = 0;
@@ -112,6 +114,7 @@ function restore(d, project) {
       learning: require('./adapt.js').restore(d.alternate?.learning),
     },
     goal: d.goal,
+    goalEpoch: d.goalEpoch ?? 0,
     tasks,
     criteria: C.restore(d.criteria, d.seq),
     learning: require('./adapt.js').restore(d.learning),
@@ -146,6 +149,12 @@ class Journal {
     check(Object.keys(patch).every((key) => Object.hasOwn(this.data, key)));
     const data = { ...this.data, ...patch };
     checkInputs(data, this.data);
+    // Goals are shared across providers. Even a change back to the same wording
+    // must break links in a director that was not active during the change.
+    if (data.goal !== this.data.goal) {
+      if (data.goalEpoch === this.data.goalEpoch) data.goalEpoch = crypto.randomInt(1, 2 ** 46);
+      check(Number.isSafeInteger(data.goalEpoch) && data.goalEpoch > 0);
+    } else check(data.goalEpoch === this.data.goalEpoch);
     // Remove expired observations on the next journal write, even with learning paused.
     const A = require('./adapt.js'),
       now = Date.now();

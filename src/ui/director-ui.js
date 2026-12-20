@@ -110,12 +110,29 @@ const directorUI = (() => {
       ['상황', row.context],
       ['판단 이유', row.reason],
       ['근거', row.evidence.join('\n')],
-      ['결과', row.outcome],
+      ['당시 안내', row.outcome],
     ]) {
       if (value) info.append(node('dt', '', label), node('dd', '', value));
     }
-    detail.append(summary, info);
+    detail.append(summary, info, node('div', 'traceReview'));
+    detail.ontoggle = () => {
+      if (detail.open && detail.isConnected && editing() && owner === api) refreshComparisons();
+    };
     return detail;
+  }
+
+  function refreshComparisons() {
+    const open = $('directorEntries').querySelectorAll('details[open]');
+    if (!open.length) return;
+    const series = WeaveDecisionPath.build(state, snapshot);
+    for (const detail of open) {
+      const result = WeaveDecisionPath.review(series, detail.position);
+      const stamp = JSON.stringify(result);
+      if (result && detail.comparison !== stamp) {
+        traceUI.comparison(detail.querySelector('.traceReview'), result);
+        detail.comparison = stamp;
+      }
+    }
   }
 
   function renderHistory(rows) {
@@ -124,16 +141,19 @@ const directorUI = (() => {
     const query = $('historySearch').value.trim().normalize('NFC').toLowerCase();
     const count = rows.length;
     const stamp = JSON.stringify([snapshot.revision, count, rows[0]?.at, kind, query]);
-    if (stamp === historyStamp) return;
+    if (stamp === historyStamp) return refreshComparisons();
     historyStamp = stamp;
-    rows = rows.filter(
-      (row) =>
-        (kind === 'all' || row.actor === kind || (kind === 'high' && row.impact === 'high')) &&
-        (!query ||
-          [row.goal, row.choice, row.reason, row.context, row.outcome, ...row.evidence].some((value) =>
-            value?.normalize('NFC').toLowerCase().includes(query)
-          ))
-    );
+    // Filtering must never change which observation immediately followed a decision.
+    rows = rows
+      .map((row, position) => ({ row, position }))
+      .filter(
+        ({ row }) =>
+          (kind === 'all' || row.actor === kind || (kind === 'high' && row.impact === 'high')) &&
+          (!query ||
+            [row.goal, row.choice, row.reason, row.context, row.outcome, ...row.evidence].some(
+              (value) => value?.normalize('NFC').toLowerCase().includes(query)
+            ))
+      );
     put('directorTotal', (rows.length === count ? '' : rows.length + ' / ') + count + '건 · 최신순');
     if (!rows.length) {
       box.replaceChildren(
@@ -148,15 +168,20 @@ const directorUI = (() => {
       return;
     }
     // Keep an open record and its keyboard focus intact on incoming decisions.
-    const old = new Map([...box.children].map((e) => [e.record, e]));
-    rows.forEach((row, i) => {
+    const old = new Map();
+    for (const detail of box.children) {
+      if (!old.has(detail.record)) old.set(detail.record, []);
+      old.get(detail.record).push(detail);
+    }
+    rows.forEach(({ row, position }, i) => {
       const key = JSON.stringify(row);
-      const detail = old.get(key) || historyRow(row);
-      old.delete(key);
+      const detail = old.get(key)?.shift() || historyRow(row);
       detail.record = key;
+      detail.position = position;
       if (box.children[i] !== detail) box.insertBefore(detail, box.children[i] || null);
     });
     while (box.children.length > rows.length) box.lastChild.remove();
+    refreshComparisons();
   }
 
   function renderDecision() {
@@ -259,7 +284,10 @@ const directorUI = (() => {
     if (next - now > 86400000) return;
     refreshAt = setTimeout(
       () => {
-        if (editing() && owner === api) controls();
+        if (editing() && owner === api) {
+          controls();
+          refreshComparisons();
+        }
       },
       next - now + 10
     );
@@ -482,14 +510,7 @@ const directorUI = (() => {
   }
 
   function sync() {
-    const current = JSON.stringify([
-      state.cwd,
-      state.provider,
-      state.routing?.scope,
-      state.routing?.kind,
-      state.routing?.epoch,
-      state.director?.persistent,
-    ]);
+    const current = detailGuard.scope();
     if (owner !== api || current !== scope || !state.director?.decision) {
       clearTimeout(refreshAt);
       if (editing()) $('dialog').close();
@@ -550,8 +571,14 @@ const directorUI = (() => {
     return true;
   }
 
-  function open(focus) {
-    if (!snapshot || owner !== api) return;
+  function open(focus, entry) {
+    if (!snapshot || owner !== api || scope !== detailGuard.scope()) return;
+    if (
+      entry &&
+      (entry.revision !== snapshot.revision ||
+        JSON.stringify(snapshot.history[entry.index]) !== JSON.stringify(entry.row))
+    )
+      return;
     const template = $('directorTemplate').content.cloneNode(true);
     template.querySelectorAll('[data-i]').forEach((i) => paint(i, i.dataset.i));
     const limit = template.querySelector('#directorLimit');
@@ -629,6 +656,13 @@ const directorUI = (() => {
     renderDecision();
     $('body').scrollTop = 0;
     if (typeof focus === 'string') missionUI.reveal(focus);
+    if (entry) {
+      const detail = $('directorEntries').children[entry.index];
+      detail.open = true;
+      refreshComparisons();
+      detail.querySelector('summary').focus();
+      detail.scrollIntoView({ block: 'nearest' });
+    }
   }
 
   on('director', open);

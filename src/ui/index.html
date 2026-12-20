@@ -514,6 +514,14 @@
           <section id="evidenceOut" aria-label="이 항목에서 참조하는 항목"></section>
         </div>
         <section id="evidenceImpact" aria-label="연결된 완료 기준"></section>
+        <details id="evidenceTimeline" hidden>
+          <summary>판단 경과 <span id="traceHint"></span></summary>
+          <div class="traceTools">
+            <select id="tracePicker" aria-label="비교할 판단 기록"></select>
+            <button id="traceRecord" class="tiny">당시 기록 보기</button>
+          </div>
+          <div id="traceComparison" class="traceReview"></div>
+        </details>
         <small id="evidenceNote">연결은 기록된 관계를 보여 줍니다. 검증 통과와 사용자의 완료 확인은 별도입니다.</small>
       </section>
     </template>
@@ -723,6 +731,8 @@
     <script src="app.js"></script>
     <script src="handbook-ui.js"></script>
     <script src="clearance.js"></script>
+    <script src="decision-trace.js"></script>
+    <script src="decision-path.js"></script>
     <script src="director-engine.js"></script>
     <script src="meter.js"></script>
     <script src="preview-meter.js"></script>
@@ -738,6 +748,7 @@
     <script src="workspace.js"></script>
     <script src="desk-ui.js"></script>
     <script src="monitor.js"></script>
+    <script src="trace-ui.js"></script>
     <script src="evidence-ui.js"></script>
     <script src="mission-ui.js"></script>
     <script src="director-ui.js"></script>

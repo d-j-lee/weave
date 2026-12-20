@@ -18,6 +18,8 @@
     advise,
     launchDirector,
   }) {
+    const Trace =
+      typeof module === 'object' ? require('./decision-trace.js') : globalThis.WeaveDecisionTrace;
     const stale = '판단 시점의 상태가 바뀌었습니다. 최신 브리핑을 확인하세요.';
     const storage = '오토파일럿 기록을 저장할 수 없어 자동 개입을 해제했습니다.';
     const expired = '위임 시간이 끝났습니다.';
@@ -86,6 +88,8 @@
         this.note = '';
         this.interruption = null;
         this.revision = randomInt(1, 2 ** 40);
+        // Revisions can only be compared within this live, account-bound director.
+        this.stream = this.revision;
         try {
           const saved = this.store.load();
           if (!saved && this.store.legacy)
@@ -156,7 +160,7 @@
           r?.archived,
         ]);
       }
-      decision(s, trigger = 'update', armed = this.armed) {
+      evaluate(s, trigger = 'update', armed = this.armed) {
         const advice = this.advice && this.evaluated === this.key(s) ? this.advice : null;
         const d = D.evaluate(s, this.policy, {
           run: this.w.batch.run,
@@ -186,6 +190,28 @@
             consensus: true,
           });
         return d;
+      }
+      // Only observations prepared for a receipt get a trace. The live UI
+      // and hypothetical readiness checks use the plain projection.
+      decision(s, trigger, armed) {
+        const d = this.evaluate(s, trigger, armed);
+        const g = this.grant;
+        const at = this.now;
+        const trace = Trace.capture(s, d, {
+          revision: this.revision + 1,
+          level: this.policy.level,
+          armed: !!g,
+          left: g?.left,
+          limit: g?.limit,
+          now: at,
+        });
+        return { ...d, at, trace };
+      }
+      // Keep the reading that qualified the request, even if the reservation
+      // changes the meter. Only the grant count reflects this debit.
+      debit(g, d) {
+        g.left--;
+        if (d.trace?.grant) d.trace.grant.used = g.limit - g.left;
       }
       snapshot(s = this.facts()) {
         const persistent = this.store.available;
@@ -217,6 +243,7 @@
           };
         return {
           ...this.policy,
+          stream: this.stream,
           revision: this.revision,
           armed: !!g,
           waiting: !!g?.waiting,
@@ -227,7 +254,7 @@
           busy: this.busy,
           until: g?.until || 0,
           left: g?.left || 0,
-          decision: this.decision(s),
+          decision: this.evaluate(s),
           history: this.history,
           note: s.resumeBlocked || this.note,
           persistent,
@@ -257,7 +284,7 @@
         { goal = this.w.journal.data.goal, resolve = false, final = false } = {}
       ) {
         const item = {
-          at: this.now,
+          at: d.at ?? this.now,
           actor,
           choice: bounded(choice),
           reason: bounded(reason || d.reason),
@@ -266,6 +293,8 @@
           impact: d.impact,
           evidence: d.evidence.slice(0, 8).map((x) => bounded(x, 400)),
           goal: bounded(goal, 300),
+          // A restart notice has no observation of the interrupted decision.
+          ...(d.trace ? { trace: d.trace } : {}),
         };
         const history = [item, ...this.history].slice(0, 80);
         const revision = this.revision + 1;
@@ -318,17 +347,24 @@
         );
         this.w.update();
       }
-      changed(reason) {
+      changed(reason, { recordIdle = true } = {}) {
         this.advice = null;
         this.dismissed = null;
-        if (!this.policy.direction && !this.active && !this.history.length) return;
+        if (!this.active && (!recordIdle || (!this.policy.direction && !this.history.length))) {
+          // A reflection can already be open. Invalidate its revision even
+          // when this edit needs no history entry and the event cursor is unchanged.
+          this.revision++;
+          return;
+        }
         this.clear();
-        this.record(
+        const saved = this.record(
           'user',
           reason,
           '작업 조건이 바뀌었습니다.',
           '최신 조건으로 다시 판단합니다. 기존 위임은 해제했습니다.'
         );
+        // The shared work changed even if the private receipt could not be written.
+        if (!saved) this.revision++;
       }
       save(input, accepted = false) {
         const policy = D.options(input);
@@ -348,7 +384,10 @@
           ...(this.interruption ? { interruption: this.interruption } : {}),
           ...(previousReview ? { needsReview: true } : {}),
         };
-        const facts = this.facts();
+        const facts = { ...this.facts() };
+        // The encrypted receipt is written before the shared goal. Give both
+        // sides the same identity without altering the live journal on failure.
+        if (oldGoal !== goal) facts.goalEpoch = randomInt(1, 2 ** 46);
         this.policy = policy;
         this.advice = null;
         this.dismissed = null;
@@ -372,7 +411,7 @@
         }
         // An encrypted-store failure must never invalidate previously verified criteria.
         try {
-          this.w.setGoal(goal, true);
+          this.w.setGoal(goal, true, facts.goalEpoch);
         } catch (e) {
           this.policy = before;
           this.needsReview = previousReview;
@@ -381,7 +420,11 @@
           this.revision = previous.revision;
           this.note = '목표 저장 실패 · 이전 방향을 유지합니다.';
           try {
-            this.store.save(previous);
+            // The restored history may predate this director's live revision seed.
+            this.store.save({
+              ...previous,
+              revision: previous.history[0]?.trace?.revision ?? previous.revision,
+            });
           } catch {
             this.store.blocked = true;
             this.note = storage;
@@ -436,8 +479,8 @@
           return this.snapshot();
         }
         check(this.store.available, storage);
-        const s = this.facts(),
-          d = this.decision(s);
+        const s = this.facts();
+        let d = this.decision(s);
         let approval;
         try {
           if (op === 'save') this.save(req);
@@ -523,6 +566,9 @@
             const confirmed = typeof consent?.then === 'function' ? await consent : consent;
             check(current(), stale);
             if (!confirmed) {
+              // A cancellation needs no stable work key. The dialog may have
+              // outlived the state presented when it opened.
+              d = this.decision(this.facts());
               this.record(
                 'user',
                 '실행 승인 취소',
@@ -565,6 +611,9 @@
                 pty: w.pty,
               };
               this.grant = g;
+              // The work key does not cover quota freshness. Even an unchanged
+              // project may need to wait by the time consent is granted.
+              d = this.decision(this.facts());
               check(
                 this.record(
                   'user',
@@ -642,7 +691,7 @@
             budget(s, this.now).left &&
             w.flight.willFit('coach');
           if (s.problem || s.phase === 'approval' || s.phase === 'failed' || s.phase === 'ending')
-            return this.cancel(this.decision(s).reason, 'pilot');
+            return this.cancel(this.evaluate(s).reason, 'pilot');
           if (
             !canCheck ||
             w.coach.busy ||
@@ -659,7 +708,7 @@
               this.record(
                 'pilot',
                 '상황 관찰',
-                this.decision(s).reason,
+                this.evaluate(s).reason,
                 '추가 호출 없이 변경을 기다립니다.'
               );
             }
@@ -726,9 +775,9 @@
           // Busy attachment only listens for a future, independently validated Stop.
           // No text is sent to an existing terminal by the scheduler.
           const current = this.facts();
-          const candidate = () =>
-            this.decision(busy ? { ...this.facts(), phase: 'ready' } : this.facts());
-          const d = candidate();
+          const candidate = (facts = this.facts()) =>
+            this.evaluate(busy ? { ...facts, phase: 'ready' } : facts);
+          const d = current.active ? candidate(current) : this.decision(current);
           if (!d.auto || !g.left) {
             if (once || d.consensus || d.action === 'complete') this.cancel(d.reason, 'pilot');
             return;
@@ -756,15 +805,18 @@
             );
             g.attached = true;
             g.stage = busy ? 'turn' : 'attached';
+            // The ready candidate only established eligibility to attach.
+            // An ongoing turn still needs a Stop and an independent decision.
+            const attached = this.decision(this.facts());
             check(
               this.record(
                 'pilot',
                 '세션 연결',
-                d.reason,
+                attached.reason,
                 busy
-                  ? '진행 중인 턴의 종료 신호에서 다시 판단합니다.'
+                  ? '현재 턴의 종료 신호가 오면 진행 근거와 한도를 다시 확인한 뒤 후속 요청 여부를 결정합니다.'
                   : '다음 직접 요청에서 진행 근거를 확인합니다.',
-                d
+                attached
               ),
               storage
             );
@@ -774,7 +826,7 @@
               resume: !!s.session,
               onDispatch: () => {
                 check(this.grant === g && this.job === job && g.left > 0, stale);
-                g.left--;
+                this.debit(g, d);
                 g.attached = true;
                 g.stage = 'starting';
                 check(
@@ -807,32 +859,62 @@
             this.w.update();
         }
       }
-      beforeTurn() {
+      // A Stop passes through the synchronous admission gate and later the
+      // general observer. Never retry a failed receipt in the second pass.
+      recordedStops = new WeakSet();
+      beforeTurn(e) {
         const g = this.grant;
-        if (!g?.attached || !this.valid(g) || g.left <= 0) return stale;
+        if (
+          e?.kind !== 'Stop' ||
+          this.recordedStops.has(e) ||
+          !g?.attached ||
+          this.w.flight.grant?.owner !== g ||
+          !this.valid(g) ||
+          g.left <= 0
+        )
+          return stale;
         const d = this.decision(this.facts(), 'stop');
         if (!d.auto) return d.reason;
-        this.turn = d;
+        if (!d.trace?.grant) return stale;
+        this.turn = { event: e, action: d.action, decision: d };
         return '';
+      }
+      commitTurn(e, g) {
+        const flight = this.w.flight.grant;
+        const turn = this.turn;
+        this.turn = null;
+        if (
+          !turn ||
+          turn.event !== e ||
+          !g?.attached ||
+          flight?.owner !== g ||
+          !this.valid(g) ||
+          g.left <= 0 ||
+          flight.left !== g.left - 1 ||
+          turn.decision.trace.revision !== this.revision + 1
+        )
+          return false;
+        this.recordedStops.add(e);
+        const d = turn.decision;
+        this.debit(g, d);
+        g.stage = 'turn';
+        return this.record(
+          'pilot',
+          d.label,
+          d.reason,
+          '후속 요청 1회를 차감했습니다. 실제 전송과 처리 여부는 세션에서 확인하세요.',
+          d
+        );
       }
       observe(e, output) {
         if (e.nested || !this.policy.direction || this.w.disposed) return;
         const g = this.grant;
-        if (g?.attached && output?.decision === 'block' && this.turn) {
-          g.left--;
-          g.stage = 'turn';
-          this.record(
-            'pilot',
-            this.turn.label,
-            this.turn.reason,
-            '후속 한 단계를 요청했습니다.',
-            this.turn
-          );
-          this.turn = null;
-        } else if (g?.attached && !this.w.flight.grant?.directed) {
+        if (g?.attached && !this.w.flight.grant?.directed) {
           this.cancel(this.w.flight.note || stale, 'pilot');
+        } else if (this.recordedStops.has(e)) {
+          return;
         } else if (['PermissionRequest', 'StopFailure', 'SessionEnd'].includes(e.kind) && g) {
-          this.cancel(this.decision(this.facts()).reason, 'pilot');
+          this.cancel(this.evaluate(this.facts()).reason, 'pilot');
         } else if (['Stop', 'PermissionRequest', 'StopFailure'].includes(e.kind)) {
           const d = this.decision(this.facts(), 'update', false);
           this.record('pilot', d.label, d.reason, d.next, d);

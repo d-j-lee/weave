@@ -503,8 +503,12 @@ window.makeExample = (index = 0, fork, pool) => {
   };
   api.goal = (g) => {
     cancel();
-    if (g !== state.goal) state.criteria = WeaveCriteria.invalidate(state.criteria, 'goal');
-    if (g !== state.goal) director.changed('목표 변경');
+    if (g !== state.goal) {
+      state.criteria = WeaveCriteria.invalidate(state.criteria, 'goal');
+      state.goal = g;
+      state.goalEpoch = crypto.getRandomValues(new Uint32Array(1))[0] + 1;
+      director.changed('목표 변경');
+    }
     oldGoal(g);
   };
   const mint = '\x1b[38;2;135;228;192m',
@@ -765,7 +769,7 @@ window.makeExample = (index = 0, fork, pool) => {
   api.task = async (cmd) => {
     const { tasks, message } = WeaveWork.modify(state, cmd, () => crypto.randomUUID());
     state.tasks = tasks;
-    if (director.active) director.changed('등록한 업무 변경');
+    director.changed('등록한 업무 변경', { recordIdle: false });
     if (message) push('Note', message);
     else emit();
     return true;

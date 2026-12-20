@@ -230,6 +230,8 @@ const missionUI = (() => {
       state.seq,
       d.revision,
       state.goal,
+      state.goalEpoch,
+      state.tasks,
       state.session,
       state.phase,
       state.provider,

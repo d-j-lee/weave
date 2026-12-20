@@ -269,8 +269,8 @@
       cap?.constrained || (s.flight?.enabled && ['limited', 'wait'].includes(s.flight.view?.level));
     let target;
     if (permission || error || d?.interruption || quota || a || d?.needsReview) {
-      // Read the host's current decision. Its prose may contain private model
-      // advice and its history has no durable references to criteria or checks.
+      // Project the current decision without private model advice. Historical
+      // references are resolved separately against the same snapshot by DecisionPath.
       const [status, detail, tone] = error
         ? ['상태 점검', '세션 연결과 진행 기록을 확인하세요.', 'risk']
         : permission || d?.interruption || a?.consensus || d?.needsReview

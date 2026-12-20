@@ -135,6 +135,7 @@ const detailGuard = (() => {
       state.routing?.scope,
       state.routing?.kind,
       state.director?.persistent,
+      state.director?.stream,
       state.provider === 'codex' ? state.account?.state : null,
     ]);
   let active;

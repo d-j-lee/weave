@@ -251,3 +251,104 @@
     gap: 6px;
   }
 }
+
+/* A comparison stays with the decision, including in the narrower history editor. */
+#evidenceTimeline {
+  border-block: 1px solid var(--rule-color);
+  margin: 12px 0;
+  padding: 10px 0;
+}
+#evidenceTimeline summary {
+  cursor: pointer;
+  font-weight: 700;
+  color: var(--link);
+}
+#traceHint {
+  margin-left: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--sub);
+}
+.traceTools,
+.traceJumps {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin: 10px 0 0;
+}
+#tracePicker {
+  min-width: 0;
+  flex: 1 1 260px;
+  font: inherit;
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--keyline);
+  border-radius: 6px;
+  padding: 6px;
+}
+.traceJumps button,
+#traceRecord {
+  border: 1px solid var(--keyline);
+  color: var(--link);
+  border-radius: 6px;
+  padding: 4px 8px;
+}
+.traceReview {
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+  margin-block: 10px;
+}
+.traceReview .traceSummary,
+#evidenceMap .traceSummary {
+  color: var(--ink);
+  font-weight: 600;
+  margin: 8px 0;
+}
+.traceGrid {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  text-align: left;
+  font-size: inherit;
+  font-variant-numeric: tabular-nums;
+  word-break: keep-all;
+}
+.traceGrid :is(th, td) {
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--rule-color);
+  line-height: 1.5;
+}
+.traceGrid th {
+  text-align: inherit;
+  color: var(--sub);
+  font-weight: 600;
+}
+.traceGrid thead {
+  background: var(--panel-bg);
+}
+.traceGrid .traceDelta {
+  background: var(--brand-surface);
+  color: var(--link);
+  font-weight: 700;
+}
+.traceScope {
+  display: block;
+  margin-top: 8px;
+  color: var(--sub);
+  font-size: 12px;
+}
+@media (max-width: 560px) {
+  .traceGrid {
+    font-size: 12px;
+  }
+  .traceGrid :is(th, td) {
+    padding: 5px 2px;
+  }
+  .traceTools > button {
+    flex-grow: 1;
+    min-height: 34px;
+  }
+}

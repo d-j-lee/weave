@@ -41,6 +41,8 @@ const assets = {
   '/team.js': ['ui/team.js', 'text/javascript'],
   '/team.css': ['ui/team.css', 'text/css'],
   '/clearance.js': ['core/clearance.cjs', 'text/javascript'],
+  '/decision-trace.js': ['core/decision-trace.js', 'text/javascript'],
+  '/decision-path.js': ['core/decision-path.js', 'text/javascript'],
   '/routing.js': ['ui/routing.js', 'text/javascript'],
   '/subscriptions.js': ['ui/subscriptions.js', 'text/javascript'],
   '/subscriptions.css': ['ui/subscriptions.css', 'text/css'],
@@ -61,6 +63,7 @@ const assets = {
   '/director-ui.js': ['ui/director-ui.js', 'text/javascript'],
   '/director.css': ['ui/director.css', 'text/css'],
   '/evidence.js': ['core/evidence.js', 'text/javascript'],
+  '/trace-ui.js': ['ui/trace-ui.js', 'text/javascript'],
   '/evidence-ui.js': ['ui/evidence-ui.js', 'text/javascript'],
   '/evidence.css': ['ui/evidence.css', 'text/css'],
   '/autopilot.js': ['ui/autopilot.js', 'text/javascript'],
@@ -1377,7 +1380,7 @@ async function handle(slot, key, arg) {
         ? require('./core/journal.cjs').next(ws.journal.data, { kind: 'Note', message })
         : {};
       ws.journal.set({ ...patch, tasks });
-      if (ws.director.active) ws.director.changed('등록한 업무 변경');
+      ws.director.changed('등록한 업무 변경', { recordIdle: false });
       ws.update();
       return true;
     }

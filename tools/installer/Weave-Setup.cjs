@@ -150,6 +150,23 @@ function verify(root, expected) {
   return { ...result, id, root };
 }
 
+// Windows 11 clients default to the Restricted execution policy, and Explorer marks
+// files from a downloaded ZIP. Bypass applies to this one process only and never
+// overrides a Group Policy setting.
+function shortcutArgs(script, mode, link, ...args) {
+  return [
+    '-NoLogo',
+    '-NoProfile',
+    '-NonInteractive',
+    '-ExecutionPolicy',
+    'Bypass',
+    '-File',
+    script,
+    mode,
+    link,
+    ...args,
+  ];
+}
 function windows() {
   fail(
     process.platform === 'win32' && process.arch === 'x64' && process.versions.node.startsWith('24.'),
@@ -166,16 +183,7 @@ function windows() {
   const adapter = (mode, link, ...args) =>
     execFileSync(
       shell,
-      [
-        '-NoLogo',
-        '-NoProfile',
-        '-NonInteractive',
-        '-File',
-        path.join(__dirname, 'Weave-Shortcut.ps1'),
-        mode,
-        link,
-        ...args,
-      ],
+      shortcutArgs(path.join(__dirname, 'Weave-Shortcut.ps1'), mode, link, ...args),
       options
     ).trim();
   return {
@@ -469,7 +477,7 @@ async function main() {
   if (result.exe) console.log('시작 메뉴에서 Weave를 여세요.\n' + result.exe);
   if (result.warning) console.warn(result.warning);
 }
-module.exports = { build, verify, compare, locations, change, windows, locked, required };
+module.exports = { build, verify, compare, locations, change, windows, locked, required, shortcutArgs };
 if (require.main === module)
   main().catch((error) => {
     console.error('진행을 중단했습니다. ' + error.message);

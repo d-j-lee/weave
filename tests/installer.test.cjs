@@ -11,6 +11,7 @@ const {
   locations,
   change,
   required,
+  shortcutArgs,
 } = require('../tools/installer/Weave-Setup.cjs');
 function fixture(t) {
   const base = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'Weave 설치 ')));
@@ -50,6 +51,21 @@ function fixture(t) {
   const apply = (source, action = 'install') => change(host, source, action);
   return { base, host, profile, pack, apply, ...locations(host) };
 }
+test('shortcut script runs under a process-only Bypass policy before -File', () => {
+  // Windows 11 defaults to Restricted. Without the flag, -File is refused there.
+  const args = shortcutArgs('C:\\Weave\\Weave-Shortcut.ps1', 'create', 'link.lnk', 'target', 'id');
+  const file = args.indexOf('-File');
+  assert.equal(args[args.indexOf('-ExecutionPolicy') + 1], 'Bypass');
+  assert(args.indexOf('-ExecutionPolicy') >= 0 && args.indexOf('-ExecutionPolicy') < file);
+  assert.deepEqual(args.slice(file), [
+    '-File',
+    'C:\\Weave\\Weave-Shortcut.ps1',
+    'create',
+    'link.lnk',
+    'target',
+    'id',
+  ]);
+});
 test('setup sorts release candidates numerically and refuses ambiguous version data', () => {
   const ordered = [
     '0.24.1',

@@ -42,7 +42,7 @@ with sync_playwright() as pw:
         assert p.locator('#prompt').evaluate('''el =>
             el.getBoundingClientRect().bottom <= document.querySelector('footer').getBoundingClientRect().top
         '''), (width, height, 'prompt border')
-        for selector in ['#lensStream .has-fail .block-head', '#demoInput', '#demoSubmit']:
+        for selector in ['#lensStream .has-fail .block-head', '#demoInput', '#demoSubmit', '#allIssues', '#workMenu']:
             assert p.locator(selector).first.evaluate('''el => {
                 const r = el.getBoundingClientRect();
                 const visible = document.elementFromPoint(r.left+r.width/2, r.top+r.height/2);
@@ -168,6 +168,8 @@ with sync_playwright() as pw:
     click('#close')
     click('#foldGroups')
     assert p.locator('#lensStream .expanded').count() == 6
+    p.locator('.lens-tail').first.scroll_into_view_if_needed()
+    assert p.locator('#tailLine').is_visible(), 'expanded rows may push the final reply off screen'
     click('#foldGroups')
     assert p.locator('#lensStream .expanded').count() == 0
     p.fill('#findText', 'authorize')
@@ -272,14 +274,30 @@ with sync_playwright() as pw:
     height=int(p.locator('#dockGrip').get_attribute('aria-valuenow'))
     p.keyboard.press('ArrowDown')
     assert int(p.locator('#dockGrip').get_attribute('aria-valuenow'))==height+5
-    click('#jumpTerminal')
-    p.wait_for_timeout(180)
-    old_y=p.locator('#term').bounding_box()['y']
-    p.keyboard.press('Alt+f')
-    assert p.locator('#lensStream').is_hidden() and p.locator('#console').is_visible()
-    p.keyboard.press('Alt+f')
-    p.wait_for_timeout(250)
-    assert abs(p.locator('#term').bounding_box()['y']-old_y)<2
+    # A visible console can still be squeezed below the project rail in a single-column grid.
+    prompt = p.locator('#demoInput')
+    unsent = '미전송 초안 · 동시 요청부터 검증해 줘'
+    sides = [p.locator(s) for s in ('.lens-index', '.lens-insight', '#toggleRail')]
+    for w, h in [(1024, 768), (1440, 920)]:
+        p.set_viewport_size({'width': w, 'height': h})
+        click('#jumpTerminal')
+        prompt.fill(unsent)
+        prompt.evaluate('e => e.setSelectionRange(0, 6)')
+        p.wait_for_function('() => term.rows === fit.proposeDimensions()?.rows')
+        visible = [side.is_visible() for side in sides]
+        old_y = p.locator('#term').bounding_box()['y']
+        rows = p.evaluate('term.rows')
+        p.keyboard.press('Alt+f')
+        assert p.locator('#lensStream').is_hidden() and p.locator('#console').is_visible()
+        assert all(side.is_hidden() for side in sides), (w, h)
+        p.wait_for_function('rows => term.rows > rows', arg=rows)
+        p.keyboard.press('Alt+f')
+        p.wait_for_function('rows => term.rows === rows', arg=rows)
+        assert abs(p.locator('#term').bounding_box()['y'] - old_y) < 2
+        assert [side.is_visible() for side in sides] == visible
+        assert prompt.input_value() == unsent
+        assert prompt.evaluate('e => [document.activeElement === e, e.selectionStart, e.selectionEnd]') == [True, 0, 6]
+    prompt.fill('')
     click('[data-tab=git]')
     contains('#patch','reuses an approval')
     click('#files button')

@@ -2101,12 +2101,80 @@ header #modes button:hover {
 #inboxRows .issue i {
   align-self: center;
 }
-#inbox.peerRisk::after {
-  content: '';
-  background: var(--danger);
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
+#allIssues {
+  height: 32px;
+  font-size: 12.5px;
+  font-weight: 600;
+  gap: 6px;
+  flex-shrink: 0;
+  border: 1px solid var(--keyline);
+  border-radius: 8px;
+  color: var(--sub);
+  background: var(--panel-bg);
+  padding-inline: 8px;
+}
+#allIssues[data-level='risk'] {
+  color: var(--danger);
+  background: var(--risk-surface);
+  border-color: var(--risk-line);
+}
+#allIssues #workBadge {
+  font-variant-numeric: tabular-nums;
+  background: var(--surface);
+  color: inherit;
+  padding: 1px 5px;
+  font-size: 12px;
+}
+#allIssues:hover {
+  border-color: currentColor;
+}
+#allIssues:not([hidden]) + #workMenu {
+  flex: none;
+  min-width: 30px;
+}
+@media (max-width: 1630px) {
+  #allIssues:not([hidden]) + #workMenu kbd {
+    display: none;
+  }
+}
+@media (max-width: 1450px) {
+  header:has(#allIssues:not([hidden])) #branch,
+  #allIssues i,
+  #allIssues:not([hidden]) + #workMenu span {
+    display: none;
+  }
+  #allIssues:not([hidden]) + #workMenu {
+    width: 34px;
+    padding: 4px;
+  }
+}
+@media (max-width: 1090px) {
+  header:has(#allIssues:not([hidden])) {
+    gap: 3px;
+    padding-right: 5px;
+  }
+  #allIssues:not([hidden]) + #workMenu {
+    width: 30px;
+  }
+  #allIssues {
+    padding: 2px 4px;
+    font-size: 11.5px;
+    gap: 4px;
+  }
+}
+@media (max-width: 800px) {
+  header:has(#allIssues:not([hidden])) #project {
+    min-width: 0;
+  }
+  header #allIssues #workBadge {
+    display: none;
+  }
+}
+@media (max-width: 420px) {
+  header:has(#allIssues:not([hidden])) {
+    gap: 1px;
+    padding-right: 2px;
+  }
 }
 #dialog :is(#queueJump, #sessionsJump) {
   padding: 3px 0;

@@ -53,6 +53,14 @@ with sync_playwright() as pw:
         "key": "7", "code": "Digit7", "altKey": True, "isComposing": True
     })
     expect(loc("#dialog")).to_be_hidden()
+    expect(loc("#allIssues")).to_have_accessible_name("전체 프로젝트 주요 상태 4건 · 권한 확인 1건")
+    expect(loc("#inbox")).to_have_accessible_name("현재 프로젝트 확인할 일 3건")
+    before = js("[state.seq, state.read, state.session]")
+    click("#allIssues")
+    global_queue()
+    click("#close")
+    expect(loc("#demoInput")).to_have_value(unsent)
+    assert js("[state.seq, state.read, state.session]") == before
     click("#inbox")
     expect(approval).to_have_count(0)
     expect(loc('[data-issue="terminal"]')).to_be_visible()
@@ -101,6 +109,7 @@ with sync_playwright() as pw:
     js("identityFixture.input('/deny')")
     expect(approval).to_have_count(0)
     expect(loc("#scopeAll")).to_be_focused()
+    expect(loc("#allIssues")).not_to_contain_text("권한")
     assert js("""async () => {
         try { await api.switchWork({id: identityFixture.id, signal: "approval"}); }
         catch { return true; }

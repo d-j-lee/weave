@@ -26,7 +26,18 @@ with sync_playwright() as pw:
     loc(".has-fail").first.wait_for()
     assert loc("#autopilot .quotaReset").count() == 2
     assert "꺼짐" in loc("#autopilot").inner_text()
-    widths("#progressTools", "#monitor")
+    p.set_viewport_size({"width": 1366, "height": 768})
+    assert loc("#lensBrief .criterionLink").count() == 3
+    assert loc("#lensBrief .criterionHold").evaluate("""el => {
+        const area = el.closest("#lensBrief");
+        const actions = document.querySelector("#lensActions");
+        return !area.scrollTop && el.offsetHeight > 0 &&
+            el.getBoundingClientRect().bottom <= actions.getBoundingClientRect().top;
+    }""")
+    loc("#autopilot").press("Enter")
+    assert loc("#flightPanel .flightLine").filter(has_text="초기화 예정").count() == 2
+    c("#close")
+    widths("#progressTools", "#monitor", "#lensBrief")
     c("#inbox")
     assert loc(".issue").count() == 3
     c('[data-issue="terminal"]')

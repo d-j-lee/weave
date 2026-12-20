@@ -1,10 +1,10 @@
 # Weave · 한국어 안내
 
-[English](README.md) · [오프라인 예시 ZIP](https://github.com/d-j-lee/weave/archive/refs/heads/preview.zip) · [참여 방법](CONTRIBUTING.md) · [보안 제보](SECURITY.md)
+[English](README.md) · [Windows 후보판과 오프라인 예시](https://github.com/d-j-lee/weave/releases) · [참여 방법](CONTRIBUTING.md) · [보안 제보](SECURITY.md)
 
 [![Windows 검증](https://github.com/d-j-lee/weave/actions/workflows/windows.yml/badge.svg?branch=main)](https://github.com/d-j-lee/weave/actions/workflows/windows.yml?query=branch%3Amain)
 
-**Windows 네이티브 Claude Code · Codex 작업 환경 · 1.0.0-rc.1 · 2026-12-20**
+**Windows 네이티브 Claude Code · Codex 작업 환경 · 1.0.0-rc.2 · 2026-12-20**
 
 **작업실**에서 Claude Code 또는 Codex와 대화하면서 요청별 진행 상황을 읽고, **위임 검토**에서 여러 에이전트가 만든 변경안을 비교하고 적용 여부를 결정한다. 각 프로젝트는 별도의 터미널과 브라우저, 할 일과 검토 상태를 유지한다.
 
@@ -16,7 +16,7 @@
 
 [설치·업데이트·되돌리기](docs/INSTALL.ko.md) · [현장 인수 점검표](docs/ACCEPTANCE.ko.md) · [계정과 데이터 경계](docs/WINDOWS.md#profiles)
 
-1. 서명되지 않은 Windows x64 배포 후보를 새 폴더에 푼다. 설치 없이 **Weave.exe**를 실행하거나 **Weave-Setup.cmd → 2**로 사용자 시작 메뉴에 설치한다. 설치 도구에는 Node.js 24 x64와 PowerShell이 필요하다.
+1. [배포 목록](https://github.com/d-j-lee/weave/releases)에서 같은 버전의 `Weave-Windows-x64.zip`, `Weave-Acceptance.html`, `SHA256SUMS.txt`를 받는다. 인수 화면에서 ZIP을 대조한 뒤 새 폴더에 푼다. 배포자 서명은 없다. 설치 없이 **Weave.exe**를 실행하거나 **Weave-Setup.cmd → 2**로 사용자 시작 메뉴에 설치한다. 설치 도구에는 Node.js 24 x64와 PowerShell이 필요하다.
 2. **환경 및 기록 → 자체 진단**에서 배포 파일과 ConPTY, 테스트 비교와 복원을 확인한다. 업무용 폴더는 계정과 전송 범위를 정한 뒤 사용한다.
 3. 두 폴더 이상을 최근 목록에 저장했다면 첫 화면의 **함께 열기**에서 최대 다섯 개를 순서대로 고른다. 경로를 확인하면 첫 번째가 작업실에 열린다. 실행과 위임은 따로 승인한다.
 4. **작업 인계문 → 개인 인계문 → 재개 요청문 · 상태만**으로 다음 턴을 준비한다. 원하면 목표와 제목을 추가하고 최신 검증과 대조한다. 개인 메모와 원문은 자동으로 첨부하지 않는다.
@@ -43,7 +43,7 @@
 
 ![5회 중 브리핑 1회와 일반 최대 4턴을 구분한 프로젝트 오토파일럿](docs/media/director.png)
 
-[오프라인 예시](https://github.com/d-j-lee/weave/archive/refs/heads/preview.zip)는 키보드 없이 체험할 수 있다.
+[오프라인 예시](https://github.com/d-j-lee/weave/releases)는 키보드 없이 체험할 수 있다.
 
 1. 첫 화면의 **오토파일럿** 옆 **▶ 체험**을 누른다. 결제 프로젝트를 그대로 두고 별도 프로젝트에서 목표와 방향을 확인한다. 이 단계에는 실행 권한이 없다.
 2. 기본 5회로 **자동 개입 켜기 → 위임 시작**을 누른다. 브리핑, 세션 시작, 후속 두 턴에 총 4회를 쓰고 멈춘다. **다음 이벤트**로 재생을 앞당길 수 있다.
@@ -52,7 +52,7 @@
 
 예시에는 앱의 프로젝트 판단, 승인 범위와 구독량 계산 코드를 사용한다. 모델 답변, 계정, 사용량 측정값, 터미널 이벤트는 예시 데이터다. 같은 예시 계정의 오토파일럿은 구독 잔량을 공유한다. 프로젝트별 승인과 기록은 따로 유지한다. 새로고침하면 초기화된다.
 
-실제 앱은 프로젝트가 열린 동안 세션 없이도 완료 근거와 현재·남은 일을 정리한다. 기본 단계는 완전 자율이다. 실행 권한은 별도로 승인하며 한 번에 최대 60분, 브리핑과 자동 요청을 합쳐 1~10회다. 이미 실행 중인 턴은 중지 후에도 계속될 수 있다. 자동 세션 생성과 AI 브리핑에는 업무 범위와 일치하는 Claude가 필요하다. Codex에서는 로컬 판단을 볼 수 있다. [단계별 동작과 첫 연결](docs/WINDOWS.md#director)에서 데이터 범위와 한계를 확인한다.
+실제 앱은 프로젝트가 열린 동안 세션 없이도 완료 근거와 현재·남은 일을 정리한다. 기본 설정인 **완전 자율**은 다음 위임에서 허용할 범위다. 현재 프로젝트 위임과 세션 위임은 따로 표시한다. 실행 권한은 별도로 승인하며 한 번에 최대 60분, 브리핑과 자동 요청을 합쳐 1~10회다. 이미 실행 중인 턴은 중지 후에도 계속될 수 있다. 자동 세션 생성과 AI 브리핑에는 업무 범위와 일치하는 Claude가 필요하다. Codex에서는 로컬 판단을 볼 수 있다. [단계별 동작과 첫 연결](docs/WINDOWS.md#director)에서 데이터 범위와 한계를 확인한다.
 
 ## 한도가 빠듯할 때 두 프로젝트가 동시에 작업을 시작하면
 
@@ -96,7 +96,7 @@ flowchart TD
 
 ## 계정 없이 90초 체험
 
-[예시 ZIP](https://github.com/d-j-lee/weave/archive/refs/heads/preview.zip)을 풀고 **Weave-Preview.html**을 데스크톱 브라우저로 연다. 오른쪽 위 **예시 · Tour**에서 다음 경로를 선택한다. 좁은 창에서는 **Ctrl+Shift+P**로 업무 찾기를 열고 `Tour`를 검색한다.
+[배포 목록](https://github.com/d-j-lee/weave/releases)에서 **Weave-Preview.html**을 내려받아 데스크톱 브라우저로 연다. 오른쪽 위 **예시 · Tour**에서 다음 경로를 선택한다. 좁은 창에서는 **Ctrl+Shift+P**로 업무 찾기를 열고 `Tour`를 검색한다.
 
 1. **실패 근거 찾기**에서 같은 키로 요청한 결제가 기대 1회, 실제 4회 승인된 출력을 확인한다.
 2. **여러 프로젝트 비교**에서 다른 업무의 권한 요청과 현재 프로젝트의 검증·검토 문제를 본다. 선택하면 판단할 위치로 이동한다. 승인과 전송은 사용자가 결정한다.
@@ -105,11 +105,11 @@ flowchart TD
 
 ![세 프로젝트에서 먼저 볼 권한 확인과 동시 검토 항목](docs/media/attention.png)
 
-**Alt+7**은 입력란과 터미널 밖에서 전체 주요 상태를 연다. **확인할 일 → 현재 프로젝트**에는 화면 속 터미널 단서를 포함한 자세한 근거가 남는다. **전체 주요 상태**에서는 폴더마다 여러 문제를 함께 볼 수 있다. 두 범위의 건수는 다를 수 있다.
+**Alt+7**은 입력란과 터미널 밖에서 전체 주요 상태를 연다. 프로젝트가 여러 개면 상단의 **권한**은 전체 권한 대기 건수, **전체**는 그 건수를 포함한 주요 상태 수다. 둘을 더하지 않는다. **현재 확인**에는 화면 속 터미널 단서를 포함한 자세한 근거가 남는다. **전체 주요 상태**에서는 폴더마다 여러 문제를 함께 볼 수 있다. 두 범위의 건수는 다를 수 있다.
 
-**도입 판단 기록** · 같은 빌드의 `Weave-Acceptance.html`을 로컬 브라우저에서 열고 **ZIP 대조**로 안쪽 Windows ZIP을 선택한다. 실제 설치·승인·복귀 등 10가지 확인 결과와 도입 범위는 사용자가 기록한다. **기록 저장**은 평문 JSON을 내려받는다. 다른 빌드의 기록이나 이전에 대조한 결과는 자동으로 적용되지 않는다.
+**도입 판단 기록** · 같은 빌드의 `Weave-Acceptance.html`을 로컬 브라우저에서 열고 **ZIP 대조**로 `Weave-Windows-x64.zip`을 선택한다. 실제 설치·승인·복귀 등 10가지 확인 결과와 도입 범위는 사용자가 기록한다. **기록 저장**은 평문 JSON을 내려받는다. 다른 빌드의 기록이나 이전에 대조한 결과는 자동으로 적용되지 않는다.
 
-**Windows 빌드 받기** · GitHub에 로그인하고 [main의 Windows 검증](https://github.com/d-j-lee/weave/actions/workflows/windows.yml?query=branch%3Amain)에서 원하는 커밋의 성공한 실행 기록을 연다. 하단 **Artifacts**에서 **Weave-unsigned-windows-x64**를 내려받는다. 보관 기간은 7일이며 배포자 서명은 없다. 바깥 ZIP을 풀고 `SHA256SUMS.txt`와 안쪽 ZIP의 `Get-FileHash` 결과를 대조한다. 안쪽 ZIP도 모두 풀고 `Weave\Weave.exe`를 실행한다. 실행 파일 없이 살펴보려면 함께 든 `Weave-Preview.html`을 연다.
+**특정 커밋의 임시 빌드 받기** · GitHub에 로그인하고 [main의 Windows 검증](https://github.com/d-j-lee/weave/actions/workflows/windows.yml?query=branch%3Amain)에서 원하는 커밋의 성공한 실행 기록을 연다. 하단 **Artifacts**에서 **Weave-unsigned-windows-x64**를 내려받는다. 보관 기간은 7일이며 배포자 서명은 없다. 바깥 ZIP을 풀고 `SHA256SUMS.txt`와 안쪽 ZIP의 `Get-FileHash` 결과를 대조한다. 안쪽 ZIP도 모두 풀고 `Weave\Weave.exe`를 실행한다. 실행 파일 없이 살펴보려면 함께 든 `Weave-Preview.html`을 연다.
 
 ![수정안을 적용하기 전 검토 의견과 변경 줄의 대조](docs/media/review.png)
 

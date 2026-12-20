@@ -409,7 +409,7 @@ const monitor = (() => {
               : last?.tool
                 ? last.tool + ' 진행'
                 : '작업 중';
-    putText($('lensStatus'), current);
+    putText($('lensStatus'), state.inputBlocked ? '계정 재확인 · 입력 보류' : current);
     const locked = busy || !state.active;
     if ($('playTrace').disabled !== locked)
       $('playTrace').disabled = $('fixTrace').disabled = locked;
@@ -1113,9 +1113,10 @@ const monitor = (() => {
           }
         : null);
     const code = n?.level || a.code;
-    const note = el(
+    const values = !n && !focus.waiting && a.values;
+    const heading = el(
       'div',
-      'lens-report ' + (code === 'check' ? 'verify' : code),
+      'reportHeading',
       label(
         code === 'hold'
           ? '직접 확인'
@@ -1125,19 +1126,21 @@ const monitor = (() => {
               ? '검토 권장'
               : '진행 상태',
         'assessment'
-      ),
-      node('h2', '', n?.title || a.title),
-      node('p', '', n?.detail || a.detail.replace(/^출력 단서 · (?:FAIL\s*)?/, ''))
+      )
     );
+    const note = el('div', 'lens-report ' + (code === 'check' ? 'verify' : code), heading);
+    if (values && a.mismatch) heading.append(node('h2', '', '기대값 불일치'));
+    else note.append(node('h2', '', n?.title || a.title));
+    note.append(node('p', '', n?.detail || a.detail.replace(/^출력 단서 · (?:FAIL\s*)?/, '')));
     if (n && ['check', 'risk'].includes(a.code))
       note.append(node('small', 'secondaryCue', '터미널 단서 · ' + a.title));
-    if (!n && a.values && !focus.waiting) {
-      const max = Math.max(a.values.expected, a.values.received, 1);
+    if (values) {
+      const max = Math.max(values.expected, values.received, 1);
       const chart = node('div', 'value-chart');
       chart.style.setProperty('--steps', max);
       for (const [name, num] of [
-        ['기대', a.values.expected],
-        ['실제', a.values.received],
+        ['기대', values.expected],
+        ['실제', values.received],
       ]) {
         const meter = node('b');
         meter.style.width = String(Math.max(0, num * 100) / max) + '%';
@@ -1173,7 +1176,7 @@ const monitor = (() => {
       next.append(
         action(focus.cta, () => studio.go(focus.target, a.target), 'source-link', 'right')
       );
-    note.append(next);
+    if (next.childElementCount) heading.append(next);
     box.append(note);
     if ((!a.hold && !state.problem) || a.code === 'hold')
       box.append(
@@ -1622,7 +1625,7 @@ const monitor = (() => {
     const put = action(
       '터미널에 초안 입력',
       async () => {
-        if (id !== state.session || rev !== version || seq !== state.seq || state.phase !== 'ready')
+        if (state.inputBlocked || id !== state.session || rev !== version || seq !== state.seq || state.phase !== 'ready')
           throw Error('세션 상태가 바뀌었습니다. 다시 확인하세요.');
         if (await subscriptions.draft(input.value)) {
           leaveDialog();
@@ -1632,6 +1635,7 @@ const monitor = (() => {
       'primary'
     );
     put.disabled =
+      state.inputBlocked ||
       state.phase !== 'ready' ||
       !state.active ||
       (isCodex() ? !routingUI.direct() : !routingUI.privateClaude());

@@ -129,7 +129,7 @@ const continuityUI = (() => {
     const meta = row(
       'horizonMeta',
       node('span', '', (f.armed ? '남은 승인 ' : '진행 상한 ') + opts.remaining + '회'),
-      node('span', '', '프로젝트 잔여 ' + opts.budget + '회')
+      node('span', '', (example ? '실험 예산 ' : '프로젝트 잔여 ') + opts.budget + '회')
     );
     const head = row(
       'horizonSummary',

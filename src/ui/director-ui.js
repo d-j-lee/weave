@@ -7,7 +7,7 @@ const directorUI = (() => {
     '다음 행동을 제안합니다. 실행은 직접 결정합니다.',
     '매 단계에서 사용자 판단을 기다립니다.',
     '영향이 낮은 단계만 이어 갑니다. 새 작업과 예외는 직접 확인합니다.',
-    '목표 안에서 시작과 후속 단계를 맡깁니다. 권한 요청과 큰 영향은 직접 확인합니다.',
+    '세션 시작과 후속을 맡깁니다. 권한 요청과 큰 결정은 직접 확인하세요.',
   ];
   const impacts = { low: '낮음', medium: '보통', high: '높음' };
   // Only local, fixed navigation targets. Advice text cannot select a command.
@@ -71,6 +71,18 @@ const directorUI = (() => {
     }
     if (d.needsReview || (d.decision.consensus && d.direction)) return '확인 필요';
     return !d.enabled ? '로컬 전용' : state.flight?.armed ? '세션 위임 중' : '로컬 관찰';
+  }
+  // A saved level is a preference. Only the host snapshot can describe a live grant.
+  function authority(d) {
+    if (!d.armed)
+      return '프로젝트 위임 꺼짐 · ' + (state.flight?.armed ? '세션 위임 중' : status(d));
+    return [
+      d.limit === 1 ? '1회 승인' : '현재 위임 · ' + WeaveDirector.levels[d.level],
+      status(d),
+      d.until && time(d.until) + '까지',
+    ]
+      .filter(Boolean)
+      .join(' · ');
   }
   function renderLauncher() {
     const d = snapshot;
@@ -271,7 +283,8 @@ const directorUI = (() => {
           auto: false,
         }
       : d.decision;
-    put('directorStatus', status(d) + (d.armed && d.until ? ' · ' + time(d.until) + '까지' : ''));
+    put('directorStatus', authority(d));
+    $('directorStatus').dataset.active = String(d.armed);
     put('directorProject', state.name);
     put(
       'directorScope',
@@ -411,6 +424,10 @@ const directorUI = (() => {
     missionUI.forecast(d, dirty, cap);
     missionUI.review(d, dirty, pending);
     $('directorAdaptation').refresh(d, interventionLock(d), pending, watch);
+    put(
+      'directorLevelLabel',
+      dirty ? '개입 범위 초안' : d.armed && d.limit > 1 ? '승인한 개입 범위' : '다음 위임 범위'
+    );
     put('directorLevelName', WeaveDirector.levels[level]);
     $('directorLevel').setAttribute('aria-valuetext', WeaveDirector.levels[level]);
     put('directorLevelHint', levelHints[level]);
@@ -425,7 +442,7 @@ const directorUI = (() => {
     $('directorAccept').disabled = $('directorDismiss').disabled = locked || dirty || !editable;
     show($('directorDefer'), stopped && editable);
     $('directorDefer').disabled = locked || dirty || !editable;
-    show($('directorSave'), editable && (stopped || dirty));
+    show($('directorSave'), editable && dirty);
     $('directorSave').disabled = locked || !dirty || conflict || !editable;
     $('directorSave').classList.toggle('primary', dirty);
     show($('directorReset'), dirty);
@@ -479,6 +496,7 @@ const directorUI = (() => {
 
   function guidance({ d, waiting, cap, writing, editable, conflictRun, watch, level }) {
     let terms, target;
+    const single = $('directorLimit').value === '1';
     if (d.busy) terms = '판단 중에도 다음 요청을 중지할 수 있습니다.';
     else if (pending) terms = '요청을 확인하고 있습니다.';
     else if (dirty)
@@ -513,7 +531,7 @@ const directorUI = (() => {
       terms = '현재 세션의 종료 상태와 오류를 확인하세요.';
       target = 'terminal';
     } else if (d.interruption) {
-      terms = '변경 파일과 검증 기록을 먼저 대조하세요. 새 위임은 별도 승인 후 최대 60분간 유효합니다.';
+      terms = '새 위임을 승인하기 전에 변경 파일과 검증 기록을 대조하세요.';
       target = 'recovery';
     } else if (watch) {
       terms = '관찰 전용입니다. 작업 방향과 턴 개입 정책을 확인하세요.';
@@ -525,25 +543,34 @@ const directorUI = (() => {
       terms = !cap.limit
         ? '프로젝트 자동 호출이 꺼져 있습니다. 호출 설정을 확인하세요.'
         : cap.beyond
-          ? '예상 여유 회복이 60분 승인 범위를 넘깁니다. 여유가 생긴 뒤 다시 승인하세요.'
-          : '현재는 호출 없이 대기합니다. 승인 후 60분 안에 여유가 확인되면 자동으로 판단합니다.';
+          ? '여유가 생기기 전에 승인이 만료될 수 있습니다. 한도를 확인하세요.'
+          : '호출 없이 대기하다가 승인 시간 안에 여유가 확인되면 자동으로 판단합니다.';
       target = 'forecast';
     } else if (d.needsReview) {
       terms = '마지막 실행 근거를 대조하세요. 판단 기록에는 호출이나 새 실행 권한이 따르지 않습니다.';
       target = 'reflection';
-    } else if (level >= 3 && state.active && state.phase === 'ready')
-      terms = '최대 60분 · 대기 중인 세션에 직접 요청하면 그 턴이 끝난 뒤 다음 행동을 판단합니다.';
+    } else if (level >= 3 && !single && state.active && state.phase === 'ready')
+      terms = '세션에 직접 요청하면 그 턴이 끝난 뒤 다음 행동을 판단합니다.';
     else if (level >= 3 && state.active && state.phase === 'busy')
-      terms =
-        '최대 60분 · 진행 중인 턴에 연결합니다. 새 도구 사용과 종료 신호를 받은 뒤에만 다음 단계를 판단합니다.';
-    else
-      terms =
-        '최대 60분 · ' +
-        (level <= 2
-          ? '브리핑만 요청합니다.'
-          : level === 3
-            ? '영향이 낮은 단계만 자동으로 진행합니다.'
-            : '브리핑과 실행을 합산합니다. 세션을 시작하거나 다음 단계를 자동으로 진행할 수 있습니다.');
+      terms = '진행 중인 턴의 새 도구 사용과 종료 신호를 확인한 뒤 다음 단계를 판단합니다.';
+    if (!$('directorArm').hidden && !$('directorArm').disabled) {
+      let scope = '브리핑만';
+      if (level >= 3 && (!single || state.active)) {
+        const steps = level === 3 ? '저위험 단계' : state.active ? '후속' : '시작·후속';
+        scope = single ? '브리핑 또는 ' + steps : '브리핑·' + steps + ' 합산';
+      }
+      const briefFirst =
+        single && level >= 3 && state.active && state.phase === 'ready' && !cap.constrained;
+      terms = [
+        '승인 시 ' + scope,
+        '최대 60분',
+        Number.isFinite(cap.reserve) && '안전 여유 ' + cap.reserve + '%',
+        briefFirst && '현재는 브리핑 1회로 종료 예상',
+        terms,
+      ]
+        .filter(Boolean)
+        .join(' · ');
+    }
     put('directorTerms', terms);
     const jump = $('directorResolve');
     const label =

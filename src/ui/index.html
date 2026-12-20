@@ -56,13 +56,17 @@
         </button>
         <button id="openHandbook" aria-controls="handbook" aria-pressed="false" title="사용 안내 (Alt + 6)"><i data-i="book"></i>안내</button>
       </nav>
+      <button id="allIssues" aria-haspopup="dialog" aria-keyshortcuts="Alt+7" hidden>
+        <i data-i="stack"></i><span>전체 확인</span><b id="workBadge"></b>
+      </button>
       <button
         id="workMenu"
+        aria-label="업무 찾기"
         hidden
         title="업무 전환과 명령 검색 (Ctrl+Shift+P)"
         aria-haspopup="dialog"
       >
-        <i data-i="search"></i><span>업무 찾기</span><kbd>Ctrl K</kbd><b id="workBadge" hidden></b>
+        <i data-i="search"></i><span>업무 찾기</span><kbd>Ctrl K</kbd>
       </button>
 
       <button id="guide" hidden>실습 안내</button>
@@ -498,7 +502,7 @@
       ><button id="returnInfo" hidden></button><span id="signal"><b class="dot"></b> 로컬</span
       ><span id="signalText"></span>
       <div class="space"></div>
-      <span id="cli"></span><span class="mono">Weave 1.0.0-rc.1</span>
+      <span id="cli"></span><span class="mono">Weave 1.0.0-rc.2</span>
     </footer>
     <template id="evidenceTemplate">
       <section id="evidenceMap" aria-label="현재 프로젝트의 판단 근거">
@@ -589,7 +593,7 @@
             <textarea id="directorDirection" rows="4" maxlength="2400" aria-describedby="directorPrivacy" placeholder="검증은 작은 단위로 이어 가고, 실패하면 재현부터 해 줘. 운영 배포 금지."></textarea>
             <small id="directorPrivacy"></small>
             <div class="directorRow">
-              <label for="directorLevel">자율 개입 범위</label>
+              <label id="directorLevelLabel" for="directorLevel">다음 위임 범위</label>
               <output id="directorLevelName" for="directorLevel"></output>
             </div>
             <input id="directorLevel" type="range" min="0" max="4" step="1" value="4" aria-describedby="directorLevelHint" />
@@ -693,12 +697,12 @@
           <button id="directorResolve" type="button" hidden></button>
         </div>
         <div class="directorRow">
-          <label id="directorBudget">요청 상한
+          <label id="directorBudget">위임 상한
             <select id="directorLimit"></select>
           </label>
           <button id="directorReset">편집 취소</button>
           <button id="directorSave">방향 저장</button>
-          <button id="directorArm" class="primary">자동 개입 켜기</button>
+          <button id="directorArm" class="primary" aria-describedby="directorBudget directorTerms">자동 개입 켜기</button>
           <button id="directorStop"><i data-i="stop"></i>자동 개입 중지</button>
         </div>
       </div>

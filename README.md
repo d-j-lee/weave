@@ -1,11 +1,11 @@
 # Weave
 
 [![Windows verification](https://github.com/d-j-lee/weave/actions/workflows/windows.yml/badge.svg?branch=main)](https://github.com/d-j-lee/weave/actions/workflows/windows.yml?query=branch%3Amain)
-**Windows x64 · 1.0.0-rc.1 · 2026-12-20** · [한국어 안내](README.ko.md) · [Try the offline demo](https://github.com/d-j-lee/weave/archive/refs/heads/preview.zip) · [Contribute](CONTRIBUTING.md)
+**Windows x64 · 1.0.0-rc.2 · 2026-12-21** · [한국어 안내](README.ko.md) · [Windows builds and offline demo](https://github.com/d-j-lee/weave/releases) · [Contribute](CONTRIBUTING.md)
 
 **A Windows workspace for Claude Code and Codex.** Run two sessions side by side, follow a failed test back to its output, and review a proposed patch before it reaches your working tree.
 
-여러 프로젝트의 권한 요청과 실패를 한곳에서 확인하고, 터미널 원문과 검증 근거를 따라 변경 여부를 결정하세요.
+상단에서 현재 작업의 단서와 전체 프로젝트의 권한 요청을 나눠 보고, 터미널 원문과 검증 근거를 따라 변경 여부를 결정하세요.
 
 ![Weave desktop showing a payment test that expected one approval and received four, the live terminal, and a linked decision panel](docs/media/workspace.png)
 
@@ -15,7 +15,7 @@
 
 [Installation and rollback](docs/INSTALL.ko.md) · [Operator acceptance checks](docs/ACCEPTANCE.ko.md) · [Windows test history](https://github.com/d-j-lee/weave/actions/workflows/windows.yml?query=branch%3Amain)
 
-Extract the unsigned Windows x64 ZIP to a clean folder. Launch **Weave.exe** there or choose option 2 in **Weave-Setup.cmd** for a per-user Start Menu installation. Setup needs Node.js 24 x64 and PowerShell. Keep the extracted installer for verification, rollback and removal. The local diagnostic compares the package against its included inventory. Publisher signing and organization-specific deployment approval are separate.
+From [Releases](https://github.com/d-j-lee/weave/releases), download `Weave-Windows-x64.zip`, `Weave-Acceptance.html` and `SHA256SUMS.txt` from the same candidate. Check the ZIP with the acceptance page, then extract the unsigned build to a clean folder. Launch **Weave.exe** there or choose option 2 in **Weave-Setup.cmd** for a per-user Start Menu installation. Setup needs Node.js 24 x64 and PowerShell. Keep the extracted installer for verification, rollback and removal. The local diagnostic compares the package against its included inventory. Publisher signing and organization-specific deployment approval are separate.
 
 Open **함께 열기** when at least two recent projects are available. Pick up to five in order and confirm their paths. No agent starts automatically. If a view crashes, Weave attempts to restore its host and revokes its automatic reservations. Terminal output lost with the view is not replayed. The private handoff can prepare a status-only restart prompt for your review.
 
@@ -53,7 +53,7 @@ The project must remain open in Weave. Closing it cancels the grant. The saved p
 
 With 35% remaining, a 15-point safety margin and an estimated four points per request, four Codex calls fit. After assignment approval Weave holds room for the builders, both reviews and Claude’s final decision. A second project sees the remaining capacity before it sends code. Cancel the first run to release the unsent portion. This estimate is local to one running app. Other devices and provider-side consumption can still change the outcome.
 
-Try **세션 오토파일럿 → 오프라인 상황 실험 → 다른 협업의 검토 여유 확보** in the [offline demo](https://github.com/d-j-lee/weave/archive/refs/heads/preview.zip). With repair off, an invalid patch or a definite syntax error stops the run before both reviews and the final decision. Unsupported languages stay marked as unchecked.
+Try **세션 오토파일럿 → 오프라인 상황 실험 → 다른 협업의 검토 여유 확보** in the [offline demo](https://github.com/d-j-lee/weave/releases). With repair off, an invalid patch or a definite syntax error stops the run before both reviews and the final decision. Unsupported languages stay marked as unchecked.
 
 ## One Claude lead, two account contexts
 
@@ -89,7 +89,7 @@ Weave excludes Claude’s private instructions, plan text and prior feedback fro
 
 ## Try it in 90 seconds
 
-[Download the demo ZIP](https://github.com/d-j-lee/weave/archive/refs/heads/preview.zip), extract it and open **Weave-Preview.html** in a desktop browser. No install, sign-in or API key is needed. The offline simulation starts with three sample projects. The desktop UI is in Korean. Choose **예시 · Tour → English** for the walkthrough. In narrow windows use **Ctrl+Shift+P** and search for `Tour`.
+Download **Weave-Preview.html** from [Releases](https://github.com/d-j-lee/weave/releases) and open it in a desktop browser. No install, sign-in or API key is needed. The offline simulation starts with three sample projects. The desktop UI is in Korean. Choose **예시 · Tour → English** for the walkthrough. In narrow windows use **Ctrl+Shift+P** and search for `Tour`.
 
 | Try this | What to look for |
 | --- | --- |
@@ -140,7 +140,7 @@ The preview estimates follow-up turns from the current readings. It holds back u
 
 **Keep the acceptance decision with the operator.** Open the Korean **Weave-Acceptance.html** from the same build in a local browser and choose the inner Windows ZIP. The page checks the archive digest offline. Record evidence for ten scenarios and export a plain JSON file to resume your review later. This never changes application permissions or authenticates the publisher.
 
-**Windows build** · From a [successful main run](https://github.com/d-j-lee/weave/actions/workflows/windows.yml?query=branch%3Amain), download **Weave-unsigned-windows-x64**. GitHub sign-in is required and artifacts expire after seven days. Extract the outer ZIP, compare the inner ZIP with `SHA256SUMS.txt`, then extract it and run `Weave\Weave.exe`. The build is unsigned. Follow your organization's software policy.
+**Per-commit test build** · From a [successful main run](https://github.com/d-j-lee/weave/actions/workflows/windows.yml?query=branch%3Amain), download **Weave-unsigned-windows-x64**. GitHub sign-in is required and artifacts expire after seven days. Extract the outer ZIP, compare the inner ZIP with `SHA256SUMS.txt`, then extract it and run `Weave\Weave.exe`. The build is unsigned. Follow your organization's software policy.
 
 **Build from a trusted checkout**
 

@@ -1422,7 +1422,7 @@ function setupDock() {
   const height = () => Number(grip.getAttribute('aria-valuenow'));
   // Reserve enough space for a typical six-step turn above the input on a desktop.
   const baseline = () =>
-    Math.max(24, Math.min(42, Math.floor((1 - (innerHeight <= 830 ? 566 : 675) / innerHeight) * 100)));
+    Math.max(24, Math.min(42, Math.floor((1 - (innerHeight <= 830 ? 588 : 700) / innerHeight) * 100)));
   let custom = false;
   function change(v, manual = true) {
     custom = manual;

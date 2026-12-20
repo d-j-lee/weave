@@ -111,14 +111,19 @@ async function setup(t) {
   };
   return Object.assign(x, { w, cmd, save, sample, post, route: routing });
 }
-function hook(w, kind, fields = {}, preload) {
+function hook(w, kind, fields = {}, instrumentation) {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [
-      ...(preload ? ['--require', preload] : []),
-      require.resolve('../src/core/hook.cjs'),
-      w.inbox,
-      'observe',
-    ]);
+    const child = spawn(
+      process.execPath,
+      [
+        ...(instrumentation ? ['--require', instrumentation.preload] : []),
+        require.resolve('../src/core/hook.cjs'),
+        w.inbox,
+        'observe',
+      ],
+      instrumentation ? { stdio: ['pipe', 'pipe', 'pipe', 'ipc'] } : {}
+    );
+    if (instrumentation) child.once('message', instrumentation.collect);
     let out = '';
     child.stdout.setEncoding('utf8').on('data', (s) => (out += s));
     child.on('error', reject);
@@ -1346,21 +1351,21 @@ for (const faults of [1, 4]) {
         attempt(unlinkSync, [file]);
         stats.claimed++;
       };
-      process.once('exit', () => {
+      process.once('beforeExit', () => {
         stats.exitMs = elapsed();
-        fs.writeFileSync(__filename + '.json', JSON.stringify(stats), { flag: 'wx', mode: 0o600 });
+        process.send(stats);
       });
     `
     );
     const start = performance.now();
-    const result = await hook(w, 'Stop', { stop_hook_active: false }, preload);
-    const spawnToCloseMs = Math.round(performance.now() - start);
+    // Keep counters off the filesystem under test and separate from stdout.
     let stats;
-    try {
-      stats = JSON.parse(fs.readFileSync(preload + '.json', 'utf8'));
-    } catch {
-      assert.fail('Missing hook attempt counters after ' + spawnToCloseMs + 'ms');
-    }
+    const result = await hook(w, 'Stop', { stop_hook_active: false }, {
+      preload,
+      collect: (message) => { stats = message; },
+    });
+    const spawnToCloseMs = Math.round(performance.now() - start);
+    assert.ok(stats, 'Missing hook attempt counters after ' + spawnToCloseMs + 'ms');
     const diagnostic = JSON.stringify({
       expected: faults,
       stats,

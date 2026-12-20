@@ -12,6 +12,10 @@ const R = require('../src/core/runway.js');
 // The cipher double lets us inspect the checkpoint at the host storage boundary.
 function setup(t, { used = 25, provider = 'claude', single = false } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'weave-history-'));
+  const inbox = path.join(dir, 'hooks');
+  const records = path.join(dir, 'records');
+  fs.mkdirSync(records);
+  require('../src/core/hook-inbox.cjs').create(inbox);
   let now = 1800000000000,
     writes = 0;
   const meter = new Meter(provider);
@@ -33,12 +37,12 @@ function setup(t, { used = 25, provider = 'claude', single = false } = {}) {
   sample(used);
   const data = { session: randomUUID(), goal: 'PRIVATE 목표', policy: { limit: 50, charges: [] } };
   const ws = {
-    journal: { file: path.join(dir, 'state'), data },
+    journal: { file: path.join(records, 'state'), data },
     provider,
     seen: true,
     pty: {},
     phase: 'ready',
-    inbox: dir,
+    inbox,
     auto: {},
     coach: { current: {} },
     batch: {},

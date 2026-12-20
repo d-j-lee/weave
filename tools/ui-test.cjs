@@ -1,6 +1,6 @@
 // Use the actual preload and packaged renderer. No Claude or network calls.
 'use strict';
-const { app, dialog, Menu } = require('electron');
+const { app, clipboard, dialog, Menu } = require('electron');
 const assert = require('node:assert/strict'),
   path = require('node:path'),
   fs = require('node:fs'),
@@ -73,6 +73,28 @@ app.once('browser-window-created', (_, win) => {
       await until("!document.querySelector('#welcome').hidden");
       assert.equal(await js('typeof window.require'), 'undefined');
       assert.equal(await js('typeof window.desk.init'), 'function');
+      // Copy buttons and Ctrl+Shift+C use the async clipboard. Exercise the real
+      // permission handler instead of a page-level substitute.
+      // Restore the tester's plain-text clipboard afterwards.
+      const savedClipboard = await clipboard.readText();
+      win.focus();
+      win.webContents.focus();
+      // The async clipboard requires a focused document.
+      await until('document.hasFocus()');
+      assert.equal(
+        await js(
+          "navigator.clipboard.writeText('Weave 복사 확인').then(()=>'copied',e=>e.name+': '+e.message)"
+        ),
+        'copied'
+      );
+      assert.equal(await clipboard.readText(), 'Weave 복사 확인');
+      await clipboard.writeText(savedClipboard);
+      // Only sanitized writes are granted. Reads and every other permission stay denied.
+      assert.equal(
+        await js("navigator.clipboard.readText().then(()=>'read',e=>e.name)"),
+        'NotAllowedError'
+      );
+      assert.equal(await js('Notification.requestPermission()'), 'denied');
       assert(
         await js(
           "!!document.querySelector('#monitor.no-project #term #welcome').offsetWidth && !!document.querySelector('#environment').offsetWidth"
@@ -1225,6 +1247,15 @@ app.once('browser-window-created', (_, win) => {
       assert.equal(await wc.executeJavaScript('document.title'), 'Local fixture');
       assert.equal(await wc.executeJavaScript('typeof window.desk'), 'undefined');
       assert.equal(await wc.executeJavaScript('typeof window.require'), 'undefined');
+      // The desk may write to the clipboard. A remote page keeps every permission denied.
+      wc.focus();
+      assert.match(
+        await wc.executeJavaScript(
+          "navigator.clipboard.writeText('remote').then(()=>'copied',e=>e.name+': '+e.message)",
+          true
+        ),
+        /^NotAllowedError: .*permission denied/i
+      );
       assert.notEqual(win.webContents.session, wc.session);
       await click('#openHandbook');
       for (let n = 0; n < 50 && win.contentView.children.length; n++) await wait(30);

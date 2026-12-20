@@ -111,14 +111,19 @@ async function setup(t) {
   };
   return Object.assign(x, { w, cmd, save, sample, post, route: routing });
 }
-function hook(w, kind, fields = {}, preload) {
+function hook(w, kind, fields = {}, instrumentation) {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [
-      ...(preload ? ['--require', preload] : []),
-      require.resolve('../src/core/hook.cjs'),
-      w.inbox,
-      'observe',
-    ]);
+    const child = spawn(
+      process.execPath,
+      [
+        ...(instrumentation ? ['--require', instrumentation.preload] : []),
+        require.resolve('../src/core/hook.cjs'),
+        w.inbox,
+        'observe',
+      ],
+      instrumentation ? { stdio: ['pipe', 'pipe', 'pipe', 'ipc'] } : {}
+    );
+    if (instrumentation) child.once('message', instrumentation.collect);
     let out = '';
     child.stdout.setEncoding('utf8').on('data', (s) => (out += s));
     child.on('error', reject);
@@ -1311,29 +1316,74 @@ for (const faults of [1, 4]) {
     const { w, begin, post, charges, plan } = await outcomeFixture(t);
     await begin(5);
     post('PostToolUse', { tool: 'Read' });
-    // Inject only in the short-lived hook, never in the host's bookkeeping.
+    // The child records only timings and counts, after its last opportunity
+    // to reply. An empty stdout alone cannot prove retry exhaustion.
     const preload = path.join(w.dir, 'sharing.cjs');
     fs.writeFileSync(
       preload,
       `
       const fs = require('node:fs');
-      const unlink = fs.unlinkSync;
-      let remaining = ${faults};
-      fs.unlinkSync = function(file) {
-        if (file.endsWith('.reply') && remaining-- > 0)
-          throw Object.assign(Error('busy'), { code: 'EPERM' });
-        return unlink(file);
+      const { readFileSync, unlinkSync } = fs;
+      const start = performance.now();
+      const elapsed = () => Math.round(performance.now() - start);
+      const stats = { firstReadMs: null, lastClaimMs: null, injected: 0, claimed: 0, errors: {} };
+      function attempt(fn, args) {
+        try {
+          return fn(...args);
+        } catch (error) {
+          const code = ['EPERM', 'EBUSY', 'EACCES'].includes(error.code) ? error.code : 'other';
+          stats.errors[code] = (stats.errors[code] || 0) + 1;
+          throw error;
+        }
+      }
+      fs.readFileSync = function(file, ...args) {
+        if (typeof file !== 'string' || !file.endsWith('.reply')) return readFileSync(file, ...args);
+        stats.firstReadMs ??= elapsed();
+        return attempt(readFileSync, [file, ...args]);
       };
+      fs.unlinkSync = function(file) {
+        if (typeof file !== 'string' || !file.endsWith('.reply')) return unlinkSync(file);
+        stats.lastClaimMs = elapsed();
+        if (stats.injected < ${faults}) {
+          stats.injected++;
+          throw Object.assign(Error('busy'), { code: 'EPERM' });
+        }
+        attempt(unlinkSync, [file]);
+        stats.claimed++;
+      };
+      process.once('beforeExit', () => {
+        stats.exitMs = elapsed();
+        process.send(stats);
+      });
     `
     );
-    const result = await hook(w, 'Stop', { stop_hook_active: false }, preload);
+    const start = performance.now();
+    // Keep counters off the filesystem under test and separate from stdout.
+    let stats;
+    const result = await hook(w, 'Stop', { stop_hook_active: false }, {
+      preload,
+      collect: (message) => { stats = message; },
+    });
+    const spawnToCloseMs = Math.round(performance.now() - start);
+    assert.ok(stats, 'Missing hook attempt counters after ' + spawnToCloseMs + 'ms');
+    const diagnostic = JSON.stringify({
+      expected: faults,
+      stats,
+      spawnToCloseMs,
+      phase: w.phase,
+      status: w.flight.status,
+      charges: charges(),
+      output: !!result,
+    });
+    assert.equal(stats.injected, faults, diagnostic);
+    assert.equal(stats.claimed, faults === 1 ? 1 : 0, diagnostic);
     if (faults === 1) {
-      assert.ok(result.startsWith('{"decision":"block",'));
+      assert.ok(result.startsWith('{"decision":"block",'), diagnostic);
       w.drain();
       assert.equal(w.director.grant.observation.slot, 'follow');
       assert.equal(w.flight.snapshot().confirming, false);
     } else {
-      assert.equal(result, '');
+      assert.ok(result === '', diagnostic);
       post('PostToolUseFailure', { tool: 'Bash' });
       assert.ok(!w.director.active && !w.flight.armed);
       assert.equal(w.director.interruption.used, 3);

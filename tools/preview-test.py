@@ -30,7 +30,31 @@ with sync_playwright() as pw:
     offsets=[p.locator(k).bounding_box()['y'] for k in order]
     assert offsets == sorted(offsets)
     assert p.locator('#console .xterm').count()==1
-    assert p.locator('#demoInput').bounding_box()['y'] < p.locator('footer').bounding_box()['y']
+    # Keep the first turn, including its failure, above a usable prompt. Checking
+    # only the top of the textarea misses a footer covering the submit button.
+    for width, height in [(1030,700), (1024,720), (1030,720), (1152,700), (1366,700), (1280,831),
+                          (1024,831), (1024,768), (1280,720), (1366,768), (1280,800), (1280,832),
+                          (1536,864), (1440,881), (1024,900), (1440,900), (1280,960),
+                          (1920,1080), (1440,920)]:
+        p.set_viewport_size({'width':width, 'height':height})
+        p.evaluate("document.fonts.ready")
+        p.evaluate("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+        assert p.locator('#prompt').evaluate('''el =>
+            el.getBoundingClientRect().bottom <= document.querySelector('footer').getBoundingClientRect().top
+        '''), (width, height, 'prompt border')
+        for selector in ['#lensStream .has-fail .block-head', '#demoInput', '#demoSubmit']:
+            assert p.locator(selector).first.evaluate('''el => {
+                const r = el.getBoundingClientRect();
+                const visible = document.elementFromPoint(r.left+r.width/2, r.top+r.height/2);
+                return r.width > 0 && r.height > 0 && r.top >= 0 &&
+                       r.bottom <= document.querySelector('footer').getBoundingClientRect().top &&
+                       el.contains(visible);
+            }'''), (width, height, selector)
+        if width in (1024, 1030):
+            assert p.locator('#lensStream [data-kind=reply] .group-sub').first.evaluate(
+                'el => el.scrollWidth <= el.clientWidth + 1'
+            ), (width, height, 'reply clipped')
+    print('passed first-turn failure, prompt and submit hit testing at nineteen desktop sizes')
     assert p.locator('.reviewRow .gist').count()==2
     contains('#decisions','24시간')
     p.evaluate('window.originalTerm=term')

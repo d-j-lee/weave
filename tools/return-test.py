@@ -102,3 +102,78 @@ with sync_playwright() as pw:
     assert not errors and not network, (errors, network)
     print("PASS Codex aliases, conditional commands and offline isolation")
     browser.close()
+
+# A quota wait can expire without any new journal entry. The clock belongs to
+# this offline page only. Exercise both possible orders of wake and heartbeat.
+def expiry(pw, immediate):
+    browser = pw.chromium.launch(executable_path=os.environ.get('WEAVE_TEST_CHROMIUM'))
+    page = browser.new_page(viewport={'width':1280,'height':850}, offline=True)
+    page.set_default_timeout(8500)
+    errors, network = [], []
+    page.on('pageerror',lambda e: errors.append(str(e)))
+    page.on('request',lambda req: network.append(req.url))
+    page.add_init_script("const clock=Date.now.bind(Date);window.advance=0;Date.now=()=>clock()+advance")
+    url = (Path(__file__).resolve().parents[1] / 'dist' / 'Weave-Preview.html').as_uri()
+    page.goto(url)
+    page.locator('#lensStream .has-fail').first.wait_for()
+    page.click('#tryDirector')
+    page.select_option('#directorScenario','limited')
+    page.click('#directorArm')
+    page.click('#directorConfirm')
+    page.wait_for_function('()=>state.director.waiting && !state.director.busy')
+    page.click('#close')
+    page.evaluate('window.trial=api;void 0')
+    receipt = '[state.seq,state.read,state.director.history.length,state.policy.charges.length,state.director.armed]'
+    before = page.evaluate(receipt)
+    assert before[:2] == [0,0] and before[3:]==[0,True]
+    page.locator('#workList').get_by_text('ledger-api',exact=True).click()
+    page.wait_for_function("()=>state.name==='ledger-api'")
+    if immediate:
+        page.evaluate('async()=>{window.advance=3700000;await api.switchWork({id:trial.id})}')
+    else:
+        page.evaluate('window.advance=3700000')
+        page.wait_for_function('()=>!trial.inspect().director.armed')
+        assert '위임 시간이 끝났습니다' not in page.locator('#workList').inner_text()
+        page.locator('#workList').get_by_text('weave-guide-links-demo3',exact=True).click()
+    page.wait_for_function("()=>state.name==='weave-guide-links-demo3'")
+    assert page.evaluate(receipt) == [0,0,before[2]+1,0,False]
+    assert '판단 1건' in page.inner_text('#returnStrip')
+    page.click('#returnStrip')
+    assert '위임 시간이 끝났습니다' in page.inner_text('.recapDecisions')
+    assert '추가 요청을 보내지 않습니다' in page.inner_text('.recapDecisions')
+    assert not page.locator('.recapStats').count()
+    for width in [320,390,1030,1440]:
+        page.set_viewport_size({'width':width,'height':740})
+        for selector in ['#dialog','.recap','.recapDecisions','#actions']:
+            assert page.locator(selector).evaluate('e=>e.scrollWidth<=e.clientWidth+1'), (selector,width)
+    assert page.inner_text('.recapRead') == '판단 요약만 읽음'
+    if not immediate:
+        page.click('.recapRead')
+        assert page.is_hidden('#returnStrip')
+        assert page.evaluate(receipt) == [0,0,before[2]+1,0,False]
+    else:
+        page.evaluate('api.note("요약 중 도착한 대조 결과")')
+        page.click('.recapRefresh')
+        assert '요약 중 도착한 대조 결과' in page.inner_text('.recap')
+        assert page.inner_text('.recapRead') == '여기까지 확인'
+        assert page.evaluate(receipt) == [1,0,before[2]+1,0,False]
+        page.click('.recapRead')
+        assert page.is_hidden('#returnStrip')
+        assert page.evaluate(receipt) == [1,1,before[2]+1,0,False]
+        page.evaluate('api.note("갱신 전 기록")')
+        page.evaluate('workUI.recap()')
+        page.evaluate('api.note("갱신 후 기록")')
+        page.click('.recapRefresh')
+        assert '새 기록 2건' in page.inner_text('.recap')
+        assert page.inner_text('.recapRead') == '여기까지 확인'
+        page.click('.recapRead')
+        assert page.evaluate(receipt) == [3,3,before[2]+1,0,False]
+    assert page.evaluate('state.director.needsReview && !state.active && !state.session')
+    assert not errors and network == [url], (errors,network)
+    print('PASS offline expiry before heartbeat and first journal entry during recap' if immediate
+          else 'PASS offline expiry during absence without a journal change, model, approval or grant')
+    browser.close()
+
+with sync_playwright() as pw:
+    expiry(pw, False)
+    expiry(pw, True)

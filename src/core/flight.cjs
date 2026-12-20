@@ -609,6 +609,8 @@ class Flight {
     if (!this.currentAccount()) return this.cancel(accountHold, 'session');
     if (g.owner && !w.director?.valid?.(g.owner))
       return this.cancel('프로젝트 위임이 해제되었거나 달라졌습니다.', 'session');
+    if (g.owner && !e.session && ['PostToolUse', 'PostToolUseFailure'].includes(e.kind))
+      return this.cancel('도구 결과의 세션을 확인하지 못했습니다.', 'session');
     if (e.session && e.session !== g.id)
       return this.cancel('다른 작업 세션이 감지됐습니다.', 'session');
     if (e.kind === 'SessionEnd' && this.status === 'parking') return;
@@ -661,7 +663,7 @@ class Flight {
       // spending another call. Manual session prompts retain their semantics.
       g.progress = !g.directed;
       const guide = g.guide || this.config;
-      if (guide.investigate) g.finish = true;
+      if (guide.investigate || (initial && guide.single)) g.finish = true;
       const short = !initial && v.level !== 'normal';
       this.save(
         'active',
@@ -679,6 +681,10 @@ class Flight {
         !w.pty
       )
         return this.cancel('첫 요청 확인 기한이나 세션 상태가 달라졌습니다.', 'timing');
+      // Attaching to a user's prompt also returns context, but the Director
+      // did not send that request and must not learn from it as its own.
+      if (initial && g.owner)
+        g.delivery = guide.investigate ? 'inspect' : guide.single ? 'single' : 'advance';
       return {
         hookSpecificOutput: {
           hookEventName: 'UserPromptSubmit',
@@ -704,8 +710,6 @@ class Flight {
         ['PostToolUse', 'PostToolUseFailure', 'SubagentStart'].includes(e.kind))
     )
       return this.cancel('복귀 확인 범위가 달라졌습니다. 직접 확인하세요.', 'signal');
-    if (e.kind === 'Stop' && g.finish)
-      return this.cancel('마지막 승인 단계를 마쳤습니다. 결과를 확인하세요.', 'exhausted');
     if (['PostToolUse', 'PostToolUseFailure'].includes(e.kind)) {
       g.steps++;
       g.lastTool = require('./hook.cjs').TOOLS.includes(e.tool) ? e.tool : '기타';
@@ -731,7 +735,33 @@ class Flight {
       if (g.failed || g.edits || level !== 'normal') this.save('active', '작업 중 · 진행 근거 저장');
     }
     if (e.kind !== 'Stop') return;
-    if (!this.valid(e) || e.chain !== g.chain || e.halt || w.closing || !w.pty || e.background)
+    const matching =
+      this.valid(e) &&
+      e.chain === g.chain &&
+      !w.closing &&
+      w.pty &&
+      !e.background &&
+      (!g.delivery || (e.at >= g.turnAt && e.at < g.until && this.clock() >= g.turnAt));
+    // The last authorized turn has evidence too. A halt ends continuation,
+    // but its marker alone says nothing about success or failure.
+    if (
+      matching &&
+      g.delivery &&
+      g.owner?.attached &&
+      g.owner.session === g.id &&
+      w.provider === 'claude' &&
+      !w.problem &&
+      ['ready', 'busy'].includes(w.phase) &&
+      w.journal.data.session === g.id &&
+      w.journal.data.goal === g.goal &&
+      this.clock() < g.until
+    ) {
+      w.director.finishTurn(e);
+      if (this.grant !== g) return;
+    }
+    if (g.finish)
+      return this.cancel('마지막 승인 단계를 마쳤습니다. 결과를 확인하세요.', 'exhausted');
+    if (!matching || e.halt)
       return this.cancel(
         e.halt
           ? '완료 또는 판단 요청 신호 · 근거를 확인하세요.'
@@ -796,6 +826,7 @@ class Flight {
       return;
     }
     // All gates run synchronously in the host immediately before emitting the Stop response.
+    let single = false;
     if (g.directed) {
       const hold = w.director?.beforeTurn?.(e);
       if (this.grant !== g) return;
@@ -805,6 +836,7 @@ class Flight {
           'eligibility',
           v
         );
+      single = !!g.owner && w.director.turn?.single === true;
       // The model may narrow scope, never supply the command. Only the
       // user's own direction and this fixed verification request are sent.
       if (
@@ -842,17 +874,29 @@ class Flight {
       'active',
       decision.kind === 'short'
         ? '한 가지 검증과 인계로 범위를 줄였습니다.'
-        : '다음 한 단위를 요청했습니다.',
+        : '다음 한 단위를 예약했습니다.',
       kind,
       v
     );
     if (this.grant !== g) return;
+    if (g.owner) {
+      // A host receipt must be durable before an automatic Stop reply. A
+      // failed save can itself revoke this grant. Never release the debit.
+      const committed = w.director?.commitTurn?.(e, g.owner);
+      if (this.grant !== g) return;
+      if (committed !== true || !w.director?.valid?.(g.owner))
+        return this.cancel('후속 요청 기록이나 위임 상태를 확인하세요.', 'eligibility');
+    }
     if (!this.valid(e) || this.eligibility(true) || !w.pty || w.closing)
       return this.cancel('응답 기한이나 세션 상태가 달라졌습니다.', 'timing');
+    if (g.owner) {
+      g.turnAt = this.clock();
+      g.delivery = decision.kind === 'short' ? 'inspect' : single ? 'single' : 'advance';
+    }
     g.reduced = decision.kind === 'short' && !g.handled;
     if (decision.kind === 'short' && (!this.config.wake || g.wakes >= this.config.cycles || g.handled))
       g.finish = true;
-    if (g.finish || !g.left) {
+    if (single || g.finish || !g.left) {
       g.finish = true;
       this.note = '마지막 승인 단계 · 종료 후 직접 확인하세요.';
     }

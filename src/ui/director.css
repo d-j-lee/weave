@@ -597,6 +597,44 @@
 #monitor:has(#mission:not([hidden])) #journey {
   padding-block: 9px;
 }
+@media (min-width: 761px) {
+  /* The stage strip shares the header with the mission, unlike the main navigation. */
+  #monitor:has(#mission:not([hidden])) #journey {
+    min-height: 0;
+    padding-block: 3px;
+  }
+}
+@media (min-width: 761px) and (max-height: 830px) {
+  #mission {
+    margin-bottom: 3px;
+  }
+}
+@media (min-width: 1021px) and (max-height: 755px) {
+  /* Keep the goal and intervention controls together on a short desktop. */
+  .directorTitle h1 {
+    flex: 1;
+  }
+  #monitor #lensGoal {
+    font-size: 17px;
+  }
+  #director {
+    flex: 0 1 auto;
+  }
+  #monitor #director,
+  #monitor #tryDirector {
+    gap: 4px;
+    padding-inline: 6px;
+  }
+  #directorSummary,
+  #monitor #director i:last-child,
+  #monitor #tryDirector i {
+    display: none;
+  }
+  #mission .missionLine button {
+    min-height: 30px;
+    padding-block: 3px;
+  }
+}
 @container (max-width:490px) {
   #mission button {
     padding-inline: 6px;
@@ -772,4 +810,112 @@
 }
 #directorPanel .directorAdvanced small {
   flex-basis: 100%;
+}
+
+#directorAdaptation {
+  border-top: 1px solid var(--rule-color);
+}
+#directorAdaptation > summary {
+  padding-block: 11px;
+}
+#adaptMode {
+  margin-inline: 6px 10px;
+  font-size: 12px;
+}
+#adaptSummary {
+  color: var(--ink);
+}
+#directorAdaptation[open] {
+  padding-bottom: 12px;
+}
+#adaptPlans {
+  display: grid;
+  gap: 10px var(--gutter);
+  grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr));
+  background: var(--panel-bg);
+  padding: 12px;
+  border-radius: 9px;
+  margin-bottom: 10px;
+}
+#adaptPlans b {
+  color: var(--brand);
+  margin-right: 8px;
+}
+#adaptPlans small {
+  margin-top: 3px;
+}
+#adaptScope {
+  flex: 1 1 330px;
+}
+#adaptPause,
+#adaptSamples [data-source] {
+  color: var(--brand);
+}
+#directorAdaptation button[aria-disabled='true'] {
+  opacity: 0.5;
+  cursor: default;
+}
+#adaptNotice:not(:empty) {
+  margin-block: 6px 4px;
+}
+#adaptSamples {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+}
+#adaptSamples li {
+  border-top: 1px solid var(--rule-color);
+  padding-block: 8px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 2px 10px;
+  font-variant-numeric: tabular-nums;
+}
+#adaptSamples li > span {
+  color: var(--sub);
+  font-size: 12px;
+}
+.adaptRating {
+  display: flex;
+  flex-wrap: wrap;
+  grid-area: 1 / 2 / 3 / 3;
+  gap: 5px;
+}
+.adaptRating [aria-pressed='true'] {
+  background: var(--brand-surface);
+  color: var(--brand);
+  border-color: var(--brand);
+  font-weight: 650;
+}
+#directorEntries .adaptOriginal > summary {
+  background: var(--brand-surface);
+}
+@media (max-width: 860px) {
+  #adaptSamples li {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .adaptRating {
+    grid-area: auto;
+    margin-top: 5px;
+  }
+}
+@media (max-width: 560px) {
+  #adaptSummary {
+    display: block;
+    margin-left: 16px;
+  }
+  .adaptRating {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  #directorAdaptation .adaptRating button {
+    padding-inline: 3px;
+    white-space: normal;
+  }
+}
+@media (pointer: coarse), (max-width: 560px) {
+  #directorAdaptation button {
+    min-height: 40px;
+  }
 }

@@ -180,7 +180,10 @@ window.makeExample = (index = 0, fork, pool) => {
           'ex' + state.learning.revision,
           ...cases[cmd.key]
         );
-      } else state.learning = WeaveAdapt.edit(state.learning, cmd, state);
+      } else {
+        state.learning = WeaveAdapt.edit(state.learning, cmd, state);
+        if (['reset', 'mode', 'switch'].includes(cmd.op)) director.stop('프로젝트 학습 설정 변경');
+      }
       emit();
       return true;
     },
@@ -223,7 +226,8 @@ window.makeExample = (index = 0, fork, pool) => {
       };
       // Match Workspace.replaceClaudeMeter, including when Claude is inactive.
       // The project journal, tests, criteria and unsent drafts stay with the project.
-      const empty = { session: null, helpers: [], learning: WeaveAdapt.empty() };
+      const prior = state.provider === 'claude' ? state : alt;
+      const empty = { session: null, helpers: [], learning: WeaveAdapt.reset(prior.learning) };
       if (state.provider === 'claude') Object.assign(state, empty);
       else {
         alt = empty;
@@ -503,8 +507,12 @@ window.makeExample = (index = 0, fork, pool) => {
   };
   api.goal = (g) => {
     cancel();
-    if (g !== state.goal) state.criteria = WeaveCriteria.invalidate(state.criteria, 'goal');
-    if (g !== state.goal) director.changed('목표 변경');
+    if (g !== state.goal) {
+      state.criteria = WeaveCriteria.invalidate(state.criteria, 'goal');
+      state.goal = g;
+      state.goalEpoch = crypto.getRandomValues(new Uint32Array(1))[0] + 1;
+      director.changed('목표 변경');
+    }
     oldGoal(g);
   };
   const mint = '\x1b[38;2;135;228;192m',
@@ -753,6 +761,7 @@ window.makeExample = (index = 0, fork, pool) => {
   };
   api.secondary = secondary;
   api.inspect = inspect;
+  api.expire = () => director.expire();
   api.director = async (req) => structuredClone(await director.command(req));
   api.seedDirector = (goal, direction) => director.seed(goal, direction);
   api.previewScenario = (value) => director.scenario(value);
@@ -765,7 +774,7 @@ window.makeExample = (index = 0, fork, pool) => {
   api.task = async (cmd) => {
     const { tasks, message } = WeaveWork.modify(state, cmd, () => crypto.randomUUID());
     state.tasks = tasks;
-    if (director.active) director.changed('등록한 업무 변경');
+    director.changed('등록한 업무 변경', { recordIdle: false });
     if (message) push('Note', message);
     else emit();
     return true;

@@ -45,6 +45,8 @@ const directorUI = (() => {
     hour12: false,
   });
   let owner, scope, snapshot, original, dirty, pending, error, historyStamp, consent;
+  let reflectionDefaults, sourceId;
+  const reflectionValues = () => [$('reflectChoice').value, $('reflectImpact').value];
   const saved = () => [state.goal || '', snapshot.direction, String(snapshot.level)];
   const changed = (values) => fields.some((field, i) => $(`director${field}`).value !== values[i]);
   function reset() {
@@ -110,12 +112,31 @@ const directorUI = (() => {
       ['상황', row.context],
       ['판단 이유', row.reason],
       ['근거', row.evidence.join('\n')],
-      ['결과', row.outcome],
+      ['당시 안내', row.outcome],
+      ['직전 자동 요청 결과', row.effect && interventionUI.outcome(row.effect)],
     ]) {
       if (value) info.append(node('dt', '', label), node('dd', '', value));
     }
-    detail.append(summary, info);
+    if (row.effect) info.append(node('dt', '', '현재 평가'), node('dd', 'adaptVerdict'));
+    detail.append(summary, info, node('div', 'traceReview'));
+    detail.ontoggle = () => {
+      if (detail.open && detail.isConnected && editing() && owner === api) refreshComparisons();
+    };
     return detail;
+  }
+
+  function refreshComparisons() {
+    const open = $('directorEntries').querySelectorAll('details[open]');
+    if (!open.length) return;
+    const series = WeaveDecisionPath.build(state, snapshot);
+    for (const detail of open) {
+      const result = WeaveDecisionPath.review(series, detail.position);
+      const stamp = JSON.stringify(result);
+      if (result && detail.comparison !== stamp) {
+        traceUI.comparison(detail.querySelector('.traceReview'), result);
+        detail.comparison = stamp;
+      }
+    }
   }
 
   function renderHistory(rows) {
@@ -123,18 +144,42 @@ const directorUI = (() => {
     const kind = $('historyKind').value;
     const query = $('historySearch').value.trim().normalize('NFC').toLowerCase();
     const count = rows.length;
-    const stamp = JSON.stringify([snapshot.revision, count, rows[0]?.at, kind, query]);
-    if (stamp === historyStamp) return;
+    const samples = snapshot.adaptation?.samples || [];
+    const source = samples.find((s) => s.id === sourceId);
+    // The observation window can expire without a new decision or revision.
+    const stamp = JSON.stringify([
+      snapshot.revision,
+      count,
+      rows[0]?.at,
+      kind,
+      query,
+      source?.id,
+      samples.map(({ id, position, rating }) => [id, position, rating]),
+    ]);
+    if (stamp === historyStamp) return refreshComparisons();
     historyStamp = stamp;
-    rows = rows.filter(
-      (row) =>
-        (kind === 'all' || row.actor === kind || (kind === 'high' && row.impact === 'high')) &&
-        (!query ||
-          [row.goal, row.choice, row.reason, row.context, row.outcome, ...row.evidence].some((value) =>
-            value?.normalize('NFC').toLowerCase().includes(query)
-          ))
+    // Filtering must never change which observation immediately followed a decision.
+    let outside;
+    rows = rows
+      .map((row, position) => ({ row, position }))
+      .filter(({ row, position }) => {
+        const match =
+          (kind === 'all' || row.actor === kind || (kind === 'high' && row.impact === 'high')) &&
+          (!query ||
+            [row.goal, row.choice, row.reason, row.context, row.outcome, ...row.evidence].some(
+              (value) => value?.normalize('NFC').toLowerCase().includes(query)
+            ));
+        if (!match && source?.position === position && row.effect?.id === source.id) outside = position;
+        return match || position === outside;
+      });
+    const found = rows.length - Number(outside !== undefined);
+    put(
+      'directorTotal',
+      (found === count ? '' : found + ' / ') +
+        count +
+        '건 · 최신순' +
+        (outside !== undefined ? ' · 필터 밖 결과 기록 1건 포함' : '')
     );
-    put('directorTotal', (rows.length === count ? '' : rows.length + ' / ') + count + '건 · 최신순');
     if (!rows.length) {
       box.replaceChildren(
         node(
@@ -148,15 +193,70 @@ const directorUI = (() => {
       return;
     }
     // Keep an open record and its keyboard focus intact on incoming decisions.
-    const old = new Map([...box.children].map((e) => [e.record, e]));
-    rows.forEach((row, i) => {
+    const old = new Map();
+    for (const detail of box.children) {
+      if (!old.has(detail.record)) old.set(detail.record, []);
+      old.get(detail.record).push(detail);
+    }
+    rows.forEach(({ row, position }, i) => {
       const key = JSON.stringify(row);
-      const detail = old.get(key) || historyRow(row);
-      old.delete(key);
+      const detail = old.get(key)?.shift() || historyRow(row);
       detail.record = key;
+      detail.position = position;
+      detail.classList.toggle('adaptOriginal', outside === position);
+      if (row.effect) {
+        const sample = samples.find((s) => s.position === position && s.id === row.effect.id);
+        const value = sample?.rating;
+        const label = value === 'none' ? '평가 전' : WeaveIntervention.ratings[value];
+        putText(detail.querySelector('.adaptVerdict'), label || '현재 집계 대상 아님');
+      }
       if (box.children[i] !== detail) box.insertBefore(detail, box.children[i] || null);
     });
     while (box.children.length > rows.length) box.lastChild.remove();
+    refreshComparisons();
+  }
+
+  function interventionLock(d) {
+    if (state.phase === 'approval' || state.pendingPermission) return '권한 요청을 먼저 확인하세요.';
+    if (d.busy || d.armed || state.flight?.armed) return '위임과 판단이 끝나면 변경할 수 있습니다.';
+    if (dirty || changed(original)) return '목표와 작업 방향을 저장하거나 편집을 취소하세요.';
+    if (reflectionValues().some((v, i) => v !== reflectionDefaults[i]))
+      return '내 판단을 기록하거나 선택과 예상 영향을 처음 값으로 돌리세요.';
+    if ($('reflectReason').value) return '작성 중인 내 판단을 먼저 기록하거나 초안을 비우세요.';
+    if (!example && !d.persistent) return '기록을 저장할 수 없어 변경할 수 없습니다.';
+    return '';
+  }
+
+  function selectIntervention({ op, revision, id, rating, paused }) {
+    if (
+      !editing() ||
+      owner !== api ||
+      scope !== detailGuard.scope() ||
+      revision !== snapshot?.revision ||
+      pending
+    )
+      return;
+    const a = snapshot.adaptation;
+    if (!a) return;
+    const sample = a.samples.find((s) => s.id === id);
+    if (op === 'source') {
+      if (!sample || snapshot.history[sample.position]?.effect?.id !== id) return;
+      sourceId = id;
+      renderHistory(snapshot.history);
+      const row = [...$('directorEntries').children].find((el) => el.position === sample.position);
+      if (!row) return;
+      $('directorHistory').open = row.open = true;
+      refreshComparisons();
+      row.querySelector('summary').focus({ preventScroll: true });
+      row.scrollIntoView({ block: 'start' });
+      return;
+    }
+    if (interventionLock(snapshot)) return;
+    if (op === 'settings') return learningUI.open();
+    if (op === 'pauseLearning' && a.mode === 'auto' && paused === !a.paused)
+      return command(op, { paused });
+    if (op === 'rate' && sample && a.mode !== 'off' && rating !== sample.rating)
+      return command(op, { id, rating });
   }
 
   function renderDecision() {
@@ -259,7 +359,10 @@ const directorUI = (() => {
     if (next - now > 86400000) return;
     refreshAt = setTimeout(
       () => {
-        if (editing() && owner === api) controls();
+        if (editing() && owner === api) {
+          controls();
+          refreshComparisons();
+        }
       },
       next - now + 10
     );
@@ -306,6 +409,7 @@ const directorUI = (() => {
     refreshBudget(cap);
     missionUI.forecast(d, dirty, cap);
     missionUI.review(d, dirty, pending);
+    $('directorAdaptation').refresh(d, interventionLock(d), pending, watch);
     put('directorLevelName', WeaveDirector.levels[level]);
     $('directorLevel').setAttribute('aria-valuetext', WeaveDirector.levels[level]);
     put('directorLevelHint', levelHints[level]);
@@ -482,14 +586,7 @@ const directorUI = (() => {
   }
 
   function sync() {
-    const current = JSON.stringify([
-      state.cwd,
-      state.provider,
-      state.routing?.scope,
-      state.routing?.kind,
-      state.routing?.epoch,
-      state.director?.persistent,
-    ]);
+    const current = detailGuard.scope();
     if (owner !== api || current !== scope || !state.director?.decision) {
       clearTimeout(refreshAt);
       if (editing()) $('dialog').close();
@@ -504,9 +601,9 @@ const directorUI = (() => {
     if (!dirty && changed(saved())) reset();
     renderDecision();
   }
-  async function command(op) {
+  async function command(op, selection) {
     if (owner !== api || !snapshot || (pending && op !== 'stop')) return;
-    const req = { op, revision: snapshot.revision };
+    const req = { ...selection, op, revision: snapshot.revision };
     if (op === 'reflect') Object.assign(req, missionUI.reflection(snapshot));
     if (op === 'save') {
       req.direction = $('directorDirection').value;
@@ -527,6 +624,7 @@ const directorUI = (() => {
       if (editing() && op === 'reflect') {
         renderHistory(snapshot.history);
         missionUI.recorded();
+        reflectionDefaults = reflectionValues();
       }
     } catch (e) {
       if (pending !== req || owner !== api) return;
@@ -550,8 +648,14 @@ const directorUI = (() => {
     return true;
   }
 
-  function open(focus) {
-    if (!snapshot || owner !== api) return;
+  function open(focus, entry) {
+    if (!snapshot || owner !== api || scope !== detailGuard.scope()) return;
+    if (
+      entry &&
+      (entry.revision !== snapshot.revision ||
+        JSON.stringify(snapshot.history[entry.index]) !== JSON.stringify(entry.row))
+    )
+      return;
     const template = $('directorTemplate').content.cloneNode(true);
     template.querySelectorAll('[data-i]').forEach((i) => paint(i, i.dataset.i));
     const limit = template.querySelector('#directorLimit');
@@ -563,9 +667,15 @@ const directorUI = (() => {
       [template.querySelector('#directorControls')]
     );
     historyStamp = '';
+    sourceId = null;
     reset();
     missionUI.init(() => snapshot, controls, command);
-    const filter = () => renderHistory(snapshot.history);
+    reflectionDefaults = reflectionValues();
+    $('directorAdaptation').refresh = interventionUI.init(when, selectIntervention);
+    const filter = () => {
+      sourceId = null;
+      renderHistory(snapshot.history);
+    };
     $('historySearch').oninput = filter;
     $('historyKind').onchange = filter;
     on('historyClear', () => {
@@ -629,6 +739,13 @@ const directorUI = (() => {
     renderDecision();
     $('body').scrollTop = 0;
     if (typeof focus === 'string') missionUI.reveal(focus);
+    if (entry) {
+      const detail = $('directorEntries').children[entry.index];
+      detail.open = true;
+      refreshComparisons();
+      detail.querySelector('summary').focus();
+      detail.scrollIntoView({ block: 'nearest' });
+    }
   }
 
   on('director', open);

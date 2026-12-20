@@ -7,7 +7,8 @@
       require('./criteria.js'),
       require('./oversight.js'),
       require('./runway.js'),
-      require('./lens.js')
+      require('./lens.js'),
+      require('./intervention.js')
     );
   else
     root.WeaveMission = build(
@@ -15,9 +16,10 @@
       root.WeaveCriteria,
       root.WeaveChecks,
       root.WeaveRunway,
-      root.WeaveLens
+      root.WeaveLens,
+      root.WeaveIntervention
     );
-})(globalThis, (D, C, O, R, L) => {
+})(globalThis, (D, C, O, R, L, I) => {
   'use strict';
   const stages = Object.freeze({
     waiting: '상황 관찰',
@@ -59,14 +61,20 @@
     });
     const missing = !rows.length || rows.some((r) => !r.verified);
     const subscriptionAt =
-      !missing && view.level !== 'normal' && view.normalAt > now ? view.normalAt : 0;
+      !missing &&
+      view.level !== 'normal' &&
+      Number.isSafeInteger(view.normalAt) &&
+      view.normalAt > now &&
+      view.normalAt <= 8640000000000000
+        ? view.normalAt
+        : 0;
     const checkAt = budget.limit ? Math.max(projectAt, subscriptionAt) : 0;
     const constrained =
       !budget.left ||
       missing ||
       view?.level !== 'normal' ||
       !view.actions?.find((x) => x.kind === 'coach')?.ok;
-    const beyond = !!checkAt && checkAt >= deadline;
+    const beyond = Number.isSafeInteger(deadline) && deadline > now && checkAt >= deadline;
     const why = !budget.limit
       ? '이 프로젝트의 자동 호출이 꺼져 있습니다.'
       : !budget.left
@@ -239,6 +247,19 @@
     if (cap.constrained) return stop(cap.why);
     if (busy) return stop('진행 중인 턴의 새 근거와 종료 신호를 기다립니다.');
     if (s.active && s.phase !== 'ready') return stop('세션이 입력을 받을 때 다시 확인합니다.');
+    // Saving any of these edits starts a new observation window. An active
+    // session has no automatic launch, so only its follow-up policy applies.
+    const saved = s.director;
+    const profile =
+      saved.adaptation?.enabled &&
+      fresh === s.goal &&
+      policy.direction === saved.direction &&
+      policy.level === saved.level &&
+      saved.adaptation;
+    const first = profile && !s.active && I.apply(a, profile, 'first', policy.level);
+    const follow = profile && I.apply(a, profile, 'follow', policy.level);
+    const held = I.holdReason(profile, s.active ? 'follow' : 'first', policy.level);
+    if (held) return stop(held);
     const advice = view.actions?.find((x) => x.kind === 'coach');
     if (
       !advice?.ok ||
@@ -253,6 +274,10 @@
       return stop(
         limit === 1 ? '상한 1회는 브리핑에 사용됩니다.' : '프로젝트 잔여 1회는 브리핑에 사용됩니다.'
       );
+    // A pre-existing investigation attaches to the user's own prompt. Only
+    // a later, adaptive investigation can consume an automatic short turn.
+    if (s.active && a.action === 'investigate')
+      return stop('직접 입력할 다음 요청에 확인 지시를 붙이고 자동 후속 없이 인계합니다.');
     const rows = view.rows.map((r, i) => {
       const pending = r.pending + advice.estimate[i];
       return { ...r, pending, left: Math.max(0, 100 - r.used - pending - (r.held || 0)) };
@@ -262,8 +287,6 @@
       {
         remaining: limit - 1,
         budget: budget - 1,
-        failed: a.action === 'investigate' && s.active,
-        fallback: '진단',
       }
     );
     if (!s.active && !horizon.normal)
@@ -274,6 +297,18 @@
       : s.session
         ? '대화 재개 포함'
         : '첫 요청 포함';
+    // Even a verification-only launch costs one normal turn. A follow-up
+    // may use a short turn instead. The horizon checks both margins before
+    // admitting each normal turn, and we never add a slot beyond that cap.
+    if (first?.adjustment) return { ...base, normal: 1, why: prefix + ' · ' + first.next };
+    const launch = s.active ? 0 : 1;
+    if (follow?.adjustment && horizon.total > launch) {
+      const why = prefix + ' · 후속 ' + follow.next;
+      if (follow.adjustment === 'hold') return { ...base, normal: launch, why };
+      if (follow.adjustment === 'inspect' || horizon.normal === launch)
+        return { ...base, normal: launch, short: 1, why };
+      return { ...base, normal: launch + 1, why };
+    }
     const why =
       horizon.stop === 'budget'
         ? '프로젝트 한도 적용'

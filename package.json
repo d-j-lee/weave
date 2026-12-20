@@ -18,6 +18,7 @@
     "verify:win": "electron tools/verify-portable.cjs",
     "pack:win": "node tools/package.cjs",
     "test:resilience": "electron tools/resilience-test.cjs",
+    "test:presence": "electron tools/presence-test.cjs",
     "test:startup": "electron tools/startup-test.cjs",
     "test:public": "node tools/public-test.cjs",
     "test:load": "node tools/load-test.cjs",

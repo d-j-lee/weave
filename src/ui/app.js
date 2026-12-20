@@ -78,6 +78,17 @@ function putText(el, value) {
   el.textContent = text;
   return true;
 }
+// Reconcile nodes in their existing parents. Unchanged sections keep focus,
+// selection and scroll position even when the last line is rewritten.
+function reconcileChildren(parent, next) {
+  const keep = new Set(next);
+  for (const child of Array.from(parent.children)) if (!keep.has(child)) child.remove();
+  let anchor = parent.firstElementChild;
+  for (const child of next) {
+    if (anchor === child) anchor = anchor.nextElementSibling;
+    else parent.insertBefore(child, anchor);
+  }
+}
 let api,
   info,
   state,
@@ -117,13 +128,59 @@ function button(label, fn, c = '') {
   b.onclick = safe(fn);
   return b;
 }
+// An explicit local destination takes precedence over an older peer jump.
+function leaveDialog() {
+  workUI.cancelJump();
+  $('dialog').close();
+}
 function modal(title, content, actions = []) {
+  if ($('dialog').open) workUI.cancelJump();
   if (tab === 'web') api.hide();
   $('title').textContent = title;
   $('body').replaceChildren(...content);
   $('actions').replaceChildren(...actions);
   $('dialog').showModal();
 }
+// A report or list can stay open while another window changes the project
+// or account. Bind the view and its callbacks to this exact dialog instance.
+const detailGuard = (() => {
+  const scope = () =>
+    JSON.stringify([
+      state.cwd,
+      state.provider,
+      state.routing?.epoch,
+      state.routing?.scope,
+      state.routing?.kind,
+      state.director?.persistent,
+      state.director?.stream,
+      state.provider === 'codex' ? state.account?.state : null,
+    ]);
+  let active;
+  function track(box) {
+    const owner = api,
+      context = scope();
+    const valid = () =>
+      active?.valid === valid &&
+      box.isConnected &&
+      $('dialog').open &&
+      owner === api &&
+      !!state &&
+      scope() === context;
+    active = { box, valid };
+    return valid;
+  }
+  function sync() {
+    if (!active || active.valid()) return;
+    if (active.box.isConnected) {
+      $('body').replaceChildren();
+      $('actions').replaceChildren();
+      if ($('dialog').open) $('dialog').close();
+    }
+    active = null;
+  }
+  $('dialog').addEventListener('close', sync);
+  return { track, sync, scope };
+})();
 function edit(type) {
   const isGoal = type === 'goal';
   const a = node('textarea');
@@ -546,7 +603,7 @@ function eventRow(e, long = false) {
       .join(' · ');
   if (msg) line.append(node('small', '', long || msg.length < 60 ? msg : msg.slice(0, 58) + '…'));
   const when = node('time', '', time(e.time));
-  when.title = new Date(e.time).toLocaleString('ko-KR');
+  when.title = journalStamp.format(e.time);
   row.append(track, line, when);
   return row;
 }
@@ -567,8 +624,52 @@ function summary() {
         (errors ? ', 실패 ' + errors + '건 기록.' : '.'),
   };
 }
-let logLimit = 12;
+// Suppress only painting work for views outside the two windows. State,
+// permission deadlines and terminal writes continue to arrive in order.
+let presented = true,
+  logDirty = false,
+  resumeAfterFit = false,
+  restoreOnReturn = null;
+function setPresented(next) {
+  if (presented === next) return;
+  presented = next;
+  if (!next) {
+    // Reviews and checks above the journal may grow while we are away.
+    restoreOnReturn = anchorPage();
+    // A resize racing with detachment can be ignored by the host.
+    sentSize = '';
+    resumeAfterFit = false;
+    return;
+  }
+  const restore = restoreOnReturn;
+  restoreOnReturn = null;
+  if (!state) return;
+  if (logDirty) log();
+  resumeAfterFit = true;
+  restore?.();
+  requestFit();
+}
+let logLimit = 12,
+  logStart = null,
+  logTarget = null;
+// Keep the requested event in view even when focus moves to the project
+// menu. Once it leaves the journal, use the manually selected page size.
+function logWindow() {
+  if (logStart === null && logTarget === null) return logLimit;
+  const focused = rowDetails.get(document.activeElement)?.seq;
+  const i = state.events.findIndex(
+    (event) => event.seq === logStart || event.seq === logTarget || event.seq === focused
+  );
+  return i < 0 ? logLimit : Math.max(logLimit, state.events.length - i);
+}
+const journalDate = new Intl.DateTimeFormat('ko-KR');
+const journalStamp = new Intl.DateTimeFormat('ko-KR', { dateStyle: 'short', timeStyle: 'medium' });
+// Only mounted rows can be reused. Sequence numbers are local to a journal
+// and can restart, so compare the rendered fields and the owning view too.
+const rowDetails = new WeakMap();
 function log() {
+  logDirty = !presented;
+  if (logDirty) return;
   const { unseen, txt } = summary();
   $('brief').textContent = unseen.length ? '마지막 확인 이후' : '최신 기록 확인됨';
   const rows = WeaveHandoff.plan(state);
@@ -579,24 +680,38 @@ function log() {
       return item;
     })
   );
+  const timeline = $('timeline');
+  const previous = new Map();
+  for (const child of timeline.children) {
+    const item = rowDetails.get(child);
+    if (item) previous.set(item.seq, child);
+  }
   const items = [node('p', '', txt)];
-  const events = state.events.slice(-logLimit);
+  const events = state.events.slice(-logWindow());
   for (const read of [false, true]) {
     const group = events.filter((e) => e.seq <= state.read === read);
     if (group.length && read) items.push(node('h3', 'muted', '확인한 기록'));
     let day = '';
     for (const e of [...group].reverse()) {
-      const d = new Date(e.time).toLocaleDateString('ko-KR');
+      let el = previous.get(e.seq);
+      const signature = JSON.stringify([
+        e.kind, e.time, e.provider, e.message, e.tool, e.action, e.nested, e.recheck,
+      ]);
+      const old = rowDetails.get(el);
+      if (!old || old.owner !== api || old.signature !== signature) {
+        el = eventRow(e, true);
+        el.dataset.seq = e.seq;
+        rowDetails.set(el, { owner: api, seq: e.seq, signature, day: journalDate.format(e.time) });
+      }
+      const d = rowDetails.get(el).day;
       if (day !== d) {
         day = d;
         items.push(node('h3', '', d));
       }
-      const el = eventRow(e, true);
-      el.dataset.seq = e.seq;
       items.push(el);
     }
   }
-  $('timeline').replaceChildren(...items);
+  reconcileChildren(timeline, items);
   const older = state.events.length - events.length;
   show($('olderLog'), older > 0);
   $('olderLog').textContent = '이전 기록 더 보기 · ' + older + '건';
@@ -604,7 +719,7 @@ function log() {
 function revealEvent(seq) {
   const index = state.events.findIndex((e) => e.seq === seq);
   if (index === -1) return tell('보관 범위를 벗어났습니다. 최신 복귀 요약을 확인하세요.');
-  logLimit = Math.max(logLimit, state.events.length - index);
+  logTarget = seq;
   switchTab('log');
   const row = $('timeline').querySelector('[data-seq="' + seq + '"]');
   if (!row) return;
@@ -615,7 +730,8 @@ function revealEvent(seq) {
   row.addEventListener('blur', () => row.classList.remove('eventTarget'), { once: true });
 }
 on('olderLog', () => {
-  logLimit += 40;
+  logLimit = logWindow() + 40;
+  logStart = state.events[Math.max(0, state.events.length - logLimit)]?.seq ?? null;
   log();
 });
 function handoff(excerpts = '', teamFirst = false, languagePref = 'ko') {
@@ -992,12 +1108,13 @@ function showAgents() {
 function sync(s) {
   if (!s) return;
   const last = state;
-  const restore = anchorPage();
+  const restore = presented ? anchorPage() : null;
   state = s;
   if ($('dialog').open) {
     $('shareScope')?.refreshHandoff?.();
     $('liveReadiness')?.refresh();
   }
+  detailGuard.sync();
   sessionUI.permission(s);
   if (!$('handbook').hidden) handbook.sync();
   if (!last || last.provider !== s.provider || last.seq > s.seq || s.active)
@@ -1039,7 +1156,7 @@ function sync(s) {
   }
   showAgents();
   updateHistory(s, last);
-  restore();
+  restore?.();
 }
 function updateConnection(s, last) {
   putText($('problem'), s.problem || '');
@@ -1093,7 +1210,18 @@ function updateConnection(s, last) {
   }
 }
 function updateHistory(s, last) {
-  if (!last || last.seq > s.seq) logLimit = 12;
+  if (
+    !last ||
+    last.seq > s.seq ||
+    last.cwd !== s.cwd ||
+    last.provider !== s.provider ||
+    last.routing?.epoch !== s.routing?.epoch
+  ) {
+    logLimit = 12;
+    logStart = logTarget = null;
+    restoreOnReturn = null;
+    $('timeline').replaceChildren();
+  }
   if (
     !last ||
     last.learning?.revision !== s.learning?.revision ||
@@ -1106,6 +1234,7 @@ function updateHistory(s, last) {
     worker();
   if (
     !last ||
+    !$('timeline').childElementCount ||
     last.seq !== s.seq ||
     last.read !== s.read ||
     JSON.stringify(last.tasks) !== JSON.stringify(s.tasks)
@@ -1265,6 +1394,7 @@ function requestFit() {
 function resize() {
   if (fitFrame) cancelAnimationFrame(fitFrame);
   fitFrame = 0;
+  if (!presented) return;
   if (term && $('console').clientWidth > 60 && $('console').clientHeight > 40) {
     fit.fit();
     const key = state?.active
@@ -1272,6 +1402,12 @@ function resize() {
       : '';
     if (key && key !== sentSize) api.size({ cols: term.cols, rows: term.rows });
     sentSize = key;
+  }
+  // Capture the returned terminal at its attached dimensions. Fitting can
+  // reflow the whole buffer and schedule a second, otherwise redundant read.
+  if (resumeAfterFit) {
+    resumeAfterFit = false;
+    monitor.resumeView();
   }
   if (tab === 'web' && !workspace.hidden && !main.hidden && !$('dialog').open) api.bounds(bounds());
 }
@@ -1316,9 +1452,9 @@ function anchorPage() {
   const old = visible?.dataset[key];
   return () => {
     if (!target.offsetHeight || focused()) return;
-    const now = visible
-      ? [...target.querySelectorAll(child)].find((e) => e.dataset[key] === old)
-      : target;
+    let now = visible || target;
+    if (visible && !target.contains(visible))
+      now = [...target.querySelectorAll(child)].find((e) => e.dataset[key] === old);
     if (now) scroller.scrollTop += now.getBoundingClientRect().top - y;
   };
 }
@@ -1385,6 +1521,7 @@ function jumpTo(t) {
   if (t !== 'term') el.focus({ preventScroll: true });
 }
 function switchTab(t, requested) {
+  workUI.cancelJump();
   handbook.leave(false);
   if (!state) return;
   if (workspace.hidden) monitor.open();
@@ -1422,7 +1559,7 @@ function setupDock() {
   const height = () => Number(grip.getAttribute('aria-valuenow'));
   // Reserve enough space for a typical six-step turn above the input on a desktop.
   const baseline = () =>
-    Math.max(24, Math.min(42, Math.floor((1 - (innerHeight <= 830 ? 566 : 675) / innerHeight) * 100)));
+    Math.max(24, Math.min(42, Math.floor((1 - (innerHeight <= 830 ? 588 : 700) / innerHeight) * 100)));
   let custom = false;
   function change(v, manual = true) {
     custom = manual;

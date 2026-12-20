@@ -88,7 +88,7 @@
     text,
     hasCredential: WeaveClearance.hasCredential,
     abstain: WeaveLens.abstain,
-    budget: WeaveChecks.budget,
+    capacity: WeaveMission.capacity,
     randomInt: () => crypto.getRandomValues(new Uint32Array(1))[0] + 1,
     DirectorStore: MemoryStore,
     async advise(w, request) {
@@ -135,6 +135,7 @@
       emit,
       push,
       onEvent: observe,
+      delivery: () => flight.grant?.delivery,
     });
     const scope = () => [s.provider, s.routing.epoch].join('/');
     const flight = {
@@ -158,12 +159,16 @@
         const left = input.max - Number(initial);
         this.grant = {
           directed: true,
+          id: s.session,
           started: !initial && s.phase === 'busy',
           owner: director.grant,
+          initial,
+          investigate: input.investigate,
+          single: initial && input.single === true,
           progress: false,
           handled: false,
           chain: false,
-          finish: !left || input.investigate,
+          finish: !left,
           left,
           fallback: input.fallback,
         };
@@ -262,8 +267,11 @@
         this.routing.assert(grant);
       },
       drain() {},
-      setGoal(value) {
-        if (s.goal !== value) s.criteria = WeaveCriteria.invalidate(s.criteria, 'goal');
+      setGoal(value, byDirector, goalEpoch) {
+        if (s.goal !== value) {
+          s.criteria = WeaveCriteria.invalidate(s.criteria, 'goal');
+          s.goalEpoch = goalEpoch;
+        }
         s.goal = value;
         cancel();
       },
@@ -288,8 +296,10 @@
         Object.assign(s, { active: true, seen: true, phase: 'ready', observerMuted: false });
         push('SessionStart');
         api.write('\r\n  Claude Code · ' + (resume ? '대화 재개' : '새 세션') + ' · 오프라인 예시\r\n');
-        if (automatic) queued = { automatic: true, mode, resume };
-        else api.write('  한도 보호 연결 · 직접 요청을 기다립니다.\r\n');
+        if (automatic) {
+          flight.grant.id = s.session;
+          queued = { automatic: true, mode, resume };
+        } else api.write('  한도 보호 연결 · 직접 요청을 기다립니다.\r\n');
       },
       snapshot() {
         return { ...s, flight: flight.snapshot() };
@@ -323,8 +333,11 @@
         mode = 'normal';
         meter.setScenario(mode);
         Object.assign(s, { active: false, seen: false, phase: 'idle' });
+        // In this rehearsal the same operator stays in the recovery editor.
+        const stream = director.stream;
         director.clear();
         rebind();
+        director.stream = stream;
         last = '위임 도중 예시 프로젝트를 다시 열었습니다. 세션 요청을 자동으로 반복하지 않습니다.';
         api.write('  오프라인 예시 · 중단 후 프로젝트 다시 열기\r\n');
         push('Closed');
@@ -332,20 +345,27 @@
       }
       let output;
       if (g) {
-        if (!director.valid(g.owner)) flight.cancel('위임 상태 변경');
+        if (!director.valid(g.owner) || g.id !== e.session) flight.cancel('위임 상태 변경');
         else if (['PermissionRequest', 'StopFailure', 'SessionEnd', 'Interrupt'].includes(e.kind))
           flight.cancel('권한, 중단 또는 세션 종료 · 직접 확인하세요.');
         else if (e.kind === 'UserPromptSubmit') {
-          if (g.started) flight.cancel('새 직접 요청 · 기존 진행 해제');
+          if (g.started || g.initial !== e.automatic) flight.cancel('새 직접 요청 · 기존 진행 해제');
           else {
             g.started = true;
             g.progress = false;
+            if (g.investigate || g.single) g.finish = true;
+            if (g.initial) {
+              g.initial = false;
+              g.delivery = g.investigate ? 'inspect' : g.single ? 'single' : 'advance';
+              output = { hookSpecificOutput: { hookEventName: 'UserPromptSubmit' } };
+            }
             flight.note = '방향과 중단 조건을 요청에 연결했습니다.';
           }
         } else if (e.kind === 'PostToolUse' || e.kind === 'PostToolUseFailure') {
           g.progress = true;
           if (e.kind === 'PostToolUseFailure') g.failed = true;
         } else if (e.kind === 'Stop') {
+          if (g.delivery && e.automatic && g.chain === e.chain && !s.problem) director.finishTurn(e);
           const progress = e.progress !== false && g.progress;
           const choice = R.decision(
             meter.view(),
@@ -366,14 +386,28 @@
             if (hold) flight.cancel(hold);
             else {
               try {
+                const single = director.turn?.single === true;
+                if (
+                  choice.kind === 'normal' &&
+                  (g.investigate || director.turn?.action === 'investigate')
+                )
+                  choice.kind = 'short';
                 w.reserve(choice.kind);
                 g.left--;
                 g.chain = true;
                 g.progress = false;
                 g.handled ||= !!g.failed;
                 g.failed = false;
-                g.finish = !g.left || choice.kind === 'short';
-                flight.note = g.finish ? '마지막 승인 단계' : '다음 한 단위를 요청했습니다.';
+                g.finish = single || !g.left || choice.kind === 'short';
+                check(
+                  flight.grant === g &&
+                    director.commitTurn(e, g.owner) &&
+                    flight.grant === g &&
+                    director.valid(g.owner),
+                  '후속 요청 기록이나 위임 상태를 확인하세요.'
+                );
+                g.delivery = choice.kind === 'short' ? 'inspect' : single ? 'single' : 'advance';
+                flight.note = g.finish ? '마지막 승인 단계' : '다음 한 단위를 예약했습니다.';
                 output = { decision: 'block' };
               } catch (error) {
                 flight.cancel(error.message);
@@ -419,11 +453,14 @@
         );
         return { ...answer, persistent: false };
       },
+      expire() {
+        director.expire();
+      },
       stop(reason) {
         director.cancel(reason);
       },
-      changed(reason) {
-        director.changed(reason);
+      changed(reason, options) {
+        director.changed(reason, options);
       },
       get active() {
         return director.active;

@@ -3,7 +3,7 @@ const { randomInt } = require('node:crypto');
 const { check, text } = require('./policy.cjs');
 const { hasCredential } = require('./clearance.cjs');
 const { abstain } = require('./lens.js');
-const { budget } = require('./oversight.js');
+const { capacity } = require('./mission.js');
 const D = require('./director.js');
 const { DirectorStore } = require('./director-store.cjs');
 const { advise } = require('./director-advisor.cjs');
@@ -15,7 +15,7 @@ module.exports = require('./director-engine.js')({
   text,
   hasCredential,
   abstain,
-  budget,
+  capacity,
   D,
   DirectorStore,
   advise,

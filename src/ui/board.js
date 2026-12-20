@@ -49,7 +49,15 @@ const fmtDuration = (ms) =>
       ? (ms / 1000).toFixed(1) + 's'
       : Math.floor(ms / 60000) + 'm ' + Math.round((ms % 60000) / 1000) + 's';
 const money = (cost) => (Number.isFinite(cost) ? '$' + cost.toFixed(2) : '—');
+function selectLatestRun() {
+  boardRun = latestRun;
+  priorIndex = -1;
+  chosenFile = 0;
+  chosenRole = latestRun?.awaiting ? 'plan' : 'decide';
+  boardPage = latestRun?.awaiting ? 'plan' : 'diff';
+}
 function boardMode(yes) {
+  workUI.cancelJump();
   handbook.leave(false);
   if (yes && api.secondary) return tell('위임 실습은 ledger-api에서 진행하세요.');
   if (!state) return;
@@ -1439,8 +1447,7 @@ on('openBoard', () => boardMode(true));
 on('newRun', () => startForm());
 on('archive', async () => {
   if (boardRun?.archived) {
-    boardRun = latestRun;
-    priorIndex = -1;
+    selectLatestRun();
     drawBoard();
     return;
   }

@@ -18,6 +18,8 @@ const {
 } = require('../src/core/worklist.js');
 const { locate, inherit, suspend } = require('../src/core/projects.cjs');
 const { Workspace } = require('../src/core/workspace.cjs');
+const M = require('../src/core/mission.js');
+const { project } = require('../src/core/runway.js');
 const base = () => ({ ...initial(), active: true, phase: 'ready', name: 'demo', seen: true });
 const slot = (cwd) => ({ ws: { cwd } });
 const add = { op: 'add', title: '  비교  검증 ', reason: '병렬 요청', waiting: false };
@@ -204,6 +206,106 @@ test('validation, quota and wake each lead to the current actionable step', () =
   assert.deepEqual(signals(s), ['flightError']);
   s.flight = { enabled: false, view: { level: 'limited' } };
   assert.deepEqual(signals(s), []);
+});
+test('a full subscription cannot hide a 24-hour project cap that outlasts the current grant', () => {
+  const now = Date.UTC(2026, 11, 20);
+  const until = now + 3600000;
+  const s = {
+    ...base(),
+    active: false,
+    phase: 'idle',
+    director: {
+      armed: true,
+      waiting: true,
+      left: 5,
+      until,
+      decision: { reason: 'PRIVATE' },
+    },
+    policy: { limit: 1, charges: [{ time: now, kind: 'coach' }] },
+    flight: {
+      enabled: false,
+      view: project(
+        {
+          provider: 'claude',
+          windows: {
+            five_hour: { at: now, used: 0, reset: until },
+            seven_day: { at: now, used: 0, reset: until + 3600000 },
+          },
+        },
+        15,
+        now
+      ),
+    },
+  };
+  const before = structuredClone(s);
+  const item = entry('project', s, null, 0, now);
+  const [link] = queue([item]);
+  assert.equal(s.flight.view.level, 'normal');
+  assert.equal(M.capacity(s, s.director, now).beyond, true);
+  assert.equal(M.summary(s, s.director, now).target, 'forecast');
+  assert.equal(item.delta, 0);
+  assert.deepEqual(item.signals, ['directorExpiry']);
+  assert.deepEqual(signals(s, null, now), item.signals);
+  assert.equal(attention(s, null, now).label, link.title);
+  assert.equal(link.target, 'director');
+  assert.equal(item.target, link.target);
+  assert.doesNotMatch(JSON.stringify([item, link]), /PRIVATE|coach|charges|policy|five_hour|seven_day/);
+  assert.deepEqual(s, before);
+
+  const fresh = () => entry('project', s, null, 0, now);
+  const charge = s.policy.charges[0];
+  charge.time = until - 86400000;
+  assert.equal(fresh().pilot.stage, 'expiry');
+  charge.time--;
+  assert.deepEqual(fresh().signals, ['directorLimit']);
+  assert.equal(
+    queue([fresh()]).some((x) => x.id === link.id),
+    false
+  );
+  s.policy.limit = 0;
+  assert.deepEqual(fresh().signals, ['directorLimit']);
+  s.policy.limit = 1;
+  charge.time = now - 86400000;
+  assert.equal(fresh().signals, undefined);
+  assert.equal(fresh().pilot.stage, 'waiting');
+});
+test('a quota deadline requires verified data and never outranks a live permission', () => {
+  const now = Date.UTC(2026, 11, 20);
+  const until = now + 3600000;
+  const view = project(
+    {
+      provider: 'claude',
+      windows: {
+        five_hour: { at: now, used: 91, reset: until + 1 },
+        seven_day: { at: now, used: 10, reset: until + 2 },
+      },
+    },
+    15,
+    now
+  );
+  const s = {
+    ...base(),
+    phase: 'approval',
+    director: { armed: true, waiting: true, left: 3, until },
+    flight: { enabled: true, view },
+  };
+  const row = (at = now) => entry('project', s, null, 0, at);
+  assert.deepEqual(row().signals, ['approval', 'directorExpiry']);
+  assert.equal(row().target, 'term');
+  s.phase = 'ready';
+  assert.deepEqual(row(now + 599999).signals, ['directorExpiry']);
+  assert.deepEqual(row(now + 600000).signals, ['directorMeter']);
+  assert.deepEqual(row(now - 1).signals, ['directorMeter']);
+  view.unverified = true;
+  assert.deepEqual(row().signals, ['directorMeter']);
+  view.unverified = false;
+  view.normalAt = String(until + 1);
+  assert.deepEqual(row().signals, ['directorLimit']);
+  view.normalAt = until + 1;
+  s.director.until = 0;
+  assert.deepEqual(row().signals, ['directorLimit']);
+  s.director.armed = false;
+  assert.deepEqual(row().signals, ['quota']);
 });
 test('a proposal has one actionable signal and closed, applied or archived work cannot be reopened by it', () => {
   const s = base();

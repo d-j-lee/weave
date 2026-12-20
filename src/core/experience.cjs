@@ -35,6 +35,7 @@ class Experience {
     w.journal.set({ learning });
     if (['reset', 'mode', 'switch'].includes(cmd.op)) {
       if (cmd.op !== 'switch') this.clear();
+      w.director.cancel('프로젝트 학습 설정 변경', 'user');
       w.flight.cancel('프로젝트 학습 설정 변경 · 자동 진행 해제');
     }
     w.flight.signal();

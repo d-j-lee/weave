@@ -184,6 +184,44 @@ test('hold out, re-enable, observe only, disable collection and erase without gr
   ])
     assert.throws(() => cmd(off, input));
 });
+test('learning reset separates past decisions across clock rollback, edits, expiry and reload', (t) => {
+  const legacy = costs();
+  delete legacy.era;
+  assert.equal(A.restore(legacy).era, 0);
+  const passive = cmd(legacy, { op: 'mode', mode: 'observe' });
+  const now = Date.now();
+  const first = A.edit(passive, { op: 'reset', revision: passive.revision, era: 0 }, {}, now);
+  assert.equal(first.mode, 'observe');
+  assert.ok(Number.isSafeInteger(first.era) && first.era > 0);
+  assert.equal(A.profile(first).samples, 0);
+  const current = A.record(first, 'flow', 'next', 1, undefined, start);
+  const active = cmd(current, { op: 'mode', mode: 'auto' });
+  const muted = cmd(active, { op: 'switch', key: 'flow', enabled: false });
+  assert.equal(muted.era, first.era);
+  assert.equal(A.restore(muted, start + A.age).era, first.era);
+  const x = desk(t);
+  x.ws.journal.set({ learning: muted });
+  const saved = new Journal(path.join(x.dir, 'history'), x.dir).data.learning;
+  assert.deepEqual(saved, muted);
+  const second = A.edit(saved, { op: 'reset', revision: saved.revision }, {}, now - 1);
+  assert.ok(Number.isSafeInteger(second.era) && second.era > 0 && second.era !== first.era);
+  assert.equal(second.mode, 'auto');
+  assert.deepEqual(second.muted, []);
+  assert.equal(A.profile(second).samples, 0);
+});
+test('damaged learning boundaries opt out without falling back to the initial era', () => {
+  const raw = costs();
+  for (const era of [-1, null, '1', 0.3, Number.MAX_SAFE_INTEGER + 1]) {
+    const restored = A.restore({ ...raw, era });
+    assert.equal(restored.mode, 'off');
+    assert.equal(A.profile(restored).samples, 0);
+    assert.ok(Number.isSafeInteger(restored.era) && restored.era > 0);
+    assert.equal(cmd(restored, { op: 'mode', mode: 'auto' }).era, restored.era);
+    const after = A.record({ ...raw, era }, 'flow', 'next', 1);
+    assert.equal(after.mode, 'off');
+    assert.equal(A.profile(after).samples, 0);
+  }
+});
 test('a unique test scope contributes once and a recommendation cannot add unlisted paths', () => {
   let m = A.empty();
   const s = { checks: [] };

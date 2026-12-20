@@ -163,6 +163,7 @@ const verification = (() => {
   }
   function report(x = latest()) {
     if (!x) return;
+    if (x.status === 'running') return toChecks();
     const parts = [
       result(x, true),
       node(
@@ -171,7 +172,7 @@ const verification = (() => {
         '선택한 파일의 사본 기준입니다. 확인 기록을 남기려면 현재 코드가 통과본과 일치해야 합니다.'
       ),
     ];
-    const actions = [button('닫기', close)];
+    const actions = [button('닫기', close), evidenceUI.entry('checkEvidence', x)];
     if (x.id === latest()?.id && O.attention(state)) {
       parts.push(
         node(
@@ -184,7 +185,10 @@ const verification = (() => {
         button(
           '검토 표시',
           async () => {
-            if (await api.ackValidation({ id: x.id, status: x.status })) close();
+            if (!current()) return;
+            if (JSON.stringify(latest()) !== JSON.stringify(x) || !O.attention(state))
+              return tell('검증 상태가 달라졌습니다. 최근 결과를 다시 확인하세요.');
+            if ((await api.ackValidation({ id: x.id, status: x.status })) && current()) close();
           },
           'ackValidation'
         )
@@ -192,11 +196,21 @@ const verification = (() => {
     }
     actions.push(button('완료 기준 대조', criteriaUI.list, 'primary'));
     modal(example ? '예시 검증 결과' : '검증 결과', parts, actions);
+    const current = detailGuard.track(parts[0]);
   }
   function history() {
     const body = node('div', 'vHistory');
     for (const row of state.checks) {
-      const b = button('', () => report(row), 'vPrevious');
+      const b = button(
+        '',
+        () => {
+          if (!current()) return;
+          const retained = state.checks.find((x) => x.id === row.id);
+          if (JSON.stringify(retained) !== JSON.stringify(row)) return history();
+          report(retained);
+        },
+        'vPrevious'
+      );
       b.append(
         node('strong', statusClass(row), O.summary(row)),
         node('span', '', date(row.time) + ' · ' + label(row)),
@@ -209,6 +223,7 @@ const verification = (() => {
       [body, node('small', '', '최근 8회 · 상세 출력과 테스트 이름은 보관하지 않습니다.')],
       [button('닫기', close)]
     );
+    const current = detailGuard.track(body);
   }
   async function reference() {
     if (await api.reference()) {
@@ -481,6 +496,7 @@ const verification = (() => {
     );
   }
   function update(last = null) {
+    evidenceUI.sync();
     if (!state) return;
     const key = (s) =>
       JSON.stringify([s?.checks, s?.testPanel?.phase, s?.testMatch, s?.policy, s?.recovery]);

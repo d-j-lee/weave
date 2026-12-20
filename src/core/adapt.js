@@ -14,10 +14,21 @@
   const empty = () => ({
     v: 1,
     revision: 0,
+    era: 0,
     mode: 'auto',
     muted: [],
     rows: Object.fromEntries(keys.map((k) => [k, []])),
   });
+  // The encrypted decisions outlive a reset of the journal samples. A clock
+  // or revision can repeat after recovery or a round trip to another login.
+  function newEra(previous) {
+    const [high, low] = crypto.getRandomValues(new Uint32Array(2));
+    const era = (high & 0xffff) * 2 ** 32 + low + 1;
+    return era === previous ? era + 1 : era;
+  }
+  function reset(m) {
+    return { ...empty(), mode: m.mode, revision: m.revision + 1, era: newEra(m.era) };
+  }
   const has = (o, k) => typeof k === 'string' && Object.hasOwn(o, k);
   const guard = (ok) => {
     if (!ok) throw Error('학습 설정 또는 관측값을 확인하세요.');
@@ -53,6 +64,7 @@
     try {
       guard(
         src.v === 1 &&
+          (src.era === undefined || (Number.isSafeInteger(src.era) && src.era >= 0)) &&
           validMode(src.mode) &&
           Number.isSafeInteger(src.revision) &&
           src.revision >= 0 &&
@@ -61,6 +73,7 @@
           src.muted.length <= keys.length
       );
       out.mode = src.mode;
+      out.era = src.era ?? 0;
       out.revision = src.revision;
       out.muted = keys.filter((k) => src.muted.includes(k));
       for (const k of keys) {
@@ -76,7 +89,8 @@
       }
       return out;
     } catch {
-      return { ...empty(), mode: 'off' };
+      // Re-enabling after a damaged journal must not revive pre-reset decisions.
+      return { ...empty(), mode: 'off', era: newEra(src.era) };
     }
   }
   function record(memory, key, id, a, b, now = Date.now(), pair) {
@@ -87,6 +101,7 @@
     // Toggling a view or rating one report many times is one observation.
     if (old && old.a === x.a && old.b === x.b && old.pair === x.pair && now - old.t < age) return m;
     const data = restore(m, now);
+    if (data.mode === 'off') return data;
     data.rows[key] = [...data.rows[key].filter((r) => r.id !== id), x].slice(-limit);
     data.revision++;
     return data;
@@ -124,8 +139,7 @@
       guard(keys.includes(cmd.key) && typeof cmd.enabled === 'boolean');
       data.muted = data.muted.filter((k) => k !== cmd.key);
       if (!cmd.enabled) data.muted.push(cmd.key);
-    } else if (cmd.op === 'reset')
-      return { ...empty(), mode: data.mode, revision: data.revision + 1 };
+    } else if (cmd.op === 'reset') return reset(data);
     else guard(false);
     data.revision++;
     return data;
@@ -308,6 +322,7 @@
     age,
     limit,
     empty,
+    reset,
     restore,
     record,
     testResult,

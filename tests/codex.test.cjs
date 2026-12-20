@@ -10,6 +10,8 @@ const { randomUUID } = require('node:crypto');
 const { Workspace } = require('../src/core/workspace.cjs');
 const { Meter } = require('../src/core/meter.cjs');
 const { Routing } = require('../src/core/routing.cjs');
+const A = require('../src/core/adapt.js');
+const defaults = require('../src/core/runway.js').costs.normal;
 const { accountInfo, usage } = require('../src/core/codex-usage.cjs');
 const { CodexRPC } = require('../src/core/codex-rpc.cjs');
 const { verifyThread, decision, clean } = require('../src/core/codex.cjs');
@@ -67,7 +69,7 @@ const thread = (cwd, id = randomUUID()) => ({
   model: 'fixture',
   sandbox: { type: 'workspaceWrite', networkAccess: false, writableRoots: [] },
 });
-function setup(t) {
+function setup(t, { codexMeter } = {}) {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'Weave codex '));
   const ctx = {
     now: Date.now(),
@@ -132,6 +134,8 @@ function setup(t) {
     base,
     bin: { codex: 'codex.exe' },
     cap: { hooks: false },
+    codexMeter,
+    routing: codexMeter && new Routing({ cwd: base, base, cipher }),
     cipher,
     clock: () => ctx.now,
     childFactory: launch,
@@ -696,9 +700,89 @@ test('sparse limit signal cancels immediately, cross-account notification closes
 // account request or a human decision is outstanding. Exercise the RPC boundary.
 async function route(x, scope = 'personal') {
   const { w } = x;
-  w.routing = await new Routing({ cwd: w.cwd, base: w.base, cipher }).load();
+  w.routing = await (w.routing || new Routing({ cwd: w.cwd, base: w.base, cipher })).load();
   changeScope(x, scope);
 }
+async function personalProject(t, codexMeter = new Meter('codex')) {
+  const x = setup(t, { codexMeter });
+  await route(x);
+  await x.start();
+  let learning = x.w.journal.data.learning;
+  for (let i = 0; i < 6; i++) learning = A.record(learning, 'cost', 'sample' + i, 19, 3, x.now);
+  x.w.journal.set({ learning });
+  assert.deepEqual(x.w.flight.forecast(), [19, 3]);
+  return x;
+}
+function held(x) {
+  assert.deepEqual(x.w.flight.forecast(), defaults);
+  const state = x.w.snapshot();
+  assert(state.learningReason);
+  assert.equal(A.profile(state.learning).samples, 0);
+}
+test('each project must recheck the pinned login after a shared Codex account change', async (t) => {
+  const meter = new Meter('codex');
+  const first = await personalProject(t, meter);
+  const peer = await personalProject(t, meter);
+  const separate = await personalProject(t);
+  first.now = peer.now;
+  first.limits.ordinaryUsageAllowed = null;
+  await first.w.refreshAccount();
+  assert(meter.unverified);
+  assert.deepEqual(peer.w.flight.forecast(), [19, 3]);
+  first.limits = null;
+  await assert.rejects(first.w.refreshAccount(), /한도/);
+  first.push('account/rateLimits/updated', { rateLimits: { planType: 'plus' } });
+  assert.deepEqual(peer.w.flight.forecast(), [19, 3]);
+  first.account.userId = 'other';
+  await assert.rejects(first.w.refreshAccount(), /계정/);
+  held(first);
+  held(peer);
+  assert.deepEqual(separate.w.flight.forecast(), [19, 3]);
+  first.account = acct();
+  first.limits = sample(first.now);
+  await first.w.refreshAccount();
+  assert(!meter.unverified);
+  assert.deepEqual(first.w.flight.forecast(), [19, 3]);
+  held(peer);
+  await peer.w.refreshAccount();
+  assert.deepEqual(peer.w.flight.forecast(), [19, 3]);
+  first.account = { account: null };
+  await assert.rejects(first.w.refreshAccount(), /로그인/);
+  held(peer);
+});
+for (const method of ['account/read', 'account/rateLimits/read']) {
+  test('an old ' + method + ' cannot restore a peer forecast after an account signal', async (t) => {
+    const meter = new Meter('codex');
+    const first = await personalProject(t, meter);
+    const peer = await personalProject(t, meter);
+    peer.calls.length = 0;
+    const stale = peer.w.refreshAccount();
+    await until(() => peer.calls.some((m) => m.method === method));
+    first.push('account/rateLimits/updated', { ...first.limits, accountId: 'other' });
+    await assert.rejects(stale);
+    assert(meter.unverified);
+    held(peer);
+    await peer.w.refreshAccount();
+    assert.deepEqual(peer.w.flight.forecast(), [19, 3]);
+    held(first);
+  });
+}
+test('a team login change also withholds direct Codex forecasts until a local check', async (t) => {
+  const { Team } = require('../src/core/team.cjs');
+  const meter = new Meter('codex');
+  const peer = await personalProject(t, meter);
+  const { w } = setup(t);
+  w.selectProvider('claude');
+  w.meters.codex = meter;
+  const team = new Team(w, new AbortController().signal);
+  t.after(() => team.close());
+  team.checked = true;
+  team.notify({ method: 'account/updated', params: { reason: 'login', authMode: 'chatgpt' } });
+  assert(team.closed);
+  held(peer);
+  await peer.w.refreshAccount();
+  assert.deepEqual(peer.w.flight.forecast(), [19, 3]);
+});
 function changeScope({ w }, scope) {
   w.routing.reset({ ...w.routing.settings, scope });
   if (!w.active) w.bindProvider();
@@ -711,6 +795,246 @@ function permission(x, id) {
     { itemId: item.id, cwd: item.cwd, command: item.command },
     id
   );
+}
+test('a shared identity change holds live input, approval and follow-up until each local check', async (t) => {
+  const meter = new Meter('codex');
+  const source = await personalProject(t, meter);
+  const waiting = await personalProject(t, meter);
+  const working = await personalProject(t, meter);
+  const separate = await personalProject(t);
+  source.now = waiting.now = working.now;
+  const original = working.w.journal.data.session;
+  const peer = working.w.pty;
+  separate.arm();
+  await waiting.w.pty.submit('권한 대기');
+  waiting.w.isForeground = () => false;
+  permission(waiting, 909);
+  const ticket = waiting.w.snapshot().pendingPermissionId;
+  assert(ticket);
+  working.arm();
+  await peer.submit('시작');
+  working.push('item/agentMessage/delta', { itemId: 'one', delta: '기존 출력' });
+  source.push('account/rateLimits/updated', { ...source.limits, accountId: 'different' });
+  assert.equal(source.w.pty, null);
+  assert.equal(working.w.pty, peer);
+  assert.equal(working.w.flight.armed, false);
+  assert.equal(working.w.journal.data.session, original);
+  assert.equal(working.w.snapshot().session, null);
+  assert.equal(working.w.snapshot().flight.point, null);
+  assert(working.w.snapshot().inputBlocked && waiting.w.snapshot().inputBlocked);
+  assert(!waiting.w.snapshot().pendingPermission);
+  waiting.w.isForeground = () => true;
+  assert.equal(waiting.w.pty.reviewPending(ticket), false);
+  assert.equal(waiting.calls.find((m) => m.id === 909).result.decision, 'decline');
+  assert(separate.w.flight.armed && !separate.w.inputBlocked);
+  // A new, valid shared observation must not release either old session.
+  await source.w.refreshAccount();
+  assert(!meter.unverified);
+  const held = waiting.w.entry('peer', 0);
+  assert.equal(held.signals[0], 'account');
+  assert.equal(held.pulse.phase, 'held');
+  assert(!held.permissionUntil && !held.signals.includes('approval'));
+  assert(waiting.w.snapshot().flight.view.rows.every((row) => row.status === 'unknown'));
+  const windows = structuredClone(meter.windows);
+  waiting.push('account/rateLimits/updated', sample(waiting.now, 91));
+  waiting.push('account/rateLimits/updated', { ordinaryUsageAllowed: false });
+  waiting.push('error', { willRetry: true, error: { codexErrorInfo: 'usageLimitExceeded' } });
+  assert.deepEqual(meter.windows, windows);
+  assert(!meter.limited);
+  const before = working.calls.length;
+  working.push('item/agentMessage/delta', { itemId: 'one', delta: ' · 계속 읽기' });
+  await working.done();
+  assert.match(working.logs, /기존 출력 · 계속 읽기/);
+  await assert.rejects(peer.submit('보류'), /계정|구독 확인/);
+  assert.throws(working.arm);
+  assert.equal(working.calls.length, before);
+  assert.equal(meter.spent, 0);
+  assert.equal(working.w.journal.data.policy.charges.length, 0);
+  waiting.w.codexConfirm = () => assert.fail('revoked permission');
+  permission(waiting, 910);
+  assert.equal(waiting.calls.find((m) => m.id === 910).result.decision, 'decline');
+  waiting.w.input('\x1b');
+  assert(waiting.calls.some((m) => m.method === 'turn/interrupt'));
+  await working.w.refreshAccount();
+  assert.equal(working.w.snapshot().session, original);
+  assert(!working.w.inputBlocked && !working.w.flight.armed);
+  assert(waiting.w.inputBlocked);
+  await peer.submit('다시 보냄');
+  await working.done();
+  assert.equal(working.prompts().length, 2);
+  assert.equal(working.prompts()[1], '다시 보냄');
+  assert.equal(meter.spent, 0);
+  working.w.dispose();
+  const reopened = working.reopen();
+  t.after(() => reopened.dispose());
+  await route({ w: reopened });
+  assert.equal(reopened.snapshot().session, null);
+  await reopened.refreshAccount();
+  assert.equal(reopened.snapshot().session, original);
+  assert(!reopened.flight.armed && !reopened.snapshot().pendingPermission);
+});
+test('quota lookup failure leaves peer authorization intact, logout revokes it during confirmation', async (t) => {
+  const meter = new Meter('codex');
+  const source = await personalProject(t, meter);
+  const peer = await personalProject(t, meter);
+  source.now = peer.now;
+  await peer.w.pty.submit('권한');
+  peer.w.isForeground = () => false;
+  permission(peer, 935);
+  const ticket = peer.w.snapshot().pendingPermissionId;
+  source.limits = null;
+  await assert.rejects(source.w.refreshAccount(), /한도/);
+  source.limits = {};
+  await assert.rejects(source.w.refreshAccount(), /한도/);
+  assert(!peer.w.inputBlocked);
+  assert.equal(peer.w.snapshot().pendingPermissionId, ticket);
+  source.account = { account: null };
+  const logout = source.w.refreshAccount();
+  peer.w.isForeground = () => true;
+  peer.w.codexConfirm = () => true;
+  assert(peer.w.pty.reviewPending(ticket));
+  await assert.rejects(logout, /로그인/);
+  await wait();
+  assert(peer.w.inputBlocked);
+  assert.deepEqual(peer.calls.filter((m) => m.id === 935).map((m) => m.result.decision), ['decline']);
+  assert(!peer.w.snapshot().pendingPermission);
+});
+test('an observed logout retires even a parked grant that has no live transport', async (t) => {
+  const x = await parked(t);
+  const meter = x.w.meters.codex;
+  const source = setup(t, { codexMeter: meter });
+  source.account = { account: null };
+  await assert.rejects(source.w.refreshAccount(), /로그인/);
+  assert(!x.w.flight.armed);
+  source.account = acct();
+  source.now = x.now;
+  source.limits = sample(x.now, 1);
+  await source.w.refreshAccount();
+  x.w.flight.tick();
+  assert.equal(x.children.length, 1);
+  assert.equal(x.prompts().length, 1);
+  assert.equal(meter.spent, 0);
+});
+test('Codex assistant consent does not survive a missed logout and same-owner recheck', async (t) => {
+  const { assistantHost } = require('../src/core/assistant-host.cjs');
+  const meter = new Meter('codex');
+  const source = await personalProject(t, meter);
+  const peer = await personalProject(t, meter);
+  source.now = peer.now;
+  let paired;
+  const host = assistantHost({
+    server: ({ dispatch }) => {
+      paired = dispatch;
+      return { start() {}, pair: () => ({}), devices: () => [], close() {} };
+    },
+  });
+  t.after(() => host.release(peer.w));
+  const call = (op) => host.handle(peer.w, { op }, () => true, () => true);
+  await call('pair');
+  assert(paired('view', {}, 'assist'));
+  source.push('account/updated', { reason: 'logout', authMode: null });
+  await source.w.refreshAccount();
+  await peer.w.refreshAccount();
+  assert.throws(() => paired('view', {}, 'assist'), { status: 403 });
+  assert.equal((await call('view')).enabled, false);
+});
+test('Codex logout clears its inactive account without suspending the Claude terminal', async (t) => {
+  const meter = new Meter('codex');
+  const source = await personalProject(t, meter);
+  const { w } = await personalProject(t, meter);
+  w.kill();
+  w.selectProvider('claude');
+  w.routing.same = (a, b) => a === b;
+  w.routing.actor = { kind: 'personal' };
+  w.coreAuthority = w.routing.pinClaude();
+  w.closing = false;
+  const typed = [];
+  w.pty = { write: (s) => typed.push(s), kill() {} };
+  const cancel = t.mock.method(w.flight, 'cancel');
+  source.push('account/updated', { reason: 'logout', authMode: null });
+  await source.w.refreshAccount();
+  assert.equal(w.snapshot().account.state, 'changed');
+  assert.equal(cancel.mock.callCount(), 0);
+  assert(!w.inputBlocked);
+  w.input('한글');
+  assert.deepEqual(typed, ['한글']);
+  w.pty = null;
+  w.selectProvider('codex');
+  assert.equal(w.snapshot().session, null);
+  assert.equal(w.snapshot().account.state, 'changed');
+});
+for (const method of ['account/read', 'account/rateLimits/read']) {
+  test('losing focus cannot hide a login change during permission recheck · ' + method, async (t) => {
+    const meter = new Meter('codex');
+    const source = await personalProject(t, meter);
+    const peer = await personalProject(t, meter);
+    source.now = peer.now;
+    peer.arm();
+    await source.w.pty.submit('권한');
+    source.w.isForeground = () => false;
+    permission(source, 937);
+    const ticket = source.w.snapshot().pendingPermissionId;
+    source.w.isForeground = () => true;
+    source.allow = true;
+    if (method === 'account/read') source.account = { account: null };
+    else source.limits.accountId = 'different';
+    source.calls.length = 0;
+    assert(source.w.pty.reviewPending(ticket));
+    await until(() => source.calls.some((m) => m.method === method));
+    source.w.isForeground = () => false;
+    await until(() => source.calls.some((m) => m.id === 937));
+    assert.equal(source.calls.find((m) => m.id === 937).result.decision, 'decline');
+    assert(source.w.inputBlocked && peer.w.inputBlocked && !peer.w.flight.armed);
+  });
+}
+for (const change of ['logout', 'other', 'initial']) {
+  test('account notice before the first direct read · ' + change, async (t) => {
+    const meter = new Meter('codex');
+    const peer = await personalProject(t, meter);
+    const source = setup(t, { codexMeter: meter });
+    await route(source);
+    peer.arm();
+    const opening = source.start();
+    await until(() => source.calls.some((m) => m.method === 'initialize'));
+    if (change === 'initial') {
+      source.push('account/updated', { authMode: 'chatgpt', planType: 'plus' });
+      await opening;
+      assert(peer.w.flight.armed && !peer.w.inputBlocked);
+      return;
+    }
+    if (change === 'logout') source.push('account/updated', { reason: 'logout', authMode: null });
+    else source.push('account/rateLimits/updated', { accountId: 'other' });
+    await assert.rejects(opening);
+    assert(peer.w.inputBlocked && !peer.w.flight.armed);
+    assert(!source.calls.some((m) => m.method?.startsWith('thread/')));
+  });
+}
+for (const [at, planType] of [
+  ['account/read', 'team'],
+  ['account/rateLimits/read', 'pro'],
+  ['account/rateLimits/read', 'plus'],
+]) {
+  test('the first quota notification constrains the login · ' + at + ' · ' + planType, async (t) => {
+    const x = setup(t);
+    await route(x);
+    const pending = x.start();
+    x.child.stdin.on('data', (chunk) => {
+      const { method, id } = JSON.parse(chunk);
+      if (method !== at) return;
+      // In the second case the notice follows a successful reply in the
+      // very same packet, before its Promise continuation runs.
+      const result = x.limits;
+      const notice = {
+        method: 'account/rateLimits/updated',
+        params: { ...result, rateLimits: { ...result.rateLimits, planType } },
+      };
+      const packet = at === 'account/read' ? [notice] : [{ id, result }, notice];
+      x.child.stdout.write(packet.map((m) => JSON.stringify(m) + '\n').join(''));
+    });
+    if (planType === 'plus') await pending;
+    else await assert.rejects(pending, /계정/);
+    assert.equal(x.calls.some((m) => m.method === 'thread/start'), planType === 'plus');
+  });
 }
 test('unsupported personal identity cannot be sent to thread/start or overridden by consent', async (t) => {
   for (const change of [

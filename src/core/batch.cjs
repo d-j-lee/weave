@@ -354,6 +354,7 @@ class Batch {
         const authority = this.authorities.get(signal);
         if (ctx.team) {
           if (key === 'plan') {
+            this.checkCodex();
             const run = this.run;
             const t = new (require('./team.cjs').Team)(ws, signal, run.revision, () =>
               this.snapshot(run.names)
@@ -470,12 +471,16 @@ class Batch {
     check(!this.active && !this.ws.validation?.busy, '실행 중인 위임 또는 검증이 있습니다.');
     this.busy = true;
     try {
+      const claudeEpoch = this.ws.routing?.epoch;
       const prior = req.previous ? this.match(req.previous) : null;
       check(req.team === undefined || typeof req.team === 'boolean', '협업 방식을 확인하세요.');
       const team = req.team === true;
       check(!prior || !!prior.team === team, '기존 위임과 동일한 방식으로만 재검토할 수 있습니다.');
       if (team) {
         const { eligible, capacity } = require('./team.cjs');
+        // Keep the observed login fixed through file capture, native approval
+        // and the first Flow notification, before the Team owns a transport.
+        this.checkCodex = require('./codex-usage.cjs').beginRead(this.ws);
         check(!reference && typeof req.checkpoint === 'boolean', '협업 확인 설정이 필요합니다.');
         eligible(this.ws);
         capacity(this.ws, 'claude', 2);
@@ -489,6 +494,10 @@ class Batch {
       check([0.5, 1, 2].includes(cap));
       const snap = await this.snapshot(req.names);
       check(!this.ws.disposed);
+      if (!reference) {
+        check(this.ws.routing?.epoch === claudeEpoch, 'Claude 계정이 바뀌었습니다. 다시 요청하세요.');
+        this.checkCodex?.();
+      }
       if (prior && this.ws.routing)
         this.ws.routing.assert(this.authorities.get(prior.controller.signal));
       const authority = reference ? undefined : await this.ws.routing?.authorize(req, snap, prior);
@@ -514,6 +523,7 @@ class Batch {
         left: team ? require('./oversight.js').budget(this.ws.journal.data).left : Infinity,
       });
       check(!this.ws.disposed);
+      this.checkCodex?.();
       if (
         !confirm(snap, claude * cap, {
           unit: authority?.unit,
@@ -530,6 +540,7 @@ class Batch {
         })
       )
         return false;
+      this.checkCodex?.();
       if (!reference) this.ws.routing?.assert(authority);
       this.authority = authority;
       const run = this.engine.execute({
@@ -576,6 +587,7 @@ class Batch {
     } finally {
       this.busy = false;
       this.authority = null;
+      this.checkCodex = null;
       if (!this.ws.disposed && this.ws.routing) this.ws.update();
     }
   }

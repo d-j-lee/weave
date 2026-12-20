@@ -130,12 +130,9 @@ class Routing {
     this.reset(setting, profileFolder);
   }
   reset(next, profileFolder = next.profile === this.settings.profile ? this.profileFolder : undefined) {
-    this.pending = null;
-    this.serial++;
-    this.epoch++;
+    this.revokeClaude();
     this.settings = next;
     this.profileFolder = profileFolder;
-    this.actor = unknown();
     this.broken = false;
   }
   async forget() {
@@ -232,16 +229,50 @@ class Routing {
       return unknown();
     }
   }
+  conflicts(actor, observed) {
+    return identity.contradicts(actor, observed) ?? !this.same(actor, observed);
+  }
+  revokeClaude(reason) {
+    // Never restore a terminal, preview or in-flight probe, even if the same
+    // account signs back in before a pending operation completes.
+    this.actor = unknown(reason);
+    this.pending = null;
+    this.epoch++;
+    this.serial++;
+  }
+  observePeer(account) {
+    if (this.actor.kind === 'unknown') {
+      const read = this.reading;
+      if (read) {
+        if (read.peer && this.conflicts(read.peer, account)) this.serial++;
+        read.peer = account;
+      }
+      return false;
+    }
+    if (!this.conflicts(this.actor, account)) return false;
+    this.revokeClaude();
+    return true;
+  }
   async refresh() {
     const before = this.settings;
     check(!this.broken, '계정 설정을 복원할 수 없습니다. 다시 지정하세요.');
     const sequence = ++this.serial;
+    const reading = (this.reading = {});
     const next = await this.readActor(before);
-    check(this.settings === before && sequence === this.serial, changed);
-    if (!this.same(this.actor, next)) {
-      this.epoch++;
-      this.pending = null;
-    }
+    if (this.reading === reading) this.reading = null;
+    // An opening tab has no pinned actor yet. Do not let its older reply
+    // override a conflicting login observed while that read was pending.
+    check(
+      this.settings === before &&
+        sequence === this.serial &&
+        (!reading.peer || !this.conflicts(next, reading.peer)),
+      changed
+    );
+    const replaced = !this.same(this.actor, next);
+    const revoked = replaced && this.actor.kind !== 'unknown';
+    if (replaced) this.revokeClaude();
+    // Drop old work while no new account can claim its records.
+    this.observed?.(next, revoked);
     this.actor = next;
     return next;
   }
@@ -352,10 +383,8 @@ class Routing {
     // the entire run, even if a different probe later sees the old account.
     const account = await this.readActor(this.settings);
     if (!this.same(grant.pin, account) && grant.epoch === this.epoch) {
-      this.actor = unknown(account.reason === 'profile' ? 'profile' : 'unchecked');
-      this.pending = null;
-      this.epoch++;
-      this.serial++;
+      this.revokeClaude(account.reason === 'profile' ? 'profile' : 'unchecked');
+      this.observed?.(account, true);
     }
     this.assert(grant);
   }

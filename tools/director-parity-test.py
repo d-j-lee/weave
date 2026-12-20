@@ -42,6 +42,11 @@ with sync_playwright() as pw:
         assert not js("state.director.armed || state.director.busy || state.session")
         assert js("state.director.level") == 4
         assert charges() == []
+        expect(loc("#directorStatus")).to_contain_text("프로젝트 위임 꺼짐")
+        expect(loc("#directorLevelLabel")).to_have_text("다음 위임 범위")
+        expect(loc("#directorTerms")).to_contain_text("승인 시")
+        reserve = js("state.flight.view.reserve")
+        expect(loc("#directorTerms")).to_contain_text(f"안전 여유 {reserve}%")
         assert js("state.preview.scenario") == "normal"
         expect(loc("#directorUsage")).to_contain_text("10/10")
         if value != "normal":
@@ -58,6 +63,8 @@ with sync_playwright() as pw:
         if op == "Arm":
             expect(loc("#directorConsentDetail")).to_contain_text(js("state.goal"))
             expect(loc("#directorConsentDetail")).to_contain_text("60분")
+            limit = loc("#directorLimit").input_value()
+            expect(loc("#directorConsentDetail")).to_contain_text(f"최대 {limit}회")
         if mobile:
             assert consent.evaluate("n => n.scrollWidth <= n.clientWidth + 2")
         assert charges() == spending
@@ -96,7 +103,7 @@ with sync_playwright() as pw:
     assert "오토파일럿" in js("api.screen")
     assert js("state.director.direction") not in js("api.screen")
     expect(loc("#directorLabel")).to_have_text("결과 확인")
-    expect(loc("#directorStatus")).to_have_text("확인 필요")
+    expect(loc("#directorStatus")).to_have_text("프로젝트 위임 꺼짐 · 확인 필요")
     expect(loc("#directorLast")).to_contain_text(js("state.preview.last"))
     assert js("state.preview.last") in js("api.screen")
     expect(loc("#directorUsage")).to_contain_text("7/10")
@@ -162,6 +169,16 @@ with sync_playwright() as pw:
     expect(loc("#directorBrief")).to_be_disabled()
     confirm()
     assert js("state.director.armed && state.preview.waiting && !state.active")
+    active = loc("#directorStatus").inner_text()
+    assert "완전 자율" in active and "한도 대기" in active and "5회 남음" in active
+    loc("#directorLevel").press("Home")
+    expect(loc("#directorLevelName")).to_have_text("관찰")
+    expect(loc("#directorLevelLabel")).to_have_text("개입 범위 초안")
+    expect(loc("#directorStatus")).to_have_text(active)
+    expect(loc("#directorTerms")).to_contain_text("기존 위임을 해제")
+    click("#directorReset")
+    expect(loc("#directorLevelLabel")).to_have_text("승인한 개입 범위")
+    expect(loc("#directorLevelName")).to_have_text("완전 자율")
     assert js("state.routing.locked && api.inspect().routing.locked")
     assert not events() and not charges()
     expect(loc("#start")).to_be_disabled()

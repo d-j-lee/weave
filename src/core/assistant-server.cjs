@@ -153,7 +153,7 @@ function view(v, device) {
   };
 }
 
-function createAssistantServer({ dispatch, port }) {
+function createAssistantServer({ dispatch, port, onDisconnect }) {
   if (typeof dispatch !== 'function' || !Number.isInteger(port) || port < 0 || port > 65535)
     throw new TypeError('비서 연결 설정을 확인하세요.');
   const tokens = new Map();
@@ -165,17 +165,31 @@ function createAssistantServer({ dispatch, port }) {
   let closed = false;
   let last = Date.now();
 
+  function disconnect(matches) {
+    // A host callback can synchronously read devices again. Detach the
+    // entire set first, and notify only for the original device objects.
+    const ended = [];
+    for (const [token, { device, timer }] of tokens) {
+      if (!matches(device)) continue;
+      tokens.delete(token);
+      clearTimeout(timer);
+      ended.push(device);
+    }
+    for (const device of ended) onDisconnect?.(device);
+  }
+
   function clear() {
     pending = null;
-    tokens.clear();
+    disconnect(() => true);
   }
 
   function expire() {
     const now = Date.now();
-    if (now < last) clear();
+    const rollback = now < last;
     last = now;
+    if (rollback) clear();
     if (pending && now >= pending.until) pending = null;
-    for (const [token, session] of tokens) if (now >= session.until) tokens.delete(token);
+    disconnect((device) => now >= device.until);
     return now;
   }
 
@@ -217,10 +231,14 @@ function createAssistantServer({ dispatch, port }) {
       const initial = view(dispatch('view', {}, body.client, device), device);
       if (closed) reject(403);
       const token = randomBytes(32).toString('base64url');
+      const timer = setTimeout(
+        () => disconnect((candidate) => candidate === device),
+        device.until - Date.now()
+      ).unref();
       tokens.set(token, {
         client: body.client,
         device,
-        until: device.until,
+        timer,
         window: now,
         requests: 0,
       });
@@ -230,7 +248,7 @@ function createAssistantServer({ dispatch, port }) {
     const session = tokens.get(token);
     if (!session) reject(401);
     if (op === 'logout') {
-      tokens.delete(token);
+      disconnect((device) => device === session.device);
       return { ok: true };
     }
     if (now - session.window >= 60000) {

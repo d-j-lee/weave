@@ -128,6 +128,7 @@ const flightUI = (() => {
     if (example && !demoNow) demoNow = Date.now();
     return state.flight;
   }
+  const linked = (f) => !!(f.armed && state.director?.armed && state.director.attached);
   function sync() {
     const f = live(),
       el = $('autopilot');
@@ -138,6 +139,7 @@ const flightUI = (() => {
     const key = JSON.stringify([
       f.status,
       f.armed,
+      linked(f),
       f.confirming,
       f.remaining,
       f.wakeAt,
@@ -150,8 +152,10 @@ const flightUI = (() => {
       stamp = key;
       const blockedWake = continuityUI.cooldownHold(f);
       let stateText = f.wakeReview ? '자동 복귀 해제' : statusLabel(f, blockedWake);
-      if (f.armed && !blockedWake && !f.confirming)
+      if (f.armed && !blockedWake && !f.confirming) {
+        if (linked(f)) stateText = '프로젝트 위임';
         stateText += f.wakeAt ? ' · ' + time(f.wakeAt) : ' · ' + f.remaining + '회';
+      }
       const head = row(
         'flightHead',
         icon('bolt'),
@@ -212,6 +216,7 @@ const flightUI = (() => {
   }
   function open() {
     const f = live(),
+      directed = linked(f),
       cfg = f.point && !f.point.same ? R.defaults() : f.config,
       owner = api;
     const panel = node('section');
@@ -267,6 +272,10 @@ const flightUI = (() => {
       meters = node('div', 'flightMeters'),
       choices = node('div', 'flightChoices'),
       status = node('small', 'flightStatus');
+    const heading = node('h3');
+    const scope = node('small');
+    scope.id = 'flightScope';
+    scope.setAttribute('role', 'status');
     const point = node('div', 'flightPoint');
     const horizon = node('section'),
       history = node('section');
@@ -291,7 +300,7 @@ const flightUI = (() => {
     scenario.id = 'flightScenario';
     scenario.add(new Option('다른 협업의 검토 여유 확보', '9'), scenario.options[8]);
     leftSide.append(
-      node('h3', '', '진행 기준'),
+      heading,
       field('작업 방향', direction),
       ...(!f.armed && learningUI.profile().guide ? [learningUI.insert(direction)] : []),
       field('도구 실패 시 대처 · 1회', fallback),
@@ -305,7 +314,8 @@ const flightUI = (() => {
         '선택 시 턴 종료 8초 뒤에도 한도와 대기 조건이 유지될 때만 터미널을 닫습니다. 앱을 열어 두면 복귀할 때마다 확인 요청 1건을 추가로 보냅니다. 새 사용률이 없으면 보류합니다.'
       )
     );
-    if (example) leftSide.insertBefore(field('오프라인 상황 실험', scenario), leftSide.children[1]);
+    if (example)
+      leftSide.insertBefore(field('오프라인 상황 실험 · 현재 위임에 영향 없음', scenario), leftSide.children[1]);
     const estimates = node('details', 'flightEstimates');
     estimates.open = matchMedia('(min-width:711px)').matches;
     estimates.append(node('summary', '', '호출별 예상 소모량'), choices);
@@ -368,12 +378,13 @@ const flightUI = (() => {
       'primary'
     );
     submit.id = 'flightSubmit';
-    const actions = [button('닫기', close)];
+    submit.setAttribute('aria-describedby', scope.id);
+    const actions = [scope, button('닫기', close)];
     if (!example && f.armed) {
       for (const i of [direction, fallback, reserve, max, wake, cycles, days]) i.disabled = true;
       actions.push(
         button(
-          '자동 진행 해제',
+          directed ? '프로젝트 위임 해제' : '자동 진행 해제',
           async () => {
             await api.autopilot(false);
             close();
@@ -385,13 +396,23 @@ const flightUI = (() => {
     refresh = () => {
       const liveState = live();
       if (owner !== api || !liveState) return close();
-      if (liveState.armed !== f.armed) return open();
+      // The offline planner edits a separate simulation, even while a project turn finishes.
+      const connected = linked(liveState);
+      if (!example && (liveState.armed !== f.armed || connected !== directed)) return open();
+      putText(
+        heading,
+        liveState.armed
+          ? connected
+            ? '프로젝트 위임에 연결'
+            : '세션 위임 중'
+          : '세션 위임 꺼짐'
+      );
       const plan = {
         reserve: Math.max(5, Math.min(50, Number(reserve.value) || 15)),
         max: Number(max.value),
         fallback: fallback.value,
         wake: wake.checked,
-        days: Number(days.value),
+        days: wake.checked ? Number(days.value) : 1,
       };
       const current = example ? sample(+scenario.value, plan) : liveState;
       const view = example ? current.view : projectUsage(current.view, plan.reserve);
@@ -498,7 +519,7 @@ const flightUI = (() => {
       }
       const gap = WeaveCriteria.summary(state);
       const hold = WeaveChecks.hold(state) || gap.hold;
-      const why =
+      let why =
         !isCodex() && !routingUI.privateClaude()
           ? routingUI.privateHint()
           : !isCodex() && !routingUI.automaticClaude()
@@ -525,29 +546,36 @@ const flightUI = (() => {
                                 : !['normal', 'short'].includes(view.level)
                                   ? view.why
                                   : '');
+      if (!liveState.armed && (state.director?.armed || state.director?.busy))
+        why = '프로젝트 위임을 먼저 중지하세요.';
       const invalid = !reserve.value || !reserve.validity.valid;
       submit.disabled = invalid || !direction.value.trim() || (!example && (!!why || liveState.armed));
       if (invalid) {
         horizon.hidden = true;
-        status.textContent = '안전 여유는 5~50 사이의 정수로 입력하세요.';
+        putText(scope, '안전 여유는 5~50 사이의 정수로 입력하세요.');
+        status.textContent = '';
         return;
       }
       horizon.hidden = false;
+      putText(
+        scope,
+        [
+          current.armed
+            ? '후속 ' + current.remaining + '회 남음 · ' + when(current.until) + '까지'
+            : (example ? '예측 전용' : '승인 시') + ' · 후속 최대 ' + plan.max + '회 · ' + plan.days + '일',
+          '안전 여유 ' + view.reserve + '%',
+          plan.wake
+            ? current.armed
+              ? '복귀 ' + current.wakesLeft + '회 남음'
+              : '자동 복귀 최대 ' + cycles.value + '회'
+            : '자동 복귀 꺼짐',
+        ].join(' · ')
+      );
       status.textContent = example
-        ? '예시에서는 실제 권한과 완료 기준을 제외하고 한도 판단만 실험합니다.'
+        ? '실제 권한과 완료 기준은 계산에서 제외합니다.'
         : liveState.armed
-          ? (blockedWake || liveState.note) +
-            ' · ' +
-            when(liveState.until) +
-            '까지 · 진행 ' +
-            liveState.remaining +
-            '회 / 복귀 ' +
-            liveState.wakesLeft +
-            '회 남음'
-          : why ||
-            '다음 요청부터 ' +
-              (wake.checked ? days.value : 1) +
-              '일 이내 · 프로젝트별 자동 호출 한도도 적용';
+          ? blockedWake || liveState.note
+          : why || '다음 요청부터 적용합니다. 프로젝트의 자동 호출 한도도 확인합니다.';
       if (liveState.wakeReview)
         status.textContent = R.cooldownHints.wakeReview + (why ? ' · ' + why : '');
       point.replaceChildren();

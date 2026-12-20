@@ -115,6 +115,8 @@ class Workspace {
     this.experience = new (require('./experience.cjs').Experience)(this);
     if (this.provider === 'codex') this.flight.enabled = true;
     this.director = new (require('./director-runtime.cjs').Director)(this);
+    this.unwatchCodex?.();
+    this.unwatchCodex = require('./codex-usage.cjs').watchAccount(this);
   }
   bindOtherQuota() {
     this.otherMeter?.listeners.delete(this.otherChanged);
@@ -179,6 +181,28 @@ class Workspace {
     this.flight.cancel(reason);
     this.update();
   }
+  holdCodex() {
+    if (this.disposed || this.provider !== 'codex') return;
+    this.experience.clear();
+    this.flight.cancel('Codex 계정 변경 · 구독을 다시 확인하세요.', 'session');
+    this.pty?.finishPermission(this.pty.permission);
+  }
+  holdClaude() {
+    if (this.provider !== 'claude') return;
+    const reason = 'Claude 계정 확인이 필요해 추가 요청을 중지했습니다.';
+    this.generation++;
+    this.experience?.clear();
+    if (this.auto?.armed) this.auto.set(false);
+    if (this.coach.arm || this.coach.busy) this.coach.clear(reason);
+    // The previous owner is no longer verified. Leave its checkpoint intact
+    // and withdraw the live approval, including a still-open consent dialog.
+    if (this.director.active || this.director.pendingApproval) this.director.clear();
+    this.flight.cancel(reason, 'session');
+    const { engine, run } = this.batch;
+    if (engine?.running && !run.reference) engine.interrupt(run, 'cancelled', reason);
+    for (const h of this.helpers.values())
+      if (h.status === 'running' && !h.proc) h.cancel(reason);
+  }
   forgetProfiles() {
     this.director.store.forget();
     this.flight.forget();
@@ -201,7 +225,7 @@ class Workspace {
     this.phase = 'checking';
     this.update();
     try {
-      await driver.measure();
+      await driver.measure({ recheck: true });
       check(driver === this.pty && !this.disposed, 'Codex 연결이 바뀌었습니다.');
       this.problem = '';
     } finally {
@@ -238,6 +262,7 @@ class Workspace {
         name: path.basename(this.cwd) || this.cwd,
         routing: this.routing?.snapshot(),
         phase: this.phase,
+        inputBlocked: this.inputBlocked,
         problem: !!this.problem || (!this.pty && !!resumeIssue(this)),
         // Only the absolute deadline leaves this view. The permission ticket
         // and the requested operation never travel in the project roster.
@@ -305,6 +330,14 @@ class Workspace {
       problem: this.problem || (!this.pty && resumeBlocked) || '',
       helpers: [...this.helpers.values()].map(({ proc, cancel, ...h }) => h),
     };
+    // A peer can remeasure a shared meter. Its new reading does not restore
+    // the identity of this session or justify showing a previous balance.
+    const unknown = (provider) =>
+      R.project({ provider, unverified: true }, this.flight.config.reserve, this.flight.clock());
+    if (state.inputBlocked || (this.provider === 'codex' && this.account?.state === 'changed'))
+      state.flight.view = unknown(this.provider);
+    if (this.provider !== 'codex' && this.account?.state === 'changed')
+      state.otherQuota = unknown('codex');
     if (includeDirector && this.director) state.director = this.director.snapshot(state);
     return state;
   }
@@ -449,11 +482,12 @@ class Workspace {
       return !current ? 'unavailable' : current !== c.source.revision ? 'file' : '';
     });
   }
-  record(kind, fields = {}, defer = false) {
+  record(kind, fields = {}, defer = false, learn = true) {
     if (this.disposed) return;
     const before = this.journal.data.criteria;
     try {
-      this.journal.add({ ...fields, kind }, this.experience.observe({ ...fields, kind }));
+      const event = { ...fields, kind };
+      this.journal.add(event, learn ? this.experience.observe(event) : undefined);
       if (before !== this.journal.data.criteria)
         this.coach.clear('근거 재확인 필요 · AI 예약과 이전 결과를 초기화했습니다.');
     } catch {
@@ -485,6 +519,7 @@ class Workspace {
         .filter((f) => /^\d{13}-[a-f0-9-]{36}\.json$/.test(f))
         .sort();
       this.flight.checkReceipt();
+      const blocked = items.length > 0 && this.inputBlocked;
       for (const f of items.slice(0, 100)) {
         const file = path.join(this.inbox, f);
         let e;
@@ -497,6 +532,7 @@ class Workspace {
         }
         if (e?.kind === 'Meter') {
           if (
+            !blocked &&
             this.flight.enabled &&
             e.session === (this.seen ? this.journal.data.session : this.pending)
           ) {
@@ -523,9 +559,7 @@ class Workspace {
         // An event that overtakes an unconfirmed reply must not be attributed
         // to that reply. Process the event itself (especially permissions).
         const queuedAt = Number(f.slice(0, 13));
-        this.flight.checkReceipt(
-          Number.isSafeInteger(e.observedAt) ? Math.min(e.observedAt, queuedAt) : queuedAt
-        );
+        const ordered = this.flight.acceptObservation(e, queuedAt);
         if (!e.nested) {
           const session = this.seen ? this.journal.data.session : this.pending;
           if (e.kind !== 'SessionStart' && e.session && e.session !== session) {
@@ -542,9 +576,11 @@ class Workspace {
             this.generation++;
             this.auto.set(false);
           }
-          if (e.kind === 'SessionStart' && uuid(e.session)) this.rememberSession(e.session);
-          else if (!this.seen && this.pending) this.rememberSession(this.pending);
-          this.seen = true;
+          if (!blocked) {
+            if (e.kind === 'SessionStart' && uuid(e.session)) this.rememberSession(e.session);
+            else if (!this.seen && this.pending) this.rememberSession(this.pending);
+            this.seen = true;
+          }
           this.phase =
             {
               SessionStart: 'ready',
@@ -557,14 +593,12 @@ class Workspace {
               SessionEnd: 'ending',
             }[e.kind] || this.phase;
         }
-        const trigger = this.auto.observe(e);
+        const trigger = !blocked && this.auto.observe(e);
         // Persist and evaluate every hook. Consecutive tool completions need
         // only the latest UI snapshot. Permission and lifecycle events are immediate.
-        this.record(
-          e.kind,
-          e,
-          e.kind === 'PostToolUse' && !e.ticket && !e.limited && !this.flight.armed
-        );
+        const defer = e.kind === 'PostToolUse' && !e.ticket && !e.limited && !this.flight.armed;
+        this.record(e.kind, e, defer, ordered && !blocked);
+        if (blocked) continue;
         const initial = e.kind === 'UserPromptSubmit' && !!this.flight.grant?.initial;
         const relay = (output) => {
           const follow = output?.decision === 'block';
@@ -574,7 +608,7 @@ class Workspace {
                 if (follow || initial) this.experience.start();
                 this.director.observe(e, output);
                 this.update();
-              });
+              }, follow || initial);
               this.phase = 'busy';
               require('./flight.cjs').reply(this.inbox, f, e, output);
             } catch {
@@ -760,6 +794,7 @@ class Workspace {
   // A status refresh can revoke a live terminal. Check its original grant
   // locally on every write, without spawning a login probe per keystroke.
   get inputBlocked() {
+    if (this.provider === 'codex') return !!this.pty?.inputBlocked;
     if (!this.pty || this.provider !== 'claude' || !this.routing) return false;
     try {
       this.routing.assert(this.coreAuthority);
@@ -780,7 +815,9 @@ class Workspace {
       this.director.cancel('직접 입력');
       this.flight.cancel('직접 입력 · 자동 진행과 복귀 취소');
     }
-    if (!this.closing && !this.disposed && !this.inputBlocked) this.pty?.write(str);
+    if (this.closing || this.disposed) return;
+    if (!this.inputBlocked) this.pty?.write(str);
+    else if (this.provider === 'codex' && (str === '\x1b' || str === '\x03')) this.pty.interrupt();
   }
   resize(dims) {
     const { cols, rows } = size(dims);
@@ -849,9 +886,9 @@ class Workspace {
         this.update();
       }
     };
-    h.cancel = () => {
+    h.cancel = (reason = '사용자가 중단했습니다.') => {
       h.proc?.kill();
-      done('cancelled', '사용자가 중단했습니다.');
+      done('cancelled', reason);
     };
     try {
       const { files } = await git.status(this.bin.git, this.cwd);
@@ -932,6 +969,8 @@ class Workspace {
   }
   dispose() {
     this.disposed = true;
+    this.unwatchCodex?.();
+    this.releaseProfile?.();
     this.director.cancel('프로젝트 닫힘');
     clearInterval(this.pace);
     this.otherMeter?.listeners.delete(this.otherChanged);

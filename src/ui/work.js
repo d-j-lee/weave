@@ -407,13 +407,8 @@ const workUI = (() => {
     const reserved = list.items.reduce((sum, p) => sum + p.reserved, 0);
     $('workQuota').textContent = reserved ? '예약 ' + reserved + '회' : '브리핑 중';
     show($('workQuota'), reserved > 0 || list.items.some((p) => p.briefing));
-    const need = list.items.filter((p) => p.signals?.length).length;
     deskUI.roster(list, displayName);
     $('workTotal').textContent = list.items.length;
-    $('workBadge').textContent = need;
-    show($('workBadge'), !!need);
-    $('workMenu').title =
-      '업무 전환과 명령 검색 (Ctrl+Shift+P) · 확인할 프로젝트 ' + need + '개 (Alt+7)';
     show($('openMore'), !example);
     if ($('dialog').open) {
       document.querySelector('.jumpSummary')?.refresh();

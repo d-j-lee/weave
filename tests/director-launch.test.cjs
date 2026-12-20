@@ -95,10 +95,11 @@ async function setup(t, runtime = false) {
   };
   const launch = (overrides) => launchDirector(w, { ...options, ...overrides });
   function post(kind, fields = {}) {
-    const filename = Date.now() + '-' + randomUUID() + '.json';
+    const observedAt = clock();
+    const filename = observedAt + '-' + randomUUID() + '.json';
     fs.writeFileSync(
       path.join(w.inbox, filename),
-      JSON.stringify({ kind, session: w.pending, ...fields })
+      JSON.stringify({ kind, session: w.pending, observedAt, ...fields })
     );
     w.drain();
   }
@@ -301,6 +302,7 @@ test('Director consensus gate runs before follow-up debit on new and already act
       if (mode === 'ready') assert.ok(x.fire('UserPromptSubmit').hookSpecificOutput);
     }
     x.hold = '사용자와 합의 필요';
+    x.advance(1);
     post('PostToolUse', { tool: 'Read' });
     assert.equal(x.fire('Stop'), undefined);
     assert.equal(x.gates, 1);
@@ -373,14 +375,16 @@ test('the live Director connects the first turn and accounts for the same-sessio
 });
 
 test('investigation uses fixed wording and ends after one verification', async (t) => {
-  const { w, launch, fire, post } = await setup(t);
+  const { w, launch, fire, post, advance } = await setup(t);
   await launch({ investigate: true, next: 'MODEL_TEXT' });
   post('SessionStart');
   const ctx = fire('UserPromptSubmit', { directorNonce: w.flight.grant.initial.nonce })
     .hookSpecificOutput.additionalContext;
   assert.match(ctx, /확인 전용/);
   assert.doesNotMatch(ctx, /MODEL_TEXT/);
+  advance(1);
   post('PostToolUse', { tool: 'Read' });
+  assert.ok(w.flight.armed);
   assert.equal(fire('Stop'), undefined);
   assert.equal(w.flight.armed, false);
   assert.equal(w.flight.meter.spent, 1);
@@ -388,7 +392,7 @@ test('investigation uses fixed wording and ends after one verification', async (
 
 test('joining a busy Claude session requires evidence from this turn and never creates another PTY', async (t) => {
   for (const evidence of [false, true]) {
-    const { w, command, post, options, children } = await setup(t, true);
+    const { w, command, post, options, children, advance } = await setup(t, true);
     await command('save', { goal, level: 4, direction });
     w.start({ protect: true, cols: 100, rows: 20 }, undefined, options.authority);
     post('SessionStart');
@@ -396,6 +400,7 @@ test('joining a busy Claude session requires evidence from this turn and never c
     await command('arm', { limit: 1 });
     assert.equal(w.flight.grant?.owner, w.director.grant);
     assert.equal(w.flight.meter.spent, 0);
+    advance(1);
     if (evidence) post('PostToolUse', { tool: 'Read' });
     const out = await hook(w, 'Stop', {});
     if (evidence) assert.ok(JSON.parse(out).reason.includes(direction));
@@ -406,11 +411,13 @@ test('joining a busy Claude session requires evidence from this turn and never c
 });
 
 test('losing authorization during the shared meter notification suppresses the Stop reply', async (t) => {
-  const { w, launch, fire, post } = await setup(t);
+  const { w, launch, fire, post, advance } = await setup(t);
   await launch();
   post('SessionStart');
   fire('UserPromptSubmit', { directorNonce: w.flight.grant.initial.nonce });
+  advance(1);
   post('PostToolUse', { tool: 'Read' });
+  assert.ok(w.flight.armed);
   w.flight.meter.listeners.add(() => w.flight.cancel('위임 해제'));
   assert.equal(fire('Stop'), undefined);
   assert.equal(w.flight.armed, false);

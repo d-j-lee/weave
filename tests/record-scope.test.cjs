@@ -523,6 +523,190 @@ function costs(memory, value) {
   return memory;
 }
 
+for (const trigger of ['refresh', 'dispatch', 'signedOut', 'credentials', 'unmatched']) {
+  test('Claude peer forecasts wait for a fresh profile check after ' + trigger, async (t) => {
+    const { ProfileMeters } = require('../src/core/profile-meters.cjs');
+    const pool = new ProfileMeters();
+    const a = { kind: 'personal' };
+    const b = { kind: 'personal' };
+    let login = a;
+    const create = async (separate = false) => {
+      const { w } = await fixture(t);
+      const r = w.routing;
+      if (separate) r.meterKey = () => 'separate';
+      r.probe = async () => (separate ? a : login);
+      await pool.refresh(w, { initial: true });
+      w.journal.set({ learning: costs(w.snapshot().learning, separate ? 24 : 19) });
+      return w;
+    };
+    const first = await create();
+    const peer = await create();
+    const other = await create(true);
+    const grant = peer.routing.pinClaude();
+    const unaffected = other.routing.pinClaude();
+    assert.equal(first.meters.claude, peer.meters.claude);
+    assert.deepEqual(peer.flight.forecast(), [19, 3]);
+    const original = peer.routing.probe;
+    let finish;
+    const pending = new Promise((resolve) => (finish = resolve));
+    peer.routing.probe = () => pending;
+    const stale = pool.refresh(peer);
+    login = ['refresh', 'dispatch'].includes(trigger) ? b : { kind: 'unknown', reason: trigger };
+    if (trigger === 'dispatch') {
+      await assert.rejects(first.routing.verify(first.routing.pinClaude()));
+    } else await pool.refresh(first);
+    finish(a);
+    await assert.rejects(stale);
+    peer.routing.probe = original;
+    assert.deepEqual(peer.flight.forecast(), R.costs.normal);
+    assert(peer.snapshot().learningReason);
+    assert.throws(() => peer.routing.assert(grant));
+    assert.throws(() => peer.routing.pinClaude());
+    other.routing.assert(unaffected);
+    assert.deepEqual(other.flight.forecast(), [24, 3]);
+    login = a;
+    await pool.refresh(first);
+    assert.deepEqual(peer.flight.forecast(), R.costs.normal);
+    await pool.refresh(peer);
+    assert.deepEqual(peer.flight.forecast(), [19, 3]);
+    assert.throws(() => peer.routing.assert(grant));
+    await peer.routing.verify(peer.routing.pinClaude());
+  });
+}
+
+test('Claude profile revocation stops waiting grants, live relays and delayed consent', async (t) => {
+  const pool = new (require('../src/core/profile-meters.cjs').ProfileMeters)();
+  const owner = { kind: 'personal' };
+  let account = owner;
+  const create = async () => {
+    const { w } = await fixture(t);
+    w.routing.probe = async () => account;
+    await pool.refresh(w, { initial: true });
+    await w.director.command(
+      { op: 'save', revision: w.director.revision, level: 4, direction: '검증', goal: '테스트 실행' },
+      () => true
+    );
+    return w;
+  };
+  const waiting = await create();
+  const active = await create();
+  const pending = await create();
+  const arm = (w, ask) =>
+    w.director.command({ op: 'arm', revision: w.director.revision, limit: 2 }, ask);
+  assert((await arm(waiting, () => true)).waiting);
+  const consent = Promise.withResolvers();
+  const approval = arm(pending, () => consent.promise);
+  assert(pending.director.pendingApproval);
+  await active.startChecked({ cols: 90, rows: 30, protect: true }, () => true);
+  fs.writeFileSync(
+    path.join(active.inbox, Date.now() + '-' + randomUUID() + '.json'),
+    JSON.stringify({ kind: 'SessionStart', session: active.pending })
+  );
+  active.drain();
+  const point = { used_percentage: 1, resets_at: Math.floor(Date.now() / 1000) + 7200 };
+  active.flight.meter.sample({ five_hour: point, seven_day: point }, Date.now());
+  assert(active.flight.arm({ ...R.defaults(), direction: '계속' }, () => true));
+  const relay = path.join(active.inbox, 'relay.active');
+  const checkpoint = fs.readFileSync(active.flight.file);
+  assert(fs.existsSync(relay));
+  const proc = active.pty;
+  account = { kind: 'personal' };
+  await assert.rejects(active.routing.verify(active.coreAuthority));
+  assert(!active.flight.armed && !waiting.director.active && !pending.director.pendingApproval);
+  assert.equal(active.pty, proc);
+  assert(!fs.existsSync(relay));
+  assert.deepEqual(fs.readFileSync(active.flight.file), checkpoint);
+  account = owner;
+  await pool.refresh(waiting);
+  await pool.refresh(pending);
+  consent.resolve(true);
+  await assert.rejects(approval);
+  for (const w of [waiting, pending]) {
+    w.director.tick();
+    assert(!w.director.active && !w.pty);
+    assert.equal(w.journal.data.policy.charges.length, 0);
+  }
+  assert(active.inputBlocked);
+});
+
+test('a late first read cannot overwrite newer profile evidence from another Claude project', async (t) => {
+  const pool = new (require('../src/core/profile-meters.cjs').ProfileMeters)();
+  const { w: current } = await fixture(t);
+  const { w: opening } = await fixture(t);
+  const login = current.routing.actor;
+  const old = opening.routing.actor;
+  opening.routing.reset(opening.routing.settings);
+  for (const response of [old, { kind: 'unknown', reason: 'signedOut' }]) {
+    const pending = Promise.withResolvers();
+    opening.routing.probe = () => pending.promise;
+    const stale = pool.refresh(opening, { initial: true });
+    await pool.refresh(current, { initial: true });
+    current.journal.set({ learning: costs(current.snapshot().learning, 17) });
+    pending.resolve(response);
+    await assert.rejects(stale);
+    assert.deepEqual(current.flight.forecast(), [17, 3]);
+    assert(opening.snapshot().learningReason);
+  }
+  opening.routing.probe = async () => login;
+  await pool.refresh(opening);
+  opening.routing.probe = async () => ({ kind: 'unknown', reason: 'unavailable' });
+  await pool.refresh(opening);
+  assert.deepEqual(current.flight.forecast(), [17, 3]);
+});
+
+test('a peer Claude login change preserves Codex forecasts and its paired assistant', async (t) => {
+  const pool = new (require('../src/core/profile-meters.cjs').ProfileMeters)();
+  const { w: first } = await fixture(t);
+  const { w: other } = await fixture(t);
+  other.routing.probe = first.routing.probe;
+  await pool.refresh(first, { initial: true });
+  await pool.refresh(other, { initial: true });
+  other.selectProvider('codex');
+  const raw = { userId: 'worker', account: { type: 'chatgpt', planType: 'plus' } };
+  const limits = {
+    accountId: 'example',
+    ordinaryUsageAllowed: true,
+    rateLimits: {
+      primary: {
+        usedPercent: 5,
+        windowDurationMins: 300,
+        resetsAt: Math.floor(Date.now() / 1000) + 1800,
+      },
+      secondary: null,
+    },
+  };
+  require('../src/core/codex-usage.cjs').update(other, raw, limits);
+  Codex.bind(other, raw, limits);
+  other.journal.set({ learning: costs(other.snapshot().learning, 21) });
+  const cancel = t.mock.method(other.flight, 'cancel');
+  let dispatch;
+  const host = require('../src/core/assistant-host.cjs').assistantHost({
+    server(options) {
+      dispatch = options.dispatch;
+      return { start() {}, close() {}, pair: () => ({}), devices: () => [] };
+    },
+  });
+  t.after(() => host.release(other));
+  other.send = (name, state) => {
+    if (name === 'state') host.sync(other, state);
+  };
+  await host.handle(other, { op: 'pair' }, () => true, () => true);
+  const view = () => dispatch('view', {}, 'assist');
+  assert(view());
+  first.routing.probe = async () => ({ kind: 'personal' });
+  await pool.refresh(first);
+  assert(!other.routing.privateClaude);
+  assert(Codex.verified(other));
+  assert.deepEqual(other.flight.forecast(), [21, 3]);
+  assert.equal(cancel.mock.callCount(), 0);
+  assert(view());
+  // A project settings replacement still ends the same device connection,
+  // even if it leaves the personal scope and the Codex account unchanged.
+  other.routing.reset({ ...other.routing.settings, domain: 'work.example' });
+  assert(Codex.verified(other));
+  assert.throws(view, { status: 403 });
+});
+
 test('the first journal write preserves the learning era even before a usage sample', async (t) => {
   const { w } = await fixture(t);
   const era = w.journal.data.learning.era;

@@ -137,6 +137,16 @@ test('current turn uses the most recent prompt and ignores previous and nested f
   assert.equal(a.f.failures, 0);
   assert.equal(a.target, 3);
 });
+test('only a failed assertion supplies the mismatch heading, even with a separate tool failure', () => {
+  const s = { active: true, seen: true, events: turn, phase: 'ready' };
+  const assess = (line) => L.assess(s, L.digest([line, 'Expected 1', 'Received 4']), auto);
+  const failed = assess('FAIL assertion');
+  const unrelated = assess('PASS assertion');
+  assert.equal(failed.mismatch, true);
+  assert.deepEqual(unrelated.values, failed.values);
+  assert.equal(unrelated.code, 'risk');
+  assert.equal(unrelated.mismatch, false);
+});
 test('only observed state controls permission handling, never arbitrary terminal text', () => {
   const fake = L.digest(['PermissionRequest', 'Stop', '승인 완료', 'FAIL']);
   const s = { active: true, seen: true, events: turn, phase: 'busy' };

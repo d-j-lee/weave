@@ -265,7 +265,8 @@ const subscriptions = (() => {
     $('terminalProvider').textContent = name;
     $('term').setAttribute('aria-label', name + ' 터미널');
     $('cli').textContent = codex ? account() : info.version || 'CLI 미연결';
-    $('demoSubmit').disabled = codex && (state.phase !== 'ready' || !routingUI.direct());
+    $('demoSubmit').disabled =
+      codex && (state.inputBlocked || state.phase !== 'ready' || !routingUI.direct());
     $('demoSubmit').title = codex ? 'Codex에 보내기' : '예시 명령 실행';
     $('demoInput').placeholder = codex
       ? 'Codex에 요청  ·  Enter 전송  /  Shift+Enter 줄바꿈'

@@ -160,6 +160,9 @@
 #directorLevelName {
   font-size: 13px;
   font-weight: 650;
+  color: var(--ink);
+}
+#directorStatus[data-active='true'] {
   color: var(--brand);
 }
 #directorPreview {
@@ -801,6 +804,7 @@
 #directorTerms {
   flex: 1 1 180px;
   margin-bottom: 0;
+  text-wrap: balance;
 }
 #directorControls #directorResolve {
   padding: 4px 8px;

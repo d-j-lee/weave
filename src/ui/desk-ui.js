@@ -34,6 +34,7 @@ const deskUI = (() => {
     root.dataset.density = pref('density') === 'read' ? 'read' : 'standard';
     root.dataset.motion = pref('motion') === 'reduce' ? 'reduce' : 'auto';
     on('inbox', inbox);
+    on('allIssues', () => inbox(true));
     on('teamPulse', () => studio.go('board'));
     on('pinList', openPins);
     on('display', display);
@@ -252,27 +253,31 @@ const deskUI = (() => {
     // are suspended. Keep decisions current without reusing an old excerpt.
     if (workspace.hidden && state) entries = D.queue(state, latestRun);
     const trigger = $('inbox');
-    const otherRisk = allRows.some(
-      (r) => r.level === 'risk' && projects.some((p) => !p.here && p.id === r.projectId)
-    );
-    const key = [entries.length, entries[0]?.level, allRows.length, otherRisk].join('|');
+    const global = $('allIssues');
+    const approvals = allRows.filter((r) => r.id === 'approval').length;
+    const multi = projects.length > 1;
+    const total = allRows.length;
+    const key = [entries.length, entries[0]?.level, total, approvals, multi, allRows[0]?.level].join('|');
     if (trigger.dataset.key !== key) {
       trigger.dataset.key = key;
+      const here = entries.length;
       trigger.dataset.level = entries[0]?.level || allRows[0]?.level || '';
-      trigger.classList.toggle('peerRisk', otherRisk);
-      putText(trigger.querySelector('b'), entries.length || allRows.length);
-      putText(
-        trigger.querySelector('span'),
-        !entries.length && allRows.length ? '전체 확인' : '확인할 일'
-      );
-      trigger.title =
-        '현재 프로젝트 ' +
-        entries.length +
-        '건 · 전체 프로젝트 주요 상태 ' +
-        allRows.length +
-        '건 (Alt+7)';
-      trigger.setAttribute('aria-label', '확인할 일 · ' + trigger.title);
-      show(trigger, !!(entries.length || allRows.length));
+      putText(trigger.querySelector('b'), here || total);
+      putText(trigger.querySelector('span'), !here ? '전체 확인' : multi ? '현재 확인' : '확인할 일');
+      trigger.title = (here ? '현재 프로젝트 확인할 일 ' + here : '전체 프로젝트 주요 상태 ' + total) + '건';
+      trigger.setAttribute('aria-label', trigger.title);
+      show(trigger, !!here || (!multi && !!total));
+
+      // The local queue includes terminal observations. The cross-project
+      // queue contains only host signals and must never expose an excerpt.
+      const title = '전체 프로젝트 주요 상태 ' + total + '건';
+      const urgent = approvals ? '권한 확인 ' + approvals + '건' : '';
+      putText(global.querySelector('span'), approvals ? '권한 ' + approvals : '전체 확인');
+      putText($('workBadge'), approvals ? '전체 ' + total : total);
+      global.dataset.level = allRows[0]?.level || '';
+      global.title = [title, urgent, 'Alt+7'].filter(Boolean).join(' · ');
+      global.setAttribute('aria-label', [title, urgent].filter(Boolean).join(' · '));
+      show(global, multi && !!total);
     }
     if ($('inboxRows') && $('dialog').open) renderInbox($('inboxRows'));
   }
@@ -457,6 +462,7 @@ const deskUI = (() => {
     groups = () => [];
     pulseKey = '';
     show($('inbox'), false);
+    show($('allIssues'), false);
     show($('teamPulse'), false);
     delete $('inbox').dataset.key;
     pinCount();

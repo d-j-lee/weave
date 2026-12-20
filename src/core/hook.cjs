@@ -84,6 +84,7 @@ function config(node, dir, monitor = false) {
 }
 // A short-lived mailbox lets Stop return only the instruction approved by the host.
 async function record(dir, stream, mode) {
+  const started = Date.now();
   let bytes = 0,
     parts = [];
   for await (const part of stream) {
@@ -93,12 +94,11 @@ async function record(dir, stream, mode) {
   if (bytes > 4 * 1024 * 1024) return;
   const raw = JSON.parse(Buffer.concat(parts).toString('utf8'));
   const relay = mode === 'observe' && fs.existsSync(path.join(dir, 'relay.active'));
-  const observedAt = Date.now();
   if (relay && raw?.hook_event_name === 'Stop') await new Promise((r) => setTimeout(r, 350));
   const now = Date.now();
   const e = mode === 'meter' ? { kind: 'Meter' } : minimize(raw);
   if (!e) return;
-  if (relay && e.kind !== 'Meter') e.observedAt = observedAt;
+  if (mode === 'observe') e.observedAt = started;
   if (mode === 'meter') {
     const R = require('./runway.js'),
       clean = R.normalize(raw?.rate_limits, now);

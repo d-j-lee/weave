@@ -196,6 +196,8 @@ with sync_playwright() as pw:
     assert not js("state.active || state.session || state.director.armed")
     assert js("state.director.history.some(h => h.actor === 'pilot')")
     expect(loc("#directorStart")).to_be_enabled()
+    # Keep the timed fixture from finishing between the enabled check and the manual step.
+    page.clock.pause_at(js("new Date(Date.now() + 5000).toISOString()"))
     authorize("Start")
     page.wait_for_function("() => state.active && !!state.session")
     expect(loc("#directorStart")).not_to_be_visible()
@@ -204,8 +206,11 @@ with sync_playwright() as pw:
     # A one-off start waits for the real turn boundary before another delegation.
     expect(loc("#directorStep")).to_be_enabled()
     click("#directorStep")
+    page.clock.resume()
     page.wait_for_function("() => !state.preview.running && state.phase === 'ready'")
     assert js("state.events.some(e => e.kind === 'Stop') && !state.director.armed")
+    page.select_option("#directorLimit", "1")
+    expect(loc("#directorTerms")).to_contain_text("브리핑 1회로 종료")
     page.select_option("#directorLimit", "2")
     authorize("Arm")
     assert js("state.director.armed && state.director.left === 1")
@@ -245,6 +250,7 @@ with sync_playwright() as pw:
     assert not js("state.active || state.director.armed")
     # A single call covers the briefing only, leaving no grant to open a session.
     page.select_option("#directorLimit", "1")
+    expect(loc("#directorTerms")).to_contain_text("승인 시 브리핑만")
     authorize("Arm")
     assert not js("state.active || state.director.armed || state.director.left")
     page.select_option("#directorLimit", "5")
@@ -254,6 +260,7 @@ with sync_playwright() as pw:
     authorize("Arm", hold_turn=True)
     assert js("state.active && state.director.armed && state.director.left === 3")
     assert js("state.flight.armed && state.preview.running && state.phase === 'busy'")
+    expect(loc("#autopilot .flightHead")).to_contain_text("프로젝트 위임")
     assert js("state.policy.charges.map(c => c.kind)") == ["coach", "coach", "coach", "turn"]
     assert js("state.events.filter(e => e.kind === 'SessionStart').length") == 1
     click("#close")

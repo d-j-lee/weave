@@ -63,6 +63,7 @@ function project(t, meters) {
       const { id, method, params } = JSON.parse(chunk);
       const reply = (result) =>
         queueMicrotask(() => {
+          if (method === 'account/read') x.beforeAccount?.();
           send({ id, result });
           if (method === 'account/read') x.afterAccount?.();
         });
@@ -72,6 +73,7 @@ function project(t, meters) {
         case 'initialized':
           return;
         case 'config/read':
+          x.beforeConfig?.();
           return reply({
             config: {
               model_provider: 'openai',
@@ -326,7 +328,53 @@ for (const [method, update] of [
   );
 }
 
-for (const timing of ['afterAccount', 'onLimits']) {
+for (const timing of ['confirm', 'announce', 'beforeConfig']) {
+  test('a peer logout retires team consent before the first account read · ' + timing, async (t) => {
+    const meters = pools();
+    const source = project(t, meters);
+    const peer = project(t, meters);
+    await source.pause();
+    const logout = () => source.notify('account/updated', { reason: 'logout', authMode: null });
+    if (timing === 'beforeConfig') peer.beforeConfig = logout;
+    if (timing === 'announce') peer.onFlow = logout;
+    const pending = peer.batch.launch(
+      { team: true, checkpoint: true, goal: '확인', names, cap: 1 },
+      () => {
+        if (timing === 'confirm') logout();
+        return true;
+      }
+    );
+    if (timing === 'confirm') await assert.rejects(pending, /계정/);
+    else {
+      await pending;
+      await until(() => peer.claude || !peer.batch.active);
+      assert.equal(peer.batch.run.status, 'failed');
+      assert.match(peer.batch.run.error, /계정/);
+    }
+    assert.equal(peer.claude, undefined);
+    assert.equal(meters.claude.spent, 1);
+    assert.equal(meters.codex.spent, 0);
+    assert.equal(meters.codex.listeners.size + meters.claude.listeners.size, 0);
+  });
+}
+
+test('a logout on the initializing transport retires an existing peer approval', async (t) => {
+  const meters = pools();
+  const source = project(t, meters);
+  const peer = project(t, meters);
+  const waiting = await peer.pause();
+  source.beforeConfig = () => source.notify('account/updated', { reason: 'logout', authMode: null });
+  await source.batch.launch(
+    { team: true, checkpoint: true, goal: '확인', names, cap: 1 },
+    () => true
+  );
+  await until(() => source.claude || !source.batch.active);
+  assert.equal(source.claude, undefined);
+  assert.equal(waiting.awaiting, false);
+  assert.equal(meters.claude.spent, 1);
+  assert.equal(meters.codex.spent, 0);
+});
+for (const timing of ['beforeAccount', 'afterAccount', 'onLimits']) {
   test('login change before the first plan retires approval · ' + timing, async (t) => {
     const meters = pools();
     const x = project(t, meters);
@@ -342,6 +390,22 @@ for (const timing of ['afterAccount', 'onLimits']) {
     assert.equal(x.turns.length, 0);
     assert.equal(meters.codex.unverified, true);
     assert.equal(meters.claude.spent, 0);
+  });
+}
+
+for (const planType of ['pro', 'plus']) {
+  test('routing discovery before the first account reply must match the plan · ' + planType, async (t) => {
+    const x = project(t, pools());
+    x.beforeAccount = () =>
+      x.notify('account/updated', { reason: 'workspaceRoutingReady', authMode: 'chatgpt', planType });
+    if (planType === 'pro') {
+      await x.pause();
+    } else {
+      await x.batch.launch({ team: true, checkpoint: true, goal: '확인', names, cap: 1 }, () => true);
+      await until(() => x.claude || !x.batch.active);
+      assert.equal(x.batch.run.status, 'failed');
+      assert.equal(x.claude, undefined);
+    }
   });
 }
 

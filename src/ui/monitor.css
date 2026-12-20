@@ -1168,3 +1168,64 @@
   border-color: var(--brand);
   color: var(--brand-strong);
 }
+
+/* Keep the source next to the local assessment, above the evidence it opens. */
+#lensBrief .reportHeading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+#lensBrief .reportHeading h2 {
+  font-size: 16px;
+  margin: 0;
+}
+#lensBrief .reportHeading .traceLinks {
+  margin: 0 0 0 auto;
+}
+#lensBrief .reportHeading .source-link {
+  min-height: 26px;
+}
+#lensBrief .lens-report .reportHeading + p {
+  margin-top: 6px;
+  text-wrap: balance;
+}
+#lensBrief .value-chart {
+  margin: 8px 0 2px;
+  gap: 6px;
+}
+#lensBrief .compare-line .mono {
+  font-size: 14px;
+  line-height: 1.2;
+}
+#monitor #lensBrief .lens-advice {
+  margin-top: 0;
+}
+#lensBrief .criteriaBrief .criterionLink {
+  font-size: 13px;
+  min-height: 26px;
+}
+#lensBrief .criteriaBrief .criterionHold {
+  font-size: 12px;
+}
+#lensBrief .criteriaBrief + .learnSuggest {
+  margin-top: 8px;
+}
+@media (max-height: 880px) {
+  /* Normal readings still include both reset times in the session dialog. */
+  #monitor #autopilot[data-armed='false'][data-level='normal'] .quotaReset {
+    display: none;
+  }
+  #monitor #lensBrief .local-read .lens-report {
+    padding: 9px 12px;
+  }
+  #monitor #lensBrief .lens-advice {
+    padding-block: 12px 2px;
+  }
+  #lensBrief .choiceAction {
+    margin-top: 6px;
+  }
+  #monitor #lensBrief .criteriaBrief {
+    padding-block: 8px;
+  }
+}

@@ -226,6 +226,17 @@
   bottom: -21px;
   background: var(--surface);
   padding-block: 8px;
+  border-top: 1px solid var(--rule-color);
+}
+#flightScope {
+  flex: 1;
+  color: var(--sub);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
 }
 @media (max-height: 820px) {
   #autopilot {
@@ -407,6 +418,9 @@
   #dialog:has(#flightPanel) .actions {
     bottom: -14px;
     flex-wrap: wrap;
+  }
+  #flightScope {
+    flex-basis: 100%;
   }
   #flightPanel .flightRight {
     padding: 13px;

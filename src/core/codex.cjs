@@ -33,6 +33,7 @@ function verifyThread(r, cwd, id) {
   return t.id;
 }
 const authFailure = 'ChatGPT 계정이 변경되었습니다. 세션을 다시 연결하세요.';
+const accountHold = 'Codex 계정이 바뀌었습니다. 이 프로젝트에서 구독 확인을 다시 눌러 주세요.';
 const permissionTimeout = 120000;
 const labelId = (value) =>
   typeof value === 'string' &&
@@ -85,6 +86,7 @@ class CodexSession {
   constructor(w, probe = false) {
     this.w = w;
     this.probe = probe;
+    this.epoch = usage.accountEpoch(w.meters.codex);
     this.rpc = new CodexRPC(
       w.bin.codex,
       (m) => this.notify(m),
@@ -99,6 +101,9 @@ class CodexSession {
   }
   get busy() {
     return !!this.turn || this.sending;
+  }
+  get inputBlocked() {
+    return this.epoch !== usage.accountEpoch(this.w.meters.codex);
   }
   out(s) {
     if (this.live && !this.probe) this.w.send('data', clean(s));
@@ -119,6 +124,7 @@ class CodexSession {
     else w.routing?.assertDirect();
     check(
       this.live &&
+        !this.inputBlocked &&
         this.owner &&
         this.owner === w.flight.meter.owner &&
         w.account?.state === 'connected',
@@ -133,45 +139,48 @@ class CodexSession {
       return false;
     }
   }
-  async measure(record = true, current = () => true) {
+  async measure({ record = true, current = () => true, recheck = false } = {}) {
+    // Automatic reads, a pending approval and a new prompt must never double
+    // as consent to continue after another project observed a login change.
+    check(recheck || !this.inputBlocked, accountHold);
     this.readStarted = true;
+    const checkRead = usage.beginRead(this.w);
     let raw;
     try {
       raw = await this.rpc.request('account/read', { refreshToken: false });
     } catch (err) {
       if (this.live && current()) {
+        checkRead();
         this.w.account = null;
         this.w.flight.meter.unverified = true;
         this.w.flight.meter.notify();
       }
       throw err;
     }
-    check(this.live && current());
+    check(this.live);
+    checkRead(raw);
+    check(current());
     let data = null;
     const sampledAt = this.w.flight.clock();
-    if (usage.accountInfo(raw).state === 'connected') {
-      try {
-        data = await this.rpc.request('account/rateLimits/read', {}, usage.readTimeout);
-      } catch {}
-    }
-    check(this.live && current());
+    try {
+      data = await this.rpc.request('account/rateLimits/read', {}, usage.readTimeout);
+    } catch {}
+    check(this.live);
+    checkRead();
     if (!this.owner && this.routingPlan != null && this.routingPlan !== usage.accountInfo(raw).plan) {
-      this.w.account = { state: 'changed' };
-      this.w.flight.meter.unverified = true;
-      this.w.flight.meter.notify();
+      usage.invalidateAccount(this.w.flight.meter, this.w);
       throw Error(authFailure);
     }
-    if (!data && usage.accountInfo(raw).state === 'connected') {
-      const m = this.w.flight.meter;
-      m.unverified = true;
-      // A user-only read cannot attest the account/workspace pair.
-      this.w.account = null;
-      m.notify();
-      throw Error('Codex 구독 한도를 읽지 못했습니다. 연결과 CLI 버전을 확인한 후 다시 시도하세요.');
-    }
     const w = this.w;
-    const result = usage.update(w, raw, data, record ? this.id : null, w.flight.meter, sampledAt, this);
+    const result = usage.update(w, raw, data, {
+      session: record ? this.id : null,
+      observedAt: sampledAt,
+      source: this,
+      current,
+    });
+    checkRead();
     this.owner ??= w.flight.meter.owner;
+    if (recheck) this.epoch = usage.accountEpoch(w.meters.codex);
     if (accountOwner.bind(w, raw, data) && !w.flight.armed && !w.director?.active) {
       w.flight.restoreVerified();
       w.director = new (require('./director-runtime.cjs').Director)(w);
@@ -238,6 +247,7 @@ class CodexSession {
     const w = this.w,
       f = w.flight;
     w.routing?.assertDirect();
+    check(!this.inputBlocked, accountHold);
     const prompt = text(message, 32000);
     const current = () =>
       this.live && !w.closing && this.id === w.journal.data.session && (waking || w.isCurrent());
@@ -273,7 +283,7 @@ class CodexSession {
         // changed. Permission to cover the cost is scoped to this owner.
         check(current() && !this.interrupted, '세션 전환 또는 중단으로 요청을 보내지 않았습니다.');
         this.assertDirect();
-        const latest = await this.measure(false);
+        const latest = await this.measure({ record: false });
         check(!f.meter.limited && !latest.limited, 'Codex 사용 한도에 도달했습니다.');
       }
       check(current() && !this.interrupted, '세션 전환 또는 중단으로 요청을 보내지 않았습니다.');
@@ -366,7 +376,7 @@ class CodexSession {
         this.turn = null;
         w.phase = 'ready';
         const stopped = turn.status === 'interrupted' || t.interrupt;
-        this.event(stopped ? 'Interrupt' : 'StopFailure', { limited });
+        this.event(stopped ? 'Interrupt' : 'StopFailure', { limited: limited && !this.inputBlocked });
         this.out(
           '\n' +
             (limited
@@ -501,7 +511,7 @@ class CodexSession {
     // account. Never promote a delayed result to a replacement request.
     let allow = false;
     try {
-      const u = await this.measure(false, valid);
+      const u = await this.measure({ record: false, current: valid });
       allow =
         u.verified &&
         !u.limited &&
@@ -586,30 +596,25 @@ class CodexSession {
     if (id != null) return this.requestPermission(method, p, id);
     if (
       method === 'account/updated' &&
-      this.readStarted &&
-      p.reason === 'workspaceRoutingReady' &&
-      p.authMode === 'chatgpt'
+      usage.routingHint(f.meter, p, this, !this.readStarted)
     ) {
       // Same-owner routing discovery can finish while account/read is pending.
       // Verify its plan against the first full read before opening a thread.
       if (!this.owner && this.routingPlan == null) this.routingPlan = p.planType;
-      if (p.planType == null || p.planType === (this.owner ? w.account?.plan : this.routingPlan))
-        return;
+      if (this.owner || p.planType == null || p.planType === this.routingPlan) return;
     }
     if (
-      (method === 'account/updated' && this.readStarted) ||
-      (method === 'account/rateLimits/updated' &&
-        this.readStarted &&
-        ((this.owner && !usage.matchesPlan(p, w.account?.plan)) ||
-          !usage.matchesAccount(f.meter, p, this)))
+      method === 'account/updated' ||
+      (method === 'account/rateLimits/updated' && !usage.matchesAccount(f.meter, p, this))
     ) {
-      w.account = { state: 'changed' };
-      f.meter.unverified = true;
-      f.meter.notify();
+      usage.invalidateAccount(f.meter, w);
       this.rpc.close(authFailure);
       return;
     }
     if (method === 'account/rateLimits/updated' && this.readStarted) {
+      // A held stream may still report its old turn. It cannot debit the
+      // account a peer has since verified. Identity changes above still apply.
+      if (this.inputBlocked) return;
       if (usage.partial(f.meter, p, f.clock())) {
         this.finishPermission(this.permission);
         f.cancel('Codex 한도 신호 · 직접 확인하세요.');
@@ -643,7 +648,7 @@ class CodexSession {
       if (!p.willRetry) f.cancel('Codex 작업 오류');
       if (usage.limitError(p.error?.codexErrorInfo)) {
         t.limited = true;
-        f.meter.rateLimit(f.clock());
+        if (!this.inputBlocked) f.meter.rateLimit(f.clock());
         this.finishPermission(this.permission);
         f.cancel('Codex 구독 사용 제한 · 자동 진행을 중지했습니다.');
       }

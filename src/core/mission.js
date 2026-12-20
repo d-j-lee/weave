@@ -144,6 +144,8 @@
     if (!d?.decision) return null;
     const a = d.decision;
     const row = (kind, title, message, target) => ({ kind, title, message, target });
+    if (s.inputBlocked)
+      return row('alert', '계정 재확인', '입력을 보류했습니다. 세션에서 계정 안내를 확인하세요.', 'terminal');
     if (s.pendingPermission || s.phase === 'approval')
       return row('alert', '권한 확인', '요청한 작업과 대상 범위를 직접 확인하세요.', 'terminal');
     if (s.problem || s.phase === 'failed') return row('alert', '연결 점검', a.reason, 'terminal');

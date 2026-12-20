@@ -1387,7 +1387,8 @@ footer :is(#signalText, #cli, #signal) {
   background: var(--panel-bg);
 }
 
-#monitor.no-project .lens-index {
+body:has(#monitor.full-tool:not([hidden])) #toggleRail,
+#monitor:is(.no-project, .full-tool) .lens-index {
   display: none;
 }
 #monitor.no-project .lens-center {

@@ -366,7 +366,7 @@ class Workspace {
     this.update();
     return true;
   }
-  consume(kind, team) {
+  consume(kind, team, onDebit) {
     if (team !== undefined && (kind !== 'turn' || !['claude', 'codex'].includes(team))) return false;
     const b = O.budget(this.journal.data);
     if (kind !== 'turn' && !this.flight.willFit(kind === 'coach' ? 'coach' : 'review')) return false;
@@ -393,6 +393,8 @@ class Workspace {
       this.update();
       return false;
     }
+    // A renderer notification can fail after the journal commit.
+    onDebit?.();
     if (b.left === 1) {
       this.auto.set(false);
       this.coach.arm = null;

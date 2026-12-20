@@ -46,7 +46,10 @@
         impact: stage === 'starting' || stage === 'turn' ? 'high' : 'medium',
         auto: false,
         consensus: true,
-        evidence: ['중단 전 차감 기록 ' + used + '/' + limit + '회 · 실제 처리 여부는 미확인'],
+        evidence: [
+          '중단 전 차감 기록 ' + used + '/' + limit + '회 · 마지막 저장 기준',
+          '프로젝트 차감은 더 많을 수 있습니다. 실제 처리 여부는 미확인입니다.',
+        ],
       };
     }
     function bounded(s, max = 900) {
@@ -235,6 +238,7 @@
       // Keep the reading that qualified the request, even if the reservation
       // changes the meter. Only the grant count reflects this debit.
       debit(g, d) {
+        g.pendingTurnDebit = false;
         g.left--;
         if (d.trace?.grant) d.trace.grant.used = g.limit - g.left;
       }
@@ -389,6 +393,10 @@
         if (!this.active) return;
         const d = this.decision(this.facts());
         if (actor === 'pilot' && this.grant?.completed) d.effect = this.grant.completed;
+        if (this.grant?.pendingTurnDebit) {
+          this.debit(this.grant, d);
+          reason = '후속 1회 차감 · 전송 전 중단 · ' + reason;
+        }
         if (this.grant?.handbackCue) {
           const { handback, handbackCue, limit, left, followups = 0 } = this.grant;
           reason += ' · 자동 후속 ' + followups + '회 차감';

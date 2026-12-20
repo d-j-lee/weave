@@ -136,7 +136,18 @@ function hook(w, kind, fields = {}, instrumentation) {
 async function hookReply(w, kind, fields, round = 1) {
   const before = w.journal.data.policy.charges.length;
   const started = performance.now();
-  let closed;
+  let closed, debitStartMs, debitEndMs;
+  const consume = w.consume;
+  const own = Object.hasOwn(w, 'consume');
+  if (kind === 'Stop') {
+    w.consume = function (...args) {
+      const at = w.director.turn?.event?.at;
+      if (Number.isSafeInteger(at)) debitStartMs = w.flight.clock() - at;
+      const charged = consume.apply(this, args);
+      if (Number.isSafeInteger(at)) debitEndMs = w.flight.clock() - at;
+      return charged;
+    };
+  }
   try {
     const output = await hook(w, kind, fields);
     closed = performance.now();
@@ -154,6 +165,8 @@ async function hookReply(w, kind, fields, round = 1) {
       kind,
       round,
       spawnToCloseMs: Math.round((closed ?? performance.now()) - started),
+      debitStartMs,
+      debitEndMs,
       phase: w.phase,
       status: w.flight.status,
       lastKind: last?.kind ?? null,
@@ -162,6 +175,11 @@ async function hookReply(w, kind, fields, round = 1) {
       replies,
     };
     assert.fail('Expected JSON hook reply ' + JSON.stringify(diagnostic));
+  } finally {
+    if (kind === 'Stop') {
+      if (own) w.consume = consume;
+      else delete w.consume;
+    }
   }
 }
 test('resident workflow from cold project through real hook dispatch, bounded follow-up and handback', async (t) => {
@@ -796,6 +814,67 @@ test('handback · another Stop without a fresh prompt cannot acknowledge the rec
   assert.equal(Mission.handback(w.director.snapshot()), undefined);
   assert.equal(charges(), 2);
 });
+
+test('handback · a failed notification after a debit preserves the receipt', async (t) => {
+  const { w, begin, post, charges, reopen } = await outcomeFixture(t);
+  await begin(4);
+  post('PostToolUse', { tool: 'Read' });
+  clearInterval(w.interval);
+  const send = w.send;
+  let failed = false;
+  w.send = (...args) => {
+    if (!failed && charges() === 3) {
+      failed = true;
+      throw Error('notification');
+    }
+    send(...args);
+  };
+  post('Stop', { ticket: randomUUID(), at: w.flight.clock(), chain: false });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.ok(failed);
+  assert.equal(charges(), 3);
+  assert.ok(!w.director.active && !w.flight.armed);
+  assert.equal(w.flight.history.at(-1).left, 1);
+  reopen();
+  assert.deepEqual(Mission.handback(w.director.snapshot()), { used: 3, limit: 4 });
+});
+
+for (const age of [2099, 2100]) {
+  test('handback · keep the charged count across the follow-up deadline at ' + age, async (t) => {
+    const { w, begin, post, charges, reopen } = await outcomeFixture(t);
+    await begin(3);
+    post('PostToolUse', { tool: 'Read' });
+    clearInterval(w.interval);
+    const at = w.flight.clock();
+    const consume = w.consume.bind(w);
+    w.consume = (...args) => {
+      const charged = consume(...args);
+      w.flight.clock = () => at + age;
+      return charged;
+    };
+    const ticket = randomUUID();
+    const { answer } = require('../src/core/hook.cjs').mailbox(w.inbox, ticket);
+    post('Stop', { ticket, at, chain: false });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(charges(), 3);
+    assert.equal(w.flight.history.at(-1).left, 0);
+    assert.equal(fs.statSync(answer).size > 0, age < 2100);
+    if (age < 2100) {
+      assert.deepEqual(w.director.history[0].trace.grant, { used: 3, limit: 3 });
+      return;
+    }
+    assert.equal(w.flight.history.at(-1).reason, 'timing');
+    const checkReceipt = () => {
+      const d = w.director.snapshot();
+      assert.ok(d.needsReview && !d.armed && !w.flight.armed);
+      assert.match(d.note, /차감.*전송 전 중단.*기한/);
+      assert.deepEqual(Mission.handback(d), { used: 3, limit: 3 });
+    };
+    checkReceipt();
+    reopen();
+    checkReceipt();
+  });
+}
 
 test('handback · an error boundary permits an edit, then blocks the automatic failure probe', async (t) => {
   const { w, begin, post, stop, follow, charges, plan } = await outcomeFixture(t);

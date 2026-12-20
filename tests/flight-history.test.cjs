@@ -49,7 +49,8 @@ function setup(t, { used = 25, provider = 'claude', single = false } = {}) {
     validation: {},
     helpers: new Map(),
     update() {},
-    consume() {
+    consume(kind, team, onDebit) {
+      onDebit?.();
       return true;
     },
     start() {

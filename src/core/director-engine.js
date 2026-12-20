@@ -12,7 +12,7 @@
     text,
     hasCredential,
     abstain,
-    budget,
+    capacity,
     D,
     DirectorStore,
     advise,
@@ -86,6 +86,8 @@
         this.note = '';
         this.interruption = null;
         this.revision = randomInt(1, 2 ** 40);
+        // Revisions can only be compared within this live, account-bound director.
+        this.stream = this.revision;
         try {
           const saved = this.store.load();
           if (!saved && this.store.legacy)
@@ -99,7 +101,8 @@
             this.note = this.interruption
               ? '이전 위임을 해제했습니다. 자동으로 재실행하지 않습니다.'
               : saved.needsReview
-                ? saved.history[0]?.outcome || '마지막 판단을 확인하세요.'
+                ? saved.history.find((item) => item.actor === 'pilot')?.outcome ||
+                  '마지막 판단을 확인하세요.'
                 : '방향과 판단 기록을 복원했습니다. 자동 개입은 해제 상태입니다.';
             // A missing end marker has no known cause. Append one receipt on
             // reopening, then keep the notice until the operator responds.
@@ -217,6 +220,7 @@
           };
         return {
           ...this.policy,
+          stream: this.stream,
           revision: this.revision,
           armed: !!g,
           waiting: !!g?.waiting,
@@ -254,7 +258,7 @@
         reason,
         outcome,
         d = this.decision(this.facts()),
-        { goal = this.w.journal.data.goal, resolve = false, final = false } = {}
+        { goal = this.w.journal.data.goal, resolve = false, final = false, preserveReview = false } = {}
       ) {
         const item = {
           at: this.now,
@@ -270,9 +274,12 @@
         const history = [item, ...this.history].slice(0, 80);
         const revision = this.revision + 1;
         const g = this.grant;
-        const interruption = g || resolve ? null : this.interruption;
+        // A one-off briefing may be requested to investigate an interruption.
+        // Keep its debit in history without replacing the unresolved checkpoint.
+        const interruption = resolve ? null : this.interruption;
         const needsReview =
           !!interruption ||
+          (preserveReview && !!this.needsReview) ||
           (actor === 'pilot' &&
             !!(
               d.proposedGoal ||
@@ -287,7 +294,7 @@
             revision,
             ...(needsReview ? { needsReview } : {}),
             ...(interruption ? { interruption } : {}),
-            ...(g && !final
+            ...(g && !final && !interruption
               ? { inflight: { stage: g.stage, at: item.at, used: g.limit - g.left, limit: g.limit } }
               : {}),
           });
@@ -301,7 +308,7 @@
         this.interruption = interruption;
         this.history = history;
         this.revision = revision;
-        this.note = item.outcome;
+        if (!preserveReview || !needsReview) this.note = item.outcome;
         return true;
       }
       cancel(reason, actor = 'user') {
@@ -364,7 +371,7 @@
             .join('\n'),
           '목표와 방향을 갱신했습니다. 새로 위임하기 전까지 직접 판단합니다.',
           this.decision(D.withGoal(facts, goal)),
-          { goal, resolve: true }
+          { goal }
         );
         if (!ok) {
           this.policy = before;
@@ -406,6 +413,10 @@
           connect
             ? '현재 대화를 이어가거나 새 세션을 엽니다. 사용률 확인을 위한 보호 연결이며 작업 지시는 보내지 않습니다. 측정값이 없으면 직접 한 턴 진행하세요.'
             : [
+                arm &&
+                  this.interruption &&
+                  lastPhase[this.interruption.stage] +
+                    ' 새 위임을 승인하면 이전 중단 확인을 마칩니다. 먼저 변경 파일과 검증 기록을 대조하세요.',
                 '목표 · ' + (this.w.journal.data.goal || '초안 검토 전'),
                 '개입 · ' +
                   D.levels[this.policy.level] +
@@ -445,14 +456,14 @@
             check(!this.active && !this.pendingApproval && req.seq === s.seq, stale);
             const { choice, reason, impact, outcome } = D.reflection(req);
             check(!hasCredential(reason), '판단 이유에서 인증 정보를 제외하세요.');
-            check(
-              this.record('user', choice, reason, outcome, { ...d, impact }, { resolve: true }),
-              storage
-            );
+            // Recording a reason (including a deferral) is independent of
+            // acknowledging the last interrupted execution.
+            check(this.record('user', choice, reason, outcome, { ...d, impact }), storage);
           } else if (op === 'accept') {
             check(d.proposedGoal, stale);
             this.save({ ...this.policy, goal: d.proposedGoal }, true);
           } else if (op === 'dismiss' || op === 'defer') {
+            const acknowledge = op === 'defer' && !!this.interruption;
             if (op === 'dismiss') {
               check(d.proposedGoal, stale);
               this.dismissed = d.proposedGoal;
@@ -461,11 +472,13 @@
             check(
               this.record(
                 'user',
-                op === 'dismiss' ? '초안 제외' : '판단 보류',
-                d.reason,
-                '현재 목표를 유지하고 자동 개입을 멈췄습니다.',
+                op === 'dismiss' ? '초안 제외' : acknowledge ? '중단 확인' : '판단 보류',
+                acknowledge ? lastPhase[this.interruption.stage] : d.reason,
+                acknowledge
+                  ? '중단 기록을 확인했습니다. 이전 위임은 해제 상태입니다.'
+                  : '현재 목표를 유지하고 자동 개입을 멈췄습니다.',
                 d,
-                { resolve: true }
+                { resolve: acknowledge }
               ),
               storage
             );
@@ -505,7 +518,13 @@
             check(Number.isInteger(limit) && limit >= 1 && limit <= 10, '호출 상한은 1~10회입니다.');
             if (op === 'connect') check(!s.active, stale);
             if (op === 'start')
-              check(level === 4 && !s.active && ['start', 'resume'].includes(d.action), d.reason);
+              check(
+                !this.interruption &&
+                  level === 4 &&
+                  !s.active &&
+                  ['start', 'resume'].includes(d.action),
+                d.reason
+              );
             const authority = w.privateGrant(true);
             // Capture a value before presenting the dialog. The live batch
             // and even members of a snapshot can change while it is open.
@@ -528,7 +547,8 @@
                 '실행 승인 취소',
                 '요청 범위와 한도를 검토한 뒤 취소했습니다.',
                 '새 세션이나 요청을 시작하지 않았습니다.',
-                d
+                d,
+                { preserveReview: true }
               );
               return this.snapshot();
             }
@@ -546,8 +566,8 @@
                 '보호 세션 열기',
                 '사용률 측정과 이벤트 연결',
                 '작업 지시는 보내지 않았습니다.',
-                undefined,
-                { resolve: true }
+                this.decision(this.facts()),
+                { preserveReview: true }
               );
             } else {
               this.pendingApproval = null;
@@ -571,7 +591,8 @@
                   op === 'brief' ? 'AI 브리핑 요청' : op === 'start' ? '한 번 시작' : '위임 시작',
                   D.levels[level] + ' · 최대 ' + limit + '회',
                   op === 'arm' ? '진행 상황을 최대 60분 동안 확인합니다.' : '이번 요청만 승인했습니다.',
-                  d
+                  d,
+                  { resolve: op === 'arm' }
                 ),
                 storage
               );
@@ -609,6 +630,11 @@
           return false;
         }
       }
+      // A return from sleep may precede the next timer. Never run a cycle
+      // from focus or navigation alone.
+      expire() {
+        if (this.grant && this.now >= this.grant.until) this.cancel(expired, 'pilot');
+      }
       tick() {
         const g = this.grant;
         if (!g) return;
@@ -636,10 +662,11 @@
           const { level } = this.policy;
           const busy = s.active && s.phase === 'busy';
           const ready = s.flight.view;
+          const cap = capacity(s, { armed: true, until: g.until }, this.now);
           const canCheck =
             ready.level === 'normal' &&
             !ready.unverified &&
-            budget(s, this.now).left &&
+            cap.left &&
             w.flight.willFit('coach');
           if (s.problem || s.phase === 'approval' || s.phase === 'failed' || s.phase === 'ending')
             return this.cancel(this.decision(s).reason, 'pilot');
@@ -653,6 +680,11 @@
             (busy && (level < 3 || g.op === 'brief'))
           ) {
             if (g.op !== 'arm') throw Error('진행 중인 작업과 최신 한도, 안전 여유를 확인하세요.');
+            // The meter can age out with no PTY, journal write or new decision.
+            // Publish only a change in the wait, never a per-second countdown.
+            const wait = [ready.level, cap.left, cap.checkAt, cap.missing, cap.constrained].join('/');
+            changed = g.wait !== wait;
+            g.wait = wait;
             if (!g.waiting) {
               changed = true;
               g.waiting = true;

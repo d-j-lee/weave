@@ -3,6 +3,7 @@
 const deskUI = (() => {
   const D = WeaveDesk;
   const root = document.documentElement;
+  let cueEnabled = false;
   let entries = [],
     pins = [],
     groups = () => [],
@@ -110,6 +111,31 @@ const deskUI = (() => {
         '이 창의 보기 설정을 이 기기에 저장합니다. 터미널 크기를 바꾸면 화면 줄바꿈이 달라질 수 있습니다.'
       )
     );
+    // Unlike view settings this choice is shared by both windows and
+    // scoped to the current app process. The host owns the actual value.
+    const previous = cueEnabled;
+    const source = api;
+    const cue =
+      !example && state && api.attentionCue
+        ? option(
+            'Codex 권한 대기 알림',
+            [
+              ['off', '끄기'],
+              ['on', '작업 표시줄 강조'],
+            ],
+            previous ? 'on' : 'off'
+          )
+        : null;
+    if (cue) {
+      cue.id = 'taskbarCue';
+      set.append(
+        node(
+          'small',
+          'muted',
+          '다른 앱을 쓰는 동안 기한이 있는 개인 Codex 요청을 알립니다. 모든 프로젝트에 적용되며 Weave를 종료하면 꺼집니다.'
+        )
+      );
+    }
     modal(
       '보기 설정',
       [set],
@@ -118,19 +144,22 @@ const deskUI = (() => {
           density.value = 'standard';
           size.value = height.value = '0';
           motion.value = 'auto';
+          if (cue) cue.value = 'off';
           sample();
         }),
         button(
           '적용',
-          () => {
-            for (const [k, v] of Object.entries({ density, size, height, motion }))
-              pref(k, v.value);
+          async () => {
+            if (cue && (cue.value === 'on') !== previous) {
+              if (source !== api || !set.isConnected) return;
+              await source.attentionCue({ previous, enabled: cue.value === 'on' });
+              if (source !== api || !set.isConnected || !$('dialog').open) return;
+            }
+            for (const [k, v] of Object.entries({ density, size, height, motion })) pref(k, v.value);
             root.dataset.density = density.value;
             root.dataset.motion = motion.value;
             if (term) term.options.fontSize = font();
-            $('dockGrip').dispatchEvent(
-              new CustomEvent('preset', { detail: Number(height.value) })
-            );
+            $('dockGrip').dispatchEvent(new CustomEvent('preset', { detail: Number(height.value) }));
             dismiss();
             requestFit();
           },
@@ -158,16 +187,7 @@ const deskUI = (() => {
       return;
     }
     const p = D.progress(r);
-    const key = JSON.stringify([
-      r.id,
-      r.round,
-      r.status,
-      r.counts,
-      p,
-      r.verdict,
-      r.stale,
-      r.approveBy,
-    ]);
+    const key = JSON.stringify([r.id, r.round, r.status, r.counts, p, r.verdict, r.stale, r.approveBy]);
     if (pulseKey === key) return;
     pulseKey = key;
     const title = r.stale ? '원본 변경' : r.status === 'ready' ? verdictLabels[r.verdict] : p.text;
@@ -179,11 +199,7 @@ const deskUI = (() => {
       step.title = stage.label + ' · ' + stage.done + '/' + stage.total + ' 완료';
       steps.append(step);
     }
-    const count = node(
-      'span',
-      '',
-      'Claude ' + r.counts.claude + '회 · Codex ' + r.counts.codex + '회'
-    );
+    const count = node('span', '', 'Claude ' + r.counts.claude + '회 · Codex ' + r.counts.codex + '회');
     const footer = box('pulseCount', count);
     if (r.awaiting) {
       const t = node('b', 'deadline mono');
@@ -196,13 +212,7 @@ const deskUI = (() => {
         ? 'risk'
         : 'info';
     el.replaceChildren(
-      box(
-        'pulseTitle',
-        icon('route'),
-        node('span', '', '세션 협업 · v' + r.round),
-        tag,
-        icon('right')
-      ),
+      box('pulseTitle', icon('route'), node('span', '', '세션 협업 · v' + r.round), tag, icon('right')),
       steps,
       footer
     );
@@ -214,6 +224,7 @@ const deskUI = (() => {
     viewingAll = false,
     filterProject = '';
   function roster(list, name) {
+    cueEnabled = list.cueEnabled === true;
     projects = list.items.map((p) => ({
       id: p.id,
       name: name(p),
@@ -528,13 +539,7 @@ const deskUI = (() => {
           node(
             'summary',
             '',
-            p.label +
-              ' · ' +
-              p.when +
-              ' · ' +
-              p.length +
-              '줄' +
-              (p.truncated ? ' · 앞 4,000자' : '')
+            p.label + ' · ' + p.when + ' · ' + p.length + '줄' + (p.truncated ? ' · 앞 4,000자' : '')
           ),
           node('pre', 'mono', p.text)
         );

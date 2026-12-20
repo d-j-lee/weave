@@ -112,7 +112,14 @@ const sessionUI = (() => {
     const leave = async (action) => {
       if (!live()) return;
       $('dialog').close();
-      await action();
+      try {
+        await action();
+      } catch (error) {
+        // The host may reject an issue that expired while it was visible.
+        // Refresh its source before the next visit. Never retry the action.
+        if (owner === api) safe(workUI.fetchList)();
+        throw error;
+      }
     };
     // Reuse the desk's one-second timer. Never make the host rebroadcast
     // every second, and never infer permission from the countdown.

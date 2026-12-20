@@ -244,7 +244,8 @@ class Workspace {
         },
       },
       this.batch.run,
-      away
+      away,
+      f.clock?.()
     );
   }
   snapshot(includeDirector = true) {

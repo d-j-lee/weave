@@ -1849,6 +1849,48 @@ header #modes button:hover {
 .recapStats > div {
   padding: 8px 4px;
 }
+.recapDecisions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  padding: 10px 14px 14px;
+  overflow-wrap: anywhere;
+}
+.recapDecisions > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.recapDecisions button {
+  color: var(--brand);
+}
+.recapDecisions small {
+  color: var(--sub);
+}
+.recapDecisions p {
+  margin: 0;
+  font-size: 14px;
+  white-space: pre-wrap;
+}
+.recapDecisions details {
+  border-top: 1px solid var(--line);
+  margin-top: 6px;
+  padding-top: 8px;
+  font-size: 14px;
+}
+.recapDecisions summary {
+  color: var(--brand);
+  cursor: pointer;
+}
+.recapDecisions details div {
+  display: grid;
+  gap: 3px;
+  margin-top: 10px;
+}
 .recapNext {
   padding: 2px 14px;
   border-left: 3px solid var(--brand);

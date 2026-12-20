@@ -929,6 +929,23 @@ app.once('browser-window-created', (_, win) => {
         "document.querySelector('#returnInfo').hidden && document.querySelector('#returnStrip').hidden"
       );
       console.log('PASS bounded read cursor, concurrent arrival and explicit acknowledgement');
+      assert.equal((await js('desk.worklist()')).cueEnabled, false);
+      await click('#display');
+      await until("document.getElementById('taskbarCue')?.value==='off'");
+      await js("document.getElementById('taskbarCue').value='on'");
+      await click('#actions .primary');
+      await until("!document.getElementById('dialog').open");
+      assert.equal((await childJS('desk.worklist()')).cueEnabled, true);
+      await assert.rejects(js('desk.attentionCue({previous:false,enabled:false})'));
+      await assert.rejects(js('desk.attentionCue({previous:true,enabled:1})'));
+      await assert.rejects(childJS('desk.attentionCue({previous:true,enabled:false})'));
+      await click('#display');
+      await until("document.getElementById('taskbarCue')?.value==='on'");
+      await click('#actions button');
+      await click('#actions .primary');
+      await until("!document.getElementById('dialog').open");
+      assert.equal((await childJS('desk.worklist()')).cueEnabled, false);
+      console.log('PASS opt-in taskbar cue, shared settings, stale and hidden updates rejected');
       await js("desk.input('only A')");
       await childJS("desk.input('wrong B')");
       await js('desk.init()');

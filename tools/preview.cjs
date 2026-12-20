@@ -51,6 +51,7 @@ const map = {
   'sessions.js': 'src/ui/sessions.js',
   'work.js': 'src/ui/work.js',
   'worklist.js': 'src/core/worklist.js',
+  'return-window.js': 'src/core/return-window.js',
   'terminal.js': 'node_modules/@xterm/xterm/lib/xterm.js',
   'terminal.css': 'node_modules/@xterm/xterm/css/xterm.css',
   'fit.js': 'node_modules/@xterm/addon-fit/lib/addon-fit.js',

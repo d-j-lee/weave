@@ -88,7 +88,7 @@
     text,
     hasCredential: WeaveClearance.hasCredential,
     abstain: WeaveLens.abstain,
-    budget: WeaveChecks.budget,
+    capacity: WeaveMission.capacity,
     randomInt: () => crypto.getRandomValues(new Uint32Array(1))[0] + 1,
     DirectorStore: MemoryStore,
     async advise(w, request) {
@@ -418,6 +418,9 @@
           () => req.op === 'stop' || api.isCurrent?.() !== false
         );
         return { ...answer, persistent: false };
+      },
+      expire() {
+        director.expire();
       },
       stop(reason) {
         director.cancel(reason);

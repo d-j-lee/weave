@@ -22,9 +22,10 @@ Open **함께 열기** when at least two recent projects are available. Pick up 
 ## Find the decision that needs you
 
 1. Read the line under the goal. Open it for completed, current and remaining work. Select **작업 흐름** to search by turn and jump to the original output. A failure cue helps you find evidence. Only a recorded check can establish the result.
-2. Switch projects with **Alt+8**. A pending Codex approval shows its remaining time. Opening the project leaves the decision with you. **Alt+7** lists the other requests.
-3. Try **▶ 체험 → 예시 상황 → 중단 후 다시 열기 → 자동 개입 켜기 → 위임 시작**. The host disappears during a turn. On return, check the last saved stage and two debits. No grant or automatic retry survives. Compare the files and test results before approving further work.
-4. Use **내 판단 남기기** to record your choice, reason and expected impact. Search the last 80 decisions by actor or impact. A handoff can include a status summary. Your private rationale stays out of it.
+2. Switch projects with **Alt+8**. A pending Codex approval shows its remaining time. Opening the project leaves the decision with you. **Alt+7** lists the other requests. On Windows, **보기 설정 → Codex 권한 대기 알림 → 작업 표시줄 강조** lets the taskbar signal a live, time-limited personal Codex request while you work in another app. It resets on exit.
+3. Return to **복귀 요약** after a project or window switch. If a delegation expired without a new terminal event, the card still shows the decision and its reason. Reading it leaves permissions and interruption checkpoints intact. Open **한도 대기 중 만료 예상** to compare the next estimated call with the deadline.
+4. Try **▶ 체험 → 예시 상황 → 중단 후 다시 열기 → 자동 개입 켜기 → 위임 시작**. The host disappears during a turn. On return, check the last saved stage and two debits. No grant or automatic retry survives. Compare the files and test results before approving further work.
+5. Use **내 판단 남기기** to record your choice, reason and expected impact. Search the last 80 decisions by actor or impact. A handoff can include a status summary. Your private rationale stays out of it.
 
 [See the recovery screen](docs/media/recovery.png) · [Upgrade notes](docs/WINDOWS.md#recovery)
 

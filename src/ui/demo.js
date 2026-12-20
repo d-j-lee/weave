@@ -753,6 +753,7 @@ window.makeExample = (index = 0, fork, pool) => {
   };
   api.secondary = secondary;
   api.inspect = inspect;
+  api.expire = () => director.expire();
   api.director = async (req) => structuredClone(await director.command(req));
   api.seedDirector = (goal, direction) => director.seed(goal, direction);
   api.previewScenario = (value) => director.scenario(value);

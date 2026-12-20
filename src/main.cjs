@@ -7,6 +7,7 @@ const {
   WebContentsView,
   dialog,
   ipcMain,
+  powerMonitor,
   protocol,
   session,
 } = require('electron');
@@ -78,6 +79,7 @@ const assets = {
   '/sessions.js': ['ui/sessions.js', 'text/javascript'],
   '/work.js': ['ui/work.js', 'text/javascript'],
   '/worklist.js': ['core/worklist.js', 'text/javascript'],
+  '/return-window.js': ['core/return-window.js', 'text/javascript'],
   '/': ['ui/index.html', 'text/html'],
   '/lens.js': ['core/lens.js', 'text/javascript'],
   '/monitor.js': ['ui/monitor.js', 'text/javascript'],
@@ -110,6 +112,13 @@ const { randomUUID } = require('node:crypto');
 const work = require('./core/worklist.js');
 const { locate, inherit, suspend } = require('./core/projects.cjs');
 const slots = new Map();
+const attentionCue = require('./core/attention-cue.cjs').createAttentionCue();
+let cueEnabled = false;
+const visits = require('./core/presence.cjs').presence((slot, data) => {
+  if (quitting) return;
+  send(slot, 'arrival', data);
+  schedule();
+});
 const prefs = () => ({
   preload: path.join(__dirname, 'preload.cjs'),
   contextIsolation: true,
@@ -135,14 +144,23 @@ function roster(slot, items = entries()) {
         .filter((s) => s !== slot && s.lineage === slot.lineage)
         .map((s) => s.id)
     : [];
-  return { self: slot.id, items, related, root: root.id, detached: companion?.id || null };
+  return { self: slot.id, items, related, root: root.id, detached: companion?.id || null, cueEnabled };
 }
 function broadcast() {
   clearTimeout(rosterTimer);
   rosterTimer = null;
   if (quitting) return;
   const items = entries();
-  const key = JSON.stringify([items, root.id, companion?.id]);
+  attentionCue.update({
+    enabled: cueEnabled,
+    windows: [win, companion?.window],
+    requests: cueEnabled
+      ? projects()
+          .filter((s) => !s.recovering)
+          .map((s) => ({ ws: s.ws, window: owner(s) }))
+      : [],
+  });
+  const key = JSON.stringify([items, root.id, companion?.id, cueEnabled]);
   for (const s of projects()) {
     if (s.lastRoster === key) continue;
     s.lastRoster = key;
@@ -241,12 +259,7 @@ function separate(s) {
       }
       dock(s, !quitting);
     });
-    side.on('focus', () => {
-      if (companion === s && !s.closed && !quitting && !s.wc.isDestroyed()) {
-        s.wc.focus();
-        refreshChecks(s);
-      }
-    });
+    visits.watch(side, () => (companion?.window === side ? companion : null), refreshChecks);
     fit();
     side.show();
     activate(s);
@@ -261,8 +274,7 @@ function activate(s, target) {
   const prev = front;
   if (prev !== s && s !== companion) {
     if (prev) {
-      const data = prev.ws?.journal.data;
-      if (data) prev.away = Math.max(prev.unseen ?? data.seq, data.read);
+      visits.leave(prev);
       prev.reader.hide();
       if (prev.view) win.contentView.removeChildView(prev.view);
     }
@@ -271,11 +283,9 @@ function activate(s, target) {
     fitFront();
   }
   present(s);
-  const since = s.away;
-  if (s.ws && since < s.ws.journal.data.seq) s.unseen = since;
-  s.away = undefined;
+  const arrival = visits.select(owner(s), s, target);
   broadcast();
-  send(s, 'arrival', { since, target });
+  if (arrival) send(s, 'arrival', arrival);
 }
 function detach(s, crashed = false) {
   if (companion && (companion === s || (front === s && projects().length === 2))) {
@@ -339,6 +349,7 @@ function rendererLost(slot) {
   const previous = incidents.get(wc);
   incidents.set(wc, performance.now());
   slot.recovering = true;
+  visits.leave(slot);
   slot.lastRoster = null;
   slot.channel.close();
   try {
@@ -551,9 +562,9 @@ async function open(slot, pilot, saved, fork, group) {
     if (dest !== slot) {
       await dest.wc.loadURL(origin);
       check(!quitting && !dest.closed);
-      if (group) dest.away = dest.ws.journal.data.read;
+      if (group) visits.leave(dest);
       else activate(dest);
-    }
+    } else visits.sync(dest);
     if (dest.ws.journal.recovered) {
       dest.restoredJournal = true;
       if (!group)
@@ -594,12 +605,26 @@ async function handle(slot, key, arg) {
     '현재 프로젝트에서 다시 요청하세요.'
   );
   if (key === 'worklist') return roster(slot);
+  if (key === 'attentionCue') {
+    check(
+      ws &&
+        !slot.recovering &&
+        typeof arg?.enabled === 'boolean' &&
+        arg.previous === cueEnabled &&
+        Object.keys(arg).length === 2,
+      '보기 설정이 바뀌었습니다. 다시 열어 확인하세요.'
+    );
+    cueEnabled = arg.enabled;
+    broadcast();
+    return cueEnabled;
+  }
   if (key === 'viewReady') {
     check(slot.recovering && slot.incident && arg === slot.incident, '이미 열린 작업실입니다.');
     slot.recovering = false;
     slot.incident = null;
     ws?.batch.engine.emit();
     ws?.update();
+    visits.sync(slot);
     broadcast();
     return true;
   }
@@ -1397,8 +1422,7 @@ async function handle(slot, key, arg) {
         '확인 범위를 다시 선택하세요.'
       );
       ws.journal.set({ read: Math.max(read || 0, through) });
-      if (through >= seq) slot.unseen = undefined;
-      else if (slot.unseen !== undefined) slot.unseen = Math.max(slot.unseen, through);
+      visits.read(slot);
       ws.update();
       break;
     }
@@ -1411,7 +1435,6 @@ async function handle(slot, key, arg) {
           '삭제'
         )
       ) {
-        slot.away = slot.unseen = undefined;
         ws.routing.busy = true;
         try {
           await ws.routing.forget();
@@ -1420,6 +1443,7 @@ async function handle(slot, key, arg) {
         }
         ws.meters.claude = profileMeters.get(ws.routing);
         ws.forgetProfiles();
+        slot.away = slot.unseen = undefined;
         ws.recovery.remove();
         ws.validation.reset();
         ws.coach.end();
@@ -1431,6 +1455,7 @@ async function handle(slot, key, arg) {
         ws.problem = '';
         ws.seen = false;
         ws.update();
+        visits.sync(slot);
         await recents
           .forget(ws.cwd)
           .catch(() =>
@@ -1506,7 +1531,8 @@ app
     win.removeMenu();
     root = front = register(win.webContents);
     win.on('resize', fitFront);
-    win.on('focus', () => refreshChecks(front));
+    visits.watch(win, () => front, refreshChecks);
+    visits.monitor(powerMonitor);
     ipcMain.handle('weave', async (e, key, arg) => {
       try {
         const slot = local(e);
@@ -1560,6 +1586,7 @@ app
         return;
       }
       quitting = true;
+      attentionCue.dispose();
       clearTimeout(rosterTimer);
       if (companion) {
         const side = companion.window;

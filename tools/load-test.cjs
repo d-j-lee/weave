@@ -8,8 +8,9 @@ const fs = require('node:fs'),
 if (!process.versions.electron) {
   const tmp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'Weave 부하 ')));
   const flags = process.platform === 'linux' ? ['--ozone-platform=headless', '--disable-gpu'] : [];
+  let child;
   try {
-    const child = require('node:child_process').spawnSync(require('electron'), [...flags, __filename], {
+    child = require('node:child_process').spawnSync(require('electron'), [...flags, __filename], {
       stdio: 'inherit',
       timeout: 180000,
       env: { ...process.env, WEAVE_LOAD_ROOT: tmp },
@@ -17,6 +18,15 @@ if (!process.versions.electron) {
     if (child.error) throw child.error;
     assert.equal(child.status, 0, 'Electron failed');
     assert(fs.existsSync(path.join(tmp, 'passed')), 'App quit before all workspaces were checked');
+  } catch (error) {
+    let cause = 'spawn';
+    if (error.code === 'ETIMEDOUT') cause = 'timeout';
+    else if (child && !child.error) cause = child.status === 0 ? 'missing result' : 'exit';
+    console.error(
+      'LOAD',
+      JSON.stringify({ event: 'child-failure', cause, status: child?.status, signal: child?.signal })
+    );
+    process.exitCode = 1;
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5 });
   }
@@ -63,13 +73,17 @@ const until = async (fn) => {
     if (await fn()) return;
     await sleep(20);
   }
-  throw Error('timeout: ' + fn.toString());
+  throw Error('condition timeout');
 };
-function fail(e) {
-  console.error('Load failed', e);
-  app.exit(1);
-}
-dialog.showErrorBox = (title, t) => fail(t);
+const pings = [],
+  switches = [],
+  journalSaves = [];
+const { step, completed, fail, succeed } = require('./load-evidence.cjs').observeLoad(app, {
+  frames,
+  hosts,
+  samples: { journalSave: journalSaves, focusSwitch: switches, worklist: pings },
+});
+dialog.showErrorBox = () => fail('error box');
 dialog.showMessageBoxSync = (_, opts) => {
   assert(opts.message.includes('신뢰'));
   return 2;
@@ -102,8 +116,10 @@ const stats = (a) => {
 };
 async function run(win) {
   frames.push(win.webContents);
+  step('welcome');
   await until(() => runJs(0, "!document.querySelector('#welcome').hidden"));
   for (let i = 0; i < N; i++) {
+    step('open', { project: i });
     const dir = path.join(base, '프로젝트' + i);
     fs.mkdirSync(dir);
     dialog.showOpenDialogSync = () => [dir];
@@ -112,10 +128,12 @@ async function run(win) {
       await runJs(i - 1, 'desk.open()');
       frames.push(win.contentView.children[0].webContents);
     }
+    step('terminal', { project: i });
     await until(() => runJs(i, '!!term?.buffer?.active'));
     const id = await runJs(i, 'desk.worklist().then(x=>x.self)');
     ids.push(id);
     assert.equal(hosts[i].cwd, dir);
+    step('start', { project: i });
     const h = hosts[i];
     h.start({ observer: false, cols: 100, rows: 24 }, undefined, h.routing.pinClaude());
     await until(() => runJs(i, 'state.active'));
@@ -142,22 +160,22 @@ async function run(win) {
   }
   assert.equal(new Set(ids).size, N);
   let front = N - 1;
+  step('settle');
   await sleep(350);
   const initial = mem();
   let peak = initial;
   const timer = setInterval(() => (peak = Math.max(peak, mem())), 250);
   const tick = monitorEventLoopDelay({ resolution: 10 });
   tick.enable();
-  const pings = [],
-    switches = [],
-    afterSwitch = [],
+  const afterSwitch = [],
     betweenSwitches = [],
-    switchAndLookup = [],
-    journalSaves = [];
+    switchAndLookup = [];
   const start = performance.now();
   for (let pass = 0; pass < rounds; pass++) {
     const begin = performance.now();
     for (let b = 0; b < B; b++) {
+      const location = { pass, block: b, front };
+      step('feed', location);
       for (let j = 0; j < L; j++) {
         const num = String((pass * B + b) * L + j).padStart(6, '0');
         for (let i = 0; i < N; i++)
@@ -165,6 +183,7 @@ async function run(win) {
       }
       for (let i = 0; i < N; i++) {
         const h = hosts[i];
+        step('journal', { ...location, project: i });
         for (let k = 0; k < 3; k++) {
           const t = performance.now();
           h.record('Note', { message: 'NOTE_' + i + '#' + ((pass * B + b) * 3 + k) }, true);
@@ -175,14 +194,19 @@ async function run(win) {
       let switchedAt;
       if (b % 6 === 5) {
         const dest = (front + 1) % N;
+        location.switchIndex = switches.length;
+        const request = { ...location, dest };
+        step('switch', request);
         switchedAt = performance.now();
         await runJs(front, 'desk.switchWork({id:' + JSON.stringify(ids[dest]) + '})');
+        step('check-switch', request);
         front = dest;
         assertFront(win, front);
         assert.equal(await runJs(front, 'state.name'), '프로젝트' + front);
         switches.push(performance.now() - switchedAt);
       }
       if (b % 2 === 1) {
+        step('worklist', { ...location, front, lookupIndex: pings.length });
         const t = performance.now();
         const roster = await runJs(
           front,
@@ -205,6 +229,7 @@ async function run(win) {
             at: hosts[i].journal.data.events.at(-1).time,
           });
       }
+      step('yield', { ...location, front });
       await sleep(0);
     }
     const processed = performance.now();
@@ -212,8 +237,10 @@ async function run(win) {
     const notes = (pass + 1) * B * 3;
     const observed = [];
     for (let i = 0; i < N; i++) {
+      step('drain', { pass, project: i, front });
       await until(() => runJs(i, `traffic.seen>=${total} && state.seq>=${1 + notes}`));
       await runJs(i, 'new Promise(resolve=>term.write("",()=>resolve(true)))');
+      step('check-output', { pass, project: i, front });
       const sample = await runJs(
         i,
         `(()=>{
@@ -248,6 +275,7 @@ async function run(win) {
       );
       const host = hosts[i];
       assert.equal(host.pty.writes, 0, 'Switching views must not send terminal input');
+      step('check-journal', { pass, project: i, front });
       const primary = fs.readFileSync(host.journal.file);
       assert.ok(primary.equals(fs.readFileSync(host.journal.file + '.mirror')), 'Journal mirror differs');
       const reopened = new Journal(path.dirname(host.journal.file), host.cwd);
@@ -267,12 +295,15 @@ async function run(win) {
       assert.equal(host.journal.data.policy.charges.length, 0);
     }
     const finish = performance.now();
+    step('settle', { pass, front });
     await sleep(600);
+    step('round-result', { pass, front });
     console.log(
       'ROUND',
       JSON.stringify({
         pass,
         observed,
+        completed: completed(),
         elapsedMs: Math.round(finish - begin),
         drainAndCheckMs: Math.round(finish - processed),
         workingSetSumMiB: mem(),
@@ -282,6 +313,7 @@ async function run(win) {
   }
   clearInterval(timer);
   tick.disable();
+  step('result');
   assert.equal(afterSwitch.length, switches.length);
   assert.equal(afterSwitch.length + betweenSwitches.length, pings.length);
   console.log(
@@ -290,6 +322,7 @@ async function run(win) {
       lines: N * L * B * rounds,
       notes: N * 3 * B * rounds,
       durationMs: Math.round(performance.now() - start),
+      completed: completed(),
       workingSetSumMiB: { initial, peak, last: mem() },
       foregroundWorklistMs: stats(pings),
       focusSwitchMs: stats(switches),
@@ -303,7 +336,7 @@ async function run(win) {
   );
   fs.writeFileSync(path.join(base, 'passed'), 'ok');
   clearTimeout(untilTime);
-  app.exit(0);
+  succeed();
 }
 app.once('browser-window-created', (_, win) =>
   win.webContents.once('did-finish-load', () => run(win).catch(fail))

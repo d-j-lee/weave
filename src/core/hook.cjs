@@ -33,6 +33,13 @@ const TOOLS = [
   'WebFetch',
   'WebSearch',
 ];
+const replyWindow = 2950;
+// A permit is specific to this request, even if another grant becomes active
+// in the same terminal. Only the hook can promote it after writing stdout.
+function mailbox(dir, ticket) {
+  const file = path.join(dir, ticket);
+  return { answer: file + '.reply', permit: file + '.open', sent: file + '.sent' };
+}
 function minimize(input) {
   if (!input || !EVENTS.includes(input.hook_event_name)) return null;
   return {
@@ -86,10 +93,12 @@ async function record(dir, stream, mode) {
   if (bytes > 4 * 1024 * 1024) return;
   const raw = JSON.parse(Buffer.concat(parts).toString('utf8'));
   const relay = mode === 'observe' && fs.existsSync(path.join(dir, 'relay.active'));
+  const observedAt = Date.now();
   if (relay && raw?.hook_event_name === 'Stop') await new Promise((r) => setTimeout(r, 350));
   const now = Date.now();
   const e = mode === 'meter' ? { kind: 'Meter' } : minimize(raw);
   if (!e) return;
+  if (relay && e.kind !== 'Meter') e.observedAt = observedAt;
   if (mode === 'meter') {
     const R = require('./runway.js'),
       clean = R.normalize(raw?.rate_limits, now);
@@ -141,13 +150,23 @@ async function record(dir, stream, mode) {
   fs.writeFileSync(file + '.tmp', JSON.stringify(e), { flag: 'wx', mode: 0o600 });
   fs.renameSync(file + '.tmp', file + '.json');
   if (chat) {
-    const answer = path.join(dir, e.ticket + '.reply');
-    const end = now + 2950;
+    const { answer, permit, sent } = mailbox(dir, e.ticket);
+    const end = now + replyWindow;
+    let retries = 0;
     while (Date.now() < end) {
       await new Promise((r) => setTimeout(r, 35));
+      if (Date.now() >= end || !fs.existsSync(path.join(dir, 'relay.active'))) return;
       if (!fs.existsSync(answer)) continue;
-      const buf = fs.readFileSync(answer);
-      fs.unlinkSync(answer);
+      let buf;
+      try {
+        buf = fs.readFileSync(answer);
+        fs.unlinkSync(answer);
+      } catch (err) {
+        // A Windows sharing violation can be transient. Retry only the
+        // unclaimed file, never the instruction or its output.
+        if (['EPERM', 'EBUSY', 'EACCES'].includes(err.code) && retries++ < 3) continue;
+        return;
+      }
       if (buf.length && buf.length < 24576) {
         const { createDecipheriv, createHash } = require('node:crypto');
         const d = createDecipheriv(
@@ -158,11 +177,32 @@ async function record(dir, stream, mode) {
           buf.subarray(0, 12)
         );
         d.setAuthTag(buf.subarray(12, 28));
-        process.stdout.write(Buffer.concat([d.update(buf.subarray(28)), d.final()]));
+        const bytes = Buffer.concat([d.update(buf.subarray(28)), d.final()]);
+        const track = e.kind === 'Stop' || e.kind === 'UserPromptSubmit';
+        const until = track ? Number(fs.readFileSync(permit, 'utf8')) : end;
+        const at = Date.now();
+        if (
+          !Number.isSafeInteger(until) ||
+          at < now ||
+          at >= Math.min(end, until) ||
+          !fs.existsSync(path.join(dir, 'relay.active'))
+        )
+          return;
+        process.stdout.once('error', () => {});
+        await new Promise((resolve, reject) =>
+          process.stdout.write(bytes, (err) => (err ? reject(err) : resolve()))
+        );
+        if (track) {
+          const completed = Date.now();
+          if (completed < at || completed >= Math.min(end, until)) return;
+          // r+ cannot resurrect a permit withdrawn during stdout delivery.
+          fs.writeFileSync(permit, String(completed), { flag: 'r+' });
+          fs.renameSync(permit, sent);
+        }
       }
       break;
     }
   }
 }
 if (require.main === module) record(process.argv[2], process.stdin, process.argv[3]).catch(() => {});
-module.exports = { minimize, config, EVENTS, TOOLS, directorPrompt };
+module.exports = { minimize, config, EVENTS, TOOLS, directorPrompt, mailbox, replyWindow };

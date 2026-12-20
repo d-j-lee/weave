@@ -28,6 +28,9 @@ const continuityUI = (() => {
     progress: '현재 턴의 새 작업 근거를 기다립니다.',
   };
   const paused = (f) => ['cooldown', 'parking', 'parked', 'waking'].includes(f.status);
+  const peerHold = (view) => view.rows.some((r) => r.held);
+  const holdHint =
+    '협업 보호분이 남아 있으면 자동 복귀를 예약하지 않습니다. 협업 후 한도를 확인하세요.';
   const count = (h) =>
     h.total
       ? [h.normal && '일반 ' + h.normal + '회', h.short && '짧은 검증 1회'].filter(Boolean).join(' + ')
@@ -51,6 +54,8 @@ const continuityUI = (() => {
     };
   }
   function mini(f) {
+    if (f.confirming) return f.note;
+    if (f.status === 'cooldown' && peerHold(f.view)) return '협업 보호분 확인 중';
     if (paused(f)) return f.status === 'waking' ? '새 사용률 확인 중' : '복귀 예정 · ' + when(f.wakeAt);
     if (!f.armed && ['hold', 'saved', 'error'].includes(f.status)) return f.note;
     const opts = options(f, f.config);
@@ -60,6 +65,29 @@ const continuityUI = (() => {
     if (f.intent?.finish) return '마지막 승인 단계 · 종료 후 직접 확인하세요.';
     if (result.stop === 'progress') return stopText.progress;
     return f.armed ? stopText[result.stop] || f.note : '';
+  }
+
+  // A peer can release a hold before reset. Flight keeps the terminal open
+  // if any window still has a hold at Stop or at the end of the grace period.
+  function wakeHint(view, f, plan, now) {
+    const reduced = f.intent?.reduced;
+    const candidate = reduced ? view.normalAt : view.wake;
+    if (
+      !plan.wake ||
+      !(candidate > now) ||
+      (view.level !== 'wait' && !(reduced && view.level === 'short')) ||
+      view.unverified ||
+      view.rows.some((r) => r.status !== 'fresh')
+    )
+      return '';
+    if (f.armed && !f.wakesLeft) return '복귀 횟수를 모두 사용했습니다.';
+    if (peerHold(view)) return holdHint;
+    // A live session cannot acquire a new grant while already waiting.
+    if (!example && !f.armed) return '';
+    const until = f.armed ? f.until : now + plan.days * 86400000;
+    return candidate >= until
+      ? '초기화 전에 승인이 만료됩니다.'
+      : '자동 복귀 후보 · ' + when(candidate) + ' · 재확인 1회 필요';
   }
 
   // The two projections differ only in the learned per-project cost floor.
@@ -109,7 +137,8 @@ const continuityUI = (() => {
     );
     const facts = row('horizonDetails');
     let why = stopText[h.stop];
-    if (stage)
+    if (f.status === 'cooldown' && peerHold(view)) why = holdHint;
+    else if (stage)
       why =
         f.status === 'waking'
           ? '복귀 확인 응답과 새 한도를 대조한 뒤 후속 턴을 판단합니다.'
@@ -153,26 +182,9 @@ const continuityUI = (() => {
         )
       );
     }
-    const candidate = opts.reduced ? view.normalAt : view.wake;
-    if (
-      !stage &&
-      plan.wake &&
-      candidate &&
-      view.rows.every((r) => r.status === 'fresh') &&
-      !view.unverified &&
-      (h.stop === 'wait' || opts.reduced) &&
-      !opts.finish &&
-      !opts.blocked &&
-      h.stop !== 'limited'
-    ) {
-      const until = f.armed ? f.until : now + plan.days * 86400000;
-      const text =
-        f.armed && !f.wakesLeft
-          ? '복귀 횟수를 모두 사용했습니다.'
-          : candidate >= until
-            ? '초기화 전에 승인이 만료됩니다.'
-            : '복귀 후보 ' + when(candidate) + ' · 재확인 1회 필요';
-      facts.append(node('span', 'horizonCompare', text));
+    if (!stage && !opts.finish && !opts.blocked && (h.stop === 'wait' || opts.reduced)) {
+      const text = wakeHint(view, f, plan, now);
+      if (text) facts.append(node('span', 'horizonCompare', text));
     }
 
     box.dataset.normal = String(h.normal);
@@ -340,5 +352,5 @@ const continuityUI = (() => {
     );
     if (focused) buttons[selected].focus({ preventScroll: true });
   }
-  return { mini, forecast, history, exampleHistory };
+  return { mini, forecast, history, exampleHistory, wakeHint };
 })();

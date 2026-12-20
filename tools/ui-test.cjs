@@ -827,6 +827,8 @@ app.once('browser-window-created', (_, win) => {
       );
       assert.equal(await childJS("document.querySelector('.flightAdvice').dataset.level"), 'normal');
       await childJS("document.querySelector('#flightDirection').value='비공개 방향'");
+      await childJS("document.querySelector('#flightWake').click()");
+      const forecastText = () => childJS("document.querySelector('#flightHorizon').textContent");
       // An independent team holds the final Claude assessment. The open
       // forecast must honor both its amount and its higher safety floor.
       const { Meter, holdDelegation } = require('../src/core/meter.cjs');
@@ -867,13 +869,19 @@ app.once('browser-window-created', (_, win) => {
         assert.match(display, /협업 보호분 4%p/);
         assert.match(display, /현재 안전 여유 25%/);
         assert.match(display, /76%/);
+        signal(93);
+        await waitMeter('사용 93%');
+        const heldForecast = await forecastText();
+        assert.match(heldForecast, /협업 보호분/);
+        assert.doesNotMatch(heldForecast, /복귀 후보/);
       } finally {
         peerHold.release();
       }
-      await waitMeter('80%');
+      await waitMeter('5시간 잔여7%');
       assert.doesNotMatch(await meterText(), /협업 보호분/);
-      signal(93);
-      await waitMeter('사용 93%');
+      // Releasing a peer hold cannot restore the cancelled grant.
+      assert.doesNotMatch(await forecastText(), /복귀 후보|협업 보호분/);
+      assert(!flight.armed);
       assert.equal(await attr('normal'), '0');
       assert.equal(await attr('stop'), 'wait');
       assert.equal(

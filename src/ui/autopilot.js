@@ -348,21 +348,14 @@ const flightUI = (() => {
             remaining: plan.max,
             failed: +scenario.value === 6,
           });
+          const hint =
+            d.kind === 'wait' ? continuityUI.wakeHint(current.view, current, plan, demoNow) : '';
           modal(
             '오프라인 판단 결과',
             [
               node('h3', '', d.kind === 'hold' ? '보류' : names[d.kind]),
               node('p', 'flightOutput', d.text),
-              node(
-                'small',
-                '',
-                d.kind === 'wait' &&
-                  plan.wake &&
-                  current.view.wake &&
-                  current.view.wake - demoNow < plan.days * 86400000
-                  ? '자동 복귀 후보 · ' + when(current.view.wake) + ' · 초기화 후 사용률 대조'
-                  : '예시에서는 호출, 종료, 예약을 실행하지 않습니다.'
-              ),
+              node('small', '', hint || '예시에서는 호출, 종료, 예약을 실행하지 않습니다.'),
             ],
             [button('닫기', close)]
           );

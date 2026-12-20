@@ -358,6 +358,18 @@
         if (!preserveReview || !needsReview) this.note = item.outcome;
         return true;
       }
+      unconfirmed(owner, reason) {
+        if (!owner || this.grant !== owner) return;
+        // Keep the exact debit visible even after a late Stop or a restart.
+        // A missing callback cannot tell us whether Claude acted on the turn.
+        this.interruption ??= {
+          stage: owner.stage,
+          at: this.now,
+          used: owner.limit - owner.left,
+          limit: owner.limit,
+        };
+        this.cancel(reason, 'pilot');
+      }
       cancel(reason, actor = 'user') {
         this.pendingApproval = null;
         if (!this.active) return;

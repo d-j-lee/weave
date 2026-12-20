@@ -9,7 +9,7 @@ const workUI = (() => {
     activeDemo,
     lastHash = '';
   const close = () => $('dialog').close();
-  const go = (target) => {
+  const go = (target, signal) => {
     if (target === 'director') {
       const hint = WeaveMission.summary(state);
       return directorUI.open(['forecast', 'recovery'].includes(hint?.target) ? hint.target : undefined);
@@ -32,9 +32,18 @@ const workUI = (() => {
     }
     if (target === 'board') return boardMode(true);
     if (target === 'review') {
-      const h = state.helpers.findLast((h) => ['done', 'failed'].includes(h.status));
-      if (h) selected = h.id;
-      target = h ? 'worker' : 'log';
+      const event = W.unreadReview(state);
+      if (!event || (signal === 'reviewFailed' && event.kind !== 'ReviewFailed'))
+        return tell('확인할 일이 바뀌었습니다. 최신 목록에서 다시 선택하세요.');
+      const status = event.kind === 'ReviewFailed' ? 'failed' : 'done';
+      const h = state.helpers.find((h) => h.completedSeq === event.seq && h.status === status);
+      if (!h) {
+        boardMode(false);
+        tell('검토 결과가 남아 있지 않아 해당 기록을 엽니다.');
+        return revealEvent(event.seq);
+      }
+      selected = h.id;
+      target = 'worker';
     }
     boardMode(false);
     switchTab(target);
@@ -179,7 +188,7 @@ const workUI = (() => {
     if (presence) return;
     cancelJump();
     if (target && $('dialog').open) deferJump(target, signal);
-    else if (target) go(target);
+    else if (target) go(target, signal);
     else if (!$('dialog').open && !workspace.hidden && !main.hidden && tab === 'web')
       safe(() => api.reveal?.(bounds()))();
     if (!example && latestRun?.status === 'ready') safe(() => api.recheck(latestRun.id))();
@@ -1347,7 +1356,8 @@ const workUI = (() => {
       cancelJump();
       // The roster can trail the owner's state. Check the live signal too,
       // even if a replacement points at the very same tab.
-      if (state && matches(jump, W.entry(jump.project, state, latestRun))) go(jump.target);
+      if (state && matches(jump, W.entry(jump.project, state, latestRun)))
+        go(jump.target, jump.signal);
     }
     if (!$('dialog').open && state && !workspace.hidden && !main.hidden && tab === 'web')
       safe(() => api.reveal?.(bounds()))();

@@ -1,8 +1,8 @@
 // Build from structured facts only. Never redact, interpolate or serialize the private handoff.
 (function (root, build) {
-  if (typeof module === 'object') module.exports = build();
-  else root.WeaveShare = build();
-})(globalThis, function () {
+  if (typeof module === 'object') module.exports = build(require('./runway.js'));
+  else root.WeaveShare = build(root.WeaveRunway);
+})(globalThis, function (R) {
   'use strict';
   const count = (n, limit) => Number.isSafeInteger(n) && n >= 0 && n <= limit;
   const fraction = (m) => m.passed + '/' + m.total;
@@ -259,6 +259,12 @@
     if (d?.armed === true && !f?.armed) return t('프로젝트 위임 중', 'Project delegation active');
     if (f?.armed === false) return t('자동 진행 예약 없음', 'No automatic continuation scheduled');
     if (f?.armed !== true) return '';
+    if (f.confirming === true) return t('요청 출력 확인 중', 'Checking local request output');
+    const hold = R.cooldownHold(f);
+    if (hold === 'wakeHeld')
+      return t('복귀 보류 · 협업 보호분', 'Automatic return on hold for shared capacity');
+    if (hold === 'wakeChanged')
+      return t('복귀 보류 · 조건 변경', 'Automatic return on hold pending a usage check');
     if (['cooldown', 'parking', 'parked'].includes(f.status))
       return t('자동 복귀 대기', 'Waiting to resume automatically');
     if (f.status === 'waking') return t('복귀 확인 중', 'Checking whether work can resume');

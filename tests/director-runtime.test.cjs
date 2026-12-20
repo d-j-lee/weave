@@ -1156,6 +1156,24 @@ for (const first of [true, false]) {
     assert.ok(!plan().samples.some((s) => s.slot === slot));
   });
 
+  test('relay · the roster distinguishes pending ' + slot + ' output from execution', async (t) => {
+    const { w, answer, permit, sent, charges } = await pendingReply(t, first);
+    const pending = w.entry('one', 0);
+    assert.equal(pending.pilot.stage, 'confirming');
+    assert.deepEqual(pending.signals, ['confirming']);
+    assert.equal(pending.target, 'flight');
+    assert.doesNotMatch(JSON.stringify(pending), /receipt|permit|\.reply|intent|history/);
+    fs.unlinkSync(answer);
+    fs.writeFileSync(permit, String(w.flight.clock()));
+    fs.renameSync(permit, sent);
+    w.flight.tick();
+    assert.equal(w.flight.snapshot().confirming, false);
+    const received = w.entry('one', 0);
+    assert.equal(received.pilot.stage, 'running');
+    assert.ok(!received.signals?.includes('confirming'));
+    assert.equal(charges(), first ? 2 : 3);
+  });
+
   test('relay · missing ' + slot + ' output preserves the debit and the handback', async (t) => {
     const { w, answer, permit, sent, advance, charges, plan, reopen, cmd } = await pendingReply(
       t,

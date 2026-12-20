@@ -218,6 +218,23 @@ async function fixture(t, scope = 'personal') {
   return { w, count: () => count };
 }
 
+test('the roster can reopen a blocked resume without exposing its reason or session', async (t) => {
+  const { w } = await fixture(t);
+  for (const provider of ['claude', 'codex']) {
+    if (w.provider !== provider) w.selectProvider(provider);
+    const session = randomUUID();
+    w.journal.set({ session, goal: '테스트' });
+    const state = w.snapshot();
+    assert.ok(state.resumeBlocked);
+    const entry = w.entry('one', 0);
+    assert.ok(entry.signals?.includes('failed'));
+    assert.ok(!JSON.stringify(entry).includes(state.resumeBlocked));
+    assert.ok(!JSON.stringify(entry).includes(session));
+    w.journal.set({ session: null });
+    assert.ok(!w.entry('one', 0).signals?.includes('failed'));
+  }
+});
+
 test('unbound 0.24 records are preserved and cannot authorize a silent resume or fresh launch', async (t) => {
   const { w, count } = await fixture(t);
   const session = randomUUID();

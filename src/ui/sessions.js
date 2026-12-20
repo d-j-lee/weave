@@ -16,7 +16,10 @@ const sessionUI = (() => {
   const flights = {
     armed: '예약',
     active: '진행',
-    cooldown: '대기',
+    confirming: '요청 출력 확인 중',
+    cooldown: '대기 전환 중',
+    wakeHeld: '복귀 보류 · 협업 보호분',
+    wakeChanged: '복귀 보류 · 조건 변경',
     parking: '저장 중',
     parked: '한도 회복 대기',
     waking: '복귀 중',

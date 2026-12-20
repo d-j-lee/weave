@@ -183,4 +183,36 @@ with sync_playwright() as pw:
     assert js("clipboardWrites") == [text]
     assert requests == [url] and not errors, (requests, errors)
     print("PASS Korean and English snapshot parity, four tour actions and no unintended writes")
+
+    # B finishes before A. The newest result is A's failure, despite B starting later.
+    failed_seq = js("""() => {
+        const s = api.inspect();
+        for (const kind of ['ReviewStarted', 'ReviewStarted', 'ReviewDone', 'ReviewFailed'])
+            s.events.push({kind, seq: ++s.seq, time: Date.now()});
+        s.helpers = [
+            {id:'A', role:'review', name:'검토 A', time:1, status:'failed', completedSeq:s.seq, result:'A 오류'},
+            {id:'B', role:'test', name:'검토 B', time:2, status:'done', completedSeq:s.seq - 1, result:'B 완료'}
+        ];
+        api.inspect = () => structuredClone(s);
+        api.cb(api.inspect());
+        return s.seq;
+    }""")
+    click("#inbox")
+    click('#inboxRows [data-issue="reviewFailed"]')
+    expect(loc('#worker details[data-id="A"][open]')).to_be_focused()
+    expect(loc('#worker details[data-id="B"][open]')).to_have_count(0)
+    # A result can leave memory while its event is still in the journal.
+    js("""() => {
+        const s = api.inspect();
+        s.helpers.shift();
+        api.inspect = () => structuredClone(s);
+        api.cb(api.inspect());
+    }""")
+    click("#inbox")
+    click("#scopeAll")
+    click('#inboxRows [data-issue="reviewFailed"]')
+    expect(loc(f'#timeline [data-seq="{failed_seq}"]')).to_be_focused()
+    assert js("state.read") == snapshot[1]
+    assert requests == [url] and not errors, (requests, errors)
+    print("PASS exact failed review and fallback to its event after result eviction")
     browser.close()

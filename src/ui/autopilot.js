@@ -27,6 +27,8 @@ const flightUI = (() => {
     review: '독립 검토',
     delegate: '위임 한 단계',
   };
+  const statusLabel = (f, blockedWake) =>
+    blockedWake ? '복귀 보류' : f.confirming ? '요청 출력 확인 중' : labels[f.status];
   const when = (ms) =>
     new Date(ms).toLocaleString('ko-KR', {
       month: 'numeric',
@@ -136,6 +138,7 @@ const flightUI = (() => {
     const key = JSON.stringify([
       f.status,
       f.armed,
+      f.confirming,
       f.remaining,
       f.wakeAt,
       f.note,
@@ -146,13 +149,9 @@ const flightUI = (() => {
     if (key !== stamp) {
       stamp = key;
       const blockedWake = continuityUI.cooldownHold(f);
-      const stateText = blockedWake
-        ? '복귀 보류'
-        : f.armed
-          ? labels[f.status] + (f.wakeAt ? ' · ' + time(f.wakeAt) : ' · ' + f.remaining + '회')
-          : f.status !== 'off'
-            ? labels[f.status]
-            : '꺼짐';
+      let stateText = statusLabel(f, blockedWake);
+      if (f.armed && !blockedWake && !f.confirming)
+        stateText += f.wakeAt ? ' · ' + time(f.wakeAt) : ' · ' + f.remaining + '회';
       const head = row(
         'flightHead',
         icon('bolt'),
@@ -303,7 +302,7 @@ const flightUI = (() => {
       node(
         'p',
         'flightFoot',
-        '선택 시 한도 대기에 들어가면 턴 종료 8초 뒤 해당 터미널을 닫습니다. 앱을 열어 두면 복귀할 때마다 확인 요청 1건을 추가로 보냅니다. 새 사용률이 없으면 보류합니다.'
+        '선택 시 턴 종료 8초 뒤에도 한도와 대기 조건이 유지될 때만 터미널을 닫습니다. 앱을 열어 두면 복귀할 때마다 확인 요청 1건을 추가로 보냅니다. 새 사용률이 없으면 보류합니다.'
       )
     );
     if (example) leftSide.insertBefore(field('오프라인 상황 실험', scenario), leftSide.children[1]);
@@ -471,11 +470,7 @@ const flightUI = (() => {
       const action = stop && next.kind !== 'wait' ? 'hold' : next.kind;
       cue.dataset.level = action;
       cue.replaceChildren(
-        node(
-          'b',
-          '',
-          blockedWake ? '복귀 보류' : stop ? labels[current.status] : names[action] || '보류'
-        ),
+        node('b', '', stop ? statusLabel(current, blockedWake) : names[action] || '보류'),
         node(
           'p',
           '',
@@ -541,7 +536,7 @@ const flightUI = (() => {
       status.textContent = example
         ? '예시에서는 실제 권한과 완료 기준을 제외하고 한도 판단만 실험합니다.'
         : liveState.armed
-          ? liveState.note +
+          ? (blockedWake || liveState.note) +
             ' · ' +
             when(liveState.until) +
             '까지 · 진행 ' +
@@ -564,7 +559,7 @@ const flightUI = (() => {
             flex(),
             node('small', '', when(x.time))
           ),
-          node('p', '', x.goal + ' · ' + x.note),
+          node('p', '', x.goal + ' · ' + (x.status === 'cooldown' ? '대기 전환 시작' : x.note)),
           node(
             'small',
             '',

@@ -207,6 +207,25 @@
       ...(unverified ? { unverified: true } : {}),
     };
   }
+  // Only the quota gate during the grace period. The host checks the grant,
+  // account and live session separately before closing the terminal.
+  function cooldownHold(f, view = f?.view) {
+    if (f?.status !== 'cooldown') return '';
+    if (!Array.isArray(view?.rows) || !view.rows.length) return 'wakeChanged';
+    if (view.rows.some((r) => r?.held)) return 'wakeHeld';
+    const candidate = f.intent?.reduced ? view.normalAt : view.wake;
+    return view.unverified ||
+      view.level === 'limited' ||
+      !candidate ||
+      candidate !== f.wakeAt ||
+      view.rows.some((r) => r?.status !== 'fresh')
+      ? 'wakeChanged'
+      : '';
+  }
+  const cooldownHints = Object.freeze({
+    wakeHeld: '협업 보호분이 남아 있으면 자동 복귀를 예약하지 않습니다. 협업 후 한도를 확인하세요.',
+    wakeChanged: '기존 복귀 시각을 유지할 수 없습니다. 최신 사용률과 초기화 시각을 확인하세요.',
+  });
   const holds = {
     blocked: '사람의 판단이 필요합니다.',
     approval: '위임한 횟수를 모두 사용했습니다.',
@@ -375,6 +394,8 @@
     costs,
     normalize,
     project,
+    cooldownHold,
+    cooldownHints,
     decision,
     horizon,
     defaults,

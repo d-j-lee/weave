@@ -207,6 +207,52 @@ test('validation, quota and wake each lead to the current actionable step', () =
   s.flight = { enabled: false, view: { level: 'limited' } };
   assert.deepEqual(signals(s), []);
 });
+test('the cooldown reason replaces the scheduled wake without masking permission or risk', () => {
+  const f = {
+    enabled: true,
+    armed: true,
+    status: 'cooldown',
+    wakeAt: 1000,
+    note: 'PRIVATE',
+    view: { rows: [{ status: 'fresh' }], wake: 1000, normalAt: 2000, level: 'wait' },
+  };
+  const s = { ...base(), flight: f, director: { decision: {} } };
+  const held = () => {
+    const row = entry('id', s);
+    assert.equal(row.pulse.wakeAt, undefined);
+    const hint = M.summary(s);
+    assert.equal(hint.title, '복귀 보류');
+    assert.equal(hint.target, 'limits');
+    const [item] = queue([row]);
+    assert.equal(hint.message, item.detail);
+    assert.doesNotMatch(JSON.stringify([row, item, hint]), /PRIVATE/);
+    return item.id;
+  };
+  assert.deepEqual(signals(s), ['wake']);
+  assert.equal(entry('id', s).pulse.wakeAt, f.wakeAt);
+  f.intent = { reduced: true };
+  assert.equal(held(), 'wakeChanged');
+  f.wakeAt = f.view.normalAt;
+  assert.deepEqual(signals(s), ['wake']);
+  f.view.rows.push({ status: 'fresh', held: 1 });
+  assert.equal(held(), 'wakeHeld');
+  s.phase = 'approval';
+  s.checks = [{ status: 'failed' }];
+  assert.deepEqual(signals(s), ['approval', 'validation', 'wakeHeld']);
+  assert.equal(M.summary(s).target, 'terminal');
+  f.view.level = 'limited';
+  assert.deepEqual(signals(s), ['approval', 'quota', 'validation']);
+  f.status = 'active';
+  f.confirming = true;
+  assert.deepEqual(signals(s), ['approval', 'quota', 'validation', 'confirming']);
+  s.phase = 'busy';
+  f.view.level = 'normal';
+  assert.equal(M.summary(s).title, '요청 출력 확인 중');
+  assert.deepEqual(signals(s), ['validation', 'confirming']);
+  f.confirming = false;
+  assert.deepEqual(signals(s), ['validation']);
+});
+
 test('a full subscription cannot hide a 24-hour project cap that outlasts the current grant', () => {
   const now = Date.UTC(2026, 11, 20);
   const until = now + 3600000;

@@ -2,6 +2,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const D = require('../src/core/desk.js');
+const W = require('../src/core/worklist.js');
 const { Flow, estimate, propose } = require('../src/core/flow.js');
 
 const waiting = {
@@ -80,6 +81,106 @@ test('failed test stays separate from terminal analysis, obsolete reviews disapp
     D.queue({ ...base, policy: { strict: true } }, { ...run, stale: false })[0].title,
     /비교 검증/
   );
+});
+
+test('current project retains concurrent decisions and their owning destinations', () => {
+  const s = {
+    ...base,
+    read: 0,
+    events: [
+      { seq: 1, kind: 'PostToolUseFailure' },
+      { seq: 2, kind: 'ReviewFailed' },
+    ],
+    director: { needsReview: true, note: 'PRIVATE' },
+    coach: { result: { decision: 'human', draft: 'PRIVATE' } },
+    flight: { status: 'error', enabled: false },
+  };
+  const rows = D.queue(s, waiting);
+  const shared = W.queue([{ id: 'self', signals: W.signals(s, waiting) }]);
+  assert.deepEqual(
+    rows.map((e) => [e.signal, e.target]).sort(),
+    shared.map((e) => [e.id, e.target]).sort()
+  );
+  assert.equal(rows[0].id, 'assignment');
+  assert.doesNotMatch(JSON.stringify(rows), /PRIVATE/);
+  s.read = 2;
+  s.director.needsReview = false;
+  s.coach.result = null;
+  assert.deepEqual(ids(s), ['flightError', 'tool']);
+});
+
+test('one local failure clue leads to raw evidence without hiding a separate failed review', () => {
+  const s = {
+    ...base,
+    read: 0,
+    events: [
+      { seq: 1, kind: 'PostToolUseFailure' },
+      { seq: 2, kind: 'ReviewFailed' },
+    ],
+  };
+  const q = D.queue(s, null, risk);
+  assert.deepEqual(
+    q.map((e) => e.id),
+    ['terminal', 'reviewFailed']
+  );
+  assert.equal(q[0].target, 'evidence');
+  assert.equal(q[1].target, 'review');
+  assert.deepEqual(ids({ ...s, phase: 'approval' }, null, risk), [
+    'approval',
+    'tool',
+    'reviewFailed',
+  ]);
+});
+
+test('project waiting for a reading goes to the director, not a stale session reservation', () => {
+  const s = {
+    ...base,
+    director: { armed: true, waiting: true, left: 2, until: Date.now() + 60000 },
+    flight: { enabled: true, note: 'OLD', view: { level: 'wait', rows: [] } },
+  };
+  const q = D.queue(s);
+  assert.deepEqual(
+    q.map((e) => e.id),
+    ['directorMeter']
+  );
+  assert.equal(q[0].target, 'director');
+  assert.doesNotMatch(JSON.stringify(q), /OLD/);
+});
+
+test('the session row follows each public return decision and drops superseded guidance', () => {
+  const reading = { status: 'fresh', held: 4 };
+  const view = { level: 'wait', rows: [reading], wake: 2000 };
+  const flight = {
+    enabled: true,
+    armed: true,
+    status: 'cooldown',
+    wakeAt: 2000,
+    note: 'OLD',
+    view,
+  };
+  const state = { ...base, flight };
+  const check = (id) => {
+    const rows = D.queue(state);
+    assert.equal(rows.length, 1);
+    const [shared] = W.queue([{ id: 'self', signals: [id] }]);
+    assert.equal(rows[0].signal, id);
+    assert.equal(rows[0].title, shared.title);
+    assert.equal(rows[0].detail, shared.detail);
+    assert.equal(rows[0].target, 'flight');
+  };
+  check('wakeHeld');
+  reading.held = 0;
+  check('wake');
+  view.wake = 3000;
+  check('wakeChanged');
+  view.level = 'limited';
+  check('quota');
+  view.level = 'normal';
+  flight.status = 'active';
+  flight.confirming = true;
+  check('confirming');
+  flight.confirming = false;
+  assert.deepEqual(D.queue(state), []);
 });
 
 test('concurrent stages report individual completions and wait for both reviews', () => {

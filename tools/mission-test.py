@@ -29,6 +29,25 @@ with sync_playwright() as pw:
     def ledger():
         return js("[state.policy.charges.map(c=>c.kind), state.director.history.length, state.seq]")
 
+    def follow_decision(signal, target):
+        before = ledger()
+        tap("#inbox")
+        expect(loc("#scopeHere")).to_have_attribute("aria-pressed", "true")
+        rows = loc("#inboxRows .issue")
+        expect(rows).to_have_count(1)
+        expect(rows).to_have_attribute("data-issue", signal)
+        title = rows.locator("strong").inner_text()
+        tap("#scopeAll")
+        page.select_option("#queueProject", label=js("state.name"))
+        expect(rows).to_have_count(1)
+        expect(rows).to_have_attribute("data-issue", signal)
+        expect(rows.locator("strong")).to_have_text(title)
+        tap("#scopeHere")
+        rows.tap()
+        expect(loc(target)).to_be_visible()
+        assert ledger() == before
+        tap("#close")
+
     page.goto(url)
     loc("#lensStream .has-fail").first.wait_for()
     tap("#missionExpand")
@@ -66,6 +85,7 @@ with sync_playwright() as pw:
         fits(w)
     tap("#close")
     expect(loc("#missionLabel")).to_have_text("한도 대기")
+    follow_decision("directorExpiry", "#directorWindows")
     tap("#missionAction")
     expect(loc("#directorQuota")).to_have_attribute("open", "")
     assert ledger() == hold
@@ -92,6 +112,7 @@ with sync_playwright() as pw:
         fits(w)
     tap("#close")
     expect(loc("#missionLabel")).to_contain_text("중단")
+    follow_decision("director", "#directorRecovery")
     tap("#missionAction")
     expect(loc("#directorRecovery")).to_be_visible()
     assert ledger() == last

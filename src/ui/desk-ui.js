@@ -248,6 +248,9 @@ const deskUI = (() => {
     teamPulse(latestRun);
   }
   function refreshInbox() {
+    // The board can be open while monitor updates (and its terminal clues)
+    // are suspended. Keep decisions current without reusing an old excerpt.
+    if (workspace.hidden && state) entries = D.queue(state, latestRun);
     const trigger = $('inbox');
     const otherRisk = allRows.some(
       (r) => r.level === 'risk' && projects.some((p) => !p.here && p.id === r.projectId)
@@ -315,6 +318,7 @@ const deskUI = (() => {
     );
     const focused = document.activeElement?.dataset.item;
     const scroll = list.scrollTop;
+    const here = projects.find((p) => p.here);
     list.replaceChildren();
     for (const [i, e] of rows.entries()) {
       const p = e.projectId && projects.find((p) => p.id === e.projectId);
@@ -322,27 +326,28 @@ const deskUI = (() => {
         '',
         async () => {
           if (!row.isConnected || !list.contains(row)) return;
-          if (p) {
+          if (!p && !entries.some((x) => JSON.stringify(x) === JSON.stringify(e))) return;
+          if (p || (e.signal && e.target !== 'evidence')) {
             // Dispatch a navigation request only. The host derives the target
             // again, so an expired issue can never redirect to a different one.
+            const owner = p || here;
+            if (!owner) return workUI.fetchList();
             dismiss();
             try {
-              await api.switchWork({ id: p.id, signal: e.id });
+              await api.switchWork({ id: owner.id, signal: p ? e.id : e.signal });
             } catch (error) {
               tell(error.message);
               await workUI.fetchList();
             }
             return;
           }
-          if (!entries.some((x) => JSON.stringify(x) === JSON.stringify(e))) return;
           dismiss();
-          if (e.target === 'flight') return flightUI.open();
           studio.go(e.target, source);
         },
         'issue'
       );
       row.dataset.issue = e.id;
-      row.dataset.item = (p?.id || 'local') + '/' + e.id;
+      row.dataset.item = (p?.id || 'local') + '/' + (e.signal || e.id);
       row.dataset.level = e.level;
       const origin = p
         ? [
@@ -353,7 +358,9 @@ const deskUI = (() => {
           ]
             .filter(Boolean)
             .join(' · ')
-        : e.origin;
+        : e.id === 'approval' && here?.deadline
+          ? e.origin + ' · ' + here.deadline + '까지'
+          : e.origin;
       row.append(
         node('b', 'issueNo mono', String(i + 1).padStart(2, '0')),
         box(
@@ -382,6 +389,7 @@ const deskUI = (() => {
     }
   }
   function inbox(all = false, projectId = '') {
+    if (workspace.hidden) refreshInbox();
     viewingAll = all === true || (!entries.length && !!allRows.length);
     filterProject = viewingAll && projects.some((p) => p.id === projectId) ? projectId : '';
     const list = box('issueList');

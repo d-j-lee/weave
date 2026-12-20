@@ -9,6 +9,7 @@ const path = require('node:path'),
 const R = require('../src/core/runway.js'),
   { Meter, holdDelegation } = require('../src/core/meter.cjs');
 const { Workspace } = require('../src/core/workspace.cjs');
+const work = require('../src/core/worklist.js');
 const { Routing } = require('../src/core/routing.cjs');
 const { config } = require('../src/core/hook.cjs');
 const { suspend } = require('../src/core/projects.cjs');
@@ -692,6 +693,19 @@ test('Claude probe holds its own share across reset before the next short turn',
   }
 });
 
+function expectWake(x, id) {
+  const compact = x.desk.entry('one', 0);
+  const full = work.entry('one', x.desk.snapshot(), null, 0, x.clock());
+  for (const row of [compact, full]) {
+    assert.deepEqual(row.signals, [id]);
+    assert.equal(row.target, 'flight');
+    assert.equal(row.pulse.wakeAt, id === 'wake' ? x.fl.wakeAt : undefined);
+    assert.doesNotMatch(JSON.stringify(row), /PRIVATE|intent|history|direction|receipt/);
+  }
+  assert.equal(compact.label, full.label);
+  assert.deepEqual(compact.pulse, full.pulse);
+}
+
 test('an unverified reading cannot close the terminal for a scheduled reset', (t) => {
   for (const after of [false, true]) {
     const x = setup(t);
@@ -701,14 +715,16 @@ test('an unverified reading cannot close the terminal for a scheduled reset', (t
     x.fire('Stop');
     if (after) assert.equal(x.fl.status, 'cooldown');
     x.meter.unverified = true;
+    if (after) expectWake(x, 'wakeChanged');
     x.advance(8100);
     assert(!x.fl.armed);
     assert(!x.children[0].killed);
   }
 });
 
-test('temporary collaboration holds cannot park a live terminal, including during cooldown', (t) => {
-  for (const after of [false, true]) {
+test('a hold released during cooldown can still park, a cancelled grant cannot', (t) => {
+  for (const mode of ['before', 'retain', 'release', 'laterReset']) {
+    const after = mode !== 'before';
     const claude = new Meter();
     claude.sample(sample(now(), after ? 77 : 80));
     const x = setup(t, false, claude);
@@ -727,17 +743,55 @@ test('temporary collaboration holds cannot park a live terminal, including durin
       x.fire('PostToolUse', { tool: 'Read' });
       x.fire('Stop', { chain: true });
       assert.equal(x.fl.status, 'cooldown');
-      assert.equal(x.desk.entry('one', 0).pulse.wakeAt, x.fl.wakeAt);
+      assert.equal(x.fl.view().wake, 0);
+      assert.equal(x.fl.view().normalAt, x.fl.wakeAt);
+      expectWake(x, 'wake');
     }
-    const hold = holdDelegation({ claude, codex }, { claude: 1, codex: 3 }, 15, at);
-    assert.equal(x.fl.view().rows[0].held, 4);
-    assert.equal(x.desk.entry('one', 0).pulse.wakeAt, undefined);
-    if (!after) x.fire('Stop');
-    x.advance(8100);
-    assert(!x.fl.armed);
+    x.advance(1000);
+    let hold;
+    if (mode === 'laterReset') {
+      claude.sample(sample(x.clock(), 77, 50, 5400000), x.clock());
+      assert(x.fl.view().normalAt > x.fl.wakeAt);
+      expectWake(x, 'wakeChanged');
+    } else {
+      hold = holdDelegation({ claude, codex }, { claude: 1, codex: 3 }, 15, x.clock());
+      assert.equal(x.fl.view().rows[0].held, 4);
+      if (after) expectWake(x, 'wakeHeld');
+      else x.fire('Stop');
+      if (mode === 'release') {
+        hold.release();
+        expectWake(x, 'wake');
+      }
+    }
     assert(!x.children[0].killed);
-    hold.release();
+    x.advance(7100);
+    assert.equal(x.fl.status, mode === 'release' ? 'parked' : 'hold');
+    assert.equal(!!x.children[0].killed, mode === 'release');
+    if (mode !== 'release') hold?.release();
+    assert.equal(x.fl.armed, mode === 'release');
+    assert.equal(x.desk.journal.data.policy.charges.length, after ? 1 : 0);
   }
+});
+
+test('a stale reading refreshes the live cooldown even when level and reset are unchanged', (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const x = low(t);
+  x.meter.windows.five_hour.at = x.clock() - 599000;
+  const updates = [];
+  x.desk.send = (kind, s) => {
+    if (kind === 'state') updates.push(s.flight);
+  };
+  t.mock.timers.tick(1000);
+  expectWake(x, 'wake');
+  updates.length = 0;
+  x.advance(1000);
+  t.mock.timers.tick(1000);
+  assert.equal(updates.at(-1).view.level, 'wait');
+  assert.equal(updates.at(-1).view.wake, x.fl.wakeAt);
+  expectWake(x, 'wakeChanged');
+  x.advance(7100);
+  assert.equal(x.fl.status, 'hold');
+  assert(!x.children[0].killed);
 });
 
 test('a pending confirmation is bound to the original PTY, generation, phase and scheduler', (t) => {
@@ -813,6 +867,36 @@ test('a clock reversal or an expired slot behind a peer cannot keep a live wake'
     assert.equal(x.children.length, 1);
     assert.equal(x.meter.spent, 0);
     assert.equal(x.desk.journal.data.policy.charges.length, Number(transition === 'during'));
+  }
+});
+
+test('parking rechecks the ten-minute observation boundary after writing the checkpoint', (t) => {
+  for (const delay of [99, 100, 120]) {
+    const x = low(t);
+    x.meter.windows.five_hour.at = x.clock() - 591900;
+    let before;
+    x.fl.cipher = {
+      ...cipher,
+      encryptString(s) {
+        if (JSON.parse(s).status === 'parking') {
+          before = x.fl.view().rows[0].status;
+          x.fl.clock = () => x.clock() + delay;
+        }
+        return cipher.encryptString(s);
+      },
+    };
+    x.advance(8000);
+    const fresh = delay < 100;
+    assert.equal(before, 'fresh');
+    assert.equal(x.fl.view().rows[0].status, fresh ? 'fresh' : 'stale');
+    assert.equal(x.fl.status, fresh ? 'parked' : 'hold');
+    assert.equal(x.fl.armed, fresh);
+    assert.equal(!!x.children[0].killed, fresh);
+    assert.equal(x.desk.pty, fresh ? null : x.children[0]);
+    assert.equal(x.desk.journal.data.policy.charges.length, 0);
+    const item = x.desk.entry('one', 0);
+    assert.deepEqual(item.signals, [fresh ? 'wake' : 'quota']);
+    assert.equal(item.pulse.wakeAt, fresh ? x.fl.wakeAt : undefined);
   }
 });
 

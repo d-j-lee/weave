@@ -29,9 +29,7 @@ const continuityUI = (() => {
   };
   const paused = (f) => ['cooldown', 'parking', 'parked', 'waking'].includes(f.status);
   const peerHold = (view) => view.rows.some((r) => r.held);
-  const holdHint =
-    '협업 보호분이 남아 있으면 자동 복귀를 예약하지 않습니다. 협업 후 한도를 확인하세요.';
-  const cooldownHold = (f) => (f.status === 'cooldown' && peerHold(f.view) ? holdHint : '');
+  const cooldownHold = (f) => R.cooldownHints[R.cooldownHold(f)] || '';
   const count = (h) =>
     h.total
       ? [h.normal && '일반 ' + h.normal + '회', h.short && '짧은 검증 1회'].filter(Boolean).join(' + ')
@@ -45,6 +43,7 @@ const continuityUI = (() => {
       ...f.intent,
       blocked:
         paused(f) ||
+        !!f.confirming ||
         (!example &&
           !!(
             WeaveChecks.hold(state) ||
@@ -56,7 +55,9 @@ const continuityUI = (() => {
   }
   function mini(f) {
     if (f.confirming) return f.note;
-    if (cooldownHold(f)) return '협업 보호분 확인 중';
+    const hold = R.cooldownHold(f);
+    if (hold) return hold === 'wakeHeld' ? '협업 보호분 확인 중' : '복귀 조건 재확인 필요';
+    if (f.status === 'cooldown') return '복귀 후보 · ' + when(f.wakeAt);
     if (paused(f)) return f.status === 'waking' ? '새 사용률 확인 중' : '복귀 예정 · ' + when(f.wakeAt);
     if (!f.armed && ['hold', 'saved', 'error'].includes(f.status)) return f.note;
     const opts = options(f, f.config);
@@ -82,7 +83,7 @@ const continuityUI = (() => {
     )
       return '';
     if (f.armed && !f.wakesLeft) return '복귀 횟수를 모두 사용했습니다.';
-    if (peerHold(view)) return holdHint;
+    if (peerHold(view)) return R.cooldownHints.wakeHeld;
     // A live session cannot acquire a new grant while already waiting.
     if (!example && !f.armed) return '';
     const until = f.armed ? f.until : now + plan.days * 86400000;
@@ -94,12 +95,15 @@ const continuityUI = (() => {
   // The two projections differ only in the learned per-project cost floor.
   function forecast(box, view, f, plan, now) {
     const opts = options(f, plan);
+    const blockedWake = cooldownHold(f);
     // Inputs, terminal events and subscription refreshes share this path.
     // Compare only the fields relevant to the forecast, never store draft text.
     const inputKey = JSON.stringify([
       view,
       { ...opts, fallback: !!opts.fallback },
       f.status,
+      f.confirming,
+      blockedWake,
       f.armed,
       f.wakeAt,
       f.wakesLeft,
@@ -119,8 +123,8 @@ const continuityUI = (() => {
       const cell = node('i', i < h.normal ? 'regular' : i < h.total ? 'brief' : '');
       segments.append(cell);
     }
-    const stage = paused(f);
-    const heading = stage ? mini(f) : count(h);
+    const stage = paused(f) || f.confirming;
+    const heading = f.confirming ? '요청 출력 확인 중' : stage ? mini(f) : count(h);
     const meta = row(
       'horizonMeta',
       node('span', '', (f.armed ? '남은 승인 ' : '진행 상한 ') + opts.remaining + '회'),
@@ -138,7 +142,10 @@ const continuityUI = (() => {
     );
     const facts = row('horizonDetails');
     let why = stopText[h.stop];
-    if (cooldownHold(f)) why = holdHint;
+    if (blockedWake) why = blockedWake;
+    else if (f.confirming) why = '훅의 출력만으로 모델의 수신이나 실행을 확인할 수 없습니다.';
+    else if (f.status === 'cooldown')
+      why = '한도와 대기 조건을 다시 확인한 뒤에만 터미널을 닫고 복귀를 예약합니다.';
     else if (stage)
       why =
         f.status === 'waking'
@@ -232,7 +239,7 @@ const continuityUI = (() => {
     normal: '안전 여유를 남길 수 있어 한 단위의 후속 진행을 결정했습니다.',
     short: '변경을 멈추고 한 가지 사실만 확인하도록 범위를 줄였습니다.',
     fallback: '도구 실패에 대해 승인한 대처 한 번을 선택했습니다.',
-    cooldown: '새 입력이 없으면 8초 뒤 연결을 정리합니다.',
+    cooldown: '한도와 입력 상태를 다시 확인하기 위해 대기 전환을 시작했습니다.',
     parking: '대기 조건을 다시 확인한 뒤 연결 정리를 시작했습니다.',
     parked: '같은 대화의 진행 지점을 저장하고 자동 복귀를 예약했습니다.',
     probe: '복귀 확인을 시작했습니다. 초기화 시각만으로 한도를 복원하지 않습니다.',
@@ -312,7 +319,7 @@ const continuityUI = (() => {
               '회 · 실패 ' +
               d.failures +
               '회' +
-              (d.wakeAt ? ' · 복귀 예정 ' + when(d.wakeAt) : '')
+              (d.wakeAt ? ' · 당시 복귀 후보 ' + when(d.wakeAt) : '')
           )
         ),
         reading

@@ -1,0 +1,253 @@
+/* A neighborhood expands vertically. Keep the selector and stale-state
+   notice reachable even when all eight criteria use the same evidence. */
+#dialog[open]:has(#evidenceMap) {
+  width: min(980px, 96vw);
+  max-width: 96vw;
+  max-height: 93dvh;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  padding: 0;
+}
+#dialog:has(#evidenceMap) > :is(.dialog-title, #actions) {
+  margin: 0;
+  padding: 12px clamp(12px, 2.3vw, 22px);
+  min-width: 0;
+}
+#dialog:has(#evidenceMap) > #body {
+  overflow: auto;
+  min-width: 0;
+  padding: 0 clamp(12px, 2.3vw, 22px) 10px;
+  overscroll-behavior: contain;
+}
+#evidenceMap {
+  --flow: var(--brand);
+  font-size: 14px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+}
+#evidenceMap :is(h3, p) {
+  margin: 0;
+}
+#evidenceMap :is(p, small) {
+  color: var(--sub);
+}
+#evidenceMap :is([data-tone='risk']) {
+  --flow: var(--danger);
+}
+#evidenceMap [data-tone='warn'] {
+  --flow: var(--ochre);
+}
+#evidenceMap [data-tone='ok'] {
+  --flow: var(--positive);
+}
+#evidenceMap [data-tone='neutral'] {
+  --flow: var(--link);
+}
+.evidenceToolbar {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 0;
+  border-block: 1px solid var(--rule-color);
+}
+.evidenceToolbar label,
+#evidenceMap small {
+  font-size: 12px;
+}
+#dialog #evidencePicker {
+  min-width: 0;
+  max-width: 100%;
+  width: 100%;
+  text-overflow: ellipsis;
+}
+#evidenceChange:not([hidden]) {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  color: var(--ochre);
+  background: var(--warn-surface);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px;
+  gap: 12px;
+}
+#evidenceChange button {
+  flex-shrink: 0;
+}
+#evidencePath {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 12px 0;
+  color: var(--sub);
+  font-size: 13px;
+}
+#evidencePath .evidenceStep {
+  max-width: min(100%, 26ch);
+  color: var(--link);
+  padding: 4px;
+  font-size: inherit;
+}
+.evidenceStep span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+#evidencePath i {
+  width: 14px;
+  display: inline-flex;
+}
+.evidenceNetwork {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.12fr) minmax(0, 1fr);
+  gap: 28px;
+  align-items: start;
+  padding: 16px;
+  background: var(--panel-bg);
+  border-radius: 12px;
+  border: 1px solid var(--rule-color);
+}
+.evidenceNetwork > section:not([hidden]) {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+#evidenceMap section h3 {
+  color: var(--sub);
+  font-size: 13px;
+  font-weight: 600;
+}
+#evidenceFocus {
+  position: relative;
+  background: var(--surface);
+  border: 1px solid var(--flow);
+  border-top: 4px solid var(--flow);
+  border-radius: 10px;
+  padding: 16px;
+  box-shadow: var(--shadow);
+  outline-offset: 3px;
+}
+#evidenceFocus h3 {
+  font-size: 17px;
+  line-height: 1.45;
+  margin-top: 4px;
+}
+#evidenceFocus p {
+  margin-top: 10px;
+  font-size: 13px;
+}
+#evidenceMap b {
+  color: var(--flow);
+  font-size: 12px;
+}
+#evidenceFocus b {
+  display: inline-block;
+  margin-top: 8px;
+}
+#evidenceMap .evidenceLink {
+  min-width: 0;
+  display: grid;
+  justify-items: start;
+  align-content: start;
+  justify-content: stretch;
+  gap: 2px;
+  padding: 10px 12px;
+  text-align: left;
+  white-space: normal;
+  font-size: 14px;
+  line-height: 1.4;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--keyline);
+}
+#evidenceMap .evidenceLink:not(:disabled):is(:hover, :focus-visible) {
+  background: var(--brand-surface);
+  border-color: var(--brand);
+}
+#evidenceMap .evidenceLink span {
+  font-weight: 620;
+  max-width: 100%;
+}
+#evidenceMap .evidenceLink small {
+  font-weight: 450;
+}
+#evidenceMap :is(button, select):focus-visible {
+  outline: 2px solid var(--link);
+  outline-offset: 1px;
+}
+#evidenceImpact:not([hidden]) {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 208px), 1fr));
+  gap: 8px;
+  margin-top: 14px;
+}
+#evidenceImpact strong {
+  grid-column: 1 / -1;
+}
+#evidenceNote {
+  display: block;
+  padding-top: 14px;
+}
+#dialog:has(#evidenceMap) > #actions:has(#evidenceSource[hidden]) {
+  display: none;
+}
+.evidenceNetwork:has(#evidenceIn[hidden]):has(#evidenceOut[hidden]) {
+  grid-template-columns: minmax(0, 1fr);
+}
+@media (min-width: 761px) {
+  .evidenceNetwork:has(#evidenceIn[hidden]) {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr);
+  }
+  .evidenceNetwork:has(#evidenceOut[hidden]) {
+    grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+  }
+  .evidenceNetwork:has(> section[hidden]) > section:not([hidden]) {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 202px), 1fr));
+  }
+  .evidenceNetwork > section h3 {
+    grid-column: 1 / -1;
+  }
+  .evidenceNetwork:has(#evidenceIn button) #evidenceFocus::before,
+  .evidenceNetwork:has(#evidenceOut button) #evidenceFocus::after {
+    content: '';
+    position: absolute;
+    top: 48px;
+    width: 22px;
+    height: 11px;
+    background: var(--muted-ink);
+    clip-path: polygon(0 42%, 64% 42%, 64% 0, 100% 50%, 64% 100%, 64% 58%, 0 58%);
+  }
+  #evidenceFocus::before {
+    right: calc(100% + 4px);
+  }
+  #evidenceFocus::after {
+    left: calc(100% + 4px);
+  }
+}
+@media (max-width: 760px) {
+  .evidenceNetwork {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 10px;
+    gap: 14px;
+  }
+  #evidenceFocus {
+    order: -1;
+    padding: 12px;
+  }
+  .evidenceToolbar {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px;
+  }
+  .evidenceToolbar label {
+    grid-column: 1 / -1;
+  }
+  #evidenceChange:not([hidden]) {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 6px;
+  }
+}

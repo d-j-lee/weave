@@ -496,6 +496,7 @@ const workUI = (() => {
       ],
       [button('할 일 추가', () => taskForm(), 'primary')]
     );
+    detailGuard.track(box);
     requestAnimationFrame(() => box.querySelector('.active')?.scrollIntoView({ block: 'nearest' }));
   }
   function recap(includeEarlier = false) {
@@ -1152,6 +1153,7 @@ const workUI = (() => {
     palette,
     mock,
     taskForm,
+    tasks,
     recap,
     headerLabel,
   };

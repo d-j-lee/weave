@@ -124,6 +124,45 @@ function modal(title, content, actions = []) {
   $('actions').replaceChildren(...actions);
   $('dialog').showModal();
 }
+// A report or list can stay open while another window changes the project
+// or account. Bind the view and its callbacks to this exact dialog instance.
+const detailGuard = (() => {
+  const scope = () =>
+    JSON.stringify([
+      state.cwd,
+      state.provider,
+      state.routing?.epoch,
+      state.routing?.scope,
+      state.routing?.kind,
+      state.director?.persistent,
+      state.provider === 'codex' ? state.account?.state : null,
+    ]);
+  let active;
+  function track(box) {
+    const owner = api,
+      context = scope();
+    const valid = () =>
+      active?.valid === valid &&
+      box.isConnected &&
+      $('dialog').open &&
+      owner === api &&
+      !!state &&
+      scope() === context;
+    active = { box, valid };
+    return valid;
+  }
+  function sync() {
+    if (!active || active.valid()) return;
+    if (active.box.isConnected) {
+      $('body').replaceChildren();
+      $('actions').replaceChildren();
+      if ($('dialog').open) $('dialog').close();
+    }
+    active = null;
+  }
+  $('dialog').addEventListener('close', sync);
+  return { track, sync, scope };
+})();
 function edit(type) {
   const isGoal = type === 'goal';
   const a = node('textarea');
@@ -998,6 +1037,7 @@ function sync(s) {
     $('shareScope')?.refreshHandoff?.();
     $('liveReadiness')?.refresh();
   }
+  detailGuard.sync();
   sessionUI.permission(s);
   if (!$('handbook').hidden) handbook.sync();
   if (!last || last.provider !== s.provider || last.seq > s.seq || s.active)

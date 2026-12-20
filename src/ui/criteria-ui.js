@@ -55,7 +55,7 @@ const criteriaUI = (() => {
       );
     return box;
   }
-  function list() {
+  function list(focusId) {
     const a = C.summary(state);
     const group = node('div', 'criteriaList');
     group.dataset.version = JSON.stringify([state.goal, state.criteria]);
@@ -74,10 +74,12 @@ const criteriaUI = (() => {
           '예를 들어 “같은 키로 요청 8건이 동시에 와도 승인은 한 번만 실행된다”처럼 결과를 구체적으로 적어 주세요.'
         )
       );
+    let selected;
     for (const c of state.criteria || []) {
       const row = node('div', 'criterionRow');
       const name = button('', () => decide(c), 'plain criterionName');
       name.append(badge(c), node('b', '', c.title));
+      if (c.id === focusId) selected = name;
       const edit = button('', () => titleForm(c), 'icon');
       edit.append(icon('pen'));
       edit.title = '기준 수정 또는 삭제';
@@ -109,7 +111,7 @@ const criteriaUI = (() => {
         '사람이 확인한 결과만 집계합니다. 기준이나 판단을 바꾸면 기존 AI 브리핑 예약과 결과가 해제됩니다.'
       )
     );
-    const actions = [];
+    const actions = [evidenceUI.entry('criteriaEvidence')];
     if (state.criteria?.some((c) => c.source && c.status === 'verified')) {
       const scan = button(
         '파일 다시 대조',
@@ -125,6 +127,8 @@ const criteriaUI = (() => {
     if (a.total < C.limit) actions.push(button('기준 추가', () => titleForm(), 'primary'));
     else actions.push(button('닫기', close));
     modal('완료 기준', [group], actions);
+    detailGuard.track(group);
+    selected?.focus();
   }
   function bindSave(cmd, get, buttons, feedback) {
     let busy = false;

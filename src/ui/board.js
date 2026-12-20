@@ -6,6 +6,7 @@ let boardRun = null,
   chosenFile = 0,
   priorIndex = -1,
   latestRun = null,
+  archiveRequest = 0,
   boardTicket = 0;
 const roleIcon = { plan: 'stack', build: 'code', audit: 'review', verify: 'test', decide: 'route' };
 const verdictLabels = {
@@ -50,11 +51,23 @@ const fmtDuration = (ms) =>
       : Math.floor(ms / 60000) + 'm ' + Math.round((ms % 60000) / 1000) + 's';
 const money = (cost) => (Number.isFinite(cost) ? '$' + cost.toFixed(2) : '—');
 function selectLatestRun() {
+  archiveRequest++;
   boardRun = latestRun;
   priorIndex = -1;
   chosenFile = 0;
   chosenRole = latestRun?.awaiting ? 'plan' : 'decide';
   boardPage = latestRun?.awaiting ? 'plan' : 'diff';
+}
+// A live issue identifies the current review. Ordinary tab switches keep the
+// reader's archive or comparison open. Never focus an approval or apply button.
+function openLatestReview() {
+  selectLatestRun();
+  boardMode(true);
+  const section = $('judgment');
+  section.tabIndex = -1;
+  section.setAttribute('aria-label', '위임 검토 결정 사항');
+  section.focus({ preventScroll: true });
+  section.scrollIntoView({ block: 'start' });
 }
 function boardMode(yes) {
   workUI.cancelJump();
@@ -83,17 +96,21 @@ async function boardOpenProject() {
   show($('openBoard'), !api.secondary);
   api.onflow((run) => {
     if (ticket !== boardTicket) return;
-    const change = run?.id !== latestRun?.id || run?.round !== latestRun?.round;
-    latestRun = boardRun = run;
+    const change =
+      run?.id !== latestRun?.id ||
+      run?.round !== latestRun?.round ||
+      run?.applied !== latestRun?.applied;
+    // Rechecking the live revision must not replace the archive under the
+    // reader's cursor. New work, apply and undo still select the live result.
+    const keepArchive =
+      boardRun?.archived && !change && latestRun?.status === 'ready' && run?.status === 'ready';
+    latestRun = run;
+    if (change) selectLatestRun();
+    else if (!keepArchive) boardRun = run;
     workUI.syncRecap();
     if (!$('monitor').hidden) monitor.refresh();
     verification.update();
-    if (change) {
-      boardPage = 'diff';
-      chosenFile = 0;
-      chosenRole = 'decide';
-      priorIndex = -1;
-    }
+    if (keepArchive) return renderVerification();
     if (run?.awaiting) {
       chosenRole = 'plan';
       boardPage = 'plan';
@@ -766,8 +783,7 @@ function judge(r) {
       button(
         '최신 작업으로 돌아가기',
         () => {
-          priorIndex = -1;
-          boardRun = latestRun;
+          selectLatestRun();
           drawBoard();
         },
         'wide'
@@ -1446,7 +1462,10 @@ on('archive', async () => {
     drawBoard();
     return;
   }
+  const request = ++archiveRequest;
+  const ticket = boardTicket;
   const r = await api.recall();
+  if (request !== archiveRequest || ticket !== boardTicket || $('board').hidden) return;
   if (!r) return tell('아직 보관한 결과가 없습니다.');
   boardRun = r;
   priorIndex = -1;

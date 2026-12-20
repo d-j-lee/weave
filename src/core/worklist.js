@@ -27,11 +27,17 @@
     );
     return review?.seq > s.read ? review : null;
   }
+  // The owner resolves the actual journal row. Peers only see the tool signal.
+  function turnFailure(s) {
+    if (!s.active) return null;
+    const since = s.coach?.since || 1;
+    const events = (s.events || []).filter((e) => e.seq >= since && belongs(e, s));
+    if (!lens.signal(events).failures) return null;
+    return events.findLast((e) => e.kind === 'PostToolUseFailure' || e.kind === 'StopFailure');
+  }
   // The sidebar needs one primary status. The cross-project inbox can show
   // several independent decisions. Derive their shared facts once per entry.
   function facts(s, now) {
-    const events = s.events || [];
-    const since = s.coach?.since || 1;
     const f = s.flight;
     return {
       pilot: pilot(s, now),
@@ -41,7 +47,7 @@
       hold: R.cooldownHold(f),
       confirming: f?.armed && f.confirming === true,
       quota: f?.enabled && ['limited', 'wait'].includes(f.view?.level),
-      tool: s.active && lens.signal(events.filter((e) => e.seq >= since && belongs(e, s))).failures,
+      tool: !!turnFailure(s),
       issue: O.attention(s),
       checking: s.checks?.[0]?.status === 'running',
       gap: C.summary(s),
@@ -200,7 +206,7 @@
     delegateFailure: ['risk', '위임 중단', '중단된 단계와 원인을 확인하세요.', 'board'],
     validation: ['risk', '테스트 실패', '실패한 테스트와 검증한 코드 범위를 대조하세요.', 'validation'],
     testError: ['risk', '검증 미완료', '검증 기록에서 누락이나 실행 오류를 확인하세요.', 'validation'],
-    tool: ['risk', '실패 단서', '최근 턴의 실패 기록과 재시도 결과를 대조하세요.', 'monitor'],
+    tool: ['risk', '실패 단서', '최근 턴의 마지막 실패 기록을 열어 후속 결과와 대조하세요.', 'monitor'],
     reviewFailed: ['risk', '독립 검토 오류', '최근 검토가 중단된 이유를 확인하세요.', 'review'],
     assignment: ['ask', '배정 확인', 'Claude가 제안한 담당 파일과 검토 기준을 확인하세요.', 'board'],
     stale: ['ask', '원본 변경 감지', '검토한 시점과 현재 원본의 차이를 확인하세요.', 'board'],
@@ -625,6 +631,7 @@
     attention: (s, run, now) => primary(s, run, facts(s, now)),
     signals: (s, run, now) => signalIds(s, run, facts(s, now)),
     unreadReview,
+    turnFailure,
     queue,
     lane,
     lanes,

@@ -9,6 +9,17 @@ const workUI = (() => {
     activeDemo,
     lastHash = '';
   const close = () => $('dialog').close();
+  const changedIssue = () => tell('확인할 일이 바뀌었습니다. 최신 목록에서 다시 선택하세요.');
+  // Keep the identity of deferred evidence in this renderer only. A later
+  // failure or review can have the same signal, label and destination.
+  function evidenceKey(target, signal) {
+    if (signal === 'tool' || target === 'review') {
+      const e = signal === 'tool' ? W.turnFailure(state) : W.unreadReview(state);
+      return e ? JSON.stringify([state.session, e.seq, e.kind, e.time]) : null;
+    }
+    if (signal && target === 'board')
+      return latestRun ? JSON.stringify([latestRun.id, latestRun.round]) : null;
+  }
   const go = (target, signal) => {
     if (target === 'director') {
       const hint = WeaveMission.summary(state);
@@ -21,6 +32,12 @@ const workUI = (() => {
     }
     if (target === 'tasks') return tasks();
     if (target === 'monitor') {
+      if (signal === 'tool') {
+        const event = W.turnFailure(state);
+        if (!event) return changedIssue();
+        $('lensBrief').scrollTop = 0;
+        return revealEvent(event.seq);
+      }
       monitor.open();
       requestAnimationFrame(() => {
         $('lensBrief').scrollTop = 0;
@@ -30,11 +47,15 @@ const workUI = (() => {
       });
       return;
     }
-    if (target === 'board') return boardMode(true);
+    if (target === 'board') {
+      if (!signal) return boardMode(true);
+      const row = destination(W.entry('local', state, latestRun), signal);
+      if (row?.target !== 'board') return changedIssue();
+      return openLatestReview();
+    }
     if (target === 'review') {
       const event = W.unreadReview(state);
-      if (!event || (signal === 'reviewFailed' && event.kind !== 'ReviewFailed'))
-        return tell('확인할 일이 바뀌었습니다. 최신 목록에서 다시 선택하세요.');
+      if (!event || (signal === 'reviewFailed' && event.kind !== 'ReviewFailed')) return changedIssue();
       const status = event.kind === 'ReviewFailed' ? 'failed' : 'done';
       const h = state.helpers.find((h) => h.completedSeq === event.seq && h.status === status);
       if (!h) {
@@ -95,6 +116,8 @@ const workUI = (() => {
       snapshot.self === jump.project &&
       api === jump.owner &&
       WeaveReturn.scope(state) === jump.scope &&
+      jump.evidence !== null &&
+      jump.evidence === evidenceKey(jump.target, jump.signal) &&
       jump.ticket === state.pendingPermissionId &&
       (!jump.ticket || (jump.until === state.pendingPermissionUntil && jump.until > Date.now())) &&
       row?.target === jump.target &&
@@ -107,6 +130,7 @@ const workUI = (() => {
     const jump = {
       target,
       signal,
+      evidence: evidenceKey(target, signal),
       label: row.title || row.label,
       focus: document.activeElement,
       project: snapshot.self,
@@ -308,8 +332,11 @@ const workUI = (() => {
           if (dest !== activeDemo) {
             a.away = pending.get(a)?.since ?? state.seq;
             decisions.leave(a, state, state.director?.revision);
-            a.unsent = $('demoInput').value;
-            $('demoInput').value = dest.unsent || '';
+            const input = $('demoInput');
+            a.unsent = input.value;
+            a.unsentSelection = [input.selectionStart, input.selectionEnd, input.selectionDirection];
+            input.value = dest.unsent || '';
+            if (dest.unsent && dest.unsentSelection) input.setSelectionRange(...dest.unsentSelection);
             $('worker').replaceChildren();
             $('timeline').replaceChildren();
             $('brief').replaceChildren();
@@ -350,8 +377,11 @@ const workUI = (() => {
     const list = await source.worklist();
     if (api === source) render(list);
   }
-  function jump(id, attention = false) {
-    return api.switchWork({ id, attention });
+  function jump({ id, signals }, attention = false) {
+    // Resolve the displayed reason, not whichever issue happens to rank first
+    // when the request reaches the host. Plain switches keep the previous view.
+    const signal = attention && signals?.[0];
+    return api.switchWork(signal ? { id, signal } : { id, attention });
   }
   function displayName(p) {
     const duplicate =
@@ -418,7 +448,7 @@ const workUI = (() => {
     $('workList').replaceChildren(
       ...list.items.map((p, i) => {
         const here = p.id === list.self;
-        const b = button('', () => jump(p.id, here), 'workRow' + (here ? ' selected' : ''));
+        const b = button('', () => jump(p, here), 'workRow' + (here ? ' selected' : ''));
         b.dataset.project = p.id;
         b.title =
           displayName(p) +
@@ -651,9 +681,17 @@ const workUI = (() => {
     );
     const permission = state.pendingPermissionId;
     const statusKey = (item) =>
-      JSON.stringify([item.signals, item.label, item.target, item.pilot, item.permissionUntil]);
+      JSON.stringify([
+        item.signals,
+        item.label,
+        item.target,
+        item.pilot,
+        item.permissionUntil,
+        evidenceKey(item.target, item.signals?.[0]),
+      ]);
+    const initialStatus = statusKey(p);
     const current = (live) =>
-      permission === state.pendingPermissionId && statusKey(p) === statusKey(live);
+      permission === state.pendingPermissionId && initialStatus === statusKey(live);
     const refresh = button('', () => recap(includeEarlier), 'recapRefresh');
     refresh.sync = () => {
       if (source !== api || scope !== WeaveReturn.scope(state) || through > state.seq) {
@@ -780,9 +818,9 @@ const workUI = (() => {
       group.append(card);
     }
     if (d.count) group.append(stats);
-    const follow = (target) => {
+    const follow = (target, signal) => {
       leaveDialog();
-      go(target);
+      go(target, signal);
     };
     if (d.steps.length) {
       const timeline = node('ol', 'recapSteps');
@@ -849,7 +887,7 @@ const workUI = (() => {
       director:
         WeaveMission.summary(state)?.target === 'forecast' ? '한도 근거 보기' : '오토파일럿 보기',
       flight: '세션 한도 보기',
-      monitor: '작업 흐름 보기',
+      monitor: p.signals?.[0] === 'tool' ? '실패 기록 보기' : '작업 흐름 보기',
       tasks: '할 일 보기',
       board: '위임 검토',
       criteria: '완료 기준 보기',
@@ -867,7 +905,7 @@ const workUI = (() => {
             tell('상황이 달라져 최신 요약을 열었습니다. 다음 행동을 다시 확인하세요.');
             return;
           }
-          follow(live.target);
+          follow(live.target, live.signals?.[0]);
         },
         'primary'
       )
@@ -1179,7 +1217,7 @@ const workUI = (() => {
             p.label +
             (p.delta ? ' · +' + p.delta : '') +
             (p.reserved ? ' · 예약 ' + p.reserved + '회' : ''),
-          () => jump(p.id, true),
+          () => jump(p, true),
           [p.detail, activity, codex ? '코덱스' : '클로드'].join(' ')
         );
         if (n !== choices.length) {
@@ -1291,7 +1329,7 @@ const workUI = (() => {
         const previous = choices[cursor].dataset.resume;
         if (e.shiftKey && previous) {
           leaveDialog();
-          safe(() => jump(previous))();
+          safe(() => jump({ id: previous }))();
         } else choices[cursor].click();
       }
     };

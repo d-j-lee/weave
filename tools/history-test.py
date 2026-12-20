@@ -55,20 +55,52 @@ with sync_playwright() as pw:
       apply(322, 322);
       const marked = document.querySelectorAll('#timeline .muted').length===1 &&
         document.activeElement===target && target.classList.contains('eventTarget');
+      const helper = {id:'test',name:'백그라운드 검토',time:now,status:'running'};
+      sync({...state,helpers:[helper]});
+      $('worker').querySelector('details').open=true;
+      revealEvent(175);
+      const before = target.getBoundingClientRect().top;
+      setPresented(false);
+      sync({...state,helpers:[{...helper,status:'done',result:'검토 결과 내용입니다.\\n'.repeat(30)}]});
+      setPresented(true);
+      const returnDrift = Math.abs(target.getBoundingClientRect().top-before);
       const prior = row(175);
       rows[175-23]={...event(175),message:'새로 관측한 기록'};
       rows.shift();rows.push(event(323));
       apply(323,322);
       const replaced = row(175)!==prior && row(175).innerText.includes('새로 관측한 기록');
       const draft = input.value;
+      const sameSeq = row(323);
+      sync({...state,routing:{...state.routing,epoch:'new-test-account'}});
+      const isolated = !sameSeq.isConnected && row(323)!==sameSeq && !row(175);
       sync({...owner,seq:1,read:0,events:[event(1)]});
-      return {samples,keptLink,retained,focused,drift,exact,marked,replaced,draft,
+      return {samples,keptLink,isolated,retained,focused,drift,returnDrift,exact,marked,replaced,draft,
         reset:!row(175) && !!row(1) && !target.isConnected};
     }""")
     values = result.pop("samples")
     print(f"Expanded journal, {len(values)} arrivals after warmup, median {statistics.median(values):.2f} ms")
     assert result["keptLink"] and result["retained"] == 22 and result["focused"] and result["drift"] < 3, result
-    assert result["exact"] and result["marked"] and result["replaced"] and result["reset"], result
+    assert result["isolated"] and result["exact"] and result["marked"] and result["replaced"] and result["reset"], result
     assert result["draft"] == "전송 전 한글 초안" and not errors and requests == [url], (errors, requests)
+    print("Return drift", result["returnDrift"], "px")
+    dimensions = page.evaluate("""() => {
+      const reports = [];
+      const original = api.size;
+      api.size = size => reports.push([presented, size.cols, size.rows]);
+      state.active=true;
+      resize();
+      reports.length=0;
+      setPresented(false);
+      $('console').style.width='360px';
+      resize();
+      setPresented(true);
+      resize();
+      resize();
+      api.size=original;
+      return {reports, expected:[[true,term.cols,term.rows]]};
+    }""")
+    assert dimensions["reports"] == dimensions["expected"], dimensions
+    print("PASS terminal dimensions delivered once after returning to a resized project")
+    assert result["returnDrift"] < 3, result
     print("PASS focus, position, read boundary, replacement, reset and draft in a rolling 300-row journal")
     browser.close()

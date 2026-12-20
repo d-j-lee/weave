@@ -581,15 +581,25 @@ function summary() {
 // Suppress only painting work for views outside the two windows. State,
 // permission deadlines and terminal writes continue to arrive in order.
 let presented = true,
-  logDirty = false;
+  logDirty = false,
+  restoreOnReturn = null;
 function setPresented(next) {
   if (presented === next) return;
   presented = next;
-  if (!next || !state) return;
-  const restore = anchorPage();
+  if (!next) {
+    // Reviews and checks above the journal may grow while we are away.
+    restoreOnReturn = anchorPage();
+    // A resize racing with detachment can be ignored by the host.
+    sentSize = '';
+    return;
+  }
+  const restore = restoreOnReturn;
+  restoreOnReturn = null;
+  if (!state) return;
   if (logDirty) log();
   monitor.resumeView();
-  restore();
+  restore?.();
+  requestFit();
 }
 let logLimit = 12;
 const journalDate = new Intl.DateTimeFormat('ko-KR');
@@ -1145,9 +1155,15 @@ function updateConnection(s, last) {
   }
 }
 function updateHistory(s, last) {
-  if (!last || last.seq > s.seq || last.cwd !== s.cwd || last.provider !== s.provider ||
-      last.routing?.epoch !== s.routing?.epoch) {
+  if (
+    !last ||
+    last.seq > s.seq ||
+    last.cwd !== s.cwd ||
+    last.provider !== s.provider ||
+    last.routing?.epoch !== s.routing?.epoch
+  ) {
     logLimit = 12;
+    restoreOnReturn = null;
     $('timeline').replaceChildren();
   }
   if (
@@ -1322,6 +1338,7 @@ function requestFit() {
 function resize() {
   if (fitFrame) cancelAnimationFrame(fitFrame);
   fitFrame = 0;
+  if (!presented) return;
   if (term && $('console').clientWidth > 60 && $('console').clientHeight > 40) {
     fit.fit();
     const key = state?.active
@@ -1373,9 +1390,9 @@ function anchorPage() {
   const old = visible?.dataset[key];
   return () => {
     if (!target.offsetHeight || focused()) return;
-    const now = visible
-      ? [...target.querySelectorAll(child)].find((e) => e.dataset[key] === old)
-      : target;
+    let now = visible || target;
+    if (visible && !target.contains(visible))
+      now = [...target.querySelectorAll(child)].find((e) => e.dataset[key] === old);
     if (now) scroller.scrollTop += now.getBoundingClientRect().top - y;
   };
 }

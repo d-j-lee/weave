@@ -26,6 +26,7 @@
     <link rel="stylesheet" href="sessions.css" />
     <link rel="stylesheet" href="director.css" />
     <link rel="stylesheet" href="evidence.css" />
+    <link rel="stylesheet" href="assistant.css" />
   </head>
   <body>
     <header>
@@ -66,6 +67,7 @@
 
       <button id="guide" hidden>실습 안내</button>
       <button class="badge demo" id="demoLabel" aria-haspopup="dialog" title="오프라인 예시 둘러보기 · Guided demo" hidden>예시 · Tour</button>
+      <button id="assistant" class="tiny" hidden title="위브 비서 · Android 및 ChatGPT" aria-label="위브 비서" aria-haspopup="dialog"><i data-i="pulse"></i><span>비서</span></button>
       <button id="display" class="icon" title="보기 설정" aria-label="보기 설정" aria-haspopup="dialog"><i data-i="layout"></i></button>
       <button id="theme" class="icon" title="어두운 테마" aria-label="어두운 테마"><i data-i="moon"></i></button>
       <button id="health" class="icon" aria-label="환경 및 기록 설정" title="환경 및 기록 설정"><i data-i="settings"></i></button>
@@ -315,8 +317,10 @@
                   <h2 id="runTitle">핵심 세션</h2>
                   <p id="runText"></p>
                   <div class="row">
-                    <button id="changeProvider"><i data-i="cycle"></i>구독 선택</button><button class="primary" id="start">새 세션 시작</button
-                    ><button id="resume">최근 세션 이어가기</button>
+                    <button id="changeProvider"><i data-i="cycle"></i>구독 선택</button>
+                    <button class="primary" id="setupRouting" hidden>계정과 업무 범위</button>
+                    <button class="primary" id="start">새 세션 시작</button>
+                    <button id="resume">최근 세션 이어가기</button>
                   </div>
                   <div class="row">
                     <label><input id="ps" type="checkbox" /> PowerShell 7에서 시작</label
@@ -742,6 +746,8 @@
     <script src="worklist.js"></script>
     <script src="return-window.js"></script>
     <script src="share.js"></script>
+    <script src="assistant-facts.js"></script>
+    <script src="assistant-dialog.js"></script>
     <script src="handoff.js"></script>
     <script src="focus.js"></script>
     <script src="desk.js"></script>
@@ -775,6 +781,7 @@
     <script src="director-ui.js"></script>
     <script src="sessions.js"></script>
     <script src="work.js"></script>
+    <script src="assistant-ui.js"></script>
     <script src="team.js"></script>
     <script src="board.js"></script>
   </body>

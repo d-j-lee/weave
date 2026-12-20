@@ -54,9 +54,16 @@ for (const f of [
   'node_modules/node-pty/lib/worker/conoutSocketWorker.js',
 ])
   assert(fs.existsSync(path.join(root, f)));
-const { packagedGuides, media } = require('./package-guides.cjs');
+const { packagedGuides, media, integrations } = require('./package-guides.cjs');
 const docs = packagedGuides((file) => fs.readFileSync(path.join(base, file), 'utf8'));
-for (const [name, content] of Object.entries(docs)) fs.writeFileSync(path.join(dist, name), content);
+for (const [name, content] of Object.entries(docs)) {
+  fs.mkdirSync(path.join(dist, path.dirname(name)), { recursive: true });
+  fs.writeFileSync(path.join(dist, name), content);
+}
+for (const file of integrations) {
+  fs.mkdirSync(path.join(dist, path.dirname(file)), { recursive: true });
+  fs.copyFileSync(path.join(base, file), path.join(dist, file));
+}
 for (const file of media) {
   fs.mkdirSync(path.join(dist, path.dirname(file)), { recursive: true });
   fs.copyFileSync(path.join(base, 'docs', file), path.join(dist, file));

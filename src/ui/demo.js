@@ -215,7 +215,6 @@ window.makeExample = (index = 0, fork, pool) => {
       state.routing = {
         epoch: state.routing.epoch + 1,
         privateClaude:
-          scope === 'unset' ||
           (scope === 'personal' && kind === 'personal') ||
           (scope === 'work' && kind === 'company'),
         scope,

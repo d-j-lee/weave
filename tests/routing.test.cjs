@@ -257,6 +257,21 @@ test('a fork inherits its profile and meter only, without pending grants or a li
   await source.authorize(share(ticket), snapshot);
 });
 
+test('direct Codex binds the project, while a fork must also recheck the selected profile', async (t) => {
+  for (const target of ['home', 'cwd']) {
+    const x = await fixture(t);
+    const source = await x.ready(x.mine);
+    source.assertDirectProject();
+    await fs.rename(x[target], path.join(x.tmp, 'moved'));
+    await fs.mkdir(x[target]);
+    if (target === 'cwd') assert.throws(() => source.assertDirectProject(), /프로젝트/);
+    else source.assertDirectProject();
+    await assert.rejects(x.open(x.peer, source), /원본/);
+    const child = await x.open(x.peer);
+    assert.equal(child.snapshot().scope, 'unset');
+  }
+});
+
 test('a broken parent profile cannot silently fork an unset workspace', async (t) => {
   const x = await fixture(t);
   const r = await x.ready();
@@ -271,7 +286,7 @@ test('direct personal Codex access, Claude-only work and mixed teams have separa
   const r = await x.open();
   assert.throws(() => r.assertDirect());
   await assert.rejects(r.authorize(personal, snapshot));
-  assert.equal((await r.authorize({ team: false }, snapshot)).unit, 'private');
+  await assert.rejects(r.authorize({ team: false }, snapshot), /업무/);
   await assert.rejects(r.authorize({ team: false, unit: 'shared' }, snapshot));
   await r.save(x.mine);
   r.assertDirect();
@@ -359,16 +374,34 @@ test('private and team grants are invalidated together when an identity probe fa
   assert.throws(() => route.assert(final));
 });
 
-test('unclassified manual Claude grant expires on classification without a credential lookup', async (t) => {
+test('local workspaces need both a classification and a matching login for model requests', async (t) => {
   const x = await fixture(t);
   const route = await x.open();
-  const solo = route.pinClaude();
-  assert.equal(solo.pin, null);
-  await route.verify(solo);
+  const local = async () => {
+    assert.equal(route.snapshot().privateClaude, false);
+    assert.throws(() => route.pinClaude(), /업무/);
+    assert.throws(() => route.assertDirect());
+    await assert.rejects(route.authorize({ team: false }, snapshot), /업무/);
+    await assert.rejects(route.authorize(personal, snapshot), /범위/);
+  };
+  await local();
   assert.equal(x.calls.length, 0);
+  for (const kind of ['personal', 'company', 'unknown']) {
+    x.actor = account(kind);
+    await route.refresh();
+    await local();
+  }
+  assert.equal(x.calls.length, 3);
   await route.save(x.work);
-  await assert.rejects(route.verify(solo));
-  assert.equal(route.snapshot().privateClaude, false);
+  assert.throws(() => route.pinClaude(), /회사 Claude/);
+  x.actor = account('company');
+  await route.refresh();
+  const grant = route.pinClaude();
+  assert.equal(grant.pin, x.actor);
+  await route.verify(grant);
+  await route.forget();
+  await local();
+  await assert.rejects(route.verify(grant));
 });
 
 test('replaced project and selected profile folders invalidate the live login before a new probe', async (t) => {

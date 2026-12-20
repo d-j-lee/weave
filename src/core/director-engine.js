@@ -284,6 +284,7 @@
         this.job = null;
         this.grant = null;
         this.turn = null;
+        grant?.monitor?.end();
         job?.abort();
         const flight = this.w.flight.grant;
         if (grant && flight?.directed && (!flight.owner || flight.owner === grant))
@@ -577,10 +578,12 @@
         ].join('\n\n');
         return ask('이 프로젝트에서 ' + label + '을 진행할까요?', detail, label);
       }
-      async command(req, ask, front = () => true) {
+      // Only the host can attach a one-shot monitor. Never read it from a renderer request.
+      async command(req, ask, front = () => true, monitor) {
         const w = this.w;
         check(!w.disposed && w.director === this && req && typeof req === 'object' && front(), stale);
         const { op, revision } = req;
+        if (monitor) check(op === 'start' || op === 'brief', stale);
         check(op === 'stop' || revision === this.revision, stale);
         if (op === 'stop') {
           this.cancel('사용자가 자동 개입을 중지했습니다.');
@@ -720,6 +723,7 @@
               const g = {
                 op,
                 authority,
+                monitor,
                 since,
                 bounds,
                 group: randomInt(1, 2 ** 46),
@@ -763,6 +767,7 @@
           this.grant !== g ||
           w.disposed ||
           w.director !== this ||
+          (g.monitor && !g.monitor.authorized()) ||
           this.now < g.since ||
           this.now >= g.until ||
           !this.store.available ||
@@ -904,6 +909,12 @@
             g.stage = 'waiting';
             check(this.record('pilot', d.label, d.reason, d.next, d, { final }), storage);
             if (final) {
+              if (g.monitor)
+                g.monitor.advice = {
+                  action: result.action,
+                  impact: result.impact,
+                  consensus: result.consensus || d.consensus || !!d.proposedGoal,
+                };
               if (!g.left && !once)
                 this.note = '승인한 호출을 모두 사용했습니다. 추가 요청을 멈췄습니다.';
               this.clear();
@@ -1070,6 +1081,18 @@
       // clears its last grant. The next receipt writes both facts atomically.
       finishTurn(e) {
         const g = this.grant;
+        // The final Stop is validated by Flight even with learning disabled.
+        const flight = this.w.flight.grant;
+        if (g?.monitor?.delivered && flight?.owner === g && this.valid(g)) {
+          const { steps, edits, failures } = flight;
+          g.monitor.stop = {
+            steps,
+            edits,
+            failures,
+            halt: !!e.halt,
+            inspect: flight.delivery === 'inspect',
+          };
+        }
         const x = g?.observation;
         if (!x) return;
         g.observation = null;
@@ -1144,6 +1167,18 @@
         this.observeDelivery(e, output);
         if (e.nested || !this.policy.direction || this.w.disposed) return;
         const g = this.grant;
+        if (g?.monitor && g.attached && !e.background && e.session && e.session === g.session) {
+          const flight = this.w.flight.grant;
+          if (
+            e.kind === 'UserPromptSubmit' &&
+            output?.hookSpecificOutput?.hookEventName === 'UserPromptSubmit' &&
+            flight?.owner === g &&
+            flight.delivery
+          )
+            g.monitor.delivered = true;
+          if (['PermissionRequest', 'StopFailure', 'Interrupt', 'SessionEnd'].includes(e.kind))
+            g.monitor.interrupted = e.kind;
+        }
         if (g?.attached && !this.w.flight.grant?.directed) {
           this.cancel(this.w.flight.note || stale, 'pilot');
         } else if (this.recordedStops.has(e)) {

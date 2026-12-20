@@ -19,6 +19,10 @@ Extract the unsigned Windows x64 ZIP to a clean folder. Launch **Weave.exe** the
 
 Open **함께 열기** when at least two recent projects are available. Pick up to five in order and confirm their paths. No agent starts automatically. If a view crashes, Weave attempts to restore its host and revokes its automatic reservations. Terminal output lost with the view is not replayed. The private handoff can prepare a status-only restart prompt for your review.
 
+## Review a decision from your phone
+
+Open **비서** in a personal project for an evidence-based briefing. Pairing allows review only. Under **음성 사전 위임**, preauthorize one device to rerun an unchanged test, request one Claude assessment or start one Claude turn. The Korean [Android and ChatGPT guide](docs/ASSISTANT.ko.md) covers wake words, spoken confirmation, result delivery, and local MCP. Voice cannot approve new permissions. Anyone near a listening phone could speak the confirmation.
+
 ## Find the decision that needs you
 
 1. Read the line under the goal. Open it for completed, current and remaining work. Select **작업 흐름** to search by turn and jump to the original output. A failure cue helps you find evidence. Only a recorded check can establish the result.
@@ -53,7 +57,7 @@ Try **세션 오토파일럿 → 오프라인 상황 실험 → 다른 협업의
 
 ## One Claude lead, two account contexts
 
-Open the subscription menu → **계정과 범위**. A new folder starts unclassified. Select personal or work, choose a signed-in Claude profile, save and check the detected account. Use pre-authorized profiles outside the project with Claude Code 2.1.268 or later. The CLI manages credentials. Weave encrypts the routing settings per folder. A parallel worktree created here inherits the settings, never an approval.
+Open the subscription menu → **계정과 범위**. A new folder opens for local inspection and tests. Choose **계정과 업무 범위** to classify it as personal or work. Verify the Claude profile for Claude sessions. Direct Codex checks the personal ChatGPT login when connecting. Use pre-authorized profiles outside the project with Claude Code 2.1.268 or later. The CLI manages credentials. Weave encrypts the routing settings per folder. A parallel worktree created here inherits the settings, never an approval.
 
 | Project | Direct Codex session | Claude-led team |
 | --- | --- | --- |
@@ -67,7 +71,7 @@ Gmail and Googlemail count as personal. A company login must match the configure
 
 In a work folder, the interactive Claude session, private delegation and helpers require a verified company profile. For a separately approved public task with personal Gmail, both Claude and Codex get the reviewed brief and selected files. Weave omits internal goals and constraints before creating the plan. With company Claude, only that coordinator gets the internal goal and constraints. Check every file and path in **전송 범위 미리보기**, then approve the request and the assignment separately.
 
-Unclassified folders still support manual Claude use. Set a scope and verify the login before scheduling automated work. A changed login cancels the relevant authorization. Restart the session after checking the correct account.
+Weave blocks model requests until the project is classified and the relevant account is verified. If Weave detects a login change, it stops accepting input in the existing Claude terminal. It does not check the CLI login on each keystroke. Restart the session after checking the correct account.
 
 ```mermaid
 flowchart TD

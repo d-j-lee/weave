@@ -16,6 +16,26 @@ production.Workspace = class ObservedWorkspace extends production.Workspace {
     opened.set(options.cwd, this);
   }
 };
+// Substitute the phone transport so this test never binds a port.
+// Use real host handling and Node tests on the pilot project copy.
+const assistant = require('../src/core/assistant-host.cjs');
+const makeHost = assistant.assistantHost;
+let sayFromPhone;
+assistant.assistantHost = (options) =>
+  makeHost({
+    ...options,
+    server({ dispatch }) {
+      const device = { id: 'E0A443', client: 'android', until: Date.now() + 3600000 };
+      const send = (op, body) => dispatch(op, body, device.client, device);
+      sayFromPhone = (text) => send('say', { text, revision: send('view', {}).revision });
+      return {
+        start() {},
+        pair: () => ({ code: '1234567890', until: Date.now() + 180000 }),
+        devices: () => [device],
+        close() {},
+      };
+    },
+  });
 const wait = (n) => new Promise((r) => setTimeout(r, n));
 // A Linux headless worker does not have a desktop single-instance transport.
 if (process.platform === 'linux') app.requestSingleInstanceLock = () => true;
@@ -90,6 +110,10 @@ app.once('browser-window-created', (_, win) => {
       );
       await click('#handoff');
       assert(await js("document.querySelector('#dialog textarea').value.includes('이어 할 일')"));
+      await click('#close');
+      await click('#assistant');
+      await until("!!document.querySelector('.asChoices button')");
+      assert(await js("!document.querySelector('.asVoice')"));
       await click('#close');
       console.log('PASS single continuous work page, startup launcher, active terminal and handoff');
       await click('#inbox');
@@ -258,19 +282,41 @@ app.once('browser-window-created', (_, win) => {
       const routing = pilotWorkspace.routing;
       assert.equal((await js('desk.init()')).state.routing.scope, 'unset');
       assert.throws(() => routing.assertDirect());
+      assert.throws(() => routing.pinClaude());
+      assert(await js("document.querySelector('#setupRouting').offsetWidth > 0"));
+      assert(await js("document.querySelector('#start').hidden && document.querySelector('#newHelper').disabled"));
+      assert.match(await js("document.querySelector('#runText').textContent"), /개인 또는 회사/);
+      await click('#jumpTests');
+      await click('.runCurrent');
+      await until("document.querySelector('#testEntry')?.value==='once.test.cjs'");
+      await click('#actions .primary');
+      await until("document.querySelector('#validation').innerText.includes('실패 · 3/5')");
+      const localCheck = pilotWorkspace.journal.data.checks[0];
+      assert.equal(localCheck.status, 'failed');
+      await click('#jumpTerminal');
+      await until("document.activeElement.id === 'setupRouting'");
+      assert.equal(pilotWorkspace.journal.data.policy.charges.length, 0);
+      assert(!pilotWorkspace.pty);
+      console.log('PASS local test copy and account setup before classification');
       const actor = Object.freeze({ kind: 'personal', reason: 'gmail' });
       routing.probe = async () => actor;
       routing.same = (a, b) => a === b && a === actor;
+      assert((await js('desk.init()')).state.learningReason);
       if (process.platform === 'linux') {
+        pilotWorkspace.seal = {
+          isEncryptionAvailable: () => true,
+          encryptString: (s) => Buffer.from(Buffer.from(s).toString('base64')),
+          decryptString: (b) => Buffer.from(b.toString(), 'base64').toString(),
+        };
         routing.cipher = {
           isAsyncEncryptionAvailable: async () => true,
           encryptStringAsync: async (s) => Buffer.from(Buffer.from(s).toString('base64')),
           decryptStringAsync: async (b) => ({ result: Buffer.from(b.toString(), 'base64').toString() }),
         };
       }
-      await click('#subscriptions');
-      await click('#openRouting');
+      await click('#setupRouting');
       await until("!!document.querySelector('#routeScope')");
+      assert.match(await js("document.querySelector('#routeHelp').textContent"), /로컬/);
       await js(
         "const scopeField=document.querySelector('#routeScope');scopeField.value='work'; scopeField.dispatchEvent(new Event('input',{bubbles:true}));"
       );
@@ -285,6 +331,7 @@ app.once('browser-window-created', (_, win) => {
           "desk.routeSave({scope:'personal',domain:'',profile:'keep',path:'wrong'}).then(()=>false,()=>true)"
         )
       );
+      assert(await js("desk.assistant({op:'view'}).then(()=>false,()=>true)"));
       const unit = await js("desk.unitPreview({names:['once.cjs'],brief:'간단한 중복 요청 방지'})");
       assert.deepEqual(
         unit.files.map((f) => f.name),
@@ -302,7 +349,20 @@ app.once('browser-window-created', (_, win) => {
       );
       await until("state.routing.scope==='personal'");
       await until("state.routing.privateClaude && !document.querySelector('#newHelper').disabled");
+      assert(await js("document.querySelector('#setupRouting').hidden && !document.querySelector('#start').hidden"));
       if (await js("document.querySelector('#dialog').open")) await click('#close');
+      await click('#assistant');
+      await until("document.querySelectorAll('#assistantPanel .asChoices button').length > 1");
+      assert.equal((await js("desk.assistant({op:'view'})")).enabled, false);
+      await click('.asChoices button');
+      await until("document.querySelector('.asDecision .primary')?.textContent==='선택 확정'");
+      await click('.asDecision .primary');
+      await until("document.querySelector('#assistant').classList.contains('pending')");
+      assert((await js("desk.assistant({op:'view'})")).view.draft.confirmed);
+      await click('.asDecision .plain');
+      await until("!document.querySelector('.asDecision .primary')");
+      await click('#close');
+      console.log('PASS personal-only assistant IPC, review and discard with networking off');
       console.log(
         'PASS encrypted project classification, private-by-default access, scoped unit preview and local rejection'
       );
@@ -425,13 +485,18 @@ app.once('browser-window-created', (_, win) => {
       await click('.runCurrent');
       await until("document.querySelector('#testEntry')?.value==='once.test.cjs'");
       await click('#actions .primary');
-      await until("document.querySelector('#validation').innerText.includes('실패 · 3/5')");
+      // Both runs report 3/5. Wait for the classified run's own result.
+      await until(
+        `state.checks[0]?.id !== ${JSON.stringify(localCheck.id)} && state.checks[0]?.status === 'failed'`
+      );
+      assert.match(await js("document.querySelector('#validation').innerText"), /실패 · 3\/5/);
       assert.equal((await js('desk.init()')).state.checks[0].result.code, 1);
       const learning = (await js('desk.init()')).state.learning;
+      assert.equal((await js('desk.init()')).state.learningReason, '');
       assert.equal(learning.rows.check.length, 1);
       assert.equal(learning.rows.check[0].a, 1);
       assert(!JSON.stringify(learning).includes('once.test.cjs'));
-      assert(await js("desk.learn({op:'simulate',key:'cost',high:true}).then(()=>false,()=>true)"));
+      assert(await js("desk.learn({op:'simulate',key:'cost',high:true,era:state.learning.era}).then(()=>false,()=>true)"));
       await click('#learning');
       await click('#learnPanel [data-key=check]');
       await until("document.querySelector('.learnItem[aria-pressed=true]').dataset.key==='check'");
@@ -443,6 +508,53 @@ app.once('browser-window-created', (_, win) => {
       assert.equal((await js('desk.init()')).state.checks[0].result.code, 1);
       console.log(
         'PASS actual test evidence, project learning through sandboxed IPC and synthetic data rejection'
+      );
+      await click('#assistant');
+      await until("!!document.querySelector('.asChoices button')");
+      await click('.asVoice summary');
+      await click('.asVoice .asLine button');
+      assert(await js("document.querySelector('.asDevices').open"));
+      await click('.asDevices button');
+      await until("document.querySelector('.asFields select').options.length === 2");
+      assert(await js("document.querySelector('.asVoice .primary').disabled"));
+      await js(`(() => {
+        const device = document.querySelector('.asFields select');
+        device.value = 'E0A443';
+        device.dispatchEvent(new Event('change', { bubbles: true }));
+      })()`);
+      await click('.asScopes input[value=verify]');
+      await js("document.querySelector('.asFields label:last-child select').value='3'");
+      const prompts = [];
+      const confirm = dialog.showMessageBoxSync;
+      dialog.showMessageBoxSync = (owner, details) => {
+        prompts.push(details);
+        return confirm(owner, details);
+      };
+      const countChecks = () => pilotWorkspace.journal.data.checks.length;
+      const beforeVoice = countChecks();
+      await click('.asVoice .primary');
+      await until("document.querySelector('.asVoiceLive').innerText.includes('3회 남음')");
+      assert.equal(countChecks(), beforeVoice);
+      sayFromPhone('테스트 재실행');
+      await until("document.querySelector('.asWaiting').innerText.includes('실행 확정')");
+      assert.equal(countChecks(), beforeVoice);
+      sayFromPhone('실행 확정');
+      await until("document.querySelector('.asResult').innerText.includes('5건 중 3건 통과')");
+      dialog.showMessageBoxSync = confirm;
+      assert.equal(countChecks(), beforeVoice + 1);
+      assert.equal(prompts.length, 1);
+      assert(prompts[0].detail.includes('E0A443') && prompts[0].detail.includes('once.test.cjs'));
+      assert.equal(pilotWorkspace.journal.data.checks[0].result.code, 1);
+      assert.deepEqual(fs.readFileSync(path.join(pilotPath, 'once.cjs')), pilotOriginal);
+      assert(await js("document.querySelector('.asVoiceLive').innerText.includes('2회 남음')"));
+      await click('.asVoiceLive button');
+      await until("document.querySelector('.asVoiceLive').hidden");
+      assert.equal((await js("desk.assistant({op:'view'})")).delegate, null);
+      await click('.asDevices button:nth-of-type(2)');
+      await until("document.querySelector('.asDevices button:nth-of-type(2)').hidden");
+      await click('#close');
+      console.log(
+        'PASS one desktop grant, simulated phone consent, real Node rerun, receipt and revocation'
       );
       await click('.fullResult');
       await click('.ackValidation');

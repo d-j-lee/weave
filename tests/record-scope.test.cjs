@@ -104,7 +104,51 @@ async function host(base, scope, action) {
       assert.equal(w.snapshot().session, null);
       assert.equal(w.snapshot().director.persistent, false);
     }
+    const A = require('./src/core/adapt.js');
+    const checkForecast = (cost) => {
+      const view = w.snapshot();
+      assert(!view.learningReason && !view.flight.armed && !view.director.armed);
+      if (action === 'back') {
+        assert.equal(A.profile(view.learning).samples, 6);
+        assert.deepEqual(w.flight.forecast(), [cost, 4]);
+        return;
+      }
+      assert.equal(A.profile(view.learning).samples, 0);
+      assert.deepEqual(w.flight.forecast(), R.costs.normal);
+      let learning = view.learning;
+      const value = action === 'create' ? cost : cost + 5;
+      for (let i = 0; i < 6; i++) learning = A.record(learning, 'cost', 'sample' + i, value, 4);
+      w.journal.set({ learning });
+      assert.deepEqual(w.flight.forecast(), [value, 4]);
+      const bytes = fs.readFileSync(w.journal.file + '.' + w.provider + '.learning');
+      const clear = cipher.decryptString(bytes);
+      assert.doesNotMatch(clear, /test.private|owner-test|company\.example|gmail\.com/);
+      const { salt, rows } = JSON.parse(clear);
+      for (const text of [JSON.stringify(w.snapshot()), fs.readFileSync(w.journal.file, 'utf8')]) {
+        assert(!text.includes(salt));
+        assert(!rows.some(({ tag }) => text.includes(tag)));
+      }
+    };
+    assert(w.snapshot().learningReason);
+    assert.deepEqual(w.flight.forecast(), R.costs.normal);
     await pool.refresh(w, { initial: true });
+    checkForecast(16);
+    if (scope === 'personal') {
+      w.selectProvider('codex');
+      assert(w.snapshot().learningReason);
+      assert.deepEqual(w.flight.forecast(), R.costs.normal);
+      const raw = {
+        userId: account.accountId,
+        account: { type: 'chatgpt', planType: action === 'back' ? 'pro' : 'plus' },
+      };
+      const limits = { accountId: account.orgId };
+      require('./src/core/codex-usage.cjs').update(w, raw, limits);
+      assert(w.snapshot().learningReason);
+      require('./src/core/codex-owner.cjs').bind(w, raw, limits);
+      checkForecast(21);
+      w.selectProvider('claude');
+      assert.deepEqual(w.flight.forecast(), [action === 'changed' || action === 'org' ? 21 : 16, 4]);
+    }
     const d = w.director;
     const direction = '원래 계정의 비공개 지시';
     if (action === 'create') {
@@ -172,7 +216,7 @@ for (const scope of ['personal', 'work']) {
   test(
     'restart under the same ' +
       scope +
-      ' profile with a different login or organization withholds records and session',
+      ' profile isolates forecasts, records and sessions per login and organization',
     (t) => {
       const base = project(t);
       for (const action of ['create', 'changed', 'org', 'back']) {
@@ -283,16 +327,20 @@ test('unbound 0.24 records are preserved and cannot authorize a silent resume or
   for (const file of files) assert(!fs.existsSync(file));
 });
 
-test('unclassified local intent and manual resume remain available without a login tag', async (t) => {
+test('unclassified local intent stays accessible while legacy sessions remain closed', async (t) => {
   const { w, count } = await fixture(t, 'unset');
   const session = randomUUID();
   w.journal.set({ session });
   w.director.store.save(policy);
   assert.equal(w.director.store.load().direction, policy.direction);
-  assert.equal(w.snapshot().session, session);
+  assert.equal(w.snapshot().session, null);
   assert(!w.snapshot().director.enabled);
-  await w.startChecked({ resume: true, cols: 100, rows: 24, observer: false }, () => true);
-  assert.equal(count(), 1);
+  await assert.rejects(
+    w.startChecked({ resume: true, cols: 100, rows: 24, observer: false }, () => true),
+    /계정/
+  );
+  assert.equal(w.journal.data.session, session);
+  assert.equal(count(), 0);
   assert(!fs.existsSync(w.journal.file + '.claude.session.enc'));
 });
 
@@ -437,10 +485,13 @@ test('a status recheck can return to a verified session, but an unclassified fal
     /계정/
   );
   assert.equal(count(), 0);
-  await w.startChecked({ cols: 100, rows: 24, observer: false }, () => true);
-  assert.equal(count(), 1);
-  assert.notEqual(w.snapshot().session, session);
-  assert(!w.snapshot().resumeBlocked);
+  await assert.rejects(
+    w.startChecked({ cols: 100, rows: 24, observer: false }, () => true),
+    /계정/
+  );
+  assert.equal(count(), 0);
+  assert.equal(w.journal.data.session, session);
+  assert(w.snapshot().resumeBlocked);
 });
 
 test('a session switch received from a hook cannot claim ownership or re-arm the prior direction', async (t) => {
@@ -463,4 +514,159 @@ test('a session switch received from a hook cannot claim ownership or re-arm the
   assert(!w.snapshot().director.enabled);
   assert.throws(() => w.flight.arm({ ...R.defaults(), direction: '진행' }, () => true), /계정/);
   assert.deepEqual(fs.readFileSync(w.journal.file + '.claude.session.enc'), before);
+});
+
+const A = require('../src/core/adapt.js');
+const { Journal } = require('../src/core/journal.cjs');
+function costs(memory, value) {
+  for (let i = 0; i < 6; i++) memory = A.record(memory, 'cost', 'turn' + i, value, 3);
+  return memory;
+}
+
+test('the first journal write preserves the learning era even before a usage sample', async (t) => {
+  const { w } = await fixture(t);
+  const era = w.journal.data.learning.era;
+  assert.ok(era > 0);
+  w.record('Note', { message: '테스트' });
+  const reopened = new Journal(path.dirname(w.journal.file), w.cwd, w);
+  assert.equal(reopened.learningReason, '');
+  assert.equal(reopened.data.learning.era, era);
+  assert.deepEqual(reopened.data, w.journal.data);
+});
+
+test('live account changes isolate forecasts across failed journal recovery and per-owner reset', async (t) => {
+  const { w } = await fixture(t);
+  const { ProfileMeters } = require('../src/core/profile-meters.cjs');
+  const pool = new ProfileMeters();
+  const a = w.routing.actor;
+  const b = { kind: 'personal' };
+  const login = (actor) => {
+    w.routing.probe = async () => actor;
+    return pool.refresh(w);
+  };
+  await pool.refresh(w, { initial: true });
+  w.journal.set({ learning: costs(w.snapshot().learning, 16) });
+  const memory = w.snapshot().learning;
+  const previous = w.journal.pair.write;
+  w.journal.pair.write = () => {
+    throw Error('unavailable');
+  };
+  assert.throws(() => w.journal.set({ learning: costs(w.snapshot().learning, 27) }));
+  // The in-memory recovery path replaces the journal's data object.
+  w.journal.data = { ...w.journal.data, checks: [] };
+  w.journal.pair.write = previous;
+  await login(b);
+  assert.deepEqual(w.flight.forecast(), R.costs.normal);
+  w.journal.set({ learning: costs(w.snapshot().learning, 20) });
+  assert.throws(() =>
+    w.experience.command({ op: 'reset', revision: memory.revision, era: memory.era })
+  );
+  w.validation.save(
+    { id: randomUUID(), target: 'test', status: 'failed', result: {} },
+    'CheckFinished',
+    memory.era
+  );
+  assert.equal(w.snapshot().learning.rows.check.length, 0);
+  await login({ kind: 'unknown' });
+  assert(w.snapshot().learningReason);
+  assert.deepEqual(w.flight.forecast(), R.costs.normal);
+  await login(a);
+  assert.deepEqual(w.flight.forecast(), [16, 3]);
+  w.experience.command({ op: 'reset', revision: w.snapshot().learning.revision });
+  await login(b);
+  assert.deepEqual(w.flight.forecast(), [20, 3]);
+  await login(a);
+  assert.deepEqual(w.flight.forecast(), R.costs.normal);
+  assert(!w.flight.armed && !w.director.active);
+});
+
+test('a full Codex owner check gates learning after a meter mismatch and a login return', async (t) => {
+  const { w } = await fixture(t);
+  w.selectProvider('codex');
+  const login = (userId) => {
+    const raw = { userId, account: { type: 'chatgpt', planType: 'plus' } };
+    const limits = { accountId: 'example' };
+    require('../src/core/codex-usage.cjs').update(w, raw, limits);
+    Codex.bind(w, raw, limits);
+  };
+  login('first');
+  w.journal.set({ learning: costs(w.snapshot().learning, 19) });
+  assert.throws(() => login('second'), /다시 시작/);
+  assert(w.snapshot().learningReason);
+  assert.deepEqual(w.flight.forecast(), R.costs.normal);
+  w.journal.add({ kind: 'Note', message: '로컬 메모' });
+  login('first');
+  assert.deepEqual(w.flight.forecast(), [19, 3]);
+  assert(!w.flight.armed && !w.director.active);
+});
+
+test('legacy samples remain unassigned on rollback, recovery and account-local reset', async (t) => {
+  const { w } = await fixture(t);
+  const base = path.dirname(w.journal.file);
+  const legacy = costs({ ...A.empty(), mode: 'observe', muted: ['role'] }, 23);
+  new Journal(base, w.cwd).set({ learning: legacy, alternate: { session: null, learning: legacy } });
+  const reopen = () => {
+    w.journal = new Journal(base, w.cwd, w);
+  };
+  reopen();
+  const current = w.snapshot().learning;
+  assert.equal(current.mode, 'observe');
+  assert.deepEqual(current.muted, ['role']);
+  assert.equal(A.profile(current).samples, 0);
+  w.experience.command({ op: 'mode', mode: 'auto', revision: current.revision });
+  w.journal.set({ learning: costs(w.snapshot().learning, 17) });
+  const file = w.journal.file + '.claude.learning';
+  const previous = fs.readFileSync(file);
+  const unscoped = new Journal(base, w.cwd);
+  assert.deepEqual(unscoped.data.learning.rows, legacy.rows);
+  assert.deepEqual(unscoped.data.alternate.learning, legacy);
+  unscoped.set({ goal: '로컬 문서', learning: costs({ ...unscoped.data.learning, mode: 'auto' }, 25) });
+  fs.writeFileSync(file, 'incomplete');
+  reopen();
+  assert.equal(w.journal.data.goal, '로컬 문서');
+  assert.deepEqual(w.flight.forecast(), [17, 3]);
+  w.experience.command({ op: 'reset', revision: w.snapshot().learning.revision });
+  assert.deepEqual(w.flight.forecast(), R.costs.normal);
+  assert(!fs.readFileSync(file).equals(previous));
+  assert.deepEqual(fs.readFileSync(file), fs.readFileSync(file + '.mirror'));
+  const older = new Journal(base, w.cwd);
+  assert.deepEqual(A.profile(older.data.learning).normal, [25, 3]);
+  older.set({ learning: A.reset(older.data.learning) });
+  reopen();
+  assert(w.snapshot().learningReason);
+  assert.deepEqual(w.flight.forecast(), R.costs.normal);
+  w.forgetProfiles();
+  for (const suffix of ['', '.mirror', '.head']) assert(!fs.existsSync(file + suffix));
+});
+
+test('a learning write failure retains the last forecast, cancels automation and preserves work', async (t) => {
+  const { w } = await fixture(t);
+  let fail = false;
+  w.seal = {
+    ...cipher,
+    encryptString(value) {
+      if (fail) throw Error('unavailable');
+      return cipher.encryptString(value);
+    },
+  };
+  w.journal.set({ learning: costs(w.snapshot().learning, 16) });
+  const file = w.journal.file + '.claude.learning';
+  const before = fs.readFileSync(file);
+  const cancels = [];
+  w.director.cancel = () => cancels.push('director');
+  w.flight.cancel = () => cancels.push('flight');
+  fail = true;
+  assert.throws(() => w.experience.command({ op: 'reset', revision: w.snapshot().learning.revision }));
+  assert.deepEqual(cancels, ['director', 'flight']);
+  assert.deepEqual(w.flight.forecast(), [16, 3]);
+  assert(w.snapshot().learningReason);
+  w.journal.add({ kind: 'Note', message: '독립 저장' });
+  assert.equal(w.journal.data.events.at(-1).message, '독립 저장');
+  assert.deepEqual(fs.readFileSync(file), before);
+  w.seal = undefined;
+  assert.equal(w.snapshot().learning.mode, 'off');
+  w.journal.set({ goal: '보류' });
+  assert.deepEqual(fs.readFileSync(file), before);
+  w.seal = cipher;
+  assert.deepEqual(w.flight.forecast(), [16, 3]);
 });

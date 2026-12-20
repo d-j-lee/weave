@@ -46,7 +46,7 @@ class Workspace {
     this.base = base;
     this.ptyFactory = ptyFactory;
     this.childFactory = childFactory;
-    this.journal = new Journal(path.join(base, 'history'), cwd);
+    this.journal = new Journal(path.join(base, 'history'), cwd, this);
     this.coach = new (require('./coach.cjs').Coach)(this, coachStore, coachInvoke);
     this.auto = new ReviewWindow();
     this.helpers = new Map();
@@ -155,7 +155,10 @@ class Workspace {
       const prior = this.provider === 'claude' ? data : data.alternate;
       const empty = {
         session: preserveTarget ? prior.session : null,
-        learning: require('./adapt.js').reset(prior.learning),
+        learning:
+          typeof this.routing?.same === 'function'
+            ? prior.learning
+            : require('./adapt.js').reset(prior.learning),
       };
       this.journal.set(this.provider === 'claude' ? empty : { alternate: empty });
       this.generation++;
@@ -169,6 +172,12 @@ class Workspace {
       this.bindOtherQuota();
       this.director = new (require('./director-runtime.cjs').Director)(this);
     }
+  }
+  learningFailed(reason) {
+    this.experience.clear();
+    this.director.cancel(reason, 'pilot');
+    this.flight.cancel(reason);
+    this.update();
   }
   forgetProfiles() {
     this.director.store.forget();
@@ -277,6 +286,7 @@ class Workspace {
       pilot: this.pilot,
       flight: this.flight.snapshot(),
       learnedRisk: this.experience.alert(),
+      learningReason: this.journal.learningReason,
       ...current,
       resumeBlocked,
       recovery: this.recovery.info,
@@ -285,6 +295,7 @@ class Workspace {
       testMatch: this.validation.match,
       coach: this.coach.snapshot(),
       active: !!this.pty,
+      inputBlocked: this.inputBlocked,
       armed: this.auto.armed,
       remaining: this.auto.remaining,
       expires: this.auto.expires,
@@ -460,10 +471,6 @@ class Workspace {
       claudeOwner.remember(this, id);
     }
     this.journal.set({ session: id });
-    // Remove a stale protected marker only after a new manual session has
-    // actually replaced the old journal ID.
-    if (id === this.pending && !this.seen && !this.resuming && this.routing?.settings.scope === 'unset')
-      claudeOwner.forget(this);
   }
   drain() {
     if (!this.inbox) return;
@@ -750,6 +757,17 @@ class Workspace {
     this.pty?.kill();
     this.probe?.kill();
   }
+  // A status refresh can revoke a live terminal. Check its original grant
+  // locally on every write, without spawning a login probe per keystroke.
+  get inputBlocked() {
+    if (!this.pty || this.provider !== 'claude' || !this.routing) return false;
+    try {
+      this.routing.assert(this.coreAuthority);
+      return false;
+    } catch {
+      return true;
+    }
+  }
   input(str) {
     check(typeof str === 'string' && str.length <= 1048576);
     // Ignore terminal-generated device replies while the TUI restores its screen.
@@ -762,7 +780,7 @@ class Workspace {
       this.director.cancel('직접 입력');
       this.flight.cancel('직접 입력 · 자동 진행과 복귀 취소');
     }
-    if (!this.closing && !this.disposed) this.pty?.write(str);
+    if (!this.closing && !this.disposed && !this.inputBlocked) this.pty?.write(str);
   }
   resize(dims) {
     const { cols, rows } = size(dims);

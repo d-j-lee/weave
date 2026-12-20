@@ -52,7 +52,8 @@ function documentation() {
   console.log('PASS ' + count + ' local links across ' + pages.length + ' Markdown files');
 
   // A link can work in the repository but escape the ZIP after the guide moves.
-  const { packagedGuides, media } = require('./package-guides.cjs');
+  const { packagedGuides, media, integrations } = require('./package-guides.cjs');
+  for (const file of integrations) assert(paths.has(file), 'Missing assistant integration ' + file);
   const docs = packagedGuides(read);
   const guides = Object.keys(docs);
   for (const file of media) assert(paths.has('docs/' + file), 'Missing guide asset ' + file);
@@ -134,6 +135,16 @@ function preview() {
   console.log('PASS isolated offline preview with ' + i + ' matching scripts and styles');
 }
 
+// The operator's checklist is an input to the offline Windows sheet.
+// Validate its shape before packaging. CI pairs the real ZIP separately.
+function acceptance() {
+  const { build } = require('./acceptance.cjs');
+  const html = build(Buffer.from('fixture'), JSON.parse(read('package.json')).version);
+  assert(html.includes('미분류') && html.includes('한글 입력'));
+  console.log('PASS offline acceptance template with fixture bytes');
+}
+
 versions();
 documentation();
+acceptance();
 preview();

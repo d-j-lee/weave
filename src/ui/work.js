@@ -1253,6 +1253,7 @@ const workUI = (() => {
               ['bolt', 'AI 브리핑 요청', () => monitor.briefDialog(false)],
             ]
           : []),
+        ['pulse', '위브 비서 · Android 및 ChatGPT', assistantUI.open],
         ['compass', '프로젝트 오토파일럿', directorUI.open],
         ['settings', '개입 설정', monitor.settingsDialog],
         ['settings', '환경 및 기록 설정', settings],

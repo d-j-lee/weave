@@ -111,9 +111,12 @@ class CodexSession {
     w.update();
     return result;
   }
-  assertDirect() {
+  // Only dispatch and permission boundaries need a physical folder check.
+  // Keep event handling and the scheduler on the in-memory policy.
+  assertDirect({ project = false } = {}) {
     const w = this.w;
-    w.routing?.assertDirect();
+    if (project) w.routing?.assertDirectProject();
+    else w.routing?.assertDirect();
     check(
       this.live &&
         this.owner &&
@@ -122,9 +125,9 @@ class CodexSession {
       authFailure
     );
   }
-  canReview() {
+  canReview(options) {
     try {
-      this.assertDirect();
+      this.assertDirect(options);
       return true;
     } catch {
       return false;
@@ -196,13 +199,13 @@ class CodexSession {
         approvalsReviewer: 'user',
         sandbox: 'workspace-write',
       };
-      this.assertDirect();
+      this.assertDirect({ project: true });
       const r = await this.rpc.request(
         resume ? 'thread/resume' : 'thread/start',
         resume ? { ...opts, threadId: id, excludeTurns: true } : opts,
         45000
       );
-      this.assertDirect();
+      this.assertDirect({ project: true });
       this.id = verifyThread(r, w.cwd, id);
       if (resume) {
         check(id === w.journal.data.session, '대화가 바뀌었습니다. 다시 확인하세요.');
@@ -274,7 +277,7 @@ class CodexSession {
         check(!f.meter.limited && !latest.limited, 'Codex 사용 한도에 도달했습니다.');
       }
       check(current() && !this.interrupted, '세션 전환 또는 중단으로 요청을 보내지 않았습니다.');
-      this.assertDirect();
+      this.assertDirect({ project: true });
       if (waking) {
         check(
           f.status === 'waking' &&
@@ -320,12 +323,13 @@ class CodexSession {
     });
     this.w.phase = 'busy';
     this.w.update();
-    this.assertDirect();
+    this.assertDirect({ project: true });
     check(
       !this.w.flight.meter.limited &&
         !this.w.closing &&
         !t.interrupt &&
-        (!(chain || waking) || (grant && this.w.flight.grant === grant)),
+        (!(chain || waking) ||
+          (grant && this.w.flight.grant === grant && !this.w.flight.eligibility(true))),
       '전송 직전 사용 한도나 진행 상태가 바뀌었습니다.'
     );
     const res = await this.rpc.request(
@@ -388,7 +392,7 @@ class CodexSession {
       this.turn = null;
       w.phase = 'ready';
       // Stop before Flight debits an automatic follow-up if the route expired.
-      if (f.armed) this.assertDirect();
+      if (f.armed) this.assertDirect({ project: true });
       const background = t.background || !!t.items.size;
       const next = this.event('Stop', {
         chain: t.chain,
@@ -455,11 +459,11 @@ class CodexSession {
       w = this.w;
     if (!req || req.nonce !== nonce || req.reviewing || !this.live || !w.isForeground()) return false;
     const { turn, p, item, method, detail } = req;
-    const valid = () => {
+    const valid = (options) => {
+      if (!this.canReview(options)) return false;
       const age = w.flight.clock() - req.at;
       return (
         this.live &&
-        this.canReview() &&
         this.permission === req &&
         !w.closing &&
         w.phase === 'approval' &&
@@ -476,7 +480,7 @@ class CodexSession {
         decision(method, p, item) === detail
       );
     };
-    if (!valid()) {
+    if (!valid({ project: true })) {
       this.finishPermission(req);
       return false;
     }
@@ -503,7 +507,7 @@ class CodexSession {
         !u.limited &&
         !this.w.flight.meter.limited &&
         !this.w.flight.meter.unverified &&
-        valid();
+        valid({ project: true });
     } catch {
       // A failed or mismatched identity read can only decline.
     }
@@ -774,7 +778,7 @@ function start(w, resume, wakePrompt, probe = false) {
   );
   if (!probe) {
     try {
-      w.routing?.assertDirect();
+      w.routing?.assertDirectProject();
     } catch (err) {
       if (wakePrompt) return w.flight.cancel('개인 프로젝트 확인 필요 · 자동 복귀 취소');
       throw err;

@@ -1,0 +1,33 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "위브 비서 연결",
+        "description": "본인 PC의 사설 HTTPS 주소와 연결 코드를 입력하세요. 위임 실행에는 본인 HA 관리자 계정으로 등록한 Android가 필요합니다. 결과 자동 낭독은 잠금·무음 중에도 들릴 수 있으니 개인 공간에서만 켜세요.",
+        "data": {
+          "url": "위브 비서 HTTPS 주소",
+          "code": "일회용 연결 코드",
+          "phone": "위임 실행에 사용할 Android 휴대폰 (선택)",
+          "announce": "늦게 끝난 작업 결과를 이 폰으로 자동 낭독 (Companion TTS)"
+        }
+      },
+      "reauth_confirm": {
+        "title": "위브 비서 다시 연결",
+        "description": "PC에서 현재 연결할 프로젝트를 확인하고 새 코드를 발급하세요.",
+        "data": {
+          "code": "새 일회용 연결 코드"
+        }
+      }
+    },
+    "error": {
+      "invalid_url": "경로와 로그인 정보가 없는 HTTPS 주소를 입력하세요.",
+      "invalid_auth": "코드가 유효하지 않습니다. PC에서 새 코드를 발급하세요.",
+      "cannot_connect": "위브와 통신하지 못했습니다. 사설망과 HTTPS 주소, PC의 연결 상태를 확인하세요.",
+      "invalid_phone": "활성 관리자 계정으로 등록한 Android Companion 기기를 선택하세요. 등록 정보가 바뀌었다면 위브 통합을 삭제 후 다시 추가하세요.",
+      "missing_notify": "Companion 알림 권한과 이 폰 전용 notify.mobile_app 알림 동작을 확인하세요. 기기 이름이 겹치면 변경하세요."
+    },
+    "abort": {
+      "already_configured": "한 번에 개인 프로젝트 한 개만 연결할 수 있습니다."
+    }
+  }
+}

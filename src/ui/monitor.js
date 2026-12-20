@@ -377,6 +377,7 @@ const monitor = (() => {
     refresh(true);
     const target = $('event-' + id);
     if (!target) return;
+    target.querySelector('.block-head')?.focus({ preventScroll: true });
     target.scrollIntoView({ block: 'nearest' });
     target.classList.add('hit');
     setTimeout(() => target.classList.remove('hit'), 1550);
@@ -554,9 +555,6 @@ const monitor = (() => {
           if (frame !== data()) fixed = frame;
           discardReading();
           locate(id);
-          $('event-' + id)
-            ?.querySelector('.block-head')
-            ?.focus({ preventScroll: true });
         },
         kind
       );

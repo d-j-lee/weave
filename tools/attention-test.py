@@ -255,6 +255,22 @@ with sync_playwright() as pw:
     assert js("state.read") == snapshot[1]
     assert requests == [url] and not errors, (requests, errors)
     print("PASS exact failed review and fallback to its event after result eviction")
+    click("#note")
+    memo = loc("#dialog textarea:visible")
+    memo.fill(draft)
+    js("api.switchWork({id:api.id,signal:'reviewFailed'})")
+    expect(loc("#pendingJump")).to_be_visible()
+    js("""() => {
+        const s = api.inspect();
+        s.events.push({kind:'ReviewFailed', seq:++s.seq, time:Date.now()});
+        api.inspect = () => structuredClone(s);
+        api.cb(api.inspect());
+    }""")
+    expect(loc("#pendingJump")).to_be_hidden()
+    expect(memo).to_have_value(draft)
+    click("#close")
+    expect(loc("#timeline .eventTarget")).to_have_count(0)
+    print("PASS a later failed review cannot take over a deferred request for an earlier one")
     js("""async () => {
         window.timedList = await api.worklist();
         const peer = timedList.items.find(p => p.name === 'identity-api');
@@ -274,4 +290,153 @@ with sync_playwright() as pw:
     expect(loc("#scopeAll")).to_be_focused()
     assert requests == [url] and not errors, (requests, errors)
     print("PASS a replacement Codex deadline releases the old focus")
+
+    page.reload()
+    loc("#lensStream .has-fail").first.wait_for()
+    page.fill("#demoInput", unsent)
+    js("$('demoInput').setSelectionRange(1, 4, 'backward')")
+    receipt = """[state.seq, state.read, state.session, state.phase, state.policy.charges.length,
+                  $('demoInput').value, $('demoInput').selectionStart, $('demoInput').selectionEnd,
+                  $('demoInput').selectionDirection]"""
+    before = js(receipt)
+    failure = js("state.events.findLast(e => e.kind === 'PostToolUseFailure').seq")
+    target = loc(f'#timeline [data-seq="{failure}"]')
+
+    def press_issue(issue):
+        loc(f'#inboxRows [data-issue="{issue}"]').press("Enter")
+
+    def palette_ledger(key="Enter"):
+        press("Control+Shift+p")
+        page.fill(".jumpSearch", "ledger-api")
+        press(key)
+
+    palette_ledger()
+    expect(target).to_be_focused()
+    click("#openMonitor")
+    click(".workRow.selected")
+    expect(target).to_be_focused()
+    page.focus("#workMenu")
+    press("Alt+7")
+    press_issue("approval")
+    expect(loc("#projectName")).to_have_text("identity-api")
+    expect(loc("#demoInput")).to_have_value("")
+    page.focus("#workMenu")
+    press("Alt+7")
+    press_issue("tool")
+    expect(target).to_be_focused()
+    expect(target).to_be_in_viewport()
+    expect(loc(".has-fail.expanded")).to_have_count(0)
+    press("Alt+8")
+    click(".sessionRow.current .sessionSignal")
+    expect(target).to_be_focused()
+    click(".activity")
+    loc("#actions").get_by_text("실패 기록 보기", exact=True).click()
+    expect(target).to_be_focused()
+    click("#inbox")
+    press_issue("terminal")
+    expect(loc(".has-fail.expanded .block-head")).to_be_focused()
+    press("Tab")
+    expect(loc(".has-fail.expanded .pinEvidence")).to_be_focused()
+    assert js(receipt) == before
+    print("PASS journal signals and local terminal clues reach distinct focus targets without writes")
+
+    # Simulate a desktop recheck while the archive is open. With the failure
+    # outside this session's boundary the review becomes the primary issue.
+    js("""async () => {
+        const listen = api.onflow, inspect = api.inspect;
+        api.onflow = callback => {
+            window.recheckArchive = async stale => {
+                api.run = {...latestRun, stale};
+                callback(api.run);
+                await workUI.fetchList();
+            };
+            listen(callback);
+        };
+        api.inspect = () => {
+            const s = inspect();
+            s.coach.since = s.seq + 1;
+            return s;
+        };
+        window.restoreSession = () => { api.inspect = inspect; api.cb(inspect()); };
+        await boardOpenProject();
+        api.cb(api.inspect());
+    }""")
+    click("#openBoard")
+    click("#saveRun")
+    archived = js("api.recall()")
+    click("#archive")
+    expect(loc("#judgment")).to_contain_text("보관본 · 읽기 전용")
+    click("#openMonitor")
+    click("#openBoard")
+    expect(loc("#judgment")).to_contain_text("보관본 · 읽기 전용")
+    js("recheckArchive(true)")
+    expect(loc("#decisionLabel")).to_have_text("기준 변경")
+    expect(loc("#judgment")).to_contain_text("보관본 · 읽기 전용")
+    palette_ledger("Shift+Enter")
+    expect(loc("#judgment")).to_contain_text("보관본 · 읽기 전용")
+    palette_ledger()
+    expect(loc("#judgment")).to_be_focused()
+    expect(loc("#judgment")).to_contain_text("원본 변경 · 새 검토 필요")
+    click("#archive")
+    js("recheckArchive(false)")
+    click("#openMonitor")
+    click(".workRow.selected")
+    expect(loc("#judgment")).to_be_focused()
+    expect(loc("#judgment")).not_to_contain_text("읽기 전용")
+    js("restoreSession()")
+    click("#archive")
+    press("Alt+7")
+    press_issue("blocked")
+    expect(loc("#judgment")).to_be_focused()
+    expect(loc("#judgment")).not_to_contain_text("읽기 전용")
+    assert js(receipt) == before
+    click("#judgment .primary")
+    click("#actions .primary")
+    loc("#judgment").get_by_text("예시 변경안 적용").wait_for(timeout=20000)
+    loc('select[aria-label="검토 버전"]').select_option("0")
+    expect(loc("#judgment")).to_contain_text("이전 검토 · 읽기 전용")
+    # The archive read may still be in flight when the live issue is chosen.
+    js("""() => {
+        window.savedRecall = api.recall;
+        api.recall = () => new Promise(resolve => { window.deliverArchive = resolve; });
+    }""")
+    click("#archive")
+    before = js(receipt)
+    press("Alt+7")
+    press_issue("proposal")
+    expect(loc("#judgment")).to_be_focused()
+    js("""async () => {
+        api.recall = savedRecall;
+        deliverArchive(await api.recall());
+    }""")
+    expect(loc("#judgment .judge-head")).to_contain_text("v2")
+    expect(loc("#judgment")).not_to_contain_text("읽기 전용")
+    assert js("boardRun === latestRun && currentRound() === latestRun")
+    assert js("api.recall()") == archived
+    assert js(receipt) == before and js("!latestRun.applied")
+    print("PASS only a live review signal restores the current version while preserving the archive")
+
+    # A second failure can arrive behind an unsaved dialog with exactly the
+    # same signal, project and label. Do not redirect the first request.
+    click("#openMonitor")
+    click("#note")
+    memo = loc("#dialog textarea:visible")
+    memo.fill(draft)
+    memo.evaluate("e=>e.setSelectionRange(2,6)")
+    js("api.switchWork({id:api.id, signal:'tool'})")
+    expect(loc("#pendingJump")).to_be_visible()
+    js("""() => {
+        const seq = state.seq + 1;
+        const event = {kind:'StopFailure', seq, time:Date.now()};
+        sync({...state, seq, events:[...state.events, event]});
+    }""")
+    expect(loc("#pendingJump")).to_be_hidden()
+    expect(memo).to_be_focused()
+    expect(memo).to_have_value(draft)
+    assert memo.evaluate("e=>[e.selectionStart,e.selectionEnd]") == [2,6]
+    click("#close")
+    expect(loc("#timeline .eventTarget")).to_have_count(0)
+    expect(loc("#demoInput")).to_have_value(unsent)
+    assert requests == [url, url] and not errors, (requests, errors)
+    print("PASS same-signal replacement cancels a deferred jump without taking the draft or selection")
     browser.close()

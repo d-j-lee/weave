@@ -188,6 +188,16 @@ test('resident workflow from cold project through real hook dispatch, bounded fo
   await save();
   const waiting = await cmd('arm', { limit: 3 });
   assert.equal(waiting.armed, true);
+  const point = {
+    kind: 'wait',
+    span: waiting.comparison,
+    grant: w.director.grant.group,
+    slot: 'first',
+    era: w.journal.data.learning.era,
+    used: 0,
+  };
+  assert.deepEqual(waiting.history[0].point, point);
+  assert.deepEqual(waiting.adaptation.samples, []);
   assert.equal(x.calls + x.launches, 0);
   sample();
   await w.director.cycle(w.director.grant);
@@ -195,6 +205,7 @@ test('resident workflow from cold project through real hook dispatch, bounded fo
   assert.equal(x.launches, 1, w.director.note);
   assert.equal(w.director.snapshot().left, 1);
   assert.deepEqual(w.director.history[0].trace.grant, { used: 2, limit: 3 });
+  assert.deepEqual(w.director.history[0].point, { ...point, kind: 'send', used: 2 });
   assert.equal(w.director.history[0].trace.action, 'start');
   assert.equal(w.director.history[0].trace.phase, 'idle');
   assert.equal(w.director.history[0].trace.revision, w.director.revision);
@@ -211,6 +222,8 @@ test('resident workflow from cold project through real hook dispatch, bounded fo
   assert.equal(w.director.snapshot().left, 0);
   assert.equal(w.journal.data.policy.charges.length, 3);
   assert.deepEqual(w.director.history[0].trace.grant, { used: 3, limit: 3 });
+  assert.equal(w.director.history[0].effect.used, 2);
+  assert.deepEqual(w.director.history[0].point, { ...point, kind: 'send', slot: 'follow', used: 3 });
   assert.equal(w.director.history[0].trace.action, 'continue');
   assert.equal(w.director.history[0].trace.phase, 'ready');
   assert.match(w.director.history[0].context, /입력 대기/);
@@ -234,11 +247,32 @@ test('advice can propose an updated goal, but adopting it is a user decision wit
   assert.equal(x.w.journal.data.goal, goal);
   assert.equal(x.launches, 0);
   assert.equal(state.armed, false);
+  assert.equal(state.history[0].point.kind, 'advice');
+  assert.equal(state.history[0].point.slot, 'first');
+  assert.equal(state.history[0].point.used, 1);
+  assert.deepEqual(state.adaptation.samples, []);
   await x.cmd('accept');
   assert.equal(x.w.journal.data.goal, x.answer.goal);
   assert.equal(x.w.director.history[0].actor, 'user');
   assert.ok(x.w.director.history[0].reason.includes(goal));
   await assert.rejects(x.cmd('accept'));
+});
+test('a manual briefing and an attached delegation ending with advice are distinct', async (t) => {
+  const { w, save, cmd, sample, post } = await setup(t);
+  await save();
+  await cmd('connect');
+  post('SessionStart');
+  sample();
+  const brief = await cmd('brief');
+  assert.ok(!brief.history.some((r) => r.point));
+  w.record('Note', { message: '새 진행 근거' });
+  const after = await cmd('arm', { limit: 1 });
+  assert.equal(after.armed, false);
+  const { point } = after.history[0];
+  assert.equal(point.kind, 'advice');
+  assert.equal(point.slot, 'follow');
+  assert.equal(point.used, 1);
+  assert.deepEqual(after.adaptation.samples, []);
 });
 test('stale UI, denied native consent, Codex, credential text and new approvals cannot borrow a grant', async (t) => {
   const x = await setup(t);
@@ -868,6 +902,7 @@ for (const age of [2099, 2100]) {
       const d = w.director.snapshot();
       assert.ok(d.needsReview && !d.armed && !w.flight.armed);
       assert.match(d.note, /차감.*전송 전 중단.*기한/);
+      assert.ok(!d.history.some((row) => row.point?.slot === 'follow'));
       assert.deepEqual(Mission.handback(d), { used: 3, limit: 3 });
     };
     checkReceipt();
@@ -973,6 +1008,7 @@ test('learning · only delivered turns count, including the last paid follow-up'
   const first = plan().samples[0];
   assert.equal(first.slot, 'first');
   await assert.rejects(cmd('rate', { id: first.id, rating: 'timing' }));
+  await assert.rejects(cmd('outcome', { id: first.id, outcome: 'rework' }));
   await assert.rejects(cmd('pauseLearning', { paused: true }));
   post('PostToolUse', { tool: 'Grep' });
   post('PostToolUseFailure', { tool: 'Bash' });
@@ -990,6 +1026,9 @@ test('learning · only delivered turns count, including the last paid follow-up'
   );
   assert.equal(samples[1].id, first.id);
   assert.notEqual(samples[0].id, first.id);
+  assert.equal(samples[0].grant, first.grant);
+  assert.deepEqual(samples.map((s) => s.used), [3, 2]);
+  assert.equal(plan().samples[0].outcome, 'none');
   await cmd('rate', { id: samples[0].id, rating: 'direction' });
   const { history, adaptation } = w.snapshot().director;
   for (const s of adaptation.samples) assert.equal(history[s.position].effect.id, s.id);
@@ -1008,6 +1047,82 @@ test('learning · only delivered turns count, including the last paid follow-up'
   assert.equal(await stop(), '');
   assert.equal(w.director.active, false);
   assert.equal(charges(), 8);
+});
+
+test('learning · reported use adjusts real turns independently of ratings and can be withdrawn', async (t) => {
+  const { w, begin, post, stop, cmd, plan, charges, reopen } = await outcomeFixture(t);
+  for (const [i, expected] of ['baseline', 'single', 'inspect'].entries()) {
+    await begin(i === 2 ? 4 : 2);
+    post('PostToolUse', { tool: 'Read' });
+    assert.equal(await stop(), '');
+    const [{ id, style }] = plan().samples;
+    assert.equal(style, i === 2 ? 'single' : 'advance');
+    const revision = w.director.revision;
+    const before = charges();
+    await cmd('rate', { id, rating: 'helpful' });
+    await assert.rejects(cmd('outcome', { id, revision, outcome: 'rework' }));
+    for (const patch of [
+      { id: id + 1, outcome: 'rework' },
+      { id: String(id), outcome: 'rework' },
+      { id, outcome: 'timing' },
+      { id, outcome: 'none' },
+    ])
+      await assert.rejects(cmd('outcome', patch));
+    const result = await cmd('outcome', {
+      id,
+      outcome: 'rework',
+      used: 10,
+      effect: { tools: 99 },
+      point: { kind: 'advice' },
+    });
+    assert.deepEqual(result.history[0].followup, { id, value: 'rework' });
+    assert.ok(!result.history[0].effect && !result.history[0].point);
+    await assert.rejects(cmd('outcome', { id, outcome: 'rework' }));
+    reopen();
+    assert.equal(w.director.needsReview, true);
+    assert.equal(plan().samples[0].rating, 'helpful');
+    assert.equal(plan().samples[0].outcome, 'rework');
+    assert.equal(plan().samples[0].used, 2);
+    assert.equal(plan().first.policy, expected);
+    assert.equal(plan().follow.policy, 'baseline');
+    assert.equal(charges(), before);
+  }
+  const [{ id }] = plan().samples;
+  assert.match(await begin(4), /이번 요청은 확인 전용/);
+  post('PostToolUse', { tool: 'Read' });
+  assert.equal(await stop(), '');
+  assert.equal(plan().first.policy, 'inspect');
+  await cmd('outcome', { id, outcome: 'accepted' });
+  assert.equal(plan().first.policy, 'single');
+  await cmd('outcome', { id, outcome: 'none' });
+  assert.equal(plan().samples[1].rating, 'helpful');
+  assert.equal(plan().samples[1].outcome, 'none');
+  assert.equal(plan().first.policy, 'single');
+  assert.equal(charges(), 8);
+});
+
+test('learning · a storage hold freezes new evidence and feedback without relaxing a limit', async (t) => {
+  const { w, begin, post, stop, cmd, plan, charges } = await outcomeFixture(t);
+  await begin(2);
+  post('PostToolUse', { tool: 'Read' });
+  await stop();
+  const [{ id }] = plan().samples;
+  await cmd('rate', { id, rating: 'intensity' });
+  const points = () => w.director.history.filter((r) => r.point).map((r) => r.point);
+  const before = structuredClone(points());
+  assert.deepEqual(before.map((p) => p.kind), ['send', 'dispatch']);
+  Object.defineProperty(w.journal, 'learningReason', { value: '학습 기록 저장 실패' });
+  await assert.rejects(cmd('outcome', { id, outcome: 'accepted' }));
+  await assert.rejects(cmd('rate', { id, rating: 'none' }));
+  await assert.rejects(cmd('pauseLearning', { paused: true }));
+  assert.equal(plan().first.policy, 'single');
+  await begin(4);
+  post('PostToolUse', { tool: 'Read' });
+  assert.equal(await stop(), '');
+  assert.equal(charges(), 4);
+  assert.deepEqual(points(), before);
+  assert.equal(plan().samples.length, 1);
+  assert.equal(plan().first.policy, 'single');
 });
 
 test('learning · wrong timing hands back before advice, intensity caps the next grant', async (t) => {
@@ -1102,12 +1217,16 @@ test('learning · repeated first-turn failures narrow real prompts only when app
   reopen();
   assert.deepEqual(plan().samples, []);
   await assert.rejects(cmd('rate', { id, rating: 'helpful' }));
+  await assert.rejects(cmd('outcome', { id, outcome: 'accepted' }));
   learn('off');
+  const points = () => w.director.history.filter((r) => r.point).length;
+  const count = points();
   assert.doesNotMatch(await begin(2), /이번 요청은 확인 전용/);
   post('PostToolUse', { tool: 'Read' });
   assert.equal(await stop(), '');
   learn('auto');
   assert.deepEqual(plan().samples, []);
+  assert.equal(points(), count);
 });
 
 test('learning · follow-up failures from two grants narrow only the next follow-up', async (t) => {
@@ -1696,5 +1815,90 @@ for (const next of ['none', 'session', 'project']) {
     assert.equal(charges(), before);
     assert.deepEqual(w.journal.data.learning.rows.flow, []);
     assert.deepEqual(plan().samples, []);
+  });
+}
+
+for (const gap of ['off', 'codex', 'reopen', 'continuous']) {
+  test('comparison · shared criteria only cross continuous observation · ' + gap, async (t) => {
+    const { w, begin, post, stop, reopen, plan } = await outcomeFixture(t);
+    const windows = () => require('../src/core/decision-path.js').outcomes(w.snapshot(), undefined, w.flight.clock());
+    const update = (op, fields) =>
+      w.criterion({ op, ...fields, seq: w.snapshot().seq, goal: w.snapshot().goal });
+    const mode = (mode) =>
+      w.experience.command({ op: 'mode', mode, revision: w.journal.data.learning.revision });
+    await update('add', { title: '예시 결과 대조' });
+    const id = w.journal.data.criteria[0].id;
+    await begin(2);
+    post('PostToolUse', { tool: 'Read' });
+    await stop();
+    w.pty?.exit({ exitCode: 0 });
+    assert.equal(windows().length, 1);
+    if (gap === 'off') mode('off');
+    if (gap === 'codex') w.selectProvider('codex');
+    if (gap === 'reopen') reopen();
+    await update('verified', { id, note: '확인' });
+    if (gap === 'off') mode('auto');
+    if (gap === 'codex') w.selectProvider('claude');
+    assert.equal(windows()[0].linked, gap === 'continuous');
+    assert.deepEqual(windows()[0].changes, gap === 'continuous' ? ['verified'] : []);
+    assert.equal(plan().samples.length, 1);
+  });
+}
+
+test('feedback cannot evict its own evidence at the history limit', async (t) => {
+  const { w, begin, post, stop, cmd, plan, reopen } = await outcomeFixture(t);
+  await begin(2);
+  post('PostToolUse', { tool: 'Read' });
+  await stop();
+  const [{ id }] = plan().samples;
+  await cmd('rate', { id, rating: 'timing' });
+  for (let i = 0; i < 78; i++)
+    await cmd('reflect', { seq: w.snapshot().seq, reason: '대조', disposition: 'reviewed', impact: 'low' });
+  const [{ position, readOnly }] = plan().samples;
+  assert.equal(position, 79);
+  assert(readOnly);
+  await assert.rejects(cmd('outcome', { id, outcome: 'rework' }), /보관 한도/);
+  await assert.rejects(cmd('rate', { id, rating: 'helpful' }), /보관 한도/);
+  reopen();
+  assert.equal(plan().first.policy, 'hold');
+  assert.equal(plan().samples[0].outcome, 'none');
+});
+
+for (const gap of ['dispatch', 'result', 'interrupted']) {
+  test('comparison · a wait cannot span a missing briefing · ' + gap, async (t) => {
+    const { w, cmd, save, sample } = await setup(t);
+    await save();
+    const update = (op, fields) =>
+      w.criterion({ op, ...fields, seq: w.snapshot().seq, goal: w.snapshot().goal });
+    await update('add', { title: '대기 후 확인' });
+    const id = w.journal.data.criteria[0].id;
+    await cmd('arm', { limit: 1 });
+    const store = w.director.store;
+    const write = store.save;
+    const advise = w.director.advise;
+    let hits = 0;
+    if (gap === 'interrupted') {
+      w.director.advise = async (...args) => {
+        await advise(...args);
+        hits++;
+        throw Error('unavailable');
+      };
+    } else {
+      t.mock.method(store, 'save', (data) => {
+        if (data.history[0].point?.kind === (gap === 'dispatch' ? 'dispatch' : 'advice')) {
+          hits++;
+          throw Error('unavailable');
+        }
+        return write.call(store, data);
+      });
+    }
+    sample();
+    await w.director.cycle(w.director.grant);
+    assert.equal(hits, 1);
+    assert.equal(w.snapshot().policy.charges.length, 1);
+    await update('verified', { id, note: '별도 확인' });
+    const rows = require('../src/core/decision-path.js').outcomes(w.snapshot(), undefined, w.flight.clock());
+    assert.deepEqual(rows.map(r => [r.kind, r.used, r.changes]), [['wait', 0, []]]);
+    assert.equal(rows[0].linked, gap !== 'dispatch');
   });
 }

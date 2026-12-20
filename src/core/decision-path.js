@@ -114,5 +114,109 @@
     }
     return null;
   }
-  return { build, review, recurring };
+  // Compare observed windows, never infer a turn from its planned action.
+  // The row that closes one window may already reserve the next turn.
+  function outcomes(s, director = s.director, now = Date.now()) {
+    const a = director?.adaptation;
+    if (
+      !a ||
+      a.mode === 'off' ||
+      s.learningReason ||
+      s.provider !== 'claude' ||
+      !s.goal?.trim() ||
+      !Number.isSafeInteger(now)
+    )
+      return [];
+    const series = build(s, director);
+    const history = director.history;
+    const windows = [];
+    const era = s.learning?.era ?? 0;
+    const epoch = s.goalEpoch ?? 0;
+    let end = series.current;
+    let span = director.comparison;
+    let endTime = now;
+    let endPosition = 0;
+    let newer = now;
+    const spent = new Set();
+    for (let i = 0; i < series.rows.length && windows.length < 12; i++) {
+      const row = history[i];
+      const before = series.rows[i].observation;
+      if (
+        !before ||
+        row.cut ||
+        row.goal !== s.goal ||
+        (before.goalEpoch ?? 0) !== epoch ||
+        !Number.isSafeInteger(row.at) ||
+        row.at > newer ||
+        now - row.at >= 30 * 86400000 ||
+        (row.effect && row.effect.era !== era)
+      )
+        break;
+      newer = row.at;
+      const p = row.point;
+      if (!p) continue;
+      if (p.era !== era || p.used !== before.grant?.used) break;
+      const linked = !!end && !!span && span === p.span;
+      const key = p.grant + '/' + p.used;
+      const sample =
+        p.kind === 'send' &&
+        a.samples.find(
+          (x) =>
+            x.position >= endPosition &&
+            x.position < i &&
+            x.grant === p.grant &&
+            x.slot === p.slot &&
+            x.used === p.used &&
+            history[x.position]?.effect?.id === x.id &&
+            x.at >= row.at &&
+            x.at <= endTime
+        );
+      // A later decision closes a wait even if it resumes the same grant.
+      // Unmatched reservations are boundaries, not successful or manual turns.
+      if (!spent.has(key) && (p.kind === 'wait' || p.kind === 'advice' || sample)) {
+        const changes = [];
+        const check = end?.check;
+        if (linked) {
+          for (const c of end.criteria) {
+            const prior = before.criteria.find((b) => b.id === c.id);
+            if (
+              prior &&
+              c.seq > prior.seq &&
+              prior.status !== c.status &&
+              ['blocked', 'verified'].includes(c.status)
+            )
+              changes.push(c.status);
+          }
+        }
+        const fresh =
+          linked &&
+          check &&
+          check.id !== before.check?.id &&
+          check.time > row.at &&
+          check.time <= endTime &&
+          ['passed', 'failed', 'error', 'incomplete'].includes(check.status);
+        windows.push({
+          position: i,
+          at: row.at,
+          kind: sample ? sample.style : p.kind,
+          level: before.level,
+          quota: before.quota,
+          slot: p.slot,
+          used: p.used,
+          linked,
+          changes,
+          check: fresh ? check.status : null,
+          sampleId: sample ? sample.id : null,
+          outcome: sample ? sample.outcome : null,
+        });
+      }
+      spent.add(key);
+      span = p.span;
+      endPosition = i;
+      end = before;
+      endTime = row.at;
+    }
+    return windows;
+  }
+  return { build, review, recurring, outcomes };
 });

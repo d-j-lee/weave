@@ -13,6 +13,11 @@
     intensity: '과한 개입',
     none: '평가 취소',
   });
+  const outcomes = Object.freeze({
+    accepted: '그대로 사용',
+    rework: '다시 손봄',
+    none: '결과 취소',
+  });
   const summaries = {
     baseline: '기존 규칙 유지',
     inspect: '변경 없이 한 가지 확인 후 인계',
@@ -22,9 +27,10 @@
   const number = (n) => Number.isSafeInteger(n) && n >= 0;
   const identity = (n) => number(n) && n > 0;
   const validRating = (r) => typeof r === 'string' && Object.hasOwn(ratings, r);
+  const validOutcome = (r) => typeof r === 'string' && Object.hasOwn(outcomes, r);
   function effect(raw) {
     if (!raw || raw.v !== 1) return null;
-    const { id, grant, at, era, goalEpoch, slot, style, tools, errors } = raw;
+    const { id, grant, at, era, goalEpoch, slot, style, tools, errors, used } = raw;
     if (
       !identity(id) ||
       !identity(grant) ||
@@ -36,10 +42,13 @@
       !['advance', 'single', 'inspect'].includes(style) ||
       !identity(tools) ||
       !number(errors) ||
-      errors > tools
+      errors > tools ||
+      (used !== undefined && (!identity(used) || used > 10))
     )
       return null;
-    return { v: 1, id, grant, at, era, goalEpoch, slot, style, tools, errors };
+    const observed = { v: 1, id, grant, at, era, goalEpoch, slot, style, tools, errors };
+    if (used !== undefined) observed.used = used;
+    return observed;
   }
 
   function extension(row) {
@@ -60,6 +69,11 @@
       if (row.actor !== 'user' || !identity(r?.id) || !validRating(r.value)) return null;
       out.rating = { id: r.id, value: r.value };
     }
+    if (row.followup !== undefined) {
+      const f = row.followup;
+      if (row.actor !== 'user' || !identity(f?.id) || !validOutcome(f.value)) return null;
+      out.followup = { id: f.id, value: f.value };
+    }
     if (row.override !== undefined) {
       if (row.actor !== 'user' || typeof row.override !== 'boolean') return null;
       out.override = row.override;
@@ -69,6 +83,35 @@
       out.cut = true;
     }
     if (Object.keys(out).length > 1) return null;
+    // A decision can reserve the next turn while carrying the preceding
+    // turn's evidence. A reservation is never evidence of delivery.
+    if (row.point !== undefined) {
+      const { kind, span, grant, slot, era, used } = row.point || {};
+      const bound = row.trace?.grant;
+      const prev = out.effect;
+      if (
+        row.actor !== 'pilot' ||
+        !['wait', 'dispatch', 'advice', 'send'].includes(kind) ||
+        !identity(span) ||
+        !identity(grant) ||
+        !['first', 'follow'].includes(slot) ||
+        !number(era) ||
+        !identity(bound?.limit) ||
+        bound.limit > 10 ||
+        !number(used) ||
+        used > bound.limit ||
+        used !== bound.used ||
+        (kind === 'wait') !== (used === 0) ||
+        (prev &&
+          (kind !== 'send' ||
+            slot !== 'follow' ||
+            grant !== prev.grant ||
+            era !== prev.era ||
+            (prev.used !== undefined && used !== prev.used + 1)))
+      )
+        return null;
+      out.point = { kind, span, grant, slot, era, used };
+    }
     if (row.adjustment !== undefined) {
       if (!['inspect', 'single', 'hold'].includes(row.adjustment)) return null;
       out.adjustment = row.adjustment;
@@ -76,27 +119,41 @@
     return out;
   }
 
-  // A grant with several follow-ups gets one vote. Keep the worst evidence
-  // for that grant and the most recent explicit assessment of each turn.
+  // A grant can have separate evidence for a tool error and for rework.
+  // Neither vote may conceal a stricter observation from another turn.
+  const styleRank = { advance: 0, single: 1, inspect: 2 };
   function plan(rows, slot) {
     const groups = new Map();
     for (const x of rows) {
       if (x.slot !== slot) continue;
-      const prior = groups.get(x.grant);
+      const group = groups.get(x.grant) || { tool: x };
+      const prior = group.tool;
+      if (x.errors && (!prior.errors || (x.errors === x.tools && prior.errors < prior.tools)))
+        group.tool = x;
+      if (x.outcome === 'accepted') group.accepted ??= x;
       if (
-        !prior ||
-        (x.errors && (!prior.errors || (x.errors === x.tools && prior.errors < prior.tools)))
+        x.outcome === 'rework' &&
+        (!group.rework || styleRank[x.style] > styleRank[group.rework.style])
       )
-        groups.set(x.grant, x);
+        group.rework = x;
+      groups.set(x.grant, group);
     }
-    const recent = [...groups.values()].slice(0, 4);
+    const grants = [...groups.values()].slice(0, 4);
+    const recent = grants.map((g) => g.tool);
     const adverse = recent.filter((x) => x.errors);
+    const results = grants.map((g) => g.rework || g.accepted);
+    const rework = results.filter((x) => x?.outcome === 'rework');
+    const accepted = results.filter((x) => x?.outcome === 'accepted');
+    const usedAsIs = results.length >= 2 && results.slice(0, 2).every((x) => x?.outcome === 'accepted');
+    const repeatedRework = rework.length >= 2 && !usedAsIs;
     const result = (policy, reason, evidence = recent) => ({
       policy,
       summary: summaries[policy],
       reason,
       count: recent.length,
       adverse: adverse.length,
+      rework: rework.length,
+      accepted: accepted.length,
       ids: evidence.map((x) => x.id),
     });
     const priority = { timing: 0, direction: 1, intensity: 2, helpful: 3 };
@@ -115,6 +172,13 @@
         '최근 서로 다른 위임 두 건 이상에서 확인 범위를 좁힌 뒤에도 도구 오류가 있었습니다.',
         adverse
       );
+    const inspected = rework.filter((x) => x.style === 'inspect');
+    if (repeatedRework && inspected.length >= 2)
+      return result(
+        'hold',
+        '서로 다른 위임 두 건 이상에서 확인 요청 뒤에도 결과를 다시 손봤습니다.',
+        inspected
+      );
     const repeated = !recovered && adverse.length >= 2;
     if (feedback?.rating === 'direction')
       return result('inspect', '사용자가 진행 방향을 다시 검토해 달라고 평가했습니다.', [feedback]);
@@ -129,10 +193,26 @@
         '별도 위임에서 도구 오류가 반복돼 다음 요청을 원인 확인으로 좁힙니다.',
         adverse
       );
+    if (repeatedRework && rework.some((x) => x.style !== 'advance'))
+      return result(
+        'inspect',
+        '여러 위임에서 결과를 다시 손봤고, 범위를 좁힌 요청도 포함돼 한 가지만 확인합니다.',
+        rework
+      );
     if (feedback?.rating === 'intensity')
       return result('single', '사용자가 개입이 과하다고 평가했습니다.', [feedback]);
     if (repeated)
       return result('single', '여러 위임에서 도구 오류가 섞여 한 단계 뒤에 멈춥니다.', adverse);
+    if (repeatedRework)
+      return result('single', '서로 다른 위임 두 건 이상에서 결과를 다시 손봤습니다.', rework);
+    if (usedAsIs)
+      return result(
+        'baseline',
+        '최근 두 위임에서 결과를 그대로 사용했다고 기록했습니다. 완료 여부는 따로 확인하세요.',
+        accepted.slice(0, 2)
+      );
+    if (rework.length)
+      return result('baseline', '결과를 다시 손본 위임이 한 건이라 기존 규칙을 유지합니다.', rework);
     if (recovered)
       return result(
         'baseline',
@@ -150,6 +230,7 @@
     const mode = ['auto', 'observe'].includes(s.learning?.mode) ? s.learning.mode : 'off';
     const samples = [],
       ratingsById = new Map(),
+      outcomesById = new Map(),
       seen = new Set(),
       duplicates = new Set();
     if (mode !== 'off' && s.goal?.trim() && s.provider === 'claude' && identity(now)) {
@@ -163,15 +244,23 @@
           break;
         const receipt = extension(row);
         if (!receipt || !identity(row.at) || row.at > now) continue;
-        const { rating, effect: x } = receipt;
+        const { rating, followup, effect: x, point } = receipt;
+        if (point && point.era !== (s.learning.era ?? 0)) break;
         if (rating && !ratingsById.has(rating.id))
           ratingsById.set(rating.id, { rating: rating.value, order: i });
+        if (followup && !outcomesById.has(followup.id)) outcomesById.set(followup.id, followup.value);
         if (!x) continue;
         if (x.era !== (s.learning.era ?? 0) || x.goalEpoch !== (s.goalEpoch ?? 0)) break;
         if (seen.has(x.id)) duplicates.add(x.id);
         seen.add(x.id);
         if (x.at > now || now - x.at >= age) continue;
-        samples.push({ ...x, position: i, rating: 'none', ...ratingsById.get(x.id) });
+        samples.push({
+          ...x,
+          position: i,
+          outcome: outcomesById.get(x.id) || 'none',
+          rating: 'none',
+          ...ratingsById.get(x.id),
+        });
       }
     }
     const rows = samples.filter((x) => !duplicates.has(x.id)).slice(0, 12);
@@ -181,16 +270,22 @@
       enabled: mode === 'auto' && !paused,
       first: plan(rows, 'first'),
       follow: plan(rows, 'follow'),
-      samples: rows.map(({ id, at, slot, style, tools, errors, rating, position }) => ({
-        id,
-        at,
-        slot,
-        style,
-        tools,
-        errors,
-        rating,
-        position,
-      })),
+      samples: rows.map(
+        ({ id, grant, at, slot, style, tools, errors, used, rating, outcome, position }) => ({
+          id,
+          grant,
+          at,
+          slot,
+          style,
+          tools,
+          errors,
+          ...(used !== undefined ? { used } : {}),
+          rating,
+          outcome,
+          position,
+          ...(position === 79 ? { readOnly: true } : {}),
+        })
+      ),
     };
   }
 
@@ -249,5 +344,16 @@
       evidence: [summaries[policy] + ' · ' + selection.reason, ...d.evidence].slice(0, 8),
     };
   }
-  return { ratings, validRating, effect, extension, profile, constrain, holdReason, apply };
+  return {
+    ratings,
+    outcomes,
+    validRating,
+    validOutcome,
+    effect,
+    extension,
+    profile,
+    constrain,
+    holdReason,
+    apply,
+  };
 });

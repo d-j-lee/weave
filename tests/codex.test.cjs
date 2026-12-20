@@ -455,6 +455,9 @@ test('hard limit and explicit backend denial override credits and cancel the cha
 async function parked(t, limit) {
   const x = setup(t),
     w = x.w;
+  // Callers advance the simulated clock past wake time and explicitly tick
+  // after arranging their account or quota event. Keep that order on slow I/O.
+  clearInterval(w.pace);
   await x.start();
   if (limit !== undefined) w.setLimits({ limit, strict: false });
   x.arm();

@@ -145,11 +145,14 @@ const flightUI = (() => {
     ]);
     if (key !== stamp) {
       stamp = key;
-      const stateText = f.armed
-        ? labels[f.status] + (f.wakeAt ? ' · ' + time(f.wakeAt) : ' · ' + f.remaining + '회')
-        : f.status !== 'off'
-          ? labels[f.status]
-          : '꺼짐';
+      const blockedWake = continuityUI.cooldownHold(f);
+      const stateText = blockedWake
+        ? '복귀 보류'
+        : f.armed
+          ? labels[f.status] + (f.wakeAt ? ' · ' + time(f.wakeAt) : ' · ' + f.remaining + '회')
+          : f.status !== 'off'
+            ? labels[f.status]
+            : '꺼짐';
       const head = row(
         'flightHead',
         icon('bolt'),
@@ -161,7 +164,7 @@ const flightUI = (() => {
       el.replaceChildren(head);
       el.dataset.level = f.armed && f.wakeAt ? 'wait' : v.level;
       el.dataset.armed = String(!!f.armed);
-      el.title = f.note || v.why;
+      el.title = blockedWake || f.note || v.why;
       if (f.enabled || f.point) {
         const info = row('flightMini');
         for (const r of v.rows) {
@@ -348,21 +351,14 @@ const flightUI = (() => {
             remaining: plan.max,
             failed: +scenario.value === 6,
           });
+          const hint =
+            d.kind === 'wait' ? continuityUI.wakeHint(current.view, current, plan, demoNow) : '';
           modal(
             '오프라인 판단 결과',
             [
               node('h3', '', d.kind === 'hold' ? '보류' : names[d.kind]),
               node('p', 'flightOutput', d.text),
-              node(
-                'small',
-                '',
-                d.kind === 'wait' &&
-                  plan.wake &&
-                  current.view.wake &&
-                  current.view.wake - demoNow < plan.days * 86400000
-                  ? '자동 복귀 후보 · ' + when(current.view.wake) + ' · 초기화 후 사용률 대조'
-                  : '예시에서는 호출, 종료, 예약을 실행하지 않습니다.'
-              ),
+              node('small', '', hint || '예시에서는 호출, 종료, 예약을 실행하지 않습니다.'),
             ],
             [button('닫기', close)]
           );
@@ -470,21 +466,27 @@ const flightUI = (() => {
         { direction: direction.value, fallback: fallback.value.trim() },
         { remaining: current.armed ? current.remaining : plan.max, ...current.intent }
       );
+      const blockedWake = continuityUI.cooldownHold(current);
       const stop = current.armed && !projection.total;
       const action = stop && next.kind !== 'wait' ? 'hold' : next.kind;
       cue.dataset.level = action;
       cue.replaceChildren(
-        node('b', '', stop ? labels[current.status] : names[action] || '보류'),
+        node(
+          'b',
+          '',
+          blockedWake ? '복귀 보류' : stop ? labels[current.status] : names[action] || '보류'
+        ),
         node(
           'p',
           '',
-          stop
-            ? current.note
-            : next.kind === 'hold'
-              ? next.text
-              : current.intent?.failed && action === 'short'
-                ? fallback.value
-                : view.why
+          blockedWake ||
+            (stop
+              ? current.note
+              : next.kind === 'hold'
+                ? next.text
+                : current.intent?.failed && action === 'short'
+                  ? fallback.value
+                  : view.why)
         )
       );
       choices.replaceChildren();

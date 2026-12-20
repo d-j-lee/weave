@@ -343,6 +343,7 @@
     }
     const f = s.flight;
     const armed = f?.armed === true && runningFlight.includes(f.status);
+    const peerHold = f?.status === 'cooldown' && f.view?.rows?.some((r) => r.held);
     return {
       phase: phases.includes(s.phase) && (s.active || s.phase !== 'approval') ? s.phase : 'unknown',
       lastAt,
@@ -354,7 +355,10 @@
       remaining: armed ? count(f.remaining, 12) : 0,
       wakesLeft: armed ? count(f.wakesLeft, 3) : 0,
       checking: s.checks?.[0]?.status === 'running',
-      ...(armed && ['parking', 'parked', 'cooldown'].includes(f.status) && timestamp(f.wakeAt)
+      ...(armed &&
+      !peerHold &&
+      ['parking', 'parked', 'cooldown'].includes(f.status) &&
+      timestamp(f.wakeAt)
         ? { wakeAt: f.wakeAt }
         : {}),
     };

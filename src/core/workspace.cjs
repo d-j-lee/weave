@@ -42,7 +42,7 @@ class Workspace {
     this.base = base;
     this.ptyFactory = ptyFactory;
     this.childFactory = childFactory;
-    this.journal = new Journal(path.join(base, 'history'), cwd);
+    this.journal = new Journal(path.join(base, 'history'), cwd, this);
     this.coach = new (require('./coach.cjs').Coach)(this, coachStore, coachInvoke);
     this.auto = new ReviewWindow();
     this.helpers = new Map();
@@ -148,7 +148,10 @@ class Workspace {
       const prior = this.provider === 'claude' ? data : data.alternate;
       const empty = {
         session: preserveTarget ? prior.session : null,
-        learning: require('./adapt.js').reset(prior.learning),
+        learning:
+          typeof this.routing?.same === 'function'
+            ? prior.learning
+            : require('./adapt.js').reset(prior.learning),
       };
       this.journal.set(this.provider === 'claude' ? empty : { alternate: empty });
       this.generation++;
@@ -162,6 +165,12 @@ class Workspace {
       this.bindOtherQuota();
       this.director = new (require('./director-runtime.cjs').Director)(this);
     }
+  }
+  learningFailed(reason) {
+    this.experience.clear();
+    this.director.cancel(reason, 'pilot');
+    this.flight.cancel(reason);
+    this.update();
   }
   forgetProfiles() {
     this.director.store.forget();
@@ -272,6 +281,7 @@ class Workspace {
       pilot: this.pilot,
       flight: this.flight.snapshot(),
       learnedRisk: this.experience.alert(),
+      learningReason: this.journal.learningReason,
       ...current,
       resumeBlocked,
       recovery: this.recovery.info,
@@ -469,6 +479,7 @@ class Workspace {
         .readdirSync(this.inbox)
         .filter((f) => /^\d{13}-[a-f0-9-]{36}\.json$/.test(f))
         .sort();
+      this.flight.checkReceipt();
       for (const f of items.slice(0, 100)) {
         const file = path.join(this.inbox, f);
         let e;
@@ -504,6 +515,12 @@ class Workspace {
           continue;
         }
         if (!e || !EVENTS.includes(e.kind)) continue;
+        // An event that overtakes an unconfirmed reply must not be attributed
+        // to that reply. Process the event itself (especially permissions).
+        const queuedAt = Number(f.slice(0, 13));
+        this.flight.checkReceipt(
+          Number.isSafeInteger(e.observedAt) ? Math.min(e.observedAt, queuedAt) : queuedAt
+        );
         if (!e.nested) {
           const session = this.seen ? this.journal.data.session : this.pending;
           if (e.kind !== 'SessionStart' && e.session && e.session !== session) {
@@ -543,10 +560,24 @@ class Workspace {
           e,
           e.kind === 'PostToolUse' && !e.ticket && !e.limited && !this.flight.armed
         );
+        const initial = e.kind === 'UserPromptSubmit' && !!this.flight.grant?.initial;
         const relay = (output) => {
-          if (output?.decision === 'block') {
-            this.phase = 'busy';
-            this.experience.start();
+          const follow = output?.decision === 'block';
+          if (follow || (output && e.kind === 'UserPromptSubmit')) {
+            try {
+              this.flight.prepareReceipt(e, () => {
+                if (follow || initial) this.experience.start();
+                this.director.observe(e, output);
+                this.update();
+              });
+              this.phase = 'busy';
+              require('./flight.cjs').reply(this.inbox, f, e, output);
+            } catch {
+              return this.flight.unconfirmed();
+            }
+            this.update();
+            if (!follow) this.coach.observe(e);
+            return;
           }
           if (uuid(e.ticket)) require('./flight.cjs').reply(this.inbox, f, e, output);
           this.director.observe(e, output);

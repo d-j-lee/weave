@@ -25,6 +25,12 @@ class Experience {
   command(cmd) {
     const w = this.w;
     const s = w.journal.data;
+    if (w.journal.learningReason) {
+      if (cmd?.op === 'view') return false;
+      throw Error(w.journal.learningReason);
+    }
+    if (cmd?.era !== undefined && cmd.era !== s.learning.era)
+      throw Error('학습 계정이 바뀌었습니다. 다시 확인하세요.');
     const learning = A.edit(
       s.learning,
       cmd,
@@ -33,6 +39,7 @@ class Experience {
     );
     if (learning === s.learning) return false;
     w.journal.set({ learning });
+    if (w.journal.learningReason) throw Error(w.journal.learningReason);
     if (['reset', 'mode', 'switch'].includes(cmd.op)) {
       if (cmd.op !== 'switch') this.clear();
       w.director.cancel('프로젝트 학습 설정 변경', 'user');
@@ -52,7 +59,10 @@ class Experience {
         if (peer.turn) peer.turn.mixed = true;
         peer.last = null;
       }
-    if (d.learning.mode === 'off') return;
+    if (d.learning.mode === 'off' || this.w.journal.learningReason) {
+      this.clear();
+      return;
+    }
     const clean = R.normalize(e.rates, t, this.meter.provider);
     if (
       !R.keys.every(
@@ -67,21 +77,22 @@ class Experience {
       if (this.turn) this.turn.mixed = true;
       return;
     }
-    this.last = { t, id: e.session, values: R.keys.map((k) => clean[k]) };
+    this.last = { t, era: d.learning.era, id: e.session, values: R.keys.map((k) => clean[k]) };
   }
   start() {
     const w = this.w,
       s = w.journal.data;
     const before = this.last;
     this.turn = {
-      before,
+      before: before?.era === s.learning.era ? before : null,
+      era: s.learning.era,
       at: this.now,
       id: String(s.seq + 1),
       session: s.session,
       failed: false,
       tools: 0,
       pair: '',
-      ignore: s.learning.mode === 'off' || w.flight.status === 'waking',
+      ignore: s.learning.mode === 'off' || !!w.journal.learningReason || w.flight.status === 'waking',
       mixed: !!this.turn,
       batch: this.meter.spent,
     };
@@ -108,6 +119,7 @@ class Experience {
     if (
       !x ||
       x.ignore ||
+      x.era !== w.journal.data.learning.era ||
       x.failed ||
       x.tools !== 2 ||
       !x.pair ||
@@ -138,6 +150,12 @@ class Experience {
       return;
     }
     if (e.kind === 'UserPromptSubmit') {
+      // The inert launch prompt is not a task. The host starts this sample
+      // only after the hook has actually output the approved context.
+      if (this.w.flight.grant?.initial || e.directorNonce) {
+        this.turn = null;
+        return;
+      }
       if (e.session && e.session !== s.session) {
         this.clear();
         return;
@@ -147,7 +165,11 @@ class Experience {
     }
     const x = this.turn;
     if (!x) return;
-    if (s.session !== x.session || (e.session && e.session !== x.session)) {
+    if (
+      x.era !== s.learning.era ||
+      s.session !== x.session ||
+      (e.session && e.session !== x.session)
+    ) {
       this.clear();
       return;
     }

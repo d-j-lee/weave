@@ -508,7 +508,7 @@ function worker() {
     );
     if (h.status === 'running') actions.append(button('중단', () => api.cancel(h.id), 'tiny'));
     else if (h.status === 'done') {
-      if (state.learning?.mode !== 'off') actions.append(learningUI.rating(h));
+      if (state.learning?.mode !== 'off' && !state.learningReason) actions.append(learningUI.rating(h));
       actions.append(button('결과 복사', () => copy(h.result), 'tiny'));
     }
     actions.append(button('터미널로', () => switchTab('term'), 'tiny'));
@@ -1230,6 +1230,8 @@ function updateHistory(s, last) {
   if (
     !last ||
     last.learning?.revision !== s.learning?.revision ||
+    last.learning?.era !== s.learning?.era ||
+    last.learningReason !== s.learningReason ||
     last.helpers.length !== s.helpers.length ||
     s.helpers.some((h, i) => {
       const old = last.helpers[i];

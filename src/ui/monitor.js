@@ -889,8 +889,10 @@ const monitor = (() => {
     const prompt = state.events.findLast(
       (e) => !e.nested && ['Started', 'SessionStart', 'UserPromptSubmit'].includes(e.kind)
     );
-    if (state.active && prompt && state.learning?.mode !== 'off')
-      safe(() => api.learn({ op: 'view', seq: prompt.seq, compact: next }))();
+    if (state.active && prompt && state.learning?.mode !== 'off' && !state.learningReason)
+      safe(() =>
+        api.learn({ op: 'view', seq: prompt.seq, compact: next, era: state.learning?.era })
+      )();
     opened.clear();
     $('essential').setAttribute('aria-pressed', String(essential));
     refresh(true);
@@ -1274,6 +1276,8 @@ const monitor = (() => {
     const usage = state.flight?.enabled ? state.flight.view : null;
     const hash = JSON.stringify([
       state.learning?.revision,
+      state.learning?.era,
+      state.learningReason,
       state.learnedRisk,
       usage?.level,
       routingUI.privateClaude(),

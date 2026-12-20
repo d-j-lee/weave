@@ -3,6 +3,7 @@ const fs = require('node:fs'),
   path = require('node:path'),
   crypto = require('node:crypto');
 const { RecordPair } = require('./record-pair.cjs');
+const { LearningStore } = require('./learning-store.cjs');
 const { hasCredential } = require('./clearance.cjs');
 const { check, uuid } = require('./policy.cjs'),
   { TOOLS, EVENTS } = require('./hook.cjs');
@@ -123,19 +124,31 @@ function restore(d, project) {
   };
 }
 class Journal {
-  constructor(base, cwd) {
+  #learning;
+  #data;
+  constructor(base, cwd, ws) {
     this.id = crypto.createHash('sha256').update(cwd).digest('hex');
     fs.mkdirSync(base, { recursive: true, mode: 0o700 });
     this.file = path.join(base, this.id + '.json');
     this.pair = new RecordPair(this.file, maxBytes);
     try {
       const bytes = this.pair.read();
-      this.data = bytes
-        ? restore(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)), this.id)
-        : initial();
+      const raw = bytes && JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+      if (typeof ws?.routing?.same === 'function') this.#learning = new LearningStore(ws, raw);
+      this.data = bytes ? restore(raw, this.id) : initial();
     } catch {
       throw Error('기록과 복구 사본을 확인할 수 없습니다. 원본 보존을 위해 열기를 중단했습니다.');
     }
+  }
+  get data() {
+    return this.#data;
+  }
+  // Validation and criteria recovery also replace data after a failed write.
+  set data(value) {
+    this.#data = this.#learning?.project(value) || value;
+  }
+  get learningReason() {
+    return this.#learning?.current().reason || '';
   }
   get recovered() {
     return this.pair.recovered;
@@ -166,19 +179,22 @@ class Journal {
     )
       data.alternate = { ...data.alternate, learning: A.restore(data.alternate.learning, now) };
     check(Number.isSafeInteger(data.seq) && data.seq >= 0 && data.seq < Number.MAX_SAFE_INTEGER);
-    const bytes = Buffer.from(JSON.stringify({ format: 1, project: this.id, ...data }));
+    const { wire, commit } = this.#learning?.prepare(data) || { wire: data };
+    const bytes = Buffer.from(JSON.stringify({ format: 1, project: this.id, ...wire }));
     try {
       this.pair.write(bytes);
     } catch {
       throw Error('프로젝트 기록을 저장하지 못했습니다. 저장 공간과 폴더 권한을 확인하세요.');
     }
     this.data = data;
+    commit?.();
   }
   add(event, learning) {
     const data = next(this.data, { ...event, provider: this.data.provider });
     this.set(learning ? { ...data, learning } : data);
   }
   clear() {
+    this.#learning?.clear();
     this.pair.clear();
     this.data = initial();
   }

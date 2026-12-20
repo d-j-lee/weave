@@ -20,11 +20,13 @@ const routingUI = (() => {
   const direct = () => state.routing?.scope === 'personal' || (example && !state.routing);
   // The host classifies the active login. These checks only guide the UI.
   const privateClaude = () => state.routing?.privateClaude === true;
-  const automaticClaude = () => privateClaude() && ['personal', 'work'].includes(state.routing.scope);
+  const automaticClaude = privateClaude;
   const privateHint = () =>
-    state.routing?.scope === 'work'
-      ? '내부 작업은 계정·업무 설정에서 회사 도메인과 Claude 프로필을 확인하세요.'
-      : '계정·업무 설정에서 이 프로젝트에 맞는 Claude 프로필을 확인하세요.';
+    state.routing?.scope === 'unset'
+      ? '변경 내역과 테스트를 확인할 수 있습니다. AI를 사용하려면 개인 또는 회사 업무를 선택하고 계정을 확인하세요.'
+      : state.routing?.scope === 'work'
+        ? '계정과 업무 범위에서 회사 도메인과 Claude 프로필을 확인하세요.'
+        : '계정과 업무 범위에서 개인 Claude 프로필을 확인하세요.';
   function teamText(s, k) {
     if (!['personal', 'work'].includes(s)) return '업무 구분 필요';
     if (!['personal', 'company'].includes(k)) return 'Claude 계정 확인 필요';
@@ -158,16 +160,18 @@ const routingUI = (() => {
       putText(badge, (example ? '예시 · ' : '') + scope(saved));
       putText(status, 'Claude · ' + kind(saved));
       putText(why, reasons[saved.reason] || reasons.unchecked);
-      putText(heading, dirty ? '저장 후 예상 범위 · Codex 개인 전용' : '현재 범위 · Codex 개인 전용');
+      putText(heading, dirty ? '저장 후 예상 범위' : '현재 범위');
       putText(
         privateRule,
-        !dirty && saved.privateClaude
-          ? '사용 가능'
-          : dirty
-            ? '저장 후 계정 확인'
-            : type.value === 'work'
-              ? '회사 Claude 필요'
-              : '계정 확인 필요'
+        type.value === 'unset'
+          ? '업무 구분 필요'
+          : !dirty && saved.privateClaude
+            ? '사용 가능'
+            : dirty
+              ? '저장 후 계정 확인'
+              : type.value === 'work'
+                ? '회사 Claude 필요'
+                : '계정 확인 필요'
       );
       putText(directRule, type.value === 'personal' ? '개인 계정 확인 후 허용' : '차단');
       putText(teamRule, teamText(type.value, known));
@@ -183,7 +187,8 @@ const routingUI = (() => {
         example && dirty && !invalid
           ? ' 변경하면 이전 Claude 대화 이어가기가 해제되고 검토 결과와 학습이 초기화됩니다. 프로젝트 기록과 작성 중인 입력은 유지됩니다.'
           : '';
-      putText(help, guidance + notice);
+      const local = type.value === 'unset' && !invalid && profile.value !== 'choose';
+      putText(help, (local ? '미분류 폴더에서는 로컬 탐색과 검증만 가능합니다.' : guidance) + notice);
       show(lock, !!saved.locked);
       probe.disabled = pending || dirty || stale || !owner.routeProbe;
       save.disabled = pending || blocked || invalid || !dirty || !owner.routeSave;

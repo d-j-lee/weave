@@ -311,10 +311,19 @@ const subscriptions = (() => {
       }
       $('interrupt').title = 'Esc 전송';
     }
+    const needsSetup = codex ? !routingUI.direct() : restricted;
+    show($('setupRouting'), needsSetup);
+    show($('start'), !needsSetup);
+    if (needsSetup) show($('resume'), false);
+    if (state.routing?.scope === 'unset') {
+      $('runTitle').textContent = '로컬 작업 · 미분류';
+      $('runText').textContent = routingUI.privateHint();
+    }
     if ($('dialog').open && $('subPanel')) render();
   }
   on('subscriptions', open);
   on('changeProvider', open);
+  on('setupRouting', () => routingUI.open());
   function clearDrafts() {
     drafts.delete(api);
     $('demoInput').value = '';

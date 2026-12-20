@@ -473,7 +473,7 @@ async function open(slot, pilot, saved, fork, group) {
   const { ws } = slot;
   const trust = '이 폴더의 코드와 설정을 신뢰하나요?';
   const warning =
-    '\n\nClaude Code, Codex와 Git이 이 저장소의 설정을 사용할 수 있습니다. 세션은 직접 시작할 때만 연결됩니다.';
+    '\n\nGit과 로컬 검증은 저장소의 설정과 코드를 사용할 수 있습니다. 모델 요청은 업무 분류와 계정 확인 뒤에만 가능합니다.';
   let cwd,
     remember = false;
   if (fork) {
@@ -713,6 +713,8 @@ async function handle(slot, key, arg) {
     );
     opening = true;
     try {
+      const setting = ws.routing.settings;
+      check(await ws.routing.bound(setting), '원본 폴더와 계정 설정을 확인하세요.');
       const plan = await parallel.prepare(bin.git, ws.cwd, arg.label);
       check(
         isFront() && !ws.batch.locked && !locate(plan.dir, projects()),
@@ -737,6 +739,7 @@ async function handle(slot, key, arg) {
         )
       )
         return false;
+      check(await ws.routing.bound(setting), '원본 폴더와 계정 설정을 확인하세요.');
       check(isFront() && !ws.batch.locked, '현재 세션을 다시 확인하세요.');
       const made = await parallel.create(bin.git, plan);
       try {
@@ -959,7 +962,7 @@ async function handle(slot, key, arg) {
         }
       }
       const personal = arg.scope === 'personal';
-      const scope = { personal: '개인 프로젝트', work: '회사 프로젝트', unset: '미지정' }[arg.scope];
+      const scope = { personal: '개인 프로젝트', work: '회사 프로젝트', unset: '미분류' }[arg.scope];
       const detail = [
         ws.cwd,
         scope,
@@ -969,7 +972,7 @@ async function handle(slot, key, arg) {
           ? '개인 Codex에서 프로젝트 전체를 열고 직접 대화할 수 있습니다. 회사 자료가 포함된 폴더는 개인으로 지정하지 마세요.'
           : arg.scope === 'work'
             ? '회사 내부 업무는 회사 Claude에서만 진행합니다. 개인 Gmail Claude와 개인 Codex는 따로 검토한 공유 작업만 받습니다.'
-            : 'Codex 직접 대화와 협업을 보류합니다.',
+            : '로컬에서 탐색하고 검증할 수 있습니다. Claude와 Codex 세션, 보조 검토와 위임은 중지됩니다.',
         'Claude 설정 폴더, 업무 구분 또는 회사 도메인이 바뀌면 이전 Claude 대화의 이어가기를 해제합니다. 업무 구분, 설정 폴더와 도메인을 이 PC에 암호화해 저장합니다.',
       ].join('\n\n');
       if (!ask('이 프로젝트의 계정 설정을 저장할까요?', detail, '설정 저장')) return null;

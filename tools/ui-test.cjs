@@ -282,6 +282,22 @@ app.once('browser-window-created', (_, win) => {
       const routing = pilotWorkspace.routing;
       assert.equal((await js('desk.init()')).state.routing.scope, 'unset');
       assert.throws(() => routing.assertDirect());
+      assert.throws(() => routing.pinClaude());
+      assert(await js("document.querySelector('#setupRouting').offsetWidth > 0"));
+      assert(await js("document.querySelector('#start').hidden && document.querySelector('#newHelper').disabled"));
+      assert.match(await js("document.querySelector('#runText').textContent"), /개인 또는 회사/);
+      await click('#jumpTests');
+      await click('.runCurrent');
+      await until("document.querySelector('#testEntry')?.value==='once.test.cjs'");
+      await click('#actions .primary');
+      await until("document.querySelector('#validation').innerText.includes('실패 · 3/5')");
+      const localCheck = pilotWorkspace.journal.data.checks[0];
+      assert.equal(localCheck.status, 'failed');
+      await click('#jumpTerminal');
+      await until("document.activeElement.id === 'setupRouting'");
+      assert.equal(pilotWorkspace.journal.data.policy.charges.length, 0);
+      assert(!pilotWorkspace.pty);
+      console.log('PASS local test copy and account setup before classification');
       const actor = Object.freeze({ kind: 'personal', reason: 'gmail' });
       routing.probe = async () => actor;
       routing.same = (a, b) => a === b && a === actor;
@@ -292,9 +308,9 @@ app.once('browser-window-created', (_, win) => {
           decryptStringAsync: async (b) => ({ result: Buffer.from(b.toString(), 'base64').toString() }),
         };
       }
-      await click('#subscriptions');
-      await click('#openRouting');
+      await click('#setupRouting');
       await until("!!document.querySelector('#routeScope')");
+      assert.match(await js("document.querySelector('#routeHelp').textContent"), /로컬/);
       await js(
         "const scopeField=document.querySelector('#routeScope');scopeField.value='work'; scopeField.dispatchEvent(new Event('input',{bubbles:true}));"
       );
@@ -327,6 +343,7 @@ app.once('browser-window-created', (_, win) => {
       );
       await until("state.routing.scope==='personal'");
       await until("state.routing.privateClaude && !document.querySelector('#newHelper').disabled");
+      assert(await js("document.querySelector('#setupRouting').hidden && !document.querySelector('#start').hidden"));
       if (await js("document.querySelector('#dialog').open")) await click('#close');
       await click('#assistant');
       await until("document.querySelectorAll('#assistantPanel .asChoices button').length > 1");
@@ -462,7 +479,11 @@ app.once('browser-window-created', (_, win) => {
       await click('.runCurrent');
       await until("document.querySelector('#testEntry')?.value==='once.test.cjs'");
       await click('#actions .primary');
-      await until("document.querySelector('#validation').innerText.includes('실패 · 3/5')");
+      // Both runs report 3/5. Wait for the classified run's own result.
+      await until(
+        `state.checks[0]?.id !== ${JSON.stringify(localCheck.id)} && state.checks[0]?.status === 'failed'`
+      );
+      assert.match(await js("document.querySelector('#validation').innerText"), /실패 · 3\/5/);
       assert.equal((await js('desk.init()')).state.checks[0].result.code, 1);
       const learning = (await js('desk.init()')).state.learning;
       assert.equal(learning.rows.check.length, 1);

@@ -1139,6 +1139,7 @@ function sync(s) {
     s.seen,
     s.problem,
     s.observerMuted,
+    s.inputBlocked,
     s.resumeBlocked,
     s.session,
     s.checking,
@@ -1160,14 +1161,17 @@ function sync(s) {
   restore?.();
 }
 function updateConnection(s, last) {
-  putText($('problem'), s.problem || '');
-  show($('problem'), !!s.problem);
+  const problem = s.inputBlocked
+    ? '계정 확인이 만료되어 입력을 멈췄습니다. 세션을 종료하고 계정과 업무 범위를 확인하세요.'
+    : s.problem;
+  putText($('problem'), problem || '');
+  show($('problem'), !!problem);
 
-  if (term) term.options.disableStdin = example || isCodex() || !s.active;
+  if (term) term.options.disableStdin = example || isCodex() || !s.active || !!s.inputBlocked;
 
   show($('launch'), !s.active);
   show($('stop'), s.active);
-  show($('interrupt'), s.active);
+  show($('interrupt'), s.active && !s.inputBlocked);
   show($('prompt'), example && s.active);
   $('start').disabled = !info.claude;
   $('ps').disabled = !info.pwsh;
@@ -1203,7 +1207,7 @@ function updateConnection(s, last) {
   subscriptions.sync(last);
   if (!s.active && s.resumeBlocked) {
     show($('resume'), false);
-    $('runText').textContent = s.resumeBlocked;
+    if ($('setupRouting').hidden) $('runText').textContent = s.resumeBlocked;
   }
   if (!s.active && (s.director?.armed || s.director?.busy)) {
     $('start').disabled = $('resume').disabled = true;
@@ -1549,8 +1553,10 @@ function switchTab(t, requested) {
     resize();
     if (t === 'web' && !$('dialog').open) safe(() => api.reveal?.(bounds()))();
     if (t === 'term') {
-      if (!state.active) $('start').focus({ preventScroll: true });
-      else if (example || isCodex()) $('demoInput').focus({ preventScroll: true });
+      if (!state.active) {
+        const launch = $('setupRouting').hidden ? $('start') : $('setupRouting');
+        launch.focus({ preventScroll: true });
+      } else if (example || isCodex()) $('demoInput').focus({ preventScroll: true });
       else term?.focus();
     }
   });
@@ -1630,7 +1636,7 @@ function openTerm() {
   $('console').replaceChildren();
   term = new Terminal({
     convertEol: false,
-    disableStdin: example || !state.active,
+    disableStdin: example || isCodex() || !state.active || !!state.inputBlocked,
     fontFamily: '"Cascadia Mono", Consolas, "Liberation Mono", "Malgun Gothic", monospace',
     fontSize: deskUI.font(),
     lineHeight: 1.35,
@@ -1726,7 +1732,7 @@ async function begin(resume) {
   if (loading) return;
   if (state.director?.armed || state.director?.busy)
     return tell('프로젝트 오토파일럿을 먼저 중지하세요.');
-  if (!isCodex() && !routingUI.privateClaude()) return routingUI.open();
+  if (isCodex() ? !routingUI.direct() : !routingUI.privateClaude()) return routingUI.open();
   loading = true;
   try {
     show($('launch'), false);

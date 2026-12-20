@@ -266,16 +266,20 @@ test('unbound 0.24 records are preserved and cannot authorize a silent resume or
   for (const file of files) assert(!fs.existsSync(file));
 });
 
-test('unclassified local intent and manual resume remain available without a login tag', async (t) => {
+test('unclassified local intent stays accessible while legacy sessions remain closed', async (t) => {
   const { w, count } = await fixture(t, 'unset');
   const session = randomUUID();
   w.journal.set({ session });
   w.director.store.save(policy);
   assert.equal(w.director.store.load().direction, policy.direction);
-  assert.equal(w.snapshot().session, session);
+  assert.equal(w.snapshot().session, null);
   assert(!w.snapshot().director.enabled);
-  await w.startChecked({ resume: true, cols: 100, rows: 24, observer: false }, () => true);
-  assert.equal(count(), 1);
+  await assert.rejects(
+    w.startChecked({ resume: true, cols: 100, rows: 24, observer: false }, () => true),
+    /계정/
+  );
+  assert.equal(w.journal.data.session, session);
+  assert.equal(count(), 0);
   assert(!fs.existsSync(w.journal.file + '.claude.session.enc'));
 });
 
@@ -420,10 +424,13 @@ test('a status recheck can return to a verified session, but an unclassified fal
     /계정/
   );
   assert.equal(count(), 0);
-  await w.startChecked({ cols: 100, rows: 24, observer: false }, () => true);
-  assert.equal(count(), 1);
-  assert.notEqual(w.snapshot().session, session);
-  assert(!w.snapshot().resumeBlocked);
+  await assert.rejects(
+    w.startChecked({ cols: 100, rows: 24, observer: false }, () => true),
+    /계정/
+  );
+  assert.equal(count(), 0);
+  assert.equal(w.journal.data.session, session);
+  assert(w.snapshot().resumeBlocked);
 });
 
 test('a session switch received from a hook cannot claim ownership or re-arm the prior direction', async (t) => {

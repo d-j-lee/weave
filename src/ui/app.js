@@ -411,9 +411,16 @@ function settings() {
   if (state)
     actions.push(
       button('로컬 기록 삭제', async () => {
-        if (await api.forget()) {
+        const owner = api,
+          previous = term;
+        if ((await owner.forget()) && owner === api) {
           subscriptions.clearDrafts();
-          term.reset();
+          // A nonempty journal already caused a replacement on the state event.
+          if (previous === term) {
+            monitor.reset();
+            openTerm();
+            monitor.refresh();
+          }
           switchTab('term');
           $('dialog').close();
         }
@@ -1676,10 +1683,17 @@ function setupDock() {
 setupDock();
 
 function openTerm() {
+  const owner = api,
+    previous = term,
+    refocus = previous && document.activeElement === previous.textarea;
   sentSize = '';
-  term?.dispose();
+  term = null;
+  // End an in-progress IME composition while its viewport still exists.
+  // Detach ownership first so blur cannot send text into the next session.
+  previous?.blur();
+  previous?.dispose();
   $('console').replaceChildren();
-  term = new Terminal({
+  const current = new Terminal({
     convertEol: false,
     disableStdin: example || isCodex() || !state.active || !!state.inputBlocked,
     fontFamily: '"Cascadia Mono", Consolas, "Liberation Mono", "Malgun Gothic", monospace',
@@ -1695,17 +1709,27 @@ function openTerm() {
       selectionBackground: '#37574f',
     },
   });
+  term = current;
   fit = new FitAddon.FitAddon();
-  term.loadAddon(fit);
-  term.open($('console'));
-  term.onData((s) => {
-    if (state.active && !example && !isCodex()) api.input(s);
+  current.loadAddon(fit);
+  current.open($('console'));
+  current.onData((s) => {
+    if (
+      current === term &&
+      owner === api &&
+      !example &&
+      state?.active &&
+      state.provider === 'claude' &&
+      !state.inputBlocked
+    )
+      owner.input(s);
   });
-  term.attachCustomKeyEventHandler((e) => {
+  current.attachCustomKeyEventHandler((e) => {
+    if (current !== term || owner !== api) return false;
     if ((e.ctrlKey && e.shiftKey && e.code === 'KeyP') || (e.altKey && e.code === 'Digit6'))
       return false;
     if (e.type === 'keydown' && e.ctrlKey && e.shiftKey && e.code === 'KeyC') {
-      safe(() => copy(term.getSelection()))();
+      safe(() => copy(current.getSelection()))();
       return false;
     }
     if (
@@ -1716,8 +1740,8 @@ function openTerm() {
     return true;
   });
   resize();
-  monitor.bind(term);
-  if (example) api.restoreScreen();
+  monitor.bind(current);
+  if (refocus && !current.options.disableStdin) current.focus();
 }
 async function copy(s) {
   if (!s) return tell('복사할 영역을 선택하세요.');
@@ -1762,6 +1786,7 @@ function project(s) {
   monitor.open();
   show($('toggleRail'));
   openTerm();
+  if (example) api.restoreScreen();
   refreshGit();
   boardOpenProject();
 }
@@ -1782,8 +1807,6 @@ async function begin(resume) {
   try {
     show($('launch'), false);
     resize();
-    const saved = term.buffer.active.length;
-    if (saved > term.rows || term.buffer.active.cursorY) term.writeln('\r\n── 새 연결 ──\r\n');
     await api.start({
       resume,
       observer: $('observer').checked,
@@ -1809,12 +1832,18 @@ async function boot(simulated) {
   workUI.bind();
   studio.init();
   deskUI.init();
-  api.ondata((chunk) => term?.write(chunk));
-  api.onstate(sync);
+  const owner = api;
+  owner.ondata((chunk) => {
+    if (owner === api) term?.write(chunk);
+  });
+  owner.onstate((s) => {
+    if (owner === api) sync(s);
+  });
   api.onreference?.(monitor.reference);
   api.onfault(tell);
   api.onlocation((address) => ($('url').value = address));
-  const data = await api.init();
+  const data = await owner.init();
+  if (owner !== api) return;
   info = data.info;
   show($('demoLabel'), example);
   $('cli').textContent = info.version || (info.codex ? 'Codex CLI 감지됨' : 'CLI 미감지');

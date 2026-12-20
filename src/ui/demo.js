@@ -146,6 +146,7 @@ window.makeExample = (index = 0, fork, pool) => {
   const inspect = () => structuredClone({ ...director.snapshot(), routing: routeSnapshot() });
   const emit = () => api.cb?.(inspect());
   function push(kind, message = '', tool = '', action) {
+    if (kind === 'SessionStart') api.screen = '';
     const why = WeaveCriteria.reasonFor({ kind, tool });
     if (why) {
       const rows = WeaveCriteria.invalidate(state.criteria, why);
@@ -228,8 +229,10 @@ window.makeExample = (index = 0, fork, pool) => {
       // The project journal, tests, criteria and unsent drafts stay with the project.
       const prior = state.provider === 'claude' ? state : alt;
       const empty = { session: null, helpers: [], learning: WeaveAdapt.reset(prior.learning) };
-      if (state.provider === 'claude') Object.assign(state, empty);
-      else {
+      if (state.provider === 'claude') {
+        Object.assign(state, empty);
+        api.screen = '';
+      } else {
         alt = empty;
         state.otherSession = false;
       }

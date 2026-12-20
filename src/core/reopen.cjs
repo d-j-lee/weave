@@ -25,9 +25,18 @@ function select(input, rows) {
 }
 function identity(cwd) {
   try {
-    const native = fs.realpathSync.native(cwd);
+    // Match single-project reopen for symlinks and parent junctions. Windows
+    // expands DOS short names in the native result, so compare its file ID.
+    const canonical = fs.realpathSync(cwd);
     const stat = fs.lstatSync(cwd, { bigint: true });
-    check(!path.relative(cwd, native) && stat.isDirectory() && !stat.isSymbolicLink());
+    const target = fs.statSync(fs.realpathSync.native(cwd), { bigint: true });
+    check(
+      !path.relative(cwd, canonical) &&
+        stat.isDirectory() &&
+        !stat.isSymbolicLink() &&
+        stat.dev === target.dev &&
+        stat.ino === target.ino
+    );
     return [stat.dev, stat.ino, stat.birthtimeNs].join('/');
   } catch {
     throw Error(stale);

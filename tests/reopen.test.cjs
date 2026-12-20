@@ -98,3 +98,20 @@ test('one nested project blocks the entire attempt before creating a workspace',
     /하위/
   );
 });
+test('reopening through a linked parent or a replaced folder link fails before binding', async (t) => {
+  const { rows, ids } = setup(t);
+  const selected = { ids: ids.slice(0, 2) };
+  const link = path.join(rows[4].cwd, 'link');
+  fs.symlinkSync(rows[3].cwd, link, 'junction');
+  fs.mkdirSync(path.join(rows[3].cwd, 'child'));
+  const original = rows[0].cwd;
+  for (const folder of [link, path.join(link, 'child')]) {
+    rows[0].cwd = folder;
+    await assert.rejects(authorize(selected, () => rows, yes, yes), /바뀌/);
+  }
+  rows[0].cwd = original;
+  const [entry] = await authorize(selected, () => rows, yes, yes);
+  fs.rmdirSync(original);
+  fs.symlinkSync(rows[2].cwd, original, 'junction');
+  assert.throws(() => verify(entry), /바뀌/);
+});

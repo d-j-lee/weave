@@ -23,7 +23,7 @@
     test: '연결한 테스트 또는 코드 변경',
     file: '연결한 파일 또는 Git 기준 변경',
     unavailable: '연결한 파일을 대조할 수 없음',
-    blind: 'Hooks 없이 세션 시작',
+    blind: '세션 기록 관찰 불가',
   };
   function ensure(ok, message = '완료 기준 기록을 확인하세요.') {
     if (!ok) throw Error(message);

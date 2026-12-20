@@ -181,6 +181,43 @@ const detailGuard = (() => {
   $('dialog').addEventListener('close', sync);
   return { track, sync, scope };
 })();
+function noteButton(input, label, { prefix = '', primary = false } = {}) {
+  const owner = api;
+  const current = () => owner === api && input.isConnected && $('dialog').open;
+  const feedback = node('small', 'criterionError');
+  feedback.setAttribute('role', 'alert');
+  const save = button(
+    label,
+    async () => {
+      if (save.disabled || !current()) return;
+      save.disabled = true;
+      const draft = input.value;
+      try {
+        if (!draft.trim()) throw Error('기록할 내용을 입력하세요.');
+        if (draft.length > input.maxLength)
+          throw Error('기록할 내용을 ' + input.maxLength + '자 이내로 줄여 주세요.');
+        const result = await owner.note(prefix + draft.trim());
+        if (!current()) return;
+        if (input.value !== draft) {
+          feedback.textContent = '수정 전 내용만 저장했습니다. 새 내용은 입력창에 남아 있습니다.';
+          input.after(feedback);
+          return;
+        }
+        $('dialog').close();
+        tell(result?.warning || (example ? '예시 기록에 추가했습니다.' : '판단 기록에 저장했습니다.'));
+      } catch (error) {
+        if (!current()) return;
+        feedback.textContent = error.message || '저장 여부를 확인할 수 없습니다. 기록을 확인하세요.';
+        input.after(feedback);
+        input.focus();
+      } finally {
+        save.disabled = false;
+      }
+    },
+    primary ? 'primary' : ''
+  );
+  return save;
+}
 function edit(type) {
   const isGoal = type === 'goal';
   const a = node('textarea');
@@ -201,15 +238,16 @@ function edit(type) {
       ),
     ],
     [
-      button(
-        '저장',
-        async () => {
-          if (!a.value.trim() && !isGoal) return;
-          await api[type](a.value.trim());
-          $('dialog').close();
-        },
-        'primary'
-      ),
+      isGoal
+        ? button(
+            '저장',
+            async () => {
+              await api.goal(a.value.trim());
+              $('dialog').close();
+            },
+            'primary'
+          )
+        : noteButton(a, '저장', { primary: true }),
     ]
   );
   a.focus();

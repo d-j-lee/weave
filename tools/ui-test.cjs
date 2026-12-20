@@ -1170,9 +1170,36 @@ app.once('browser-window-created', (_, win) => {
       await click('#openTerm');
       await click('[data-tab=log]');
       await click('#note');
-      await js("document.querySelector('#dialog textarea').value='한글 판단 기록 <img src=x>'");
+      const noteSeq = hostA.journal.data.seq;
+      const noteValue = "document.querySelector('#dialog textarea').value";
+      const alertText = "document.querySelector('#dialog #body [role=alert]')?.innerText";
+      await js(noteValue + "='token=fixture'");
+      await click('#actions button');
+      await until(alertText + ".includes('인증 정보')");
+      assert.equal(await js(noteValue), 'token=fixture');
+      assert.equal(hostA.journal.data.seq, noteSeq);
+      const obstruction = hostA.journal.file + '.tmp';
+      fs.mkdirSync(obstruction);
+      try {
+        await js(noteValue + "='한글 판단 기록 <img src=x>'");
+        await js("document.querySelector('#dialog textarea').setSelectionRange(3, 5)");
+        await click('#actions button');
+        await until(alertText + ".includes('저장하지 못했습니다')");
+        assert.equal(hostA.journal.data.seq, noteSeq);
+        assert.equal(await js(noteValue), '한글 판단 기록 <img src=x>');
+        assert(
+          await js(
+            "document.querySelector('#dialog').open && document.activeElement.selectionStart===3 && document.activeElement.selectionEnd===5"
+          )
+        );
+      } finally {
+        fs.rmdirSync(obstruction);
+      }
       await click('#actions button');
       await until("document.querySelector('#timeline').innerText.includes('한글 판단 기록')");
+      await until("!document.querySelector('#dialog').open");
+      assert.equal(hostA.journal.data.seq, noteSeq + 1);
+      console.log('PASS rejected and failed note saves preserve the draft and selection until one successful retry');
       assert.equal(await js('!!document.querySelector("#timeline img")'), false);
       await click('[data-tab=log]');
       await until("document.querySelector('#log').innerText.includes('한글 판단 기록')");

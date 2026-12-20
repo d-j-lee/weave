@@ -32,7 +32,7 @@ function desk(t, meter = new Meter()) {
     meter,
   });
   ws.inbox = path.join(dir, 'inbox');
-  fs.mkdirSync(ws.inbox);
+  require('../src/core/hook-inbox.cjs').create(ws.inbox);
   const session = crypto.randomUUID();
   ws.pending = session;
   ws.flight.enabled = true;

@@ -493,15 +493,9 @@ function handoffBoard() {
   a.value = draftText();
   const root = boardRun;
   const version = currentRound().round;
-  const memo = () =>
-    ('[위임 v' + version + ' · ' + root.revision.slice(0, 8) + '] ' + a.value.trim()).slice(0, 800);
-  const buttons = [
-    button('기록 남기기', async () => {
-      await api.note(memo());
-      $('dialog').close();
-      tell('프로젝트 인계 기록에 저장했습니다.');
-    }),
-  ];
+  const prefix = '[위임 v' + version + ' · ' + root.revision.slice(0, 8) + '] ';
+  const memo = () => (prefix + a.value.trim()).slice(0, 800);
+  const buttons = [noteButton(a, '기록 남기기', { prefix })];
   const draft = button(
     '터미널에 초안 입력',
     async () => {

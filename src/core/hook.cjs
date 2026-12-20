@@ -82,22 +82,54 @@ function config(node, dir, monitor = false) {
       : {}),
   };
 }
+function enqueue(dir, event, mode) {
+  const file = path.join(dir, Date.now() + '-' + randomUUID());
+  try {
+    fs.writeFileSync(file + '.tmp', JSON.stringify(event), { flag: 'wx', mode: 0o600 });
+    fs.renameSync(file + '.tmp', file + '.json');
+    return file;
+  } catch (error) {
+    // A partially published observation is not a sample. Mark the whole
+    // connection with an empty file that does not need a rename or payload.
+    if (mode !== 'meter') {
+      try {
+        fs.closeSync(fs.openSync(path.join(dir, 'observation.gap'), 'wx', 0o600));
+      } catch (gapError) {
+        if (gapError.code !== 'EEXIST')
+          fs.unlinkSync(path.join(dir, 'observation.ready'));
+      }
+    }
+    throw error;
+  }
+}
 // A short-lived mailbox lets Stop return only the instruction approved by the host.
 async function record(dir, stream, mode) {
   const started = Date.now();
+  const limit = 4 * 1024 * 1024;
+  const parts = [];
   let bytes = 0,
-    parts = [];
-  for await (const part of stream) {
-    bytes += part.length;
-    if (bytes <= 4 * 1024 * 1024) parts.push(part);
+    raw;
+  // Report a break in observation without keeping any input or inventing
+  // a tool result. The status line is a separate, optional usage sample.
+  const gap = () => {
+    if (mode !== 'meter') enqueue(dir, { kind: 'ObservationGap' }, mode);
+  };
+  try {
+    for await (const part of stream) {
+      bytes += part.length;
+      if (bytes <= limit) parts.push(part);
+    }
+    if (bytes <= limit)
+      raw = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(parts)));
+  } catch {
+    return gap();
   }
-  if (bytes > 4 * 1024 * 1024) return;
-  const raw = JSON.parse(Buffer.concat(parts).toString('utf8'));
+  if (!raw) return gap();
   const relay = mode === 'observe' && fs.existsSync(path.join(dir, 'relay.active'));
   if (relay && raw?.hook_event_name === 'Stop') await new Promise((r) => setTimeout(r, 350));
   const now = Date.now();
   const e = mode === 'meter' ? { kind: 'Meter' } : minimize(raw);
-  if (!e) return;
+  if (!e) return gap();
   if (mode === 'observe') e.observedAt = started;
   if (mode === 'meter') {
     const R = require('./runway.js'),
@@ -153,9 +185,7 @@ async function record(dir, stream, mode) {
     /^[0-9a-f-]{36}$/i.test(raw.session_id)
   )
     e.session = raw.session_id;
-  const file = path.join(dir, Date.now() + '-' + randomUUID());
-  fs.writeFileSync(file + '.tmp', JSON.stringify(e), { flag: 'wx', mode: 0o600 });
-  fs.renameSync(file + '.tmp', file + '.json');
+  const file = enqueue(dir, e, mode);
   if (chat) {
     const { answer, permit, sent } = mailbox(dir, e.ticket);
     const end = now + replyWindow;

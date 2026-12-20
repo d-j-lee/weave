@@ -505,7 +505,7 @@ test('untrusted status input only forwards time and usage fields, never paths or
   assert.equal(result.status, 0);
   assert.match(result.stdout, /5h 27% left/);
   assert(!result.stdout.includes('PRIVATE'));
-  const [log] = fs.readdirSync(x.desk.inbox);
+  const [log] = fs.readdirSync(x.desk.inbox).filter((name) => name.endsWith('.json'));
   assert(!fs.readFileSync(path.join(x.desk.inbox, log), 'utf8').includes('PRIVATE'));
   x.desk.drain();
   assert.equal(x.meter.windows.five_hour.used, 73);
@@ -958,14 +958,16 @@ test('parking rechecks the ten-minute observation boundary after writing the che
   }
 });
 
-test('a queued hook or suspended write during the parking checkpoint preserves the terminal', (t) => {
-  for (const transition of ['queued', 'sleep']) {
+test('parking requires uninterrupted observation before and after saving', (t) => {
+  for (const transition of ['gap', 'lost', 'queued', 'sleep']) {
     const x = low(t);
     x.fl.cipher = {
       ...cipher,
       encryptString(s) {
         if (JSON.parse(s).status === 'parking') {
-          if (transition === 'queued')
+          if (transition === 'gap') fs.writeFileSync(path.join(x.desk.inbox, 'observation.gap'), '');
+          else if (transition === 'lost') fs.unlinkSync(path.join(x.desk.inbox, 'observation.ready'));
+          else if (transition === 'queued')
             fs.writeFileSync(
               path.join(x.desk.inbox, Date.now() + '-' + crypto.randomUUID() + '.json'),
               '{}'

@@ -46,6 +46,19 @@
     return credentials.some((r) => r.test(text));
   }
 
+  // A user can edit and retry a rejected note. Never silently replace it
+  // with the redaction used for generated events and older journal entries.
+  function noteText(value) {
+    check(
+      typeof value === 'string' && value.length <= 800 && value.isWellFormed() && !value.includes('\0'),
+      '판단 기록은 올바른 문자로 800자 이내로 입력하세요.'
+    );
+    const message = value.trim();
+    check(message, '기록할 내용을 입력하세요.');
+    check(!hasCredential(message), '인증 정보로 보이는 내용을 제외한 뒤 다시 저장하세요.');
+    return message;
+  }
+
   const personalData = [
     /[\p{L}\p{N}._%+'-]@[\p{L}\p{N}][\p{L}\p{N}-]{0,62}\.[\p{L}\p{N}-]{2}/u,
     /주민[ _-]?등록[ _-]?번호|주민번호|개인[ _-]?정보|고객[ _-]?(?:명|정보|전화|번호|주소)|계좌[ _-]?번호|카드[ _-]?번호/,
@@ -129,5 +142,5 @@
     };
     walk(payload);
   }
-  return { checkUnit, checkPayload, hasCredential };
+  return { checkUnit, checkPayload, hasCredential, noteText };
 });

@@ -60,10 +60,25 @@ test('external hook reads a real stdin stream, publishes one redacted file and s
   assert(!e.includes('SECRET'));
   assert.equal(JSON.parse(e).tool, 'Edit');
 });
-test('malformed hook input cannot become a persisted event', (t) => {
+test('an interrupted observation carries no input, session data or request', (t) => {
+  for (const monitor of [false, true]) {
+    const dir = temp(t);
+    const cfg = config(process.execPath, dir, monitor).hooks.PostToolUse[0].hooks[0];
+    const r = spawnSync(cfg.command, cfg.args, { input: '{"private":"fixture' });
+    assert.equal(r.status, 0);
+    assert.equal(r.stdout.length + r.stderr.length, 0);
+    const files = fs.readdirSync(dir);
+    assert.equal(files.length, 1);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, files[0]))), {
+      kind: 'ObservationGap',
+    });
+  }
+});
+test('a missing optional usage sample does not interrupt observations', (t) => {
   const dir = temp(t);
-  const cfg = config(process.execPath, dir).hooks.Stop[0].hooks[0];
-  const r = spawnSync(cfg.command, cfg.args, { input: 'not-json' });
+  const r = spawnSync(process.execPath, [require.resolve('../src/core/hook.cjs'), dir, 'meter'], {
+    input: 'not-json',
+  });
   assert.equal(r.status, 0);
   assert.deepEqual(fs.readdirSync(dir), []);
 });

@@ -68,6 +68,75 @@ function setup(t) {
   }
   return { desk, proc, post, messages, children };
 }
+test('manual notes reject invalid or credential-like drafts before persisting either copy', (t) => {
+  const { desk } = setup(t);
+  const j = desk.journal;
+  const full = '한글'.repeat(400);
+  desk.saveNote(full);
+  assert.equal(j.data.events.at(-1).message, full);
+  const before = fs.readFileSync(j.file);
+  for (const value of [null, '', '  \n ', full + '가', '끊김\0', '\ud800', 'token=fixture', '암호：예시']) {
+    assert.throws(() => desk.saveNote(value), /입력|인증 정보/);
+    assert.equal(j.data.seq, 1);
+    assert.deepEqual(fs.readFileSync(j.file), before);
+    assert.deepEqual(fs.readFileSync(j.file + '.mirror'), before);
+  }
+});
+
+test('manual notes distinguish storage failure from failure to refresh a committed note', (t) => {
+  const { desk } = setup(t);
+  const j = desk.journal;
+  desk.saveNote('기존 판단');
+  const before = fs.readFileSync(j.file);
+  const rename = fs.renameSync;
+  let failed = false;
+  const trap = t.mock.method(fs, 'renameSync', (from, to) => {
+    if (to === j.file + '.mirror') {
+      failed = true;
+      throw Error('private path');
+    }
+    return rename(from, to);
+  });
+  assert.throws(() => desk.saveNote('추가 판단'), /저장하지 못했습니다/);
+  trap.mock.restore();
+  assert(failed);
+  assert.equal(j.data.seq, 1);
+  assert.deepEqual(fs.readFileSync(j.file), before);
+  assert.deepEqual(fs.readFileSync(j.file + '.mirror'), before);
+  const send = t.mock.method(desk, 'send', () => {
+    throw Error('detached');
+  });
+  const result = desk.saveNote('  추가 판단  ');
+  send.mock.restore();
+  assert.match(result.warning, /저장했습니다.*화면/);
+  assert.equal(j.data.seq, 2);
+  assert.equal(j.data.events.at(-1).message, '추가 판단');
+  assert.deepEqual(JSON.parse(fs.readFileSync(j.file)).events, j.data.events);
+  assert.deepEqual(fs.readFileSync(j.file), fs.readFileSync(j.file + '.mirror'));
+});
+
+test('a second failure during rollback requires reopening before retrying a note', (t) => {
+  const { desk } = setup(t);
+  desk.saveNote('첫 기록');
+  const j = desk.journal;
+  const rename = fs.renameSync;
+  let rollingBack = false;
+  const trap = t.mock.method(fs, 'renameSync', (from, to) => {
+    if (to === j.file + '.mirror') rollingBack = true;
+    if (rollingBack) throw Error('private path');
+    return rename(from, to);
+  });
+  assert.throws(() => desk.saveNote('새 기록'), /저장 결과를 확인할 수 없습니다/);
+  trap.mock.restore();
+  assert(rollingBack && j.uncertain);
+  assert.throws(() => desk.saveNote('재시도'), /다시 열어/);
+  const reopened = new (require('../src/core/journal.cjs').Journal)(
+    path.dirname(j.file), desk.cwd
+  );
+  assert.equal(reopened.data.events.at(-1).message, '새 기록');
+  assert.equal(reopened.data.seq, 2);
+});
+
 test('interactive process does not pass terminal or input strings to journal', (t) => {
   const { desk, proc, post, messages } = setup(t);
   desk.start(dims);
@@ -345,6 +414,209 @@ test('changing limits invalidates queued automatic work and negative test eviden
   assert.equal(desk.snapshot().policy.charges.length, 0);
 });
 
+function enqueue(desk, ...kinds) {
+  return kinds.map((kind, index) => {
+    const file = path.join(desk.inbox, 1700000000000 + index + '-' + crypto.randomUUID() + '.json');
+    fs.writeFileSync(file, JSON.stringify({ kind, tool: 'Read' }));
+    return file;
+  });
+}
+
+for (const [method, code] of [
+  ['readdirSync', 'EACCES'],
+  ['lstatSync', 'EBUSY'],
+  ['readFileSync', 'EPERM'],
+  ['unlinkSync', 'EACCES'],
+]) {
+  test('local queue resumes in order after a file conflict · ' + method, (t) => {
+    const { desk, post } = setup(t);
+    desk.start(dims);
+    post({ kind: 'SessionStart' });
+    desk.arm(true);
+    const before = desk.journal.data.seq;
+    const kinds = ['SubagentStart', 'PostToolUse', 'SubagentStop'];
+    const paths = enqueue(desk, ...kinds);
+    const listing = method === 'readdirSync';
+    const target = listing ? desk.inbox : paths[1];
+    const original = fs[method];
+    let attempts = 0;
+    t.mock.method(fs, method, (name, ...args) => {
+      if (name === target && ++attempts === 1) throw Object.assign(Error('private'), { code });
+      return original(name, ...args);
+    });
+    desk.drain();
+    assert.equal(attempts, 1);
+    assert.equal(desk.journal.data.seq, before + (listing ? 1 : 2));
+    assert.equal(desk.journal.data.events.at(-1).kind, 'Disarmed');
+    assert.deepEqual(paths.map((file) => fs.existsSync(file)), [listing, true, true]);
+    assert.ok(desk.observerMuted && !desk.auto.armed);
+    assert.match(desk.problem, /다시 읽/);
+    assert.doesNotMatch(desk.problem, /private/);
+    desk.drain();
+    assert.equal(attempts, 2);
+    assert.equal(desk.observerMuted || desk.auto.armed, false);
+    assert.equal(desk.problem, '');
+    const expected = kinds.toSpliced(listing ? 0 : 1, 0, 'Disarmed');
+    assert.equal(desk.journal.data.seq, before + expected.length);
+    assert.deepEqual(desk.journal.data.events.slice(-4).map((e) => e.kind), expected);
+    assert.ok(!paths.some((file) => fs.existsSync(file)));
+  });
+}
+
+test('persistent file conflict stops polling until a fresh connection and keeps direct input', (t) => {
+  const { desk, post, proc } = setup(t);
+  desk.start(dims);
+  post({ kind: 'SessionStart' });
+  const [first, last] = enqueue(desk, 'PreCompact', 'PostCompact');
+  const original = fs.readFileSync;
+  let attempts = 0;
+  t.mock.method(fs, 'readFileSync', (file, ...args) => {
+    if (file === first) {
+      attempts++;
+      throw Object.assign(Error('busy'), { code: 'EBUSY' });
+    }
+    return original(file, ...args);
+  });
+  const before = desk.journal.data.seq;
+  desk.drain();
+  for (let i = 0; i < 5; i++) {
+    // Delayed files can have an earlier timestamp than the blocked record.
+    const earlier = path.join(desk.inbox, 1600000000000 + i + '-' + crypto.randomUUID() + '.json');
+    fs.writeFileSync(earlier, JSON.stringify({ kind: 'PreCompact' }));
+    desk.drain();
+  }
+  assert.equal(desk.journal.data.seq, before);
+  assert.equal(attempts, 4);
+  assert.ok(fs.existsSync(first) && fs.existsSync(last));
+  assert.match(desk.problem, /다시 연결/);
+  assert.ok(desk.observerMuted);
+  assert.throws(() => desk.arm(true));
+  desk.input('직접 입력');
+  assert.equal(proc.written, '직접 입력');
+  desk.kill();
+  desk.start(dims);
+  post({ kind: 'SessionStart' });
+  assert.equal(desk.problem, '');
+  assert.equal(desk.phase, 'ready');
+  assert.ok(!desk.observerMuted && !desk.auto.armed);
+});
+
+test('an incomplete local publication requires a fresh connection', (t) => {
+  const { desk } = setup(t);
+  desk.start(dims);
+  fs.writeFileSync(path.join(desk.inbox, 'observation.gap'), '');
+  desk.drain();
+  assert.ok(desk.observerMuted);
+  assert.match(desk.problem, /다시 연결/);
+});
+
+test('a retired connection stays retired until a new session opens', (t) => {
+  const { desk } = setup(t);
+  desk.start(dims);
+  const marker = path.join(desk.inbox, 'observation.ready');
+  assert.equal(fs.statSync(marker).size, 0);
+  fs.unlinkSync(marker);
+  desk.drain();
+  desk.drain();
+  assert.ok(desk.observerMuted && !fs.existsSync(marker));
+  assert.match(desk.problem, /다시 연결/);
+});
+
+test('an unreadable local record stops the queue without skipping ahead', (t) => {
+  const { desk } = setup(t);
+  desk.start(dims);
+  const [first, last] = enqueue(desk, 'PreCompact', 'PostCompact');
+  fs.writeFileSync(first, '{');
+  const before = desk.journal.data.seq;
+  desk.problem = '기존 안내';
+  desk.drain();
+  assert.match(desk.snapshot().problem, /기존 안내.*다시 연결/);
+  assert.equal(desk.journal.data.seq, before);
+  assert.ok(fs.existsSync(last));
+});
+
+for (const failure of ['storage', 'exit', 'dispose']) {
+  test('incomplete session records leave verified criteria for recheck · ' + failure, async (t) => {
+    const { desk, proc, post } = setup(t);
+    desk.start(dims);
+    post({ kind: 'SessionStart' });
+    const criterion = (op, fields) =>
+      desk.criterion({ op, seq: desk.journal.data.seq, goal: '', ...fields });
+    await criterion('add', { title: '파일 확인' });
+    const proof = { id: desk.journal.data.criteria[0].id, note: '대조 완료' };
+    await criterion('verified', proof);
+    desk.arm(true);
+    if (failure === 'storage') {
+      const [, last] = enqueue(desk, 'PreCompact', 'PostCompact');
+      const add = t.mock.method(desk.journal, 'add', () => {
+        throw Error('unavailable');
+      });
+      desk.drain();
+      desk.drain();
+      assert.equal(add.mock.callCount(), 1);
+      assert.ok(fs.existsSync(last));
+      assert.match(desk.problem, /저장/);
+      await assert.rejects(criterion('verified', proof));
+    } else if (failure === 'exit') {
+      enqueue(desk, 'PreCompact', ...Array(99).fill('Meter'), 'PostCompact');
+      proc.exit({ exitCode: 1 });
+      assert.ok(desk.journal.data.events.some((e) => e.kind === 'PreCompact'));
+      assert.match(desk.problem, /종료 코드 1/);
+    } else {
+      enqueue(desk, 'PostCompact');
+      desk.dispose();
+    }
+    assert.match(desk.problem, /일부를 처리하지 못/);
+    assert.ok(!desk.auto.armed && desk.observerMuted);
+    const saved = JSON.parse(fs.readFileSync(desk.journal.file, 'utf8'));
+    assert.equal(saved.criteria[0].status, 'stale');
+    assert.equal(saved.criteria[0].reason, 'blind');
+    assert.ok(!saved.events.some((e) => e.kind === 'PostCompact'));
+  });
+}
+
+for (const replace of [false, true]) {
+  test('delayed cleanup checks the retired directory again · replaced ' + replace, async (t) => {
+    const { desk, post, messages } = setup(t);
+    desk.start(dims);
+    const retired = desk.dir;
+    const cleanup = t.mock.method(desk, 'cleanup');
+    const removeNow = fs.rmSync;
+    const removeLater = fs.promises.rm;
+    const busy = () => Object.assign(Error('busy'), { code: 'EBUSY' });
+    let retries = 0;
+    t.mock.method(fs, 'rmSync', (dir, options) => {
+      if (dir === retired) throw busy();
+      return removeNow(dir, options);
+    });
+    t.mock.method(fs.promises, 'rm', async (dir, options) => {
+      assert.equal(dir, retired);
+      if (++retries === 1) {
+        if (replace) {
+          fs.renameSync(retired, retired + '-moved');
+          fs.mkdirSync(retired);
+          fs.writeFileSync(path.join(retired, 'other'), 'unrelated');
+        }
+        throw busy();
+      }
+      return removeLater(dir, options);
+    });
+    desk.kill();
+    desk.start(dims);
+    post({ kind: 'SessionStart' });
+    const current = desk.inbox;
+    await cleanup.mock.calls[0].result;
+    assert.equal(desk.inbox, current);
+    assert.ok(fs.existsSync(current));
+    assert.equal(desk.phase, 'ready');
+    assert.equal(desk.problem, '');
+    assert.equal(retries, replace ? 1 : 2);
+    assert.equal(messages.some(([kind]) => kind === 'fault'), replace);
+    if (replace) assert.equal(fs.readFileSync(path.join(retired, 'other'), 'utf8'), 'unrelated');
+    else assert.ok(!fs.existsSync(retired));
+  });
+}
+
 test('batched hook notifications keep every journal entry and expose an immediate approval before the next burst', (t) => {
   const { desk, messages } = setup(t);
   desk.start(dims);
@@ -355,12 +627,7 @@ test('batched hook notifications keep every journal entry and expose an immediat
   ];
   const before = desk.journal.data.seq;
   messages.length = 0;
-  events.forEach((kind, i) =>
-    fs.writeFileSync(
-      path.join(desk.inbox, 1700000000000 + i + '-' + crypto.randomUUID() + '.json'),
-      JSON.stringify({ kind, tool: 'Read' })
-    )
-  );
+  enqueue(desk, ...events);
   desk.drain();
   assert.equal(desk.journal.data.seq, before + events.length);
   const states = messages.filter(([k]) => k === 'state').map(([, v]) => v);

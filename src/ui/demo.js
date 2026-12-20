@@ -265,7 +265,7 @@ window.makeExample = (index = 0, fork, pool) => {
       state.read = Math.max(state.read, through);
       emit();
     },
-    note: (m) => push('Note', m),
+    note: (m) => push('Note', WeaveClearance.noteText(m)),
     start({ resume, observer, protect } = {}) {
       if (state.active) throw Error('이미 연결된 세션입니다.');
       if (state.provider === 'claude' && !state.routing.privateClaude)

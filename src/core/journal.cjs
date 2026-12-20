@@ -150,6 +150,9 @@ class Journal {
   get learningReason() {
     return this.#learning?.current().reason || '';
   }
+  get uncertain() {
+    return !!this.pair.uncertain;
+  }
   get recovered() {
     return this.pair.recovered;
   }
@@ -159,7 +162,8 @@ class Journal {
     this.set({ ...next(this.data, { kind: 'Criterion', action, recheck }), ...patch, criteria });
   }
   set(patch) {
-    check(Object.keys(patch).every((key) => Object.hasOwn(this.data, key)));
+    const keys = Object.keys(patch);
+    check(keys.every((key) => Object.hasOwn(this.data, key)));
     const data = { ...this.data, ...patch };
     checkInputs(data, this.data);
     // Goals are shared across providers. Even a change back to the same wording
@@ -182,7 +186,8 @@ class Journal {
     const { wire, commit } = this.#learning?.prepare(data) || { wire: data };
     const bytes = Buffer.from(JSON.stringify({ format: 1, project: this.id, ...wire }));
     try {
-      this.pair.write(bytes);
+      const reuse = keys.length === 1 && keys[0] === 'read' && data.read === this.data.read;
+      this.pair.write(bytes, { reuse });
     } catch {
       throw Error('프로젝트 기록을 저장하지 못했습니다. 저장 공간과 폴더 권한을 확인하세요.');
     }

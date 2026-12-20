@@ -184,6 +184,35 @@ test('purge removes only its own replicas and temporary files and prevents stale
   assert(!j.recovered);
 });
 
+test('repeating a read cursor reuses only an intact on-disk commit', (t) => {
+  const { open } = fixture(t);
+  const j = open();
+  j.add({ kind: 'Note', message: '확인' });
+  const mark = () => j.set({ read: 1 });
+  const writes = t.mock.method(fs, 'writeFileSync');
+  mark();
+  assert.equal(writes.mock.callCount(), 3);
+  const valid = fs.readFileSync(j.file);
+  mark();
+  assert.equal(writes.mock.callCount(), 3);
+  for (const name of [j.file + '.mirror', j.file]) {
+    fs.truncateSync(name, 0);
+    mark();
+    assert.deepEqual(fs.readFileSync(name), valid);
+    assert.equal(open().recovered, false);
+  }
+  assert.equal(writes.mock.callCount(), 9);
+  fs.writeFileSync(j.file + '.tmp', 'abandoned');
+  mark();
+  assert(!fs.existsSync(j.file + '.tmp'));
+  open().add({ kind: 'Note', message: '다른 창' });
+  assert.throws(mark, /저장/);
+  assert.equal(open().data.events.at(-1).message, '다른 창');
+  fs.unlinkSync(j.file);
+  assert.throws(mark, /저장/);
+  assert(!fs.existsSync(j.file));
+});
+
 test('missing project primary is not resurrected from an orphaned mirror', (t) => {
   const { open } = fixture(t);
   const j = open();

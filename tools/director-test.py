@@ -14,6 +14,7 @@ with sync_playwright() as pw:
     page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
     page.on("request", lambda req: requests.append(req.url))
     url = (Path(__file__).resolve().parents[1] / "dist" / "Weave-Preview.html").as_uri()
+    page.clock.install()
     page.goto(url)
     loc, click, js = page.locator, page.click, page.evaluate
     loc("#lensStream .has-fail").first.wait_for()
@@ -38,7 +39,7 @@ with sync_playwright() as pw:
             expect(item).to_be_visible()
             assert item.inner_text().strip(), field
 
-    def authorize(operation):
+    def authorize(operation, *, hold_turn=False):
         before = js("state.director.revision")
         charges = js("state.policy.charges.length")
         click("#director" + operation)
@@ -46,6 +47,9 @@ with sync_playwright() as pw:
         assert js("state.policy.charges.length") == charges
         click("#directorConfirm")
         expect(loc("#directorConsent")).to_have_count(0)
+        if hold_turn:
+            # Complete the simulated briefing, keeping the initial turn open.
+            page.clock.run_for(1000)
         page.wait_for_function(
             "(rev) => state.director.revision > rev && !state.director.busy", arg=before
         )
@@ -244,7 +248,10 @@ with sync_playwright() as pw:
     authorize("Arm")
     assert not js("state.active || state.director.armed || state.director.left")
     page.select_option("#directorLimit", "5")
-    authorize("Arm")
+    # Hold the simulated turn while switching projects. A slow renderer must
+    # not spend the next turn before the operator can inspect the reservation.
+    page.clock.pause_at(js("new Date(Date.now() + 5000).toISOString()"))
+    authorize("Arm", hold_turn=True)
     assert js("state.active && state.director.armed && state.director.left === 3")
     assert js("state.flight.armed && state.preview.running && state.phase === 'busy'")
     assert js("state.policy.charges.map(c => c.kind)") == ["coach", "coach", "coach", "turn"]
@@ -257,9 +264,19 @@ with sync_playwright() as pw:
     assert js("state.phase === 'approval'")
     expect(loc("#directorQuickStop")).not_to_be_visible()
     expect(loc("#workQuota")).to_contain_text("3회")
+    # The local decision graph must stay on this project's permission while
+    # the global stop control still accounts for the background project's grant.
+    click("#goalChecks")
+    click("#criteriaEvidence")
+    expect(loc("#evidenceFocus")).to_have_attribute("data-kind", "permission")
+    expect(loc("#evidenceMap")).not_to_contain_text(target)
+    click("#close")
+    assert js("state.phase === 'approval'")
+    expect(loc("#workQuota")).to_contain_text("3회")
     click("#workQuota")
     click(".stopAll")
     expect(loc("#workQuota")).not_to_be_visible()
+    page.clock.resume()
     open_director()
     expect(level).to_have_value("4")
     expect(direction).to_have_value("")

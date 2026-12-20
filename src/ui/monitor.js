@@ -263,7 +263,7 @@ const monitor = (() => {
       serial: ++frameNumber,
     };
     remember();
-    if (!fixed && live.groups.length && pendingJump) {
+    if (pendingJump && !fixed && live.groups.length) {
       pendingJump = false;
       scrollEnd();
     }
@@ -622,17 +622,6 @@ const monitor = (() => {
     render();
   }
   on('turnIndex', turnSheet);
-  // Reconcile nodes in their existing parents. Unchanged sections keep focus,
-  // selection and scroll position even when the last line is rewritten.
-  function reconcile(parent, next) {
-    const keep = new Set(next);
-    for (const child of Array.from(parent.children)) if (!keep.has(child)) child.remove();
-    let anchor = parent.firstElementChild;
-    for (const child of next) {
-      if (anchor === child) anchor = anchor.nextElementSibling;
-      else parent.insertBefore(child, anchor);
-    }
-  }
   function reuseCard(rows, g, item) {
     const prior = rows.get(g.lines)?.pop();
     if (
@@ -755,7 +744,7 @@ const monitor = (() => {
           children.push(wrapper);
         }
       }
-      reconcile(section, children);
+      reconcileChildren(section, children);
       timeline.push(section);
     }
     turnHeader(d, model);
@@ -1050,7 +1039,7 @@ const monitor = (() => {
       pieces.push(empty);
     }
     if (query && expandMatches) for (const g of groups) opened.add(g.id);
-    reconcile(stream, [...pieces, ...episodes(d, groups)]);
+    reconcileChildren(stream, [...pieces, ...episodes(d, groups)]);
     foldLabel();
     if ((atEnd || pendingJump) && !query && !filter && !fixed)
       stream.scrollTop = stream.scrollHeight;
@@ -1584,8 +1573,21 @@ const monitor = (() => {
       );
     }
   }
+  function resumeView() {
+    if (term && !paused && timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+      const prior = live;
+      capture(term);
+      if (live !== prior) return;
+    }
+    refresh();
+  }
   function refresh(force = false) {
-    if (!state) return;
+    if (!state || !presented) {
+      if (force) lastView = '';
+      return;
+    }
     const a = assess();
     show($('monFlag'), ['hold', 'risk'].includes(a.code) || !!state.coach?.result);
     if (root.hidden) return;
@@ -2101,6 +2103,7 @@ const monitor = (() => {
     hide,
     update,
     refresh,
+    resumeView,
     bind,
     reference,
     draft,

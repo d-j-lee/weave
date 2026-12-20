@@ -271,8 +271,10 @@ const workUI = (() => {
     return activeDemo;
   }
   function bind() {
-    api.onroster?.(render);
     const owner = api;
+    api.onroster?.((list) => {
+      if (owner === api) render(list);
+    });
     api.onarrival?.((data) => {
       if (owner === api) arrival(data);
     });
@@ -322,10 +324,13 @@ const workUI = (() => {
   }
   const queue = () => [...(state?.tasks || [])].sort((a, b) => Number(a.waiting) - Number(b.waiting));
   function render(list) {
+    // A direct IPC read may finish after a newer push, including a dock.
+    if (snapshot.self === list.self && list.order < snapshot.order) return;
     snapshot = list;
-    if (!state || !list.items.length) return;
+    setPresented(list.presented !== false);
+    if (!state || !list.items.length || !presented) return;
     sessionUI.sync(list, displayName);
-    const hash = JSON.stringify(list, (key, value) => (key === 'pulse' ? undefined : value));
+    const hash = JSON.stringify(list, (key, value) => (key === 'pulse' || key === 'order' ? undefined : value));
     if (lastHash === hash) return;
     lastHash = hash;
     $('projectName').textContent = headerLabel();

@@ -77,8 +77,11 @@ async function until(wc, expr) {
 function observe(wc) {
   const send = wc.send.bind(wc);
   const arrivals = [];
+  let rosters = 0;
+  Object.defineProperty(arrivals, 'rosters', { get: () => rosters });
   wc.send = (type, payload) => {
     if (type === 'arrival') arrivals.push(payload);
+    if (type === 'roster') rosters++;
     return send(type, payload);
   };
   return arrivals;
@@ -195,9 +198,30 @@ async function run(win) {
   await until(child, "!!document.querySelector('.xterm')");
   const peer = (await call(child, 'worklist')).self;
   assert.equal(main.at(-1).presence, 'away');
+  await until(root, '!presented');
+  const backgroundCount = main.rosters;
+  const quiet = await call(root, 'worklist');
+  assert.equal(quiet.presented, false);
+  assert.equal(quiet.items.length, 2);
+  // Hold the response after it leaves main, so it arrives after a later broadcast.
+  const oldWorklist = root.send.bind(root);
+  first.send('data', '\r\n원래 창의 출력만 보존\r\n');
+  await until(root, "WeaveLens.screen(term.buffer.active).lines.includes('원래 창의 출력만 보존')");
+  assert(await js(root, "!$('tailLine').textContent.includes('원래 창의 출력만 보존')"));
   assert(director.record('pilot', '자동 개입 종료', '다른 프로젝트를 읽는 동안', '시험용 판단'));
   first.update();
+  // Both calls broadcast a changed roster synchronously to attached views.
+  const visible = observe(child);
+  assert.equal(await call(child, 'attentionCue', { previous: false, enabled: true }), true);
+  assert.equal(await call(child, 'attentionCue', { previous: true, enabled: false }), false);
+  assert(visible.rosters >= 2);
+  assert.equal(main.rosters, backgroundCount, 'no repeated roster while hidden');
   await call(child, 'switchWork', { id: original });
+  await until(root, "presented && $('tailLine').textContent.includes('원래 창의 출력만 보존')");
+  oldWorklist('roster', quiet);
+  assert(await js(root, "presented && $('workTotal').textContent==='2'"));
+  assert(await js(child, "!$('tailLine').textContent.includes('원래 창의 출력만 보존')"));
+  console.log('PASS background terminal catch-up, suppressed inactive roster and stale delivery');
   await until(root, "$('returnInfo').textContent.includes('판단 1건')");
   assert.equal(main.at(-1).since, start + 3);
   await call(root, 'switchWork', { id: peer });
@@ -206,12 +230,18 @@ async function run(win) {
     (w) => w !== win && w.contentView.children.includes(view)
   );
   assert(side);
+  await until(root, 'presented');
+  await until(child, 'presented');
   Object.defineProperty(side, 'isFocused', { value: () => focused === side });
   focus(side);
   win.emit('blur');
   const floating = observe(child);
   await js(child, "window.savedTerm = term; $('demoInput').value = '작성 중인 초안'");
   first.record('ReviewFailed');
+  await until(
+    root,
+    `document.querySelector('#timeline [data-seq="${first.journal.data.seq}"]')?.textContent.includes('보조 작업 오류')`
+  );
   assert.equal((await call(child, 'worklist')).items.find((item) => item.id === original).delta, 1);
   focus(win);
   side.emit('blur');

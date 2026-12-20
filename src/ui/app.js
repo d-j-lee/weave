@@ -78,6 +78,17 @@ function putText(el, value) {
   el.textContent = text;
   return true;
 }
+// Reconcile nodes in their existing parents. Unchanged sections keep focus,
+// selection and scroll position even when the last line is rewritten.
+function reconcileChildren(parent, next) {
+  const keep = new Set(next);
+  for (const child of Array.from(parent.children)) if (!keep.has(child)) child.remove();
+  let anchor = parent.firstElementChild;
+  for (const child of next) {
+    if (anchor === child) anchor = anchor.nextElementSibling;
+    else parent.insertBefore(child, anchor);
+  }
+}
 let api,
   info,
   state,
@@ -546,7 +557,7 @@ function eventRow(e, long = false) {
       .join(' · ');
   if (msg) line.append(node('small', '', long || msg.length < 60 ? msg : msg.slice(0, 58) + '…'));
   const when = node('time', '', time(e.time));
-  when.title = new Date(e.time).toLocaleString('ko-KR');
+  when.title = journalStamp.format(e.time);
   row.append(track, line, when);
   return row;
 }
@@ -567,8 +578,28 @@ function summary() {
         (errors ? ', 실패 ' + errors + '건 기록.' : '.'),
   };
 }
+// Suppress only painting work for views outside the two windows. State,
+// permission deadlines and terminal writes continue to arrive in order.
+let presented = true,
+  logDirty = false;
+function setPresented(next) {
+  if (presented === next) return;
+  presented = next;
+  if (!next || !state) return;
+  const restore = anchorPage();
+  if (logDirty) log();
+  monitor.resumeView();
+  restore();
+}
 let logLimit = 12;
+const journalDate = new Intl.DateTimeFormat('ko-KR');
+const journalStamp = new Intl.DateTimeFormat('ko-KR', { dateStyle: 'short', timeStyle: 'medium' });
+// Only mounted rows can be reused. Sequence numbers are local to a journal
+// and can restart, so compare the rendered fields and the owning view too.
+const rowDetails = new WeakMap();
 function log() {
+  logDirty = !presented;
+  if (logDirty) return;
   const { unseen, txt } = summary();
   $('brief').textContent = unseen.length ? '마지막 확인 이후' : '최신 기록 확인됨';
   const rows = WeaveHandoff.plan(state);
@@ -579,24 +610,45 @@ function log() {
       return item;
     })
   );
+  const timeline = $('timeline');
+  const previous = new Map();
+  for (const child of timeline.children) {
+    const item = rowDetails.get(child);
+    if (item) previous.set(item.seq, child);
+  }
   const items = [node('p', '', txt)];
+  // A return link can target the oldest visible row. New arrivals must not
+  // evict the reader's keyboard focus while that event is still retained.
+  const target = rowDetails.get(document.activeElement);
+  if (target && timeline.contains(document.activeElement)) {
+    const index = state.events.findIndex((e) => e.seq === target.seq);
+    if (index >= 0) logLimit = Math.max(logLimit, state.events.length - index);
+  }
   const events = state.events.slice(-logLimit);
   for (const read of [false, true]) {
     const group = events.filter((e) => e.seq <= state.read === read);
     if (group.length && read) items.push(node('h3', 'muted', '확인한 기록'));
     let day = '';
     for (const e of [...group].reverse()) {
-      const d = new Date(e.time).toLocaleDateString('ko-KR');
+      let el = previous.get(e.seq);
+      const signature = JSON.stringify([
+        e.kind, e.time, e.provider, e.message, e.tool, e.action, e.nested, e.recheck,
+      ]);
+      const old = rowDetails.get(el);
+      if (!old || old.owner !== api || old.signature !== signature) {
+        el = eventRow(e, true);
+        el.dataset.seq = e.seq;
+        rowDetails.set(el, { owner: api, seq: e.seq, signature, day: journalDate.format(e.time) });
+      }
+      const d = rowDetails.get(el).day;
       if (day !== d) {
         day = d;
         items.push(node('h3', '', d));
       }
-      const el = eventRow(e, true);
-      el.dataset.seq = e.seq;
       items.push(el);
     }
   }
-  $('timeline').replaceChildren(...items);
+  reconcileChildren(timeline, items);
   const older = state.events.length - events.length;
   show($('olderLog'), older > 0);
   $('olderLog').textContent = '이전 기록 더 보기 · ' + older + '건';
@@ -992,7 +1044,7 @@ function showAgents() {
 function sync(s) {
   if (!s) return;
   const last = state;
-  const restore = anchorPage();
+  const restore = presented ? anchorPage() : null;
   state = s;
   if ($('dialog').open) {
     $('shareScope')?.refreshHandoff?.();
@@ -1039,7 +1091,7 @@ function sync(s) {
   }
   showAgents();
   updateHistory(s, last);
-  restore();
+  restore?.();
 }
 function updateConnection(s, last) {
   putText($('problem'), s.problem || '');
@@ -1093,7 +1145,11 @@ function updateConnection(s, last) {
   }
 }
 function updateHistory(s, last) {
-  if (!last || last.seq > s.seq) logLimit = 12;
+  if (!last || last.seq > s.seq || last.cwd !== s.cwd || last.provider !== s.provider ||
+      last.routing?.epoch !== s.routing?.epoch) {
+    logLimit = 12;
+    $('timeline').replaceChildren();
+  }
   if (
     !last ||
     last.learning?.revision !== s.learning?.revision ||
@@ -1106,6 +1162,7 @@ function updateHistory(s, last) {
     worker();
   if (
     !last ||
+    !$('timeline').childElementCount ||
     last.seq !== s.seq ||
     last.read !== s.read ||
     JSON.stringify(last.tasks) !== JSON.stringify(s.tasks)

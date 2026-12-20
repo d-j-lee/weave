@@ -136,6 +136,11 @@ function send(slot, name, data) {
 function entries() {
   return projects().map((s) => s.ws.entry(s.id, s.away));
 }
+// Visibility is about attached views only. It never grants input or changes
+// the foreground checks for permissions. Both windows can be visible at once.
+function presented(slot) {
+  return slot === front || slot === companion;
+}
 function roster(slot, items = entries()) {
   // A lineage is only a navigation hint, never proof of repository identity.
   // Compare and create both re-read Git. No path or stable repo identifier leaves main.
@@ -144,7 +149,16 @@ function roster(slot, items = entries()) {
         .filter((s) => s !== slot && s.lineage === slot.lineage)
         .map((s) => s.id)
     : [];
-  return { self: slot.id, items, related, root: root.id, detached: companion?.id || null, cueEnabled };
+  return {
+    self: slot.id,
+    items,
+    related,
+    root: root.id,
+    detached: companion?.id || null,
+    cueEnabled,
+    presented: presented(slot),
+    order: ++slot.rosterOrder,
+  };
 }
 function broadcast() {
   clearTimeout(rosterTimer);
@@ -162,8 +176,12 @@ function broadcast() {
   });
   const key = JSON.stringify([items, root.id, companion?.id, cueEnabled]);
   for (const s of projects()) {
-    if (s.lastRoster === key) continue;
-    s.lastRoster = key;
+    // Detached from both windows: notify once on departure, then catch up
+    // on attachment. Explicit worklist() queries still read live host state.
+    const next = presented(s) ? key : false;
+    // Recovery drops all pushes until viewReady. Don't cache a lost delivery.
+    if (s.recovering || s.lastRoster === next) continue;
+    s.lastRoster = next;
     send(s, 'roster', roster(s, items));
   }
 }
@@ -381,7 +399,7 @@ function rendererLost(slot) {
   });
 }
 function register(wc, view = null) {
-  const slot = { wc, view, id: randomUUID(), epoch: 0 };
+  const slot = { wc, view, id: randomUUID(), epoch: 0, rosterOrder: 0 };
   slot.channel = channel((name, data) => {
     if (!slot.closed && !wc.isDestroyed() && !wc.isCrashed()) wc.send(name, data);
   });
@@ -604,7 +622,12 @@ async function handle(slot, key, arg) {
       ['init', 'viewReady', 'worklist', 'git', 'diff', 'recheck', 'recall', 'hide'].includes(key),
     '현재 프로젝트에서 다시 요청하세요.'
   );
-  if (key === 'worklist') return roster(slot);
+  if (key === 'worklist') {
+    // A direct read can see a transient change between two broadcasts.
+    // Do not suppress the next correction if the old value returns.
+    if (presented(slot)) slot.lastRoster = null;
+    return roster(slot);
+  }
   if (key === 'attentionCue') {
     check(
       ws &&

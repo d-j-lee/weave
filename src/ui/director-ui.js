@@ -58,6 +58,7 @@ const directorUI = (() => {
 
   function status(d) {
     if (d.busy) return '판단 중';
+    if (d.attached && state.flight?.confirming) return '요청 출력 확인 중';
     if (d.armed) {
       const mode = d.waiting
         ? WeaveMission.capacity(state, d).constrained

@@ -77,6 +77,25 @@ with sync_playwright() as pw:
     unchanged()
     print("PASS learned forecast, approval cap, exact safety margin, reset and recovery instruction")
 
+    # An unsent peer review can be released before reset. Both the live
+    # estimate and the submitted example must distinguish it from usage.
+    click("#autopilot")
+    loc("#flightWake").check()
+    reserve.fill("25")
+    scenario.select_option("2")
+    check(0, 0, "wait")
+    expect(forecast).to_contain_text("복귀 후보")
+    scenario.select_option("9")
+    check(0, 0, "wait")
+    expect(forecast).not_to_contain_text("복귀 후보")
+    expect(forecast).to_contain_text("협업 보호분")
+    click("#flightSubmit")
+    expect(loc("#dialog")).not_to_contain_text("복귀 후보")
+    expect(loc("#dialog small")).to_contain_text("협업 보호분")
+    click("#close")
+    unchanged()
+    print("PASS temporary team hold suppresses wake candidates in both forecasts")
+
     def replay():
         click("#autopilot")
         expect(maximum).to_have_value("3")

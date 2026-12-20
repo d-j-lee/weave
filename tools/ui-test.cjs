@@ -939,6 +939,8 @@ app.once('browser-window-created', (_, win) => {
       );
       assert.equal(await childJS("document.querySelector('.flightAdvice').dataset.level"), 'normal');
       await childJS("document.querySelector('#flightDirection').value='비공개 방향'");
+      await childJS("document.querySelector('#flightWake').click()");
+      const forecastText = () => childJS("document.querySelector('#flightHorizon').textContent");
       // An independent team holds the final Claude assessment. The open
       // forecast must honor both its amount and its higher safety floor.
       const { Meter, holdDelegation } = require('../src/core/meter.cjs');
@@ -973,19 +975,27 @@ app.once('browser-window-created', (_, win) => {
         }
         throw Error('Timed out waiting for meter value ' + text);
       };
+      let heldView;
       try {
         await waitMeter('협업 보호분');
         const display = await meterText();
         assert.match(display, /협업 보호분 4%p/);
         assert.match(display, /현재 안전 여유 25%/);
         assert.match(display, /76%/);
+        signal(93);
+        await waitMeter('사용 93%');
+        const heldForecast = await forecastText();
+        assert.match(heldForecast, /협업 보호분/);
+        assert.doesNotMatch(heldForecast, /복귀 후보/);
+        heldView = flight.view();
       } finally {
         peerHold.release();
       }
-      await waitMeter('80%');
+      await waitMeter('5시간 잔여7%');
       assert.doesNotMatch(await meterText(), /협업 보호분/);
-      signal(93);
-      await waitMeter('사용 93%');
+      // Releasing a peer hold cannot restore the cancelled grant.
+      assert.doesNotMatch(await forecastText(), /복귀 후보|협업 보호분/);
+      assert(!flight.armed);
       assert.equal(await attr('normal'), '0');
       assert.equal(await attr('stop'), 'wait');
       assert.equal(
@@ -999,6 +1009,32 @@ app.once('browser-window-created', (_, win) => {
       assert.equal(hostA.flight.view().level, 'wait');
       assert.throws(() => hostA.flight.guard('review'));
       await childJS("document.querySelector('#close').click()");
+      // Replay the held reading inside a grace-period snapshot. The actual
+      // 8-second transition and terminal lifetime are tested in flight.test.
+      const snapshot = flight.snapshot;
+      try {
+        flight.snapshot = () => ({
+          ...snapshot.call(flight),
+          armed: true,
+          status: 'cooldown',
+          wakeAt: now + 7200000,
+          view: heldView,
+          note: '8초 후 대화 세션을 대기 상태로 전환합니다.',
+        });
+        hostB.update();
+        const header = () => childJS("document.querySelector('#autopilot .flightHead').textContent");
+        for (let i = 0; i < 100 && !(await header()).includes('복귀 보류'); i++) await wait(20);
+        assert.match(await header(), /복귀 보류/);
+        assert.doesNotMatch(await header(), /대기 전환|\d+:\d+/);
+        assert.match(await childJS("document.querySelector('#autopilot').title"), /협업 보호분/);
+        await childJS("document.querySelector('#autopilot').click()");
+        const hint = await childJS("document.querySelector('.flightAdvice').textContent");
+        assert.match(hint, /협업 보호분/);
+        assert.doesNotMatch(hint, /8초 후|복귀 예정/);
+        await childJS("document.querySelector('#close').click()");
+      } finally {
+        flight.snapshot = snapshot;
+      }
       hostB.flight.enabled = false;
       hostB.update();
       console.log(

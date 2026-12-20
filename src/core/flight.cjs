@@ -8,6 +8,7 @@ const O = require('./oversight.js'),
   C = require('./criteria.js'),
   R = require('./runway.js');
 const { Meter } = require('./meter.cjs');
+const { mailbox, replyWindow } = require('./hook.cjs');
 const { directorOptions, deadline } = require('./director-launch.cjs');
 const History = require('./flight-history.cjs');
 const { ownerFields, acceptOwner } = require('./record-scope.cjs');
@@ -23,7 +24,7 @@ const investigate =
   '이번 요청은 확인 전용입니다. 변경이나 추가 위임 없이 가장 중요한 사실 한 가지만 확인하고 근거와 함께 사용자에게 인계하세요.';
 function reply(dir, file, e, output) {
   if (!uuid(e.ticket)) return;
-  const target = path.join(dir, e.ticket + '.reply');
+  const target = mailbox(dir, e.ticket).answer;
   let data = Buffer.alloc(0);
   if (output) {
     const nonce = crypto.randomBytes(12);
@@ -149,6 +150,7 @@ class Flight {
         } else if (fs.existsSync(file)) fs.unlinkSync(file);
       }
     } catch {
+      this.discardReceipt();
       this.grant = null;
       this.status = 'error';
       this.note = '진행 신호 저장 실패 · 자동 진행 해제';
@@ -196,8 +198,11 @@ class Flight {
       x && x.session === this.ws.journal.data.session && x.goal === this.ws.journal.data.goal;
     return {
       ...this.activity(),
+      confirming: !!(allowed && g?.receipt),
       note: allowed
-        ? this.note
+        ? g?.receipt
+          ? 'Claude Code 훅의 요청 출력을 확인하고 있습니다.'
+          : this.note
         : this.deferred
           ? '진행 지점을 보호하고 있습니다. 원래 로그인 계정을 확인하세요.'
           : '',
@@ -290,6 +295,7 @@ class Flight {
           fs.rmSync(temporary, { force: true });
         } catch {}
       }
+      this.discardReceipt();
       this.grant = null;
       this.signal();
       this.status = 'error';
@@ -313,6 +319,7 @@ class Flight {
   cancel(note, reason = 'external', view) {
     if (!this.grant) return;
     clearTimeout(this.grant.relay);
+    this.discardReceipt();
     this.wakeAt = 0;
     try {
       if (this.scope !== History.scope(this.ws) || !History.accountMatches(this.ws, this.scope)) {
@@ -324,6 +331,99 @@ class Flight {
     this.wakeAt = 0;
     this.signal();
     this.ws.update();
+  }
+  // Publishing an answer commits the debit, not the delivery. A receipt
+  // proves only that the local hook wrote stdout, never model execution.
+  prepareReceipt(e, confirmed) {
+    const w = this.ws,
+      g = this.grant;
+    check(g && !g.receipt && this.valid(e));
+    const files = mailbox(w.inbox, e.ticket);
+    const end = Math.min(g.until, g.initialDeadline ?? Infinity, e.at + replyWindow);
+    delete g.initialDeadline;
+    const opened = this.clock();
+    check(opened < end);
+    g.receipt = {
+      ...files,
+      opened,
+      end,
+      confirmed,
+      pty: w.pty,
+      generation: w.generation,
+      // Allow two mailbox polls for collection, never for emitting the reply.
+      collectBy: end + 700,
+    };
+    fs.writeFileSync(files.permit, String(end), { flag: 'wx', mode: 0o600 });
+  }
+  discardReceipt(confirmed = false) {
+    const r = this.grant?.receipt;
+    if (!r) return;
+    delete this.grant.receipt;
+    if (!confirmed) {
+      this.ws.experience.clear();
+      if (this.ws.phase === 'busy') this.ws.phase = 'failed';
+    }
+    for (const file of [r.permit, r.answer, r.sent]) {
+      try {
+        fs.rmSync(file, { force: true });
+      } catch {} // The temporary session directory is removed on exit.
+    }
+  }
+  unconfirmed(
+    note = '자동 요청의 출력을 확인하지 못했습니다. 재전송하지 않습니다. 터미널과 변경 사항을 확인하세요.'
+  ) {
+    const w = this.ws,
+      owner = this.grant?.owner;
+    w.experience.clear();
+    w.phase = 'failed';
+    this.cancel(note, 'signal');
+    if (owner) w.director.unconfirmed(owner, note);
+  }
+  checkReceipt(eventAt) {
+    const w = this.ws,
+      g = this.grant,
+      r = g?.receipt;
+    // A queued event can predate the output even if the polling pass that
+    // first sees it also sees the receipt. Ties have no reliable ordering.
+    if (eventAt !== undefined && g?.confirmedAt && eventAt <= g.confirmedAt)
+      return this.unconfirmed(
+        '자동 요청과 세션 신호의 순서를 확인할 수 없습니다. 터미널을 확인하세요.'
+      );
+    if (!r) return;
+    const now = this.clock();
+    if (
+      w.pty !== r.pty ||
+      w.generation !== r.generation ||
+      w.closing ||
+      w.disposed ||
+      now < g.since ||
+      now >= g.until ||
+      now >= r.collectBy ||
+      !this.currentAccount() ||
+      (g.owner && !w.director.valid(g.owner))
+    )
+      return this.unconfirmed();
+    let completed;
+    try {
+      const sent = fs.lstatSync(r.sent, { throwIfNoEntry: false });
+      if (!sent && eventAt === undefined) return;
+      if (sent?.isFile() && sent.size === 13) completed = Number(fs.readFileSync(r.sent, 'utf8'));
+    } catch {
+      return this.unconfirmed();
+    }
+    if (
+      !Number.isSafeInteger(completed) ||
+      completed < r.opened ||
+      completed >= r.end ||
+      completed > now ||
+      (eventAt !== undefined && eventAt <= completed) ||
+      fs.existsSync(r.permit) ||
+      fs.existsSync(r.answer)
+    )
+      return this.unconfirmed();
+    g.confirmedAt = completed;
+    this.discardReceipt(true);
+    r.confirmed();
   }
   dispose() {
     this.meter.listeners.delete(this.changed);
@@ -627,6 +727,8 @@ class Flight {
     if (g.initial && !['SessionStart', 'UserPromptSubmit'].includes(e.kind))
       return this.cancel('시작 확인 전에 다른 작업이 감지됐습니다.', 'activity');
     if (e.kind === 'UserPromptSubmit') {
+      if (e.directorNonce && !g.initial)
+        return this.cancel('이전 위임의 시작 요청입니다. 새 요청을 직접 확인하세요.', 'signal');
       if (this.status === 'waking') {
         if (!this.valid(e) || g.probe) return this.cancel('자동 복귀 대상이 달라졌습니다.', 'session');
         g.probe = true;
@@ -656,7 +758,10 @@ class Flight {
           v.rows.some((r) => r.status !== 'fresh' || r.left <= v.reserve))
       )
         return this.cancel('시작 한도 조건이 달라졌습니다. 직접 확인하세요.', 'quota', v);
-      if (initial) delete g.initial;
+      if (initial) {
+        g.initialDeadline = initial.expires;
+        delete g.initial;
+      }
       g.started = true;
       g.turnAt = this.clock();
       // The director supplied this prompt. Wait for a tool event before
@@ -915,6 +1020,7 @@ class Flight {
     );
   }
   tick() {
+    this.checkReceipt();
     const w = this.ws,
       g = this.grant,
       now = this.clock();

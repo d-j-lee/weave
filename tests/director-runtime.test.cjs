@@ -110,9 +110,10 @@ async function setup(t) {
   };
   return Object.assign(x, { w, cmd, save, sample, post, route: routing });
 }
-function hook(w, kind, fields = {}) {
+function hook(w, kind, fields = {}, preload) {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [
+      ...(preload ? ['--require', preload] : []),
       require.resolve('../src/core/hook.cjs'),
       w.inbox,
       'observe',
@@ -123,6 +124,37 @@ function hook(w, kind, fields = {}) {
     child.on('close', (code) => (code === 0 ? resolve(out) : reject(Error('hook ' + code))));
     child.stdin.end(JSON.stringify({ hook_event_name: kind, session_id: w.pending, ...fields }));
   });
+}
+async function hookReply(w, kind, fields, round = 1) {
+  const before = w.journal.data.policy.charges.length;
+  const started = performance.now();
+  let closed;
+  try {
+    const output = await hook(w, kind, fields);
+    closed = performance.now();
+    return JSON.parse(output);
+  } catch {
+    // A parse error can quote prompt text. Only report bounded host metadata.
+    const last = w.flight.history.at(-1);
+    let replies = null;
+    try {
+      replies = fs.readdirSync(w.inbox).filter((name) => name.endsWith('.reply')).length;
+    } catch {
+      // An unavailable inbox is distinct from an empty one.
+    }
+    const diagnostic = {
+      kind,
+      round,
+      spawnToCloseMs: Math.round((closed ?? performance.now()) - started),
+      phase: w.phase,
+      status: w.flight.status,
+      lastKind: last?.kind ?? null,
+      lastReason: last?.reason ?? null,
+      charges: [before, w.journal.data.policy.charges.length],
+      replies,
+    };
+    assert.fail('Expected JSON hook reply ' + JSON.stringify(diagnostic));
+  }
 }
 test('resident workflow from cold project through real hook dispatch, bounded follow-up and handback', async (t) => {
   const x = await setup(t);
@@ -144,12 +176,12 @@ test('resident workflow from cold project through real hook dispatch, bounded fo
   assert.equal(w.journal.data.policy.charges.length, 2);
   assert.doesNotMatch(JSON.stringify(w.entry('one', 0)), /인덱스|검색 응답|모델 의견|"trace"/);
   post('SessionStart');
-  const prompt = JSON.parse(await hook(w, 'UserPromptSubmit', { prompt: w.pty.args.at(-1) }));
+  const prompt = await hookReply(w, 'UserPromptSubmit', { prompt: w.pty.args.at(-1) });
   assert.ok(prompt.hookSpecificOutput.additionalContext.includes(direction));
   assert.ok(!JSON.stringify(prompt).includes(x.answer.next));
   post('PostToolUse', { tool: 'Read' });
-  const result = await hook(w, 'Stop');
-  assert.match(result, /"block"/, JSON.stringify(w.director.snapshot()));
+  const result = await hookReply(w, 'Stop');
+  assert.equal(result.decision, 'block');
   assert.equal(w.director.snapshot().left, 0);
   assert.equal(w.journal.data.policy.charges.length, 3);
   assert.deepEqual(w.director.history[0].trace.grant, { used: 3, limit: 3 });
@@ -647,6 +679,7 @@ async function outcomeFixture(t) {
   const reopen = () => {
     w.director = new Director(w, { advise: w.director.advise });
   };
+  let round = 0;
   const begin = async (limit = 4) => {
     assert.equal(w.director.active, false);
     w.pty?.exit({ exitCode: 0 });
@@ -654,21 +687,22 @@ async function outcomeFixture(t) {
     const state = await cmd('arm', { limit });
     assert.ok(w.pty, state.note);
     post('SessionStart');
-    const prompt = await hook(w, 'UserPromptSubmit', { prompt: w.pty.args.at(-1) });
-    const context = JSON.parse(prompt).hookSpecificOutput.additionalContext;
+    const prompt = await hookReply(w, 'UserPromptSubmit', { prompt: w.pty.args.at(-1) }, ++round);
+    const context = prompt.hookSpecificOutput.additionalContext;
     assert.ok(context.includes(direction) && !context.includes(x.answer.next));
     return context;
   };
   const stop = (chain = false) => hook(w, 'Stop', { stop_hook_active: chain });
-  return Object.assign(x, { plan, charges, begin, stop, reopen });
+  const follow = () => hookReply(w, 'Stop', { stop_hook_active: false }, round || 1);
+  return Object.assign(x, { plan, charges, begin, stop, follow, reopen });
 }
 
 test('learning · only delivered turns count, including the last paid follow-up', async (t) => {
-  const { w, begin, post, stop, cmd, plan, charges, reopen } = await outcomeFixture(t);
+  const { w, begin, post, stop, follow, cmd, plan, charges, reopen } = await outcomeFixture(t);
   await begin(3);
   post('PostToolUse', { tool: 'Read' });
   assert.deepEqual(plan().samples, []);
-  assert.equal(JSON.parse(await stop()).decision, 'block');
+  assert.equal((await follow()).decision, 'block');
   const first = plan().samples[0];
   assert.equal(first.slot, 'first');
   await assert.rejects(cmd('rate', { id: first.id, rating: 'timing' }));
@@ -696,7 +730,7 @@ test('learning · only delivered turns count, including the last paid follow-up'
   assert.equal(plan().follow.policy, 'inspect');
   assert.doesNotMatch(await begin(), /이번 요청은 확인 전용/);
   post('PostToolUse', { tool: 'Read' });
-  assert.match(JSON.parse(await stop()).reason, /이번 요청은 확인 전용/);
+  assert.match((await follow()).reason, /이번 요청은 확인 전용/);
   post('PostToolUse', { tool: 'Read' });
   assert.equal(await stop(true), '');
   assert.equal(plan().samples[0].style, 'inspect');
@@ -810,14 +844,14 @@ test('learning · repeated first-turn failures narrow real prompts only when app
 });
 
 test('learning · follow-up failures from two grants narrow only the next follow-up', async (t) => {
-  const { begin, post, stop, plan, charges } = await outcomeFixture(t);
+  const { begin, post, stop, follow, plan, charges } = await outcomeFixture(t);
   for (let i = 0; i < 3; i++) {
     const inspect = i === 2;
     assert.equal(plan().first.policy, 'baseline');
     assert.equal(plan().follow.policy, inspect ? 'inspect' : 'baseline');
     assert.doesNotMatch(await begin(inspect ? 4 : 3), /이번 요청은 확인 전용/);
     post('PostToolUse', { tool: 'Read' });
-    const reply = JSON.parse(await stop());
+    const reply = await follow();
     assert.equal(reply.decision, 'block');
     assert.equal(reply.reason.includes('이번 요청은 확인 전용'), inspect);
     post(inspect ? 'PostToolUse' : 'PostToolUseFailure', { tool: 'Bash' });
@@ -827,14 +861,14 @@ test('learning · follow-up failures from two grants narrow only the next follow
 });
 
 test('learning · attached user work and mismatched Stops do not count', async (t) => {
-  const { w, cmd, sample, post, stop, plan, charges } = await outcomeFixture(t);
+  const { w, cmd, sample, post, stop, follow, plan, charges } = await outcomeFixture(t);
   await cmd('connect');
   post('SessionStart');
   sample();
   await cmd('arm', { limit: 2 });
   await hook(w, 'UserPromptSubmit', { prompt: '직접 선택한 요청' });
   post('PostToolUse', { tool: 'Read' });
-  assert.equal(JSON.parse(await stop()).decision, 'block');
+  assert.equal((await follow()).decision, 'block');
   assert.deepEqual(plan().samples, []);
   post('PostToolUseFailure', { tool: 'Bash' });
   assert.equal(await stop(false), '');
@@ -1077,3 +1111,243 @@ test('learning · observed edits during an inspection do not count as recovery',
     assert.equal(plan().first.policy, 'inspect');
   }
 });
+
+// Keep the real host and encrypted mailbox. Advance a single hook at a time
+// so revocation and loss can be tested without racing a child or a poll timer.
+async function pendingReply(t, first = false, writeError = false) {
+  const x = await outcomeFixture(t);
+  const { w, begin, cmd, post } = x;
+  let kind, fields;
+  if (first) {
+    x.sample();
+    await cmd('arm', { limit: 5 });
+    post('SessionStart');
+    kind = 'UserPromptSubmit';
+    fields = { directorNonce: w.flight.grant.initial.nonce };
+  } else {
+    await begin(5);
+    post('PostToolUse', { tool: 'Read' });
+    kind = 'Stop';
+    fields = { chain: false };
+  }
+  clearInterval(w.interval);
+  const ticket = randomUUID();
+  const files = require('../src/core/hook.cjs').mailbox(w.inbox, ticket);
+  if (writeError) fs.writeFileSync(files.answer + '.tmp', '', { flag: 'wx' });
+  post(kind, { ...fields, ticket, at: w.flight.clock() });
+  await new Promise((resolve) => setImmediate(resolve));
+  if (!writeError) {
+    assert.ok(fs.statSync(files.answer).size);
+    assert.match(fs.readFileSync(files.permit, 'utf8'), /^\d+$/);
+    assert.ok(!w.director.grant.observation);
+    assert.match(w.flight.snapshot().note, /출력을 확인/);
+  }
+  return { ...x, ...files, advance: (ms) => (x.elapsed += ms) };
+}
+
+for (const first of [true, false]) {
+  const slot = first ? 'first' : 'follow';
+  test('relay · cancellation withdraws the unclaimed ' + slot + ' reply', async (t) => {
+    const { w, charges, answer, permit, sent, plan } = await pendingReply(t, first);
+    w.director.cancel('직접 중단');
+    assert.ok(!w.flight.armed && !w.director.active);
+    for (const file of [answer, permit, sent]) assert.equal(fs.existsSync(file), false);
+    assert.equal(charges(), first ? 2 : 3);
+    assert.ok(!plan().samples.some((s) => s.slot === slot));
+  });
+
+  test('relay · missing ' + slot + ' output preserves the debit and the handback', async (t) => {
+    const { w, answer, permit, sent, advance, charges, plan, reopen, cmd } = await pendingReply(
+      t,
+      first
+    );
+    // Removing a reply is not proof of decryption or a successful stdout write.
+    fs.unlinkSync(answer);
+    advance(4000);
+    w.flight.tick();
+    assert.equal(w.phase, 'failed');
+    assert.ok(w.pty && !w.flight.armed && !w.director.active);
+    assert.equal(fs.existsSync(permit), false);
+    assert.match(w.director.note, /출력을 확인하지 못/);
+    const count = first ? 2 : 3;
+    assert.equal(charges(), count);
+    assert.equal(w.director.interruption.used, count);
+    assert.ok(!plan().samples.some((s) => s.slot === slot));
+    fs.writeFileSync(sent, '1');
+    w.drain();
+    reopen();
+    assert.equal(w.director.interruption.used, count);
+    assert.equal(w.director.snapshot().needsReview, true);
+    await cmd('defer');
+    assert.equal(w.director.interruption, null);
+    assert.equal(charges(), count);
+  });
+}
+
+test('relay · a tool and Stop cannot extend or teach from an unclaimed reply', async (t) => {
+  const { w, answer, charges, post, plan } = await pendingReply(t);
+  post('PostToolUseFailure', { tool: 'Bash' });
+  assert.ok(!fs.existsSync(answer));
+  assert.ok(!w.director.active && !w.flight.armed);
+  const ticket = randomUUID();
+  post('Stop', { ticket, at: w.flight.clock(), chain: true });
+  assert.equal(fs.statSync(path.join(w.inbox, ticket + '.reply')).size, 0);
+  assert.equal(charges(), 3);
+  assert.deepEqual(
+    plan().samples.map((s) => [s.slot, s.errors]),
+    [['first', 0]]
+  );
+  assert.equal(w.director.snapshot().needsReview, true);
+});
+
+test('relay · premature marker cannot mask a permission request', async (t) => {
+  const { w, sent, post, charges } = await pendingReply(t);
+  fs.writeFileSync(sent, '1');
+  post('PermissionRequest');
+  assert.equal(w.phase, 'approval');
+  assert.ok(!w.director.active && !w.flight.armed);
+  assert.equal(charges(), 3);
+});
+
+test('relay · an answer write error leaves no busy session or new observation', async (t) => {
+  const { w, charges, plan, permit } = await pendingReply(t, false, true);
+  assert.equal(w.phase, 'failed');
+  assert.ok(!fs.existsSync(permit));
+  assert.ok(!w.director.active && !w.flight.armed && w.pty);
+  assert.equal(charges(), 3);
+  assert.deepEqual(
+    plan().samples.map((s) => s.slot),
+    ['first']
+  );
+});
+
+test('relay · an old output marker cannot cross a generation', async (t) => {
+  const { w, answer, permit, sent, charges, plan } = await pendingReply(t);
+  fs.unlinkSync(answer);
+  fs.renameSync(permit, sent);
+  w.generation++;
+  w.drain();
+  assert.ok(!w.director.active && !w.flight.armed);
+  assert.equal(charges(), 3);
+  assert.deepEqual(
+    plan().samples.map((s) => s.slot),
+    ['first']
+  );
+});
+
+for (const pollFirst of [true, false]) {
+  test('relay · queued tool before output is not progress · poll first ' + pollFirst, async (t) => {
+    const { w, answer, permit, sent, charges, plan, post } = await pendingReply(t, true);
+    const at = w.flight.clock();
+    fs.unlinkSync(answer);
+    fs.writeFileSync(permit, String(at));
+    fs.renameSync(permit, sent);
+    if (pollFirst) w.flight.tick();
+    post('PostToolUse', { tool: 'Read', observedAt: at - 1 });
+    post('Stop', { ticket: randomUUID(), at: w.flight.clock(), chain: false });
+    assert.ok(!w.director.active && !w.flight.armed);
+    assert.equal(charges(), 2);
+    assert.deepEqual(plan().samples, []);
+    assert.deepEqual(w.journal.data.learning.rows.flow, []);
+  });
+}
+
+test('relay · collection grace never extends the hook output deadline', async (t) => {
+  const { w, answer, permit, sent, charges, advance } = await pendingReply(t, true);
+  const until = Number(fs.readFileSync(permit, 'utf8'));
+  fs.unlinkSync(answer);
+  fs.renameSync(permit, sent);
+  advance(until - w.flight.clock() + 50);
+  w.flight.tick();
+  assert.equal(w.phase, 'failed');
+  assert.ok(!w.director.active && !w.flight.armed);
+  assert.equal(charges(), 2);
+});
+
+test('relay · an initial account check failure cannot teach the usage model', async (t) => {
+  const { w, sample, cmd, post } = await outcomeFixture(t);
+  sample();
+  await cmd('arm', { limit: 4 });
+  post('SessionStart');
+  w.routing.verify = async () => {
+    throw Error('account');
+  };
+  post('UserPromptSubmit', {
+    ticket: randomUUID(),
+    directorNonce: w.flight.grant.initial.nonce,
+    at: w.flight.clock(),
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.ok(!w.flight.armed && !w.experience.turn);
+  post('PostToolUseFailure', { tool: 'Bash' });
+  post('Stop');
+  assert.deepEqual(w.journal.data.learning.rows.flow, []);
+});
+
+for (const faults of [1, 4]) {
+  test('relay · sharing violation while claiming a real hook reply · ' + faults, async (t) => {
+    const { w, begin, post, charges, plan } = await outcomeFixture(t);
+    await begin(5);
+    post('PostToolUse', { tool: 'Read' });
+    // Inject only in the short-lived hook, never in the host's bookkeeping.
+    const preload = path.join(w.dir, 'sharing.cjs');
+    fs.writeFileSync(
+      preload,
+      `
+      const fs = require('node:fs');
+      const unlink = fs.unlinkSync;
+      let remaining = ${faults};
+      fs.unlinkSync = function(file) {
+        if (file.endsWith('.reply') && remaining-- > 0)
+          throw Object.assign(Error('busy'), { code: 'EPERM' });
+        return unlink(file);
+      };
+    `
+    );
+    const result = await hook(w, 'Stop', { stop_hook_active: false }, preload);
+    if (faults === 1) {
+      assert.ok(result.startsWith('{"decision":"block",'));
+      w.drain();
+      assert.equal(w.director.grant.observation.slot, 'follow');
+      assert.equal(w.flight.snapshot().confirming, false);
+    } else {
+      assert.equal(result, '');
+      post('PostToolUseFailure', { tool: 'Bash' });
+      assert.ok(!w.director.active && !w.flight.armed);
+      assert.equal(w.director.interruption.used, 3);
+    }
+    assert.equal(charges(), 3);
+    assert.deepEqual(
+      plan().samples.map((s) => s.slot),
+      ['first']
+    );
+  });
+}
+
+for (const next of ['none', 'session', 'project']) {
+  test('relay · late bootstrap cannot start a different grant · ' + next, async (t) => {
+    const { w, cmd, sample, post, charges, plan } = await outcomeFixture(t);
+    sample();
+    await cmd('arm', { limit: 4 });
+    post('SessionStart');
+    const prompt = w.pty.args.at(-1);
+    w.director.cancel('직접 중단');
+    if (next === 'session') w.flight.arm({ ...w.flight.config, direction: '새 작업 방향' }, () => true);
+    if (next === 'project') {
+      sample();
+      await cmd('arm', { limit: 4 });
+      assert.ok(w.director.grant.attached);
+    }
+    const before = charges();
+    const response = await hook(w, 'UserPromptSubmit', { prompt });
+    w.drain();
+    assert.equal(response.length, 0);
+    assert.ok(!w.flight.armed && !w.experience.turn);
+    post('PostToolUse', { tool: 'Read' });
+    assert.equal((await hook(w, 'Stop')).length, 0);
+    w.drain();
+    assert.equal(charges(), before);
+    assert.deepEqual(w.journal.data.learning.rows.flow, []);
+    assert.deepEqual(plan().samples, []);
+  });
+}

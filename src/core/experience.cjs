@@ -150,6 +150,12 @@ class Experience {
       return;
     }
     if (e.kind === 'UserPromptSubmit') {
+      // The inert launch prompt is not a task. The host starts this sample
+      // only after the hook has actually output the approved context.
+      if (this.w.flight.grant?.initial || e.directorNonce) {
+        this.turn = null;
+        return;
+      }
       if (e.session && e.session !== s.session) {
         this.clear();
         return;

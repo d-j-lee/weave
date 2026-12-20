@@ -91,7 +91,7 @@ function enqueue(dir, event, mode) {
   } catch (error) {
     // A partially published observation is not a sample. Mark the whole
     // connection with an empty file that does not need a rename or payload.
-    if (mode === 'observe') {
+    if (mode !== 'meter') {
       try {
         fs.closeSync(fs.openSync(path.join(dir, 'observation.gap'), 'wx', 0o600));
       } catch (gapError) {
@@ -112,7 +112,7 @@ async function record(dir, stream, mode) {
   // Report a break in observation without keeping any input or inventing
   // a tool result. The status line is a separate, optional usage sample.
   const gap = () => {
-    if (mode === 'observe') enqueue(dir, { kind: 'ObservationGap' }, mode);
+    if (mode !== 'meter') enqueue(dir, { kind: 'ObservationGap' }, mode);
   };
   try {
     for await (const part of stream) {

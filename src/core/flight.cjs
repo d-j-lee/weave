@@ -8,6 +8,7 @@ const O = require('./oversight.js'),
   C = require('./criteria.js'),
   R = require('./runway.js');
 const { Meter } = require('./meter.cjs');
+const inbox = require('./hook-inbox.cjs');
 const { mailbox, replyWindow } = require('./hook.cjs');
 const { directorOptions, deadline } = require('./director-launch.cjs');
 const History = require('./flight-history.cjs');
@@ -1086,8 +1087,7 @@ class Flight {
     if (this.status === 'cooldown' && now >= g.parkAt) {
       if (
         now - g.parkAt > 15000 ||
-        (w.provider !== 'codex' &&
-          (!w.inbox || fs.readdirSync(w.inbox).some((n) => n.endsWith('.json'))))
+        (w.provider !== 'codex' && !inbox.quiet(w.inbox))
       )
         return this.cancel('입력 또는 대기 상태가 바뀌었습니다.', 'activity');
       const reason = this.eligibility();
@@ -1118,8 +1118,7 @@ class Flight {
         at - g.parkAt > 15000 ||
         at >= this.wakeAt ||
         this.eligibility() ||
-        (w.provider !== 'codex' &&
-          (!w.inbox || fs.readdirSync(w.inbox).some((n) => n.endsWith('.json'))))
+        (w.provider !== 'codex' && !inbox.quiet(w.inbox))
       )
         return this.cancel('세션을 닫기 전 대기 조건이 바뀌었습니다.', 'activity');
       const latest = this.view();

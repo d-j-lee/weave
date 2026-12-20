@@ -16,10 +16,23 @@ function create(dir) {
   fs.writeFileSync(path.join(dir, 'observation.ready'), '', { flag: 'wx', mode: 0o600 });
 }
 
-function list(dir, pending) {
+function observed(dir) {
   const names = fs.readdirSync(dir);
   check(names.includes('observation.ready') && !names.includes('observation.gap'));
-  const items = names
+  return names;
+}
+
+// Parking must be safe even before the next observation drain.
+function quiet(dir) {
+  try {
+    return !observed(dir).some((name) => name.endsWith('.json'));
+  } catch {
+    return false;
+  }
+}
+
+function list(dir, pending) {
+  const items = observed(dir)
     .filter((f) => /^\d{13}-[a-f0-9-]{36}\.json$/.test(f))
     .sort();
   if (pending) {
@@ -69,4 +82,4 @@ async function retire(dir, stamp) {
   return false;
 }
 
-module.exports = { create, attempts, batch, conflict, list, take, identity, retire };
+module.exports = { create, attempts, batch, conflict, quiet, list, take, identity, retire };

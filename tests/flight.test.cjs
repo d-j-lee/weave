@@ -958,14 +958,16 @@ test('parking rechecks the ten-minute observation boundary after writing the che
   }
 });
 
-test('a queued hook or suspended write during the parking checkpoint preserves the terminal', (t) => {
-  for (const transition of ['queued', 'sleep']) {
+test('parking requires uninterrupted observation before and after saving', (t) => {
+  for (const transition of ['gap', 'lost', 'queued', 'sleep']) {
     const x = low(t);
     x.fl.cipher = {
       ...cipher,
       encryptString(s) {
         if (JSON.parse(s).status === 'parking') {
-          if (transition === 'queued')
+          if (transition === 'gap') fs.writeFileSync(path.join(x.desk.inbox, 'observation.gap'), '');
+          else if (transition === 'lost') fs.unlinkSync(path.join(x.desk.inbox, 'observation.ready'));
+          else if (transition === 'queued')
             fs.writeFileSync(
               path.join(x.desk.inbox, Date.now() + '-' + crypto.randomUUID() + '.json'),
               '{}'

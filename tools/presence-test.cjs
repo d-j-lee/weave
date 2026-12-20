@@ -399,6 +399,32 @@ async function checkEditor(root, child, win, peerWindow, focus) {
   );
 
   first.selectProvider('codex');
+  first.pty = { resize() {}, kill() {} };
+  first.phase = 'ready';
+  first.account = { state: 'connected' };
+  Object.defineProperty(first.director.store, 'available', { value: true, configurable: true });
+  first.director.store.save = () => {};
+  const routing = first.routing.snapshot.bind(first.routing);
+  first.routing.snapshot = (...args) => ({ ...routing(...args), scope: 'personal' });
+  assert(first.director.record('pilot', '자동 개입 종료', '인계 검토', '대기'));
+  first.update();
+  await until(root, "state.director.needsReview && state.account.state === 'connected'");
+  await js(root, "$('handoff').click()");
+  await until(root, "!!$('shareScope')");
+  await jumpFromPeer('오토파일럿 확인');
+  await js(
+    root,
+    `new Promise(resolve => {
+    $('dialog').addEventListener('close', () => requestAnimationFrame(() => resolve()), { once: true });
+    [...$('actions').children].find(b => b.textContent.includes('Codex 입력창에 넣기')).click();
+  })`
+  );
+  assert(
+    await js(root, "tab === 'term' && !$('dialog').open && document.activeElement === $('demoInput')")
+  );
+  const draft = await js(root, "$('demoInput').value");
+  assert(draft.trim());
+
   first.pty = {
     pendingPermissionId: randomUUID(),
     pendingPermissionUntil: Date.now() + 120000,
@@ -449,8 +475,19 @@ async function checkEditor(root, child, win, peerWindow, focus) {
   first.update();
   await until(root, "$('pendingJump').hidden");
   await dismissWithoutJump();
+  await js(root, "$('reviewPermission').focus(); $('workMenu').click()");
+  await jumpFromPeer('권한 확인');
+  await js(
+    root,
+    `Date.now = () => state.pendingPermissionUntil; $('close').click();
+    $('reviewPermission').click(); Date.now = window.realNow; void 0`
+  );
+  assert(
+    await js(root, "$('reviewPermission').disabled && document.activeElement !== $('reviewPermission')")
+  );
+  assert.equal(await js(root, "$('demoInput').value"), draft);
   assert.deepEqual(
-    requests.slice(beforeJump).filter((k) => ['read', 'reviewPermission'].includes(k)),
+    requests.slice(beforeJump).filter((k) => ['read', 'reviewPermission', 'codexSend'].includes(k)),
     []
   );
   first.pty = null;

@@ -1480,6 +1480,7 @@ function jumpTo(t) {
   if (t !== 'term') el.focus({ preventScroll: true });
 }
 function switchTab(t, requested) {
+  workUI.cancelJump();
   handbook.leave(false);
   if (!state) return;
   if (workspace.hidden) monitor.open();

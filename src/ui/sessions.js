@@ -43,19 +43,26 @@ const sessionUI = (() => {
     show(review, !!(s.pendingPermission && id));
     review.disabled = false;
     const until = s.pendingPermissionUntil;
+    const tick = () => {
+      const seconds = Math.max(0, Math.ceil((until - Date.now()) / 1000));
+      review.textContent = seconds ? '권한 검토 · ' + seconds + '초' : '시간 만료';
+      if (!seconds) {
+        review.disabled = true;
+        clearInterval(timer);
+      }
+    };
     if (id && Number.isFinite(until)) {
-      const tick = () => {
-        const seconds = Math.max(0, Math.ceil((until - Date.now()) / 1000));
-        review.textContent = seconds ? '권한 검토 · ' + seconds + '초' : '시간 만료';
-        if (!seconds) {
-          review.disabled = true;
-          clearInterval(timer);
-        }
-      };
+      // Focus can return from a modal before a suspended timer has run.
+      review.onfocus = tick;
       timer = setInterval(tick, 1000);
       tick();
     } else review.textContent = '권한 검토';
-    review.onclick = id ? safe(() => api.reviewPermission({ id })) : null;
+    if (id)
+      review.onclick = safe(() => {
+        if (ticket !== id || !review.isConnected) return;
+        if (Number.isFinite(until) && Date.now() >= until) return tick();
+        return api.reviewPermission({ id });
+      });
   }
   const pilotText = (p) =>
     [

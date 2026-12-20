@@ -312,6 +312,7 @@ const monitor = (() => {
     $('openMonitor').classList.remove('picked');
   }
   function open() {
+    workUI.cancelJump();
     handbook.leave(false);
     if (!state) return;
     show($('board'), false);

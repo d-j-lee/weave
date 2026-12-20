@@ -3406,6 +3406,196 @@
     }
   }
 }
+
+/* Keep one entry point in the existing work log. The on-demand directory
+   keeps the complete captured text in xterm and mounts six summaries at most. */
+#progressTools #turnIndex {
+  gap: 3px;
+  padding: 2px 0;
+  min-height: 32px;
+  color: var(--ink);
+  border: 0;
+  font: inherit;
+  letter-spacing: inherit;
+  background: transparent;
+}
+#progressTools #turnIndex:hover:enabled,
+#progressTools #turnIndex i {
+  color: var(--brand);
+}
+#progressTools #turnIndex svg {
+  width: 13px;
+  height: 13px;
+}
+#monitor #storyHead.regression {
+  background: var(--risk-surface);
+  color: var(--danger);
+}
+#monitor .turnTeaser {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+  gap: 2px;
+}
+#monitor .turnTeaser span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 12px;
+}
+#monitor .turnOutcome {
+  color: var(--muted-ink);
+}
+#monitor .turnOutcome.problem {
+  color: var(--danger);
+}
+#dialog[open]:has(#turnSheet) {
+  width: min(760px, 96vw);
+  padding: 18px clamp(12px, 3vw, 24px);
+}
+#turnSheet {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+#turnSheet .turnHint {
+  font-size: 12px;
+  color: var(--sub);
+  line-height: 1.65;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+#turnSheet .turnFilters {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+#turnSheet .turnFilters button {
+  min-height: 34px;
+  padding: 4px 10px;
+  font-size: 13px;
+  color: var(--sub);
+  gap: 6px;
+}
+#turnSheet .turnFilters button[aria-pressed='true'] {
+  color: var(--brand-strong);
+  background: var(--brand-surface);
+  border-color: currentColor;
+}
+#turnSheet .turnFilters span {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+#turnSheet .turnList {
+  list-style: none;
+  max-height: min(56dvh, 540px);
+  overflow-y: auto;
+  margin: 0;
+  padding: 0;
+  overscroll-behavior: contain;
+  border-block: 1px solid var(--rule-color);
+}
+#turnSheet .turnItem {
+  padding: 8px 0;
+}
+#turnSheet .turnItem + .turnItem {
+  border-top: 1px solid var(--rule-color);
+}
+#turnSheet :is(.turnPrompt, .turnExcerpt) {
+  display: grid;
+  grid-template-columns: 68px minmax(0, 1fr);
+  gap: 6px;
+  text-align: left;
+  white-space: normal;
+  width: 100%;
+  padding: 5px 8px;
+  border: 0;
+  line-height: 1.55;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+#turnSheet .turnPrompt {
+  grid-template-columns: 68px minmax(0, 1fr) 16px;
+  font-size: 14px;
+  font-weight: 650;
+}
+#turnSheet .turnPrompt i {
+  color: var(--brand);
+}
+#turnSheet :is(.turnPrompt, .turnExcerpt) span:first-child {
+  color: var(--brand);
+  font-weight: 600;
+  font-size: 12px;
+}
+#turnSheet .turnDetails {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  padding: 2px 8px 2px 82px;
+  font-size: 12px;
+  color: var(--sub);
+  gap: 4px;
+}
+#turnSheet .turnDetails > * {
+  padding: 4px 7px;
+  min-height: 27px;
+  border-color: var(--rule-color);
+  font-variant-numeric: tabular-nums;
+}
+#turnSheet .turnDetails > span {
+  padding-left: 0;
+}
+#turnSheet .turnDetails button {
+  color: var(--link);
+}
+#turnSheet .turnDetails .turnDelta {
+  color: var(--positive);
+  background: var(--pass-surface);
+}
+#turnSheet .turnDetails :is(.turnFault, [data-mark='bad']) {
+  color: var(--danger);
+  background: var(--risk-surface);
+}
+#turnSheet .turnExcerpt {
+  font-size: 13px;
+  color: var(--sub);
+}
+#turnSheet .turnIssue span:first-child {
+  color: var(--danger);
+}
+#turnSheet .turnCue span:first-child {
+  color: var(--ochre);
+}
+#dialog:has(#turnSheet) .actions {
+  justify-content: center;
+  margin-top: 12px;
+  gap: 12px;
+}
+#dialog .turnPage {
+  color: var(--sub);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 540px) {
+  #progressTools #turnIndex {
+    gap: 1px;
+  }
+  #turnSheet .turnFilters {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  #turnSheet .turnDetails {
+    padding-left: 8px;
+  }
+  #turnSheet .turnDetails button {
+    min-height: 32px;
+  }
+}
+#monitor .lens-tail #freezeTail.hasFreshFrame {
+  background: var(--brand-surface);
+  border-color: var(--brand);
+  color: var(--brand-strong);
+}
 </style>
     <style>@layer foundation {
   /* Project context is global. Within Flow, the left column is for wayfinding,
@@ -12917,6 +13107,55 @@ header #branch {
     font-size: 19px;
   }
 }
+.sessionPriority,
+#sessionDesk .sessionFirst {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+#sessionDesk .sessionFirst {
+  background: transparent;
+  border: 0;
+  padding: 4px 2px;
+  height: auto;
+  text-align: left;
+  justify-content: flex-start;
+  white-space: normal;
+  flex-wrap: wrap;
+  font-size: 14px;
+}
+#sessionDesk .sessionFirst small {
+  font-size: 12px;
+  color: var(--ochre);
+  font-weight: 600;
+}
+#sessionDesk .sessionFirst:hover strong,
+#sessionDesk .sessionMore,
+#sessionDesk .sessionManage {
+  color: var(--brand-strong);
+}
+#sessionDesk .sessionAll {
+  flex: none;
+}
+.sessionPilot,
+.sessionDeadline {
+  color: var(--brand-strong);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.sessionDeadline {
+  color: var(--danger);
+}
+#sessionDesk .sessionWho,
+#sessionDesk .sessionFacts,
+#sessionDesk .sessionActions,
+#sessionDesk .sessionFirst strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 </style>
     <style>/* Keep the goal, delegation status and emergency stop together. */
 .directorTitle {
@@ -13403,6 +13642,260 @@ header #branch {
     clip-path: inset(50%);
   }
 }
+
+/* A single owner-local summary. Its actions only navigate to existing surfaces. */
+#mission {
+  --pulse: var(--brand);
+  --tint: var(--brand-surface);
+  background: color-mix(in srgb, var(--tint) 68%, var(--surface));
+  border-radius: 8px;
+  margin-bottom: 8px;
+  color: var(--ink);
+  min-width: 0;
+  container-type: inline-size;
+}
+#mission[data-kind='alert'],
+#mission[data-kind='review'] {
+  --pulse: var(--ochre);
+  --tint: var(--warn-surface);
+}
+#mission[data-kind='ready'],
+#mission[data-kind='wait'] {
+  --pulse: var(--link);
+  --tint: var(--cool);
+}
+.missionLine {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+#mission button {
+  color: var(--pulse);
+  background: transparent;
+  font-weight: 620;
+  min-height: 36px;
+  font-size: 12px;
+  gap: 6px;
+  padding: 6px 10px;
+}
+#mission button:hover {
+  background: var(--wash);
+}
+#mission button i svg {
+  width: 14px;
+  height: 14px;
+}
+#missionExpand {
+  flex: 1;
+  justify-content: start;
+  min-width: 0;
+  text-align: left;
+}
+#missionExpand i:first-child {
+  transform: rotate(-90deg);
+}
+#missionExpand[aria-expanded='true'] i:first-child {
+  transform: none;
+}
+#missionExpand b {
+  white-space: nowrap;
+}
+#missionCue {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--sub);
+  font-size: 12.5px;
+  font-weight: 460;
+  padding-left: 4px;
+}
+#missionAction {
+  flex-shrink: 0;
+}
+#missionAction i {
+  display: inline-flex;
+}
+#missionDetail {
+  padding: 0 12px 4px 14px;
+}
+#missionDetail dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px 13px;
+  margin: 3px 0 0;
+  padding-block: 7px;
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.6;
+  border-block: 1px solid color-mix(in srgb, var(--pulse) 14%, transparent);
+}
+#missionDetail dt {
+  font-weight: 660;
+  color: var(--pulse);
+}
+#missionDetail dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  word-break: keep-all;
+}
+#missionDetail small {
+  font-size: 12px;
+  color: var(--sub);
+  margin-right: auto;
+  overflow-wrap: anywhere;
+}
+#missionDetail .missionLine {
+  flex-wrap: wrap;
+}
+#missionDetail button {
+  padding-inline: 3px;
+}
+#mission:has(#missionExpand[aria-expanded='true']) #missionCue {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+#monitor:has(#mission:not([hidden])) #journey {
+  padding-block: 9px;
+}
+@container (max-width:490px) {
+  #mission button {
+    padding-inline: 6px;
+    gap: 3px;
+  }
+  #missionCue {
+    font-size: 12px;
+  }
+  #missionAction i {
+    display: none;
+  }
+  #missionDetail small {
+    flex-basis: 100%;
+    padding-top: 8px;
+  }
+  #missionDetail .missionLine {
+    gap: 0 10px;
+  }
+  #missionDetail .missionLine button {
+    padding-inline: 0;
+  }
+}
+#directorForecast {
+  padding-top: 12px;
+  margin-top: 12px;
+  border-top: 1px solid var(--rule-color);
+}
+#directorForecast #forecastTotal {
+  margin-left: auto;
+  font-weight: 500;
+  color: var(--sub);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+#forecastMeter {
+  display: flex;
+  gap: 4px;
+  margin: 9px 0 7px;
+}
+#forecastMeter b {
+  flex: 1;
+  border-radius: 2px;
+  height: 6px;
+  background: var(--rule-color);
+}
+#forecastMeter .normal {
+  background: var(--brand);
+}
+#forecastMeter .coach {
+  background: var(--violet-ink);
+}
+#forecastMeter .short {
+  background: repeating-linear-gradient(125deg, var(--ochre) 0 4px, var(--warn-surface) 4px 6px);
+}
+#forecastMeter .spent {
+  background: var(--brand);
+}
+#directorForecast p {
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 570;
+  margin: 0;
+}
+#forecastReason {
+  margin-top: 2px;
+}
+#directorRecovery {
+  padding: 12px 14px;
+  background: var(--warn-surface);
+  border-radius: 9px;
+  margin-block: 4px 12px;
+}
+#directorRecovery strong {
+  color: var(--ochre);
+}
+#directorRecovery p {
+  margin: 5px 0;
+  font-size: 13px;
+}
+#directorInspect {
+  margin-top: 8px;
+}
+#directorReflection > summary {
+  font-weight: 640;
+  padding: 11px 0;
+}
+#directorReflection[open] {
+  padding-bottom: 12px;
+}
+#directorReflection label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+#directorReflection :is(select, textarea),
+#directorFilter :is(input, select) {
+  padding: 7px 9px;
+  font-size: 13px;
+  background: var(--surface);
+  width: auto;
+  min-width: 0;
+  color: var(--ink);
+}
+#directorReflection #reflectReason {
+  width: 100%;
+  margin: 5px 0 8px;
+  min-height: 62px;
+}
+#directorReflection label[for='reflectReason'] {
+  margin-top: 10px;
+}
+#reflectPrivacy {
+  margin-right: auto;
+  flex: 1 1 200px;
+}
+#directorPanel #reflectSave {
+  color: var(--brand);
+  font-weight: 650;
+}
+#directorFilter {
+  padding-bottom: 10px;
+}
+#directorFilter input {
+  flex: 1 0 125px;
+}
+#directorHistory {
+  border-top: 1px solid var(--rule-color);
+}
+@media (max-width: 480px) {
+  #directorFilter input {
+    order: -1;
+    flex-basis: 100%;
+  }
+  #directorFilter select {
+    flex: 1;
+  }
+}
 </style>
   </head>
   <body>
@@ -13526,6 +14019,26 @@ header #branch {
                 <button id="tryDirector" aria-label="오토파일럿 체험" aria-haspopup="dialog" title="오토파일럿 체험 · 오프라인 예시에서 목표와 개입 범위 설정하기" hidden><i data-i="play"></i>체험</button>
               </div>
               <nav aria-label="목표부터 인계까지" id="journey"></nav>
+              <section id="mission" aria-label="프로젝트 현황" hidden>
+                <div class="missionLine">
+                  <button id="missionExpand" class="plain" aria-expanded="false" aria-controls="missionDetail">
+                    <i data-i="chevron"></i><b id="missionLabel"></b><span id="missionCue"></span>
+                  </button>
+                  <button id="missionAction" class="plain"><span></span><i data-i="right"></i></button>
+                </div>
+                <div id="missionDetail" hidden>
+                  <dl>
+                    <dt>확인됨</dt><dd id="missionDone"></dd>
+                    <dt>지금</dt><dd id="missionNow"></dd>
+                    <dt>남은 일</dt><dd id="missionLeft"></dd>
+                  </dl>
+                  <div class="missionLine">
+                    <small id="missionLatest"></small>
+                    <button class="plain" id="missionHistory" aria-haspopup="dialog">개입 기록</button>
+                    <button class="plain" id="missionDecide" aria-haspopup="dialog">내 판단 남기기</button>
+                  </div>
+                </div>
+              </section>
               <button id="returnStrip" hidden aria-haspopup="dialog">
                 <i data-i="pulse"></i><b>복귀 요약</b><span></span><i data-i="right"></i>
               </button>
@@ -13533,7 +14046,7 @@ header #branch {
           </div>
 
           <div class="lens-tools" id="progressTools">
-            <strong>작업 흐름</strong><span id="groupTotal"></span>
+            <strong><button id="turnIndex" type="button" aria-haspopup="dialog" title="턴별 요약과 원문 찾기" disabled>작업 흐름<i data-i="chevron"></i></button></strong><span id="groupTotal"></span>
             <div class="space"></div>
             <button id="pinList" class="tiny" aria-haspopup="dialog" aria-label="모은 근거" title="모은 근거 보기"><i data-i="pin"></i><span>근거</span><b>0</b></button>
             <button id="essential" class="tiny" aria-pressed="false" title="요청·변경·검증과 주요 응답만 보기"><i data-i="filter"></i>핵심만</button>
@@ -13850,7 +14363,7 @@ header #branch {
       ><button id="returnInfo" hidden></button><span id="signal"><b class="dot"></b> 로컬</span
       ><span id="signalText"></span>
       <div class="space"></div>
-      <span id="cli"></span><span class="mono">Weave 0.23.1</span>
+      <span id="cli"></span><span class="mono">Weave 0.24.0</span>
     </footer>
     <template id="directorTemplate">
       <section id="directorPanel">
@@ -13859,6 +14372,12 @@ header #branch {
           <span id="directorScope"></span>
           <span id="directorStatus" role="status"></span>
         </div>
+        <section id="directorRecovery" role="status" hidden>
+          <strong>이전 위임이 중단됐습니다</strong>
+          <p id="directorCheckpoint"></p>
+          <small>실행 권한은 복원하지 않았습니다. 이미 시작된 작업은 파일과 세션 기록에서 결과를 확인하세요. 새 위임은 다시 승인해야 합니다.</small>
+          <button id="directorInspect">마지막 기록 보기</button>
+        </section>
         <div id="directorPreview" class="directorRow" hidden>
           <button id="directorTry" title="목표와 방향이 준비된 새 예시 프로젝트 열기"><i data-i="plus"></i>새 작업 체험</button>
           <label for="directorScenario">예시 상황</label>
@@ -13869,6 +14388,7 @@ header #branch {
             <option value="approval">권한 요청</option>
             <option value="failure">도구 실패</option>
             <option value="stalled">진행 근거 없음</option>
+            <option value="interrupted">중단 후 다시 열기</option>
           </select>
           <small id="directorUsage"></small>
           <button id="directorStep" hidden><i data-i="right"></i>다음 이벤트</button>
@@ -13892,6 +14412,12 @@ header #branch {
             <input id="directorLevel" type="range" min="0" max="4" step="1" value="4" aria-describedby="directorLevelHint" />
             <div class="directorScale" aria-hidden="true"><span>관찰</span><span>매번 확인</span><span>완전 자율</span></div>
             <small id="directorLevelHint"></small>
+            <section id="directorForecast" aria-label="위임 범위와 예상 호출">
+              <div class="directorRow"><b id="forecastLabel"></b><span id="forecastTotal"></span></div>
+              <div id="forecastMeter" aria-hidden="true"></div>
+              <p id="forecastSteps"></p>
+              <small id="forecastReason"></small>
+            </section>
           </section>
           <section id="directorDecision" aria-label="진행 브리핑과 권장 행동">
             <div class="directorRow">
@@ -13936,8 +14462,32 @@ header #branch {
             <small id="directorNote"></small>
           </section>
         </div>
+        <details id="directorReflection">
+          <summary>내 판단 남기기</summary>
+          <div class="directorRow">
+            <label>선택<select id="reflectChoice"></select></label>
+            <label>예상 영향<select id="reflectImpact">
+              <option value="low">낮음</option><option value="medium">보통</option><option value="high">높음</option>
+            </select></label>
+          </div>
+          <label for="reflectReason">무엇을 보고 이렇게 결정했나요?</label>
+          <textarea id="reflectReason" rows="2" maxlength="500" placeholder="예: 동시 요청 결과는 확인했다. 다중 인스턴스 시험 뒤에 인계한다."></textarea>
+          <div class="directorRow">
+            <small id="reflectPrivacy"></small>
+            <button id="reflectRefresh" hidden>최신 상태 대조</button>
+            <button id="reflectSave">판단 기록</button>
+          </div>
+        </details>
         <details id="directorHistory">
           <summary>선택과 개입 기록 <span id="directorTotal"></span></summary>
+          <div class="directorRow" id="directorFilter">
+            <select id="historyKind" aria-label="판단 기록 분류">
+              <option value="all">전체</option><option value="user">사용자</option>
+              <option value="pilot">오토파일럿</option><option value="high">영향 높음</option>
+            </select>
+            <input type="search" id="historySearch" maxlength="120" aria-label="판단 기록 검색" placeholder="목표, 선택, 이유, 근거 검색" />
+            <button id="historyClear">초기화</button>
+          </div>
           <div id="directorEntries"></div>
         </details>
         <div class="directorRow directorAdvanced">
@@ -14939,6 +15489,7 @@ window.makeExample = (index = 0, fork, pool) => {
   else root.WeaveFlow = lib;
 })(globalThis, () => {
   'use strict';
+  const approvalWindow = 10 * 60000;
   const roles = {
     plan: {
       name: '설계',
@@ -15205,7 +15756,7 @@ window.makeExample = (index = 0, fork, pool) => {
   function prompt(key, ctx) {
     return renderPrompt(key, delivery(key, ctx));
   }
-  function renderPrompt(key, ctx, screen) {
+  function renderPrompt(key, ctx, screen, screenFinal) {
     const { goal, rules, files, plan, proposal, feedback, audits } = ctx;
     const shared = ctx.unit === 'shared';
     const coordinator = key === 'plan' || key === 'decide';
@@ -15224,6 +15775,9 @@ window.makeExample = (index = 0, fork, pool) => {
     }
     if (audits) payload.independentReviews = audits;
     if (ctx.team && !coordinator) screen?.(payload);
+    // The personal coordinator receives new material after allocation, including
+    // worker reports and both independent reviews. Screen the final projection.
+    if (ctx.team && key === 'decide') screenFinal?.(payload);
     return [
       '당신은 한국어로 응답하는 소프트웨어 엔지니어다.',
       roles[key].task,
@@ -15249,17 +15803,55 @@ window.makeExample = (index = 0, fork, pool) => {
     if (ok !== true) return 'patch';
     return null;
   }
+  // Diff context and edit grouping can change while the candidate stays identical.
+  // Reconstruct only the compared files in memory from their common original.
+  // Never add the full source to the compact history or renderer snapshots.
+  function rejectedCandidate(history, revision, files, output) {
+    return history.findLast((prior) => {
+      if (
+        prior.revision !== revision ||
+        prior.verdict !== 'block' ||
+        (!prior.unchanged && ['stale', 'patch', 'rehearsal'].includes(prior.precheck))
+      )
+        return false;
+      return output.every((file, i) => {
+        const changes = prior.diffs.find((d) => d.name === file.name)?.changes;
+        if (!changes) return !file.changes.length;
+        if (!file.changes.length) return false;
+        const lines = files[i].content.split('\n');
+        for (let j = changes.length - 1; j >= 0; j--) {
+          const c = changes[j];
+          lines.splice(c.start, c.old.length, ...c.replacement);
+        }
+        return file.content === lines.join('\n');
+      });
+    });
+  }
+  function pastRound(r) {
+    return {
+      round: r.round,
+      nodes: r.nodes,
+      verdict: r.verdict,
+      precheck: r.precheck,
+      unchanged: r.unchanged,
+      blockedRound: r.blockedRound,
+      blockedFinding: r.blockedFinding,
+      diffs: r.diffs,
+      syntax: r.syntax,
+      rehearsal: r.rehearsal,
+      revision: r.revision,
+    };
+  }
   function view(run) {
     const { files, proposal, patch, source, controller, ...publicRun } = run;
     return JSON.parse(JSON.stringify(publicRun));
   }
-  function question(nodes) {
-    return ['audit', 'verify', 'decide']
-      .map((k) => nodes[k].data)
+  const issue = (d) => d.file + ' L' + d.line + ' · ' + d.evidence + ' → ' + d.action;
+  function question(nodes, held) {
+    const findings = [held, ...['audit', 'verify', 'decide'].map((k) => nodes[k].data)]
       .filter((d) => d && d.verdict !== 'clear')
-      .map((d) => d.file + ' L' + d.line + ' · ' + d.evidence + ' → ' + d.action)
-      .join('\n')
-      .slice(0, 2400);
+      .map(issue);
+    return [...new Set(findings)].join('\n').slice(0, 2400);
   }
   // Per invocation, not a billing limit. A repair reuses the approved plan.
   function estimate({ team, repair, fileCount, maxBuilders = 2, left = Infinity }) {
@@ -15312,7 +15904,8 @@ window.makeExample = (index = 0, fork, pool) => {
         this.running && r?.id === id && r.awaiting && this.continuePlan,
         '진행할 배정안이 바뀌었습니다.'
       );
-      if (this.now() >= r.approveBy) {
+      const now = this.now();
+      if (!Number.isSafeInteger(now) || now < r.approveBy - approvalWindow || now >= r.approveBy) {
         const reason = '배정안 확인 시간이 지났습니다. 다시 시작하세요.';
         this.continuePlan(reason);
         throw Error(reason);
@@ -15321,8 +15914,10 @@ window.makeExample = (index = 0, fork, pool) => {
       return true;
     }
     async waitForPlan(r) {
+      const opened = this.now();
+      ensure(Number.isSafeInteger(opened + approvalWindow), '배정 확인 시간을 확인하세요.');
       r.awaiting = true;
-      r.approveBy = this.now() + 10 * 60000;
+      r.approveBy = opened + approvalWindow;
       await new Promise((resolve, reject) => {
         const done = (err) => {
           clearTimeout(timer);
@@ -15336,7 +15931,7 @@ window.makeExample = (index = 0, fork, pool) => {
         const cancel = () => done(Error('협업을 중단했습니다.'));
         const timer = setTimeout(
           () => done(Error('배정안 확인 시간이 지났습니다. 다시 시작하세요.')),
-          10 * 60000
+          approvalWindow
         );
         r.controller.signal.addEventListener('abort', cancel, { once: true });
         this.continuePlan = (reason) => done(reason ? Error(reason) : null);
@@ -15348,12 +15943,17 @@ window.makeExample = (index = 0, fork, pool) => {
         if (n.state === 'running') n.state = 'cancelled';
     }
     stop() {
-      const r = this.current;
-      if (!this.running) return;
-      r.status = 'cancelled';
+      this.interrupt(this.current, 'cancelled', '실행을 중단했습니다. 원본 변경 없음.');
+    }
+    interrupt(r, status, reason) {
+      // A transport may disappear during a local check, with no request left
+      // to reject. Retire that specific run before any delayed result can land.
+      if (r !== this.current || !this.running) return;
+      r.status = status;
       r.end = this.now();
-      r.error = '실행을 중단했습니다. 원본 변경 없음.';
+      r.error = String(reason).slice(0, 300);
       r.controller.abort();
+      if (r.team) r.awaiting = false;
       this.cancelNodes(r);
       this.emit();
     }
@@ -15373,6 +15973,7 @@ window.makeExample = (index = 0, fork, pool) => {
       brief,
       checkpoint = false,
       maxBuilders = 2,
+      screenFinal,
     }) {
       ensure(!this.running, '이미 실행 중인 작업이 있습니다.');
       ensure(!team || [1, 2].includes(maxBuilders), '구현 세션 상한을 확인하세요.');
@@ -15413,22 +16014,7 @@ window.makeExample = (index = 0, fork, pool) => {
         files,
         feedback,
         nodes: nodes(),
-        history: prior
-          ? [
-              ...prior.history,
-              {
-                round: prior.round,
-                nodes: prior.nodes,
-                verdict: prior.verdict,
-                precheck: prior.precheck,
-                unchanged: prior.unchanged,
-                diffs: prior.diffs,
-                syntax: prior.syntax,
-                rehearsal: prior.rehearsal,
-                revision: prior.revision,
-              },
-            ].slice(-3)
-          : [],
+        history: prior ? [...prior.history, pastRound(prior)].slice(-3) : [],
         status: 'running',
         controller: new AbortController(),
         started: this.now(),
@@ -15472,11 +16058,12 @@ window.makeExample = (index = 0, fork, pool) => {
         if (!reference && !team && !tracked) r.calls++;
         this.emit();
         try {
+          guard();
           const response = reference
             ? { data: reference(key), cost: 0 }
             : await this.call(
                 key,
-                renderPrompt(key, ctx, this.screen),
+                renderPrompt(key, ctx, this.screen, screenFinal),
                 schema(key, team),
                 r.controller.signal,
                 cap,
@@ -15633,14 +16220,16 @@ window.makeExample = (index = 0, fork, pool) => {
           r.syntax = result.syntax;
           r.rehearsal = result.rehearsal;
           if (r.syntax?.errors.length) r.verdict = 'block';
-          const previous = r.history.at(-1);
-          if (
-            previous?.verdict === 'block' &&
-            (previous.unchanged || !['stale', 'patch', 'rehearsal'].includes(previous.precheck)) &&
-            JSON.stringify(previous.diffs) === JSON.stringify(r.diffs)
-          ) {
+          const previous = rejectedCandidate(r.history, revision, files, output);
+          if (previous) {
             r.verdict = 'block';
             r.unchanged = true;
+            r.blockedRound = previous.blockedRound ?? previous.round;
+            r.blockedFinding =
+              previous.blockedFinding ??
+              ['audit', 'verify', 'decide']
+                .map((k) => previous.nodes[k].data)
+                .find((d) => d?.verdict === 'block');
           }
           if (
             pass === 0 &&
@@ -15661,21 +16250,10 @@ window.makeExample = (index = 0, fork, pool) => {
                 break;
               }
             }
-            r.history = [
-              ...r.history,
-              {
-                nodes: r.nodes,
-                verdict: r.verdict,
-                diffs: r.diffs,
-                syntax: r.syntax,
-                rehearsal: r.rehearsal,
-                revision: r.revision,
-                round: r.round,
-              },
-            ].slice(-3);
+            r.history = [...r.history, pastRound(r)].slice(-3);
             r.feedback = [
               ...(team ? ['Claude 수정 지시 · ' + decision.action] : []),
-              question(r.nodes),
+              question(r.nodes, r.blockedFinding),
               ...(r.syntax?.errors || []).map((e) => e.file + ' L' + e.line + ' ' + e.message),
             ]
               .join('\n')
@@ -15683,6 +16261,8 @@ window.makeExample = (index = 0, fork, pool) => {
             r.syntax = null;
             r.rehearsal = null;
             r.unchanged = false;
+            delete r.blockedRound;
+            delete r.blockedFinding;
             r.nodes = { ...nodes(), plan: r.nodes.plan };
             r.round++;
             r.verdict = 'unknown';
@@ -15696,11 +16276,8 @@ window.makeExample = (index = 0, fork, pool) => {
         r.end = this.now();
       } catch (err) {
         if (r.controller.signal.aborted || r !== this.current) return;
-        r.status = 'failed';
-        r.end = this.now();
-        r.controller.abort();
-        r.error = String(err.message).slice(0, 300);
-        this.cancelNodes(r);
+        this.interrupt(r, 'failed', err.message);
+        return view(r);
       }
       this.emit();
       return view(r);
@@ -16283,8 +16860,28 @@ window.raceLab = async function (count) {
             out.delta[k] = x.delta[k];
           }
         }
-        if (out.status === 'passed')
-          verify(out.result?.code === 0 && out.result.passed === out.result.total);
+        if (out.status === 'passed') {
+          const { before, result, delta } = out;
+          verify(result?.code === 0 && result.passed === result.total);
+          // A green candidate alone cannot certify a comparison. Keep older
+          // partial records readable, but require a new check before reuse.
+          const supported = out.runId
+            ? before &&
+              delta &&
+              before.node === result.node &&
+              before.total === result.total &&
+              before.code === Number(before.failed > 0) &&
+              !before.skipped &&
+              delta.fixed === before.failed &&
+              !delta.missing &&
+              !delta.added &&
+              !delta.regressed
+            : !before && !delta && out.target === out.revision;
+          if (!supported) {
+            out.status = 'incomplete';
+            delete out.reviewed;
+          }
+        }
         return out;
       }),
     };
@@ -16755,7 +17352,13 @@ window.raceLab = async function (count) {
       .filter(Boolean)
       .join(' · ');
   }
+  // Codex renders a trailer after a command. A nonzero code is a clue even
+  // after a PASS line. Zero alone cannot confirm a test result.
+  const trailer = /^↳ (completed|failed|declined|cancelled|interrupted)(?: · (-?\d+))?$/;
+  const editLine = /^편집 · \S/;
   function failed(s) {
+    const end = trailer.exec(s.trim());
+    if (end) return end[1] !== 'completed' || (end[2] != null && Number(end[2]) !== 0);
     const q = clean(s);
     if (
       /^(?:> Task \S+ FAILED$|--- FAIL:|BUILD FAILED\b|(?:ℹ|#) fail [1-9]\d*\b|Caused by: [\w.$]+(?:Error|Exception)\b)/i.test(
@@ -16781,9 +17384,9 @@ window.raceLab = async function (count) {
     if (/^> Task :\S+/.test(t)) return failed(q) ? 'fail' : '';
     if (/^[❯›]\s*\S/.test(t) || /^>\s+\S/.test(t)) return 'ask';
     if (failed(line)) return 'fail';
-    if (/^(Read|Grep|Search|Glob|WebSearch|WebFetch|Explore|List|LS)\s*[(（]/i.test(q))
-      return 'read';
+    if (/^(Read|Grep|Search|Glob|WebSearch|WebFetch|Explore|List|LS)\s*[(（]/i.test(q)) return 'read';
     if (
+      editLine.test(t) ||
       /^(Edit|Write|Update|MultiEdit|NotebookEdit|Create|Patch|Delete)\s*[(（]/i.test(q) ||
       /^diff --git |^@@ /.test(q)
     )
@@ -16882,12 +17485,14 @@ window.raceLab = async function (count) {
       kind,
       tone,
       echo: kind === 'ask' && /^>\s+/.test(text.trim()),
+      end: trailer.test(text.trim()) || editLine.test(text.trim()),
       positive: kind === 'test' && passed(text),
     };
   }
   function digest(lines, type = 'normal', cache = null) {
     const out = [];
     let g = null,
+      ended = false,
       turn = 0;
     for (let i = 0; i < lines.length; i++) {
       const raw = lines[i];
@@ -16898,15 +17503,21 @@ window.raceLab = async function (count) {
         if (g && g.lines.at(-1)?.trim()) g.lines.push('');
         continue;
       }
-      let k = summary && ['test', 'run', 'fail'].includes(g?.kind) ? '' : fact.kind;
+      const attached = !ended && ['test', 'run', 'fail'].includes(g?.kind);
+      let k = summary && attached ? '' : fact.kind;
       // npm script echoes start with > inside the command output.
-      if (fact.echo && ['test', 'run'].includes(g?.kind)) k = '';
+      if (fact.echo && attached && g.kind !== 'fail') k = '';
       if (k === 'ask') turn++;
-      if (k === 'fail' && ['test', 'run', 'fail'].includes(g?.kind)) k = '';
-      if (k === 'test' && fact.positive && g?.kind === 'test') k = '';
+      if (k === 'fail' && attached) k = '';
+      if (k === 'test' && fact.positive && attached && g.kind !== 'fail') k = '';
+      if (ended && !k) k = 'reply';
+      ended = fact.end;
       if (!k && !g) k = type === 'alternate' ? 'screen' : 'reply';
       const same = k && g?.kind === k && ['read', 'edit'].includes(k);
       if ((k && !same) || g.lines.length >= 120) {
+        // Preserve the command boundary across display chunks. A later test
+        // result belongs to that invocation, not another run of the same text.
+        const from = !k && attached && g.kind !== 'fail' ? g.from || g.id : null;
         g = {
           id: i + 1,
           kind: k || g.kind,
@@ -16919,6 +17530,7 @@ window.raceLab = async function (count) {
           fail: '',
           title: '',
         };
+        if (from) g.from = from;
         out.push(g);
       }
       g.lines.push(l);
@@ -16938,7 +17550,7 @@ window.raceLab = async function (count) {
       if (cache) {
         // Match the entire group and kind. The same heading may conceal changed
         // assertions, timestamps or code. Rebuild ids and turn links on every pass.
-        const key = el.kind + JSON.stringify(el.lines);
+        const key = el.kind + (el.from || '') + JSON.stringify(el.lines);
         const old = cache.prior?.groups.get(key) || cache.groups.get(key);
         if (old) {
           out[i] =
@@ -17186,6 +17798,10 @@ window.raceLab = async function (count) {
       .trim();
   const trim = (s, n = 138) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
   const file = (s) => s.split(/[\\/]/).at(-1);
+  // A local excerpt for navigation only. It cannot grant authority or set
+  // the session's permission / completion state.
+  const followUp =
+    /[?？]$|확인(?:이|해|을)?\s*필요|남(?:았|아|겨|은)|보류|미검증|미확인|검증하지 못|결정해|주의|위험|\b(?:pending|unverified|blocked|remaining|todo|risk|needs? review)\b/i;
   const names = {
     read: '탐색',
     ask: '요청',
@@ -17283,6 +17899,8 @@ window.raceLab = async function (count) {
         }
       }
       if (g.values) measure = '기대 ' + g.values.expected + ' / 실제 ' + g.values.received;
+      if (g.hits && /^completed · -?\d+$/.test(result))
+        main = '명령 종료 코드 ' + result.split(' · ')[1];
     } else if (g.kind === 'reply' || g.kind === 'screen') {
       main = lines[0] || title;
       sub =
@@ -17341,6 +17959,7 @@ window.raceLab = async function (count) {
       before,
       cmd,
       paths,
+      ...(g.kind === 'reply' && { cue: trim(lines.findLast((s) => followUp.test(s)) || '') }),
     };
   }
   // Shared lines come only from a verified exact match in one session's reader.
@@ -17352,7 +17971,14 @@ window.raceLab = async function (count) {
   function build(groups, summaries) {
     const turns = [],
       byId = new Map(),
-      prior = new Map();
+      prior = new Map(),
+      signals = new Map();
+    // A 120-line display boundary is not a new command. Keep one winning
+    // signal per invocation, preferring failure over any later PASS label.
+    for (const g of groups) {
+      const id = g.from || g.id;
+      if (g.hits || (g.pass && !signals.get(id)?.hits)) signals.set(id, g);
+    }
     let turn;
     for (const g of groups) {
       if (!turn || g.turn !== turn.no) {
@@ -17375,8 +18001,10 @@ window.raceLab = async function (count) {
         base = summarize(g);
         summaries?.set(g.lines, base);
       }
-      const cmd = base.cmd;
-      const previous = cmd && prior.get(cmd);
+      const cmd = g.from ? byId.get(g.from)?.cmd || '' : base.cmd;
+      if (g.from) base = { ...base, cmd, from: g.from };
+      const result = signals.get(g.from || g.id) === g;
+      const previous = result && cmd && prior.get(cmd);
       const item =
         previous?.mark && base.mark && previous.mark !== base.mark
           ? {
@@ -17388,13 +18016,13 @@ window.raceLab = async function (count) {
           : base.id === g.id
             ? base
             : { ...base, id: g.id };
-      if (cmd && item.mark) prior.set(cmd, item);
+      if (result && cmd && item.mark) prior.set(cmd, item);
       if (item.change) turn.delta = item.change;
       if (g.kind === 'edit') turn.edit += Math.max(1, item.paths.length);
       if (g.kind === 'read') turn.read += Math.max(1, item.paths.length);
-      if (g.kind === 'test') turn.checks++;
-      if (g.hits) turn.failed++;
-      else if (g.pass) turn.passed++;
+      if (g.kind === 'test' && !g.from) turn.checks++;
+      if (result && g.hits) turn.failed++;
+      else if (result && g.pass) turn.passed++;
       turn.items.push(item);
       byId.set(item.id, item);
     }
@@ -17410,6 +18038,20 @@ window.raceLab = async function (count) {
       t.key = t.first + '|' + t.subject;
     }
     return { turns, byId };
+  }
+  // Omit raw terminal lines. Every selected item points into the same captured
+  // frame, including the original output of a command that later changed.
+  function outline(turn) {
+    const row = { turn };
+    for (const item of turn.items) {
+      if (item.kind === 'edit') row.edit = item;
+      if (item.kind === 'test' && (!item.from || item.mark)) row.check = item;
+      if (item.mark === 'bad') row.failure = item;
+      if (item.before !== null) row.retry = item;
+      if (item.kind === 'reply') row.reply = item;
+      if (item.cue) row.cue = item;
+    }
+    return row;
   }
   // Only consecutive exploratory steps are compacted. Never join across a prompt or
   // suppress a warning, an edit, a check, or the most recent activity.
@@ -17452,7 +18094,7 @@ window.raceLab = async function (count) {
       )
       .map((f) => f.name);
   }
-  return { build, reader, collapse, relatedFiles };
+  return { build, reader, outline, collapse, relatedFiles };
 });
 
 </script>
@@ -17473,6 +18115,7 @@ window.raceLab = async function (count) {
     const since = s.coach?.since || 1;
     const f = s.flight;
     return {
+      pilot: pilot(s),
       approval: s.active && s.phase === 'approval',
       failed: !!s.problem || s.phase === 'failed',
       wake: f?.armed && ['cooldown', 'parking', 'parked', 'waking'].includes(f.status),
@@ -17486,55 +18129,68 @@ window.raceLab = async function (count) {
       ),
     };
   }
-  function attention(s, run, f = facts(s)) {
-    const result = (rank, label, target, detail) => ({ rank, label, target, detail });
-    if (f.approval)
-      return result(0, '권한 확인', 'term', '터미널에서 요청 내용과 대상 경로를 확인하세요.');
-    if (f.failed) return result(1, '세션 점검', 'term', '세션 연결과 마지막 오류를 확인하세요.');
-    if (f.wake)
-      return result(
-        2,
-        s.flight.status === 'waking' ? '재개 확인' : '초기화 대기',
-        'monitor',
-        '구독 여유와 자동 복귀 시점을 확인하세요.'
-      );
-    if (f.quota) return result(1, '한도 주의', 'monitor', '진행 지점과 구독 한도를 확인하세요.');
-    if (run?.team && run.awaiting)
-      return result(1, '배정 확인', 'board', 'Claude의 파일 배정과 검토 기준을 확인하세요.');
-    if (run?.status === 'failed')
-      return result(1, '위임 중단', 'board', '위임 중 중단된 단계와 원인을 확인하세요.');
-    if (run?.status === 'ready' && !run.applied && run.stale)
-      return result(
-        1,
-        '기준 변경',
-        'board',
-        '검토 이후 원본이 바뀌었습니다. 변경 범위를 다시 확인하세요.'
-      );
-    if (f.tool)
-      return result(
-        1,
-        '실패 단서',
-        'monitor',
-        '최근 턴에 실패 기록이 있습니다. 출력과 재실행 결과를 대조하세요.'
-      );
-    const { issue, checking, gap, review } = f;
-    if (issue) return result(1, issue, 'validation', '최근 검증 결과와 대상 코드의 상태를 확인하세요.');
-    if (checking) return result(4, '검증 중', 'validation', '검증 진행 상황을 확인하세요.');
-    if (run?.status === 'ready' && !run.applied) {
-      if (run.verdict === 'block' || !run.patchOK)
-        return result(1, '적용 차단', 'board', '검토 근거와 적용 조건을 확인하세요.');
-      if (O.gate(s, run))
-        return result(2, '비교 검증 필요', 'board', '같은 테스트로 원본과 변경안을 비교하세요.');
-      return result(2, '변경안 검토', 'board', '원본과 변경안을 대조한 뒤 적용 여부를 결정하세요.');
+  // A project grant may be waiting without any terminal, or already attached to
+  // a session. Send only timing, counters and a bounded stage to peer windows.
+  const timestamp = (n) => (Number.isSafeInteger(n) && n > 0 && n <= 8640000000000000 ? n : 0);
+  function pilot(s) {
+    const d = s.director;
+    if (!d?.armed && !d?.busy) return null;
+    const f = s.flight;
+    const level = f?.view?.level;
+    let stage = 'watch';
+    if (d.busy) stage = 'assessing';
+    else if (f?.armed) stage = f.status === 'armed' ? 'input' : 'running';
+    else if (d.waiting) {
+      if (level === 'unknown' || f?.view?.unverified) stage = 'measurement';
+      else if (level === 'limited' || level === 'wait') stage = 'quota';
+      else stage = 'waiting';
     }
-    if (gap.blocked)
-      return result(2, '기준 막힘', 'criteria', '막힌 완료 기준과 남은 조건을 확인하세요.');
-    if (gap.stale)
-      return result(2, '근거 재확인', 'criteria', '기준을 확인한 뒤 작업 상태가 바뀌었습니다.');
-    if (s.director?.needsReview)
-      return result(2, '오토파일럿 확인', 'director', '프로젝트에서 제안과 판단 근거를 확인하세요.');
-    if (s.coach?.result?.decision === 'human')
-      return result(2, '판단 요청', 'monitor', 'AI가 직접 판단할 항목을 제시했습니다.');
+    return { stage, left: count(d.left, 10), until: timestamp(d.until) };
+  }
+  const pilotLabels = {
+    assessing: '판단 중',
+    watch: '변화 관찰',
+    waiting: '조건 대기',
+    quota: '한도 대기',
+    measurement: '사용률 대기',
+    input: '직접 요청 대기',
+    running: '턴 진행',
+  };
+  const pilotLabel = (stage) => (Object.hasOwn(pilotLabels, stage) ? pilotLabels[stage] : '');
+  // Navigation and status must point to the same actionable concern across the
+  // rail, return sheet, command palette, Alt+7 and Alt+8. Localize short labels
+  // only here. The owner always validates the live signal again on navigation.
+  function attention(s, run, f = facts(s), ids = signals(s, run, f)) {
+    const result = (rank, label, target, detail) => ({ rank, label, target, detail });
+    const id = ids[0];
+    if (id) {
+      const [level, title, detail, target] = catalog[id];
+      const label =
+        {
+          approval: '권한 확인',
+          wake: s.flight?.status === 'waking' ? '재개 확인' : '초기화 대기',
+          testError: f.issue,
+          stale: '기준 변경',
+          blocked: '적용 차단',
+          proposal: '변경안 검토',
+          decision: '변경안 판단',
+          criteria: '기준 막힘',
+          reviewFailed: '검토 오류',
+          human: '판단 요청',
+        }[id] || title;
+      const rank = id === 'approval' ? 0 : level === 'risk' || id === 'assignment' ? 1 : 2;
+      return result(rank, label, target, detail);
+    }
+    if (f.checking) return result(4, '검증 중', 'validation', '검증 진행 상황을 확인하세요.');
+    if (f.pilot)
+      return result(
+        4,
+        '개입 · ' + pilotLabel(f.pilot.stage),
+        'director',
+        '프로젝트의 개입 상태와 남은 승인 횟수를 확인하세요.'
+      );
+    const { review } = f;
+    if (run?.archived || run?.applied) run = null;
     if (
       s.helpers?.some((h) => h.status === 'running') ||
       run?.status === 'running' ||
@@ -17575,6 +18231,18 @@ window.raceLab = async function (count) {
       '자동 진행을 다시 켜기 전에 저장 상태를 점검하세요.',
       'flight',
     ],
+    directorMeter: [
+      'risk',
+      '사용률 확인',
+      '오토파일럿이 최신 사용률을 기다립니다. 보호 세션과 측정 상태를 확인하세요.',
+      'director',
+    ],
+    directorLimit: [
+      'risk',
+      '개입 한도 대기',
+      '추가 요청 없이 대기 중입니다. 구독 잔량과 승인 만료 시각을 확인하세요.',
+      'director',
+    ],
     quota: ['risk', '한도 주의', '구독 잔여량과 다음 요청에 필요한 여유를 확인하세요.', 'flight'],
     delegateFailure: ['risk', '위임 중단', '중단된 단계와 원인을 확인하세요.', 'board'],
     validation: ['risk', '테스트 실패', '실패한 테스트와 검증한 코드 범위를 대조하세요.', 'validation'],
@@ -17611,7 +18279,9 @@ window.raceLab = async function (count) {
     if (f.failed) hits.add('failed');
     if (s.flight?.status === 'error') hits.add('flightError');
     // A scheduled wait already has a recovery path. An actual limit takes priority.
-    if (f.quota && (!f.wake || s.flight.view.level === 'limited')) hits.add('quota');
+    if (f.pilot?.stage === 'measurement') hits.add('directorMeter');
+    else if (f.pilot?.stage === 'quota') hits.add('directorLimit');
+    else if (f.quota && (!f.wake || s.flight.view.level === 'limited')) hits.add('quota');
     else if (f.wake) hits.add('wake');
     if (f.tool) hits.add('tool');
     if (f.issue) {
@@ -17643,6 +18313,7 @@ window.raceLab = async function (count) {
     // A changing project name, delta or arrival order of signals must not reorder
     // ties. Keep the project list's stable order within each category.
     const projects = new Map();
+    const deadlines = new Map();
     for (const item of items) {
       if (
         typeof item?.id !== 'string' ||
@@ -17650,7 +18321,16 @@ window.raceLab = async function (count) {
         !Array.isArray(item.signals)
       )
         continue;
-      if (!projects.has(item.id)) projects.set(item.id, new Set());
+      if (!projects.has(item.id)) {
+        projects.set(item.id, new Set());
+        if (
+          item.provider === 'codex' &&
+          item.active &&
+          item.pulse?.phase === 'approval' &&
+          timestamp(item.permissionUntil)
+        )
+          deadlines.set(item.id, item.permissionUntil);
+      }
       const ids = projects.get(item.id);
       for (const id of item.signals)
         if (typeof id === 'string' && Object.hasOwn(catalog, id)) ids.add(id);
@@ -17658,7 +18338,15 @@ window.raceLab = async function (count) {
     const rows = [];
     for (const id of order) {
       const [level, title, detail, target] = catalog[id];
-      for (const [projectId, ids] of projects)
+      // Timed Codex requests expire even when the project is hidden. Untimed
+      // Claude requests retain their original order, as do equal deadlines.
+      const peers =
+        id === 'approval' && deadlines.size
+          ? [...projects].sort(
+              ([a], [b]) => (deadlines.get(a) ?? Infinity) - (deadlines.get(b) ?? Infinity)
+            )
+          : projects;
+      for (const [projectId, ids] of peers)
         if (ids.has(id)) rows.push({ projectId, id, level, title, detail, target });
     }
     return rows;
@@ -17666,6 +18354,7 @@ window.raceLab = async function (count) {
   function entry(id, s, run, away) {
     const f = facts(s);
     const ids = signals(s, run, f);
+    const activity = pulse(s, run, away);
     return {
       id,
       name: s.name,
@@ -17674,19 +18363,23 @@ window.raceLab = async function (count) {
       ...(['company', 'personal', 'unknown'].includes(s.routing?.kind)
         ? { actor: s.routing.kind }
         : {}),
-      ...attention(s, run, f),
+      ...attention(s, run, f, ids),
+      ...(f.approval && s.provider === 'codex' && timestamp(s.pendingPermissionUntil)
+        ? { permissionUntil: s.pendingPermissionUntil }
+        : {}),
+      ...(f.pilot ? { pilot: f.pilot } : {}),
       ...(ids.length ? { signals: ids } : {}),
-      pulse: pulse(s, run, away),
+      pulse: activity,
       count: s.tasks?.length || 0,
       active: !!s.active,
       briefing: s.coach?.status === 'working' || !!s.director?.busy,
-      delta: Number.isSafeInteger(away) ? Math.max(0, s.seq - away) : 0,
+      delta: Number.isSafeInteger(away) ? Math.max(0, s.seq - Math.max(away, s.read || 0)) : 0,
       reserved:
         count(s.remaining, 5) +
         count(s.coach?.remaining, 3) +
         Number(!!s.coach?.investigation) +
-        Math.max(count(s.flight?.remaining, 12), s.director?.armed ? count(s.director.left, 10) : 0) +
-        count(s.flight?.wakesLeft, 3),
+        Math.max(activity.remaining, s.director?.armed ? f.pilot.left : 0) +
+        activity.wakesLeft,
     };
   }
   const editTools = ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'];
@@ -17744,6 +18437,9 @@ window.raceLab = async function (count) {
       remaining: armed ? count(f.remaining, 12) : 0,
       wakesLeft: armed ? count(f.wakesLeft, 3) : 0,
       checking: s.checks?.[0]?.status === 'running',
+      ...(armed && ['parking', 'parked', 'cooldown'].includes(f.status) && timestamp(f.wakeAt)
+        ? { wakeAt: f.wakeAt }
+        : {}),
     };
   }
   function contribute(types, e) {
@@ -17918,7 +18614,19 @@ window.raceLab = async function (count) {
     }
     return { tasks };
   }
-  return { attention, signals, queue, entry, pulse, limit, changes, digest, modify, restore };
+  return {
+    attention,
+    signals,
+    queue,
+    entry,
+    pulse,
+    pilotLabel,
+    limit,
+    changes,
+    digest,
+    modify,
+    restore,
+  };
 });
 
 </script>
@@ -18175,7 +18883,12 @@ window.raceLab = async function (count) {
     return t('연결됨', 'Connected');
   }
 
-  function guard(f, t) {
+  function guard(f, d, t) {
+    // Only scheduling facts are shareable. The private policy, advice and
+    // decision trace never participate in this projection.
+    if (d?.interruption) return t('이전 위임 중단', 'Previous delegation interrupted');
+    if (d?.busy === true) return t('프로젝트 판단 중', 'Project assessment in progress');
+    if (d?.armed === true && !f?.armed) return t('프로젝트 위임 중', 'Project delegation active');
     if (f?.armed === false) return t('자동 진행 예약 없음', 'No automatic continuation scheduled');
     if (f?.armed !== true) return '';
     if (['cooldown', 'parking', 'parked'].includes(f.status))
@@ -18204,13 +18917,15 @@ window.raceLab = async function (count) {
       check = verification(s, t);
     const provider = s.provider === 'claude' ? 'Claude Code' : s.provider === 'codex' ? 'Codex' : '';
     const issue = s.phase === 'failed' || !!s.problem;
-    const approval = s.active === true && s.phase === 'approval';
+    const approval = s.active === true && (s.phase === 'approval' || s.pendingPermission === true);
     const session = approval
       ? t('권한 확인 대기', 'Awaiting permission review')
       : issue
         ? t('세션 점검 필요', 'Session needs attention')
         : phase(s, t);
-    const quota = s.flight?.enabled === true && ['limited', 'wait'].includes(s.flight.view?.level);
+    const quota =
+      (s.flight?.enabled === true || s.director?.armed === true) &&
+      ['limited', 'wait'].includes(s.flight?.view?.level);
     const review = delegation(run, t);
     let next;
     if (approval)
@@ -18223,12 +18938,22 @@ window.raceLab = async function (count) {
         '세션 연결과 마지막 오류를 점검하세요.',
         'Check the session connection and the latest error.'
       );
+    else if (s.director?.interruption)
+      next = t(
+        '중복 실행을 피하려면 중단 시점의 결과와 현재 파일을 대조하세요.',
+        'Compare the last recorded outcome with the current files before repeating any work.'
+      );
     else if (quota)
       next = t(
         '구독 여유와 진행 지점을 확인하세요.',
         'Check the remaining subscription allowance and the saved checkpoint.'
       );
     else if (review.next) next = review.next;
+    else if (s.director?.needsReview === true)
+      next = t(
+        '최근 개입 결과와 남은 완료 기준을 확인하세요.',
+        'Review the last intervention and the remaining acceptance criteria.'
+      );
     else if (criteria.next && !s.checks?.length) next = criteria.next;
     else
       next =
@@ -18241,7 +18966,12 @@ window.raceLab = async function (count) {
     };
     add(
       t('핵심 세션', 'Primary session'),
-      parts(provider, session, guard(s.flight, t), quota && t('한도 확인 필요', 'Check usage limits'))
+      parts(
+        provider,
+        session,
+        guard(s.flight, s.director, t),
+        quota && t('한도 확인 필요', 'Check usage limits')
+      )
     );
     add(t('마지막 확인 이후', 'Since the last review'), activity(s, t));
     add(t('완료 기준', 'Acceptance criteria'), criteria.text);
@@ -18292,9 +19022,10 @@ window.raceLab = async function (count) {
   'use strict';
   const line = (s, n = 300) =>
     String(s || '')
-      .replace(/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, ' ')
+      .replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029\p{Bidi_Control}]/gu, ' ')
       .trim()
-      .slice(0, n);
+      .slice(0, n)
+      .toWellFormed();
   function plan(s) {
     const tasks = s.tasks || [];
     const next = tasks.find((t) => !t.waiting),
@@ -18326,9 +19057,9 @@ window.raceLab = async function (count) {
       '세션',
       !s.active
         ? '연결 종료 또는 시작 전'
-        : s.phase === 'approval'
+        : s.phase === 'approval' || s.pendingPermission
           ? '권한 확인 필요'
-          : s.phase === 'failed'
+          : s.phase === 'failed' || s.problem
             ? '세션 점검 필요'
             : !s.seen || s.observerMuted
               ? '터미널 연결, 세부 상태 미확인'
@@ -18370,7 +19101,8 @@ window.raceLab = async function (count) {
         : line(repo.branch, 140) + ' · 변경 ' + repo.files.length + '개 파일'
     );
     add('위임 검토', line(review, 30));
-    const check = s.checks?.[0];
+    const check = latest(s);
+    if (check === null) add('최근 검증', '판정 근거 미확인');
     if (check)
       add(
         (example ? '예시 ' : '') + (check.runId ? '변경안 비교' : '작업 트리 검증'),
@@ -18385,7 +19117,161 @@ window.raceLab = async function (count) {
     add('확인 필요', '화면 표시와 검토 의견은 실제 테스트 결과와 따로 대조하세요.');
     return pieces.join('\n');
   }
-  return { plan, draft };
+  // This key is kept inside the private modal and never sent or exported.
+  function boundary(s) {
+    const r = s.routing;
+    return JSON.stringify([
+      s.cwd,
+      s.provider,
+      s.session,
+      r?.scope,
+      r?.epoch,
+      r?.kind,
+      r?.custom,
+      r?.domain,
+      s.provider === 'codex' && s.account?.state,
+    ]);
+  }
+  function changes(s, run) {
+    const d = s.director,
+      x = s.checks?.[0];
+    return {
+      목표: s.goal,
+      '완료 기준': JSON.stringify(s.criteria?.map((c) => [c.id, c.title, c.status, c.reason, c.seq])),
+      '할 일': JSON.stringify(s.tasks?.map((t) => [t.id, t.waiting, t.title, t.reason])),
+      검증: JSON.stringify([x?.id, x?.status, x?.reviewed, s.testMatch]),
+      '위임 검토': JSON.stringify([
+        run?.id,
+        run?.status,
+        run?.awaiting,
+        run?.stale,
+        run?.applied,
+        run?.archived,
+      ]),
+      세션: JSON.stringify([
+        s.active,
+        s.phase,
+        !!s.problem,
+        !!s.pendingPermission,
+        s.seen,
+        s.observerMuted,
+      ]),
+      개입: JSON.stringify([
+        d?.revision,
+        d?.armed,
+        d?.busy,
+        d?.needsReview,
+        !!d?.interruption,
+        d?.history?.[0]?.actor,
+        d?.history?.[0]?.at,
+        s.flight?.armed,
+        s.flight?.status,
+        quotaHold(s),
+      ]),
+      기록: JSON.stringify([s.seq, s.read]),
+    };
+  }
+  // Compare metadata only. A normal redraw, meter tick or hidden terminal
+  // chunk must not invalidate edits. The caller receives labels, not values.
+  function watch(s, run) {
+    const baseline = changes(s, run);
+    return (current, latestRun) => {
+      const latest = changes(current, latestRun);
+      return Object.keys(baseline).filter((k) => baseline[k] !== latest[k]);
+    };
+  }
+  function latest(s) {
+    const x = s.checks?.[0];
+    if (!x) return;
+    try {
+      const record = O.restore({ checks: [x] }).checks[0];
+      if (x.status === 'running') {
+        record.status = 'running';
+        delete record.result;
+        delete record.delta;
+      }
+      return record;
+    } catch {
+      return null;
+    }
+  }
+  const stamp = (at) =>
+    Number.isSafeInteger(at) && at > 0 && at < 253402300800000
+      ? new Date(at).toISOString().slice(0, 16).replace('T', ' ') + ' UTC'
+      : '시각 미확인';
+  function quotaHold(s) {
+    return (
+      !!(s.director?.armed || s.flight?.enabled) && ['limited', 'wait'].includes(s.flight?.view?.level)
+    );
+  }
+  function followUp(s, x, gap) {
+    const d = s.director;
+    if (s.pendingPermission || s.phase === 'approval') return '권한 요청 범위를 직접 확인하세요.';
+    if (s.problem || s.phase === 'failed') return '세션 연결 상태와 오류를 점검하세요.';
+    if (d?.interruption) return '중복 실행 전에 변경 파일과 이전 작업 결과를 대조하세요.';
+    if (s.phase === 'busy' || x?.status === 'running' || d?.busy)
+      return '진행 중인 작업의 종료와 결과를 확인하세요.';
+    if (x === null || (x && x.status !== 'passed')) return '검증 범위와 최신 실행 결과를 확인하세요.';
+    if (x && s.testMatch !== 'target') return '통과한 사본과 현재 작업 파일을 대조하세요.';
+    if (d?.needsReview) return '최근 개입 결과와 남은 완료 기준을 확인하세요.';
+    if (gap.complete)
+      return s.tasks?.length
+        ? '완료 기준과 남은 업무의 범위를 대조하세요.'
+        : '변경 범위와 인수 대상을 최종 확인하세요.';
+    if (gap.blocked) return '막힌 기준의 선행 조건을 확인하세요.';
+    return gap.hold || (gap.total ? '남은 기준의 근거를 확인하세요.' : '완료 기준을 정하세요.');
+  }
+  // Explicitly selected, private-only status block. Use fixed phrases and
+  // bounded counts, never an instruction, model response, proof note or path.
+  function checkpoint(s, { now = Date.now(), example = false } = {}) {
+    const d = s.director,
+      x = latest(s),
+      gap = C.summary(s);
+    const verified = (s.criteria || []).filter((c) => c.status === 'verified');
+    const test = verified.filter((c) => c.proof).length;
+    const file = verified.filter((c) => c.source).length;
+    const lines = [
+      '[' + (example ? '예시 ' : '') + '검증·개입 상태 · ' + stamp(now) + ']',
+      '완료 기준 · ' + (gap.total ? gap.text : '미등록'),
+      verified.length &&
+        '확인 근거 · 테스트 연결 ' +
+          test +
+          '건 · 파일 연결 ' +
+          file +
+          '건 · 직접 판단 ' +
+          (verified.length - test - file) +
+          '건',
+      '최근 검증 · ' +
+        (x === null
+          ? '판정 근거 미확인'
+          : x
+            ? O.excerpt({ checks: [x], testMatch: s.testMatch })
+            : '미실행'),
+    ];
+    const actor = d?.history?.[0];
+    if (actor?.actor === 'user' || actor?.actor === 'pilot')
+      lines.push(
+        '최근 판단 · ' + (actor.actor === 'user' ? '사용자' : '오토파일럿') + ' · ' + stamp(actor.at)
+      );
+    lines.push(
+      '자동 개입 · ' +
+        (d?.interruption
+          ? '이전 위임 중단 · 결과 미확인'
+          : d?.busy
+            ? '프로젝트 판단 중'
+            : d?.armed
+              ? '프로젝트 위임 중'
+              : s.flight?.armed
+                ? '세션 자동 진행 예약 중'
+                : d?.needsReview
+                  ? '판단 결과 확인 필요'
+                  : '프로젝트 위임 없음')
+    );
+    if (quotaHold(s)) lines.push('구독 한도 · 자동 진행 전 사용 여유와 저장된 진행 지점을 확인하세요.');
+    lines.push('다음 확인 · ' + followUp(s, x, gap), '이 기록에는 실행 권한이 없습니다.');
+    return lines.filter(Boolean).join('\n');
+  }
+  return { plan, draft, boundary, watch, checkpoint };
 });
 
 </script>
@@ -18520,7 +19406,8 @@ window.raceLab = async function (count) {
     }));
     const changes = W.changes(s, s.read || 0);
     // Keep a measured failure visible even after a session ends or a later screen prints PASS.
-    const notice = priorityNotice(s, reason, gate, waiting);
+    const notice =
+      priorityNotice(s, reason, gate, waiting) || (!failed && !waiting ? projectNotice(s) : null);
     const origin =
       notice?.origin ||
       (analysis.code === 'risk' || analysis.code === 'check' ? '터미널 분석' : '로컬 분석');
@@ -18586,6 +19473,52 @@ window.raceLab = async function (count) {
       blockDelivery,
     };
   }
+  // Keep the decision rail aligned with the owner when no permission, verified
+  // failure, assignment or terminal warning takes priority. No model text here.
+  function projectNotice(s) {
+    const d = s.director;
+    if (!d) return null;
+    const origin = '프로젝트 오토파일럿';
+    if (d.interruption)
+      return {
+        origin,
+        title: '이전 위임이 중단됐습니다',
+        level: 'check',
+        detail: '실행 권한을 해제했습니다. 마지막으로 차감된 요청의 결과를 대조하세요.',
+        action: '목표 아래에서 중단 기록을 열어 재실행이 필요한지 확인하세요.',
+      };
+    if (d.armed && d.waiting)
+      return {
+        origin,
+        title: '추가 호출 없이 대기 중입니다',
+        level: 'quiet',
+        detail: !O.budget(s).left
+          ? '프로젝트 자동 호출 한도가 소진됐습니다.'
+          : s.flight?.view?.level !== 'normal'
+            ? s.flight?.view?.why || '최신 구독 사용량이 필요합니다.'
+            : '진행 중인 작업이나 검증 결과를 기다립니다.',
+        action: '새 근거가 확인되면 승인 범위에서 다시 판단합니다.',
+      };
+    if (d.armed && d.attached && s.phase === 'ready')
+      return {
+        origin,
+        title: '직접 요청을 기다립니다',
+        level: 'quiet',
+        detail:
+          '연결된 세션의 다음 요청을 입력하세요. 현재 대화에 새 지시를 자동으로 입력하지 않습니다.',
+        action: '턴 종료 시 진행 근거와 한도를 다시 평가합니다.',
+      };
+    if (d.needsReview && !d.armed && !d.busy && !d.decision?.consensus)
+      return {
+        origin,
+        title: '결과를 확인할 차례입니다',
+        level: 'check',
+        detail: '이번 위임이 끝났습니다. 자동 진행 종료만으로 완료 기준이 충족되지는 않습니다.',
+        action: '터미널 출력과 개입 기록을 대조한 뒤 다음 판단을 남기세요.',
+      };
+    return null;
+  }
+
   function priorityNotice(s, reason, gate, waiting) {
     if (waiting) return null;
     if (s.problem)
@@ -18606,18 +19539,12 @@ window.raceLab = async function (count) {
     const record = s.checks?.[0];
     if (O.hold(s)) {
       const [title, action] = {
-        running: [
-          '복사본에서 검증 중입니다',
-          '검증이 끝나면 실행 범위와 누락된 항목을 확인하세요.',
-        ],
+        running: ['복사본에서 검증 중입니다', '검증이 끝나면 실행 범위와 누락된 항목을 확인하세요.'],
         failed: [
           '실행한 테스트가 실패했습니다',
           '실패한 테스트의 입력과 기대값을 대조한 뒤 수정 범위를 정하세요.',
         ],
-        stale: [
-          '검증 이후 코드가 바뀌었습니다',
-          '대상 파일을 확인하고 같은 조건으로 다시 실행하세요.',
-        ],
+        stale: ['검증 이후 코드가 바뀌었습니다', '대상 파일을 확인하고 같은 조건으로 다시 실행하세요.'],
         incomplete: ['검증 범위를 확인하세요', '누락, 건너뜀, 추가된 테스트를 대조하세요.'],
         interrupted: [
           '검증이 완료되지 않았습니다',
@@ -18660,9 +19587,7 @@ window.raceLab = async function (count) {
       if (e.nested || !Number.isInteger(age) || age < 0 || age >= 30) continue;
       const slot = bars[29 - age];
       slot.total++;
-      if (
-        ['PostToolUseFailure', 'StopFailure', 'ReviewFailed', 'PermissionRequest'].includes(e.kind)
-      )
+      if (['PostToolUseFailure', 'StopFailure', 'ReviewFailed', 'PermissionRequest'].includes(e.kind))
         slot.risk++;
       else if (
         e.kind === 'PostToolUse' &&
@@ -18709,11 +19634,7 @@ window.raceLab = async function (count) {
         ? '브리핑 중'
         : adviceHold ||
           allowance ||
-          (!caps.batch
-            ? '제한 모드 확인 필요'
-            : !reserved
-              ? '예약 안 함'
-              : c.remaining + '회 남음');
+          (!caps.batch ? '제한 모드 확인 필요' : !reserved ? '예약 안 함' : c.remaining + '회 남음');
     const review =
       safety ||
       allowance ||
@@ -19036,6 +19957,7 @@ window.raceLab = async function (count) {
   const valid = (n) => typeof n === 'number' && Number.isFinite(n);
   function normalize(input, now, provider) {
     const out = {};
+    if (!Number.isSafeInteger(now) || now < 0) return out;
     for (const [i, k] of keys.entries()) {
       const v = input?.[k];
       if (
@@ -19143,7 +20065,11 @@ window.raceLab = async function (count) {
           : labels[i];
       if (!x) return { label, status: 'unknown' };
       const status =
-        x.reset <= now ? 'elapsed' : now - x.at >= 10 * minute || x.at > now ? 'stale' : 'fresh';
+        x.reset <= now
+          ? 'elapsed'
+          : now - x.at >= 10 * minute || x.at > now || now < data.lastDebitAt
+            ? 'stale'
+            : 'fresh';
       const pending = data.pending?.[i] || 0;
       const held = data.held?.[i] || 0;
       return {
@@ -19172,7 +20098,8 @@ window.raceLab = async function (count) {
         .filter((x, i) => x.reset > now && margin(x.left, reserve + cost('normal', i)) <= 0)
         .map((x) => x.reset)
     );
-    const incomplete = data.unverified || rows.some((x) => x.status !== 'fresh');
+    const unverified = !!data.unverified || now < data.lastDebitAt;
+    const incomplete = unverified || rows.some((x) => x.status !== 'fresh');
     const actions = Object.keys(costs).map((k) => {
       const estimate = active.map((_, i) => cost(k, i));
       const ok =
@@ -19216,7 +20143,7 @@ window.raceLab = async function (count) {
       ...(data.holdReserve ? { holdReserve: data.holdReserve } : {}),
       ...(requestedReserve < reserve ? { requestedReserve } : {}),
       actions,
-      ...(data.unverified ? { unverified: true } : {}),
+      ...(unverified ? { unverified: true } : {}),
     };
   }
   const holds = {
@@ -19791,7 +20718,242 @@ window.raceLab = async function (count) {
       );
     return result(action, reason, next, { auto: level >= 3 && ctx.armed === true });
   }
-  return { levels, options, valid, evaluate };
+  // A human decision is a private retrospective. It can never start a session,
+  // mark an acceptance criterion verified, or edit a prompt or proposal.
+  const dispositions = Object.freeze({
+    reviewed: '결과 검토',
+    verify: '추가 검증 필요',
+    defer: '결정 연기',
+    handoff: '인계 준비',
+  });
+  function reflection(input) {
+    const { disposition, impact, reason } = input || {};
+    if (
+      typeof disposition !== 'string' ||
+      !Object.hasOwn(dispositions, disposition) ||
+      !impacts.includes(impact) ||
+      typeof reason !== 'string' ||
+      !reason.trim() ||
+      reason.length > 500 ||
+      !reason.isWellFormed() ||
+      controls.test(reason)
+    )
+      throw Error('선택과 영향, 판단 이유를 1~500자로 확인하세요.');
+    return {
+      choice: dispositions[disposition],
+      impact,
+      reason: reason.trim().replace(/\r\n?/g, '\n'),
+      outcome: {
+        reviewed: '검토 기록을 남겼습니다. 완료 기준의 확인 상태는 유지됩니다.',
+        verify: '추가 검증이 필요한 이유를 기록했습니다. 검증을 실행하지 않았습니다.',
+        defer: '판단을 미룬 이유를 기록했습니다. 자동 진행은 해제 상태입니다.',
+        handoff: '인계 준비를 기록했습니다. 외부로 전송한 내용은 없습니다.',
+      }[disposition],
+    };
+  }
+  // Forecast and durable history must agree with Workspace.setGoal even
+  // before its journal write. Invalidate a copy and preserve the old evidence.
+  function withGoal(s, goal) {
+    return goal === s.goal ? s : { ...s, goal, criteria: C.invalidate(s.criteria || [], 'goal') };
+  }
+  return { levels, options, valid, evaluate, dispositions, reflection, withGoal };
+});
+
+</script>
+    <script>// Read-only projections for the project owner. No model, queue, storage or
+// renderer bridge. A projected turn is never a dispatch or a permission.
+(function (root, build) {
+  if (typeof module === 'object')
+    module.exports = build(
+      require('./director.js'),
+      require('./criteria.js'),
+      require('./oversight.js'),
+      require('./runway.js'),
+      require('./lens.js')
+    );
+  else
+    root.WeaveMission = build(
+      root.WeaveDirector,
+      root.WeaveCriteria,
+      root.WeaveChecks,
+      root.WeaveRunway,
+      root.WeaveLens
+    );
+})(globalThis, (D, C, O, R, L) => {
+  'use strict';
+  const stages = Object.freeze({
+    waiting: '상황 관찰',
+    advising: '브리핑 요청',
+    starting: '세션 연결',
+    attached: '세션 관찰',
+    turn: '자동 턴 요청',
+  });
+  const summary = (s, d = s.director) => {
+    if (!d?.decision) return null;
+    const a = d.decision;
+    const row = (kind, title, message, target) => ({ kind, title, message, target });
+    if (s.pendingPermission || s.phase === 'approval')
+      return row('alert', '권한 확인', '요청한 작업과 대상 범위를 직접 확인하세요.', 'terminal');
+    if (s.problem || s.phase === 'failed' || s.flight?.status === 'error')
+      return row('alert', '연결 점검', a.reason, 'terminal');
+    if (d.interruption)
+      return row(
+        'alert',
+        '중단 지점 확인',
+        (stages[d.interruption.stage] || '위임') +
+          ' 중 기록이 끊겼습니다. 이전 실행 권한은 해제됐습니다.',
+        'recovery'
+      );
+    if (d.busy)
+      return row('live', '판단 중', d.note || '현재 목표와 사용량을 확인하고 있습니다.', 'history');
+    if (d.armed && d.waiting) {
+      const limit = s.flight?.view;
+      const calls = O.budget(s).left;
+      return row(
+        'wait',
+        '변경 대기',
+        !calls
+          ? '프로젝트 자동 호출 여유를 기다립니다.'
+          : limit?.level !== 'normal'
+            ? limit?.why || '새 사용량을 기다립니다.'
+            : a.reason,
+        !calls || limit?.level !== 'normal' ? 'limits' : 'history'
+      );
+    }
+    if (a.proposedGoal && a.proposedGoal !== s.goal && !a.target)
+      return row('review', '목표 검토', a.proposedGoal, 'proposal');
+    if (a.consensus && a.target === 'criteria') {
+      const gap = C.summary(s);
+      if (gap.blocked || gap.stale)
+        return row('alert', gap.blocked ? '기준 막힘' : '근거 재확인', gap.first.title, 'criteria');
+    }
+    if (a.consensus)
+      return row(
+        a.impact === 'high' ? 'alert' : 'review',
+        '판단 요청',
+        a.reason,
+        a.target || 'decision'
+      );
+    if (a.action === 'complete') return row('done', '기준 확인', a.reason, 'handoff');
+    if (d.armed) {
+      if (s.phase === 'busy') return row('live', '진행 중', a.current, 'terminal');
+      if (d.attached && s.active && s.phase === 'ready')
+        return row('wait', '입력 대기', '직접 요청한 턴이 끝나면 다음 단계를 판단합니다.', 'terminal');
+      return row('live', d.level < 3 ? '관찰 중' : '자동 개입', d.note || a.next, 'history');
+    }
+    if (d.needsReview) return row('review', '결과 확인', d.note || a.reason, 'history');
+    if (!d.direction && !d.history?.length) return null;
+    if (s.phase === 'busy') return row('live', '작업 중', a.current, 'terminal');
+    if (a.action === 'hold' || a.action === 'wait')
+      return row('wait', a.label, a.reason, a.target || 'decision');
+    return row('ready', s.active ? '다음 행동' : '시작 전', a.next, 'decision');
+  };
+
+  // Price the first assessment against both observed windows before projecting
+  // execution. Pending and held amounts are already charged in the snapshot.
+  function estimate(s, input, run, now = Date.now()) {
+    const policy = D.options(input);
+    const limit = input.limit;
+    if (!Number.isInteger(limit) || limit < 1 || limit > 10) throw Error('요청 상한을 확인하세요.');
+    const fresh = input.goal.trim().replace(/[\r\n]+/g, ' ');
+    const facts = D.withGoal(s, fresh);
+    const a = D.evaluate(facts, policy, { run, now, armed: true });
+    const budget = O.budget(s, now).left;
+    const view = s.flight?.view;
+    const busy = s.active && s.phase === 'busy';
+    const coach = s.coach?.override || s.coach?.global;
+    const base = { limit, budget, coach: 0, normal: 0, short: 0, impact: a.impact };
+    const stop = (why) => ({ ...base, why });
+    if (!s.director?.enabled) return stop('업무 범위와 Claude 연결을 먼저 확인하세요.');
+    if (!policy.level || L.abstain(policy) || coach?.mode === 'watch' || (coach && L.abstain(coach)))
+      return stop('관찰 전용입니다. 로컬 근거만 갱신합니다.');
+    if (!policy.direction) return stop('작업 방향과 멈출 조건을 적어 주세요.');
+    if (
+      s.pendingPermission ||
+      s.phase === 'approval' ||
+      s.problem ||
+      ['failed', 'ending'].includes(s.phase)
+    )
+      return stop('세션에 남은 권한 요청이나 오류를 직접 확인하세요.');
+    if (
+      s.armed ||
+      s.coach?.until ||
+      s.flight?.armed ||
+      s.coach?.status === 'working' ||
+      run?.status === 'running' ||
+      s.checks?.[0]?.status === 'running' ||
+      s.helpers?.some((h) => h.status === 'running')
+    )
+      return stop('진행 중인 예약이나 작업을 먼저 확인하세요.');
+    if (!budget) return stop('최근 24시간의 프로젝트 호출 상한에 도달했습니다.');
+    if (
+      view?.unverified ||
+      view?.level !== 'normal' ||
+      !view?.rows?.length ||
+      view.rows.some(
+        (r) =>
+          r.status !== 'fresh' ||
+          !Number.isFinite(r.at) ||
+          r.at > now ||
+          now - r.at >= 600000 ||
+          !(r.reset > now)
+      )
+    )
+      return stop(
+        view?.level === 'normal'
+          ? '최신 사용량을 다시 확인하세요.'
+          : view?.level === 'short'
+            ? '일반 요청 여유가 생겨야 새 위임이 시작됩니다.'
+            : view?.why || '최신 사용량을 기다립니다.'
+      );
+    if (busy) return stop('진행 중인 턴의 새 근거와 종료 신호를 기다립니다.');
+    if (s.active && s.phase !== 'ready') return stop('세션이 입력을 받을 때 다시 확인합니다.');
+    const advice = view.actions?.find((x) => x.kind === 'coach');
+    if (
+      !advice?.ok ||
+      !view.rows.every((_, i) => Number.isFinite(advice.estimate?.[i]) && advice.estimate[i] > 0)
+    )
+      return stop('브리핑 여유를 확인할 수 없습니다.');
+    base.coach = 1;
+    if (a.action === 'complete' || a.consensus || a.action === 'hold' || a.action === 'wait')
+      return stop(a.reason);
+    if (policy.level < 3) return stop('자동 실행 없이 새 근거가 생길 때만 다시 판단합니다.');
+    if (limit === 1 || budget === 1)
+      return stop(
+        limit === 1 ? '상한 1회는 브리핑에 사용됩니다.' : '프로젝트 잔여 1회는 브리핑에 사용됩니다.'
+      );
+    const rows = view.rows.map((r, i) => {
+      const pending = r.pending + advice.estimate[i];
+      return { ...r, pending, left: Math.max(0, 100 - r.used - pending - (r.held || 0)) };
+    });
+    const horizon = R.horizon(
+      { ...view, rows },
+      {
+        remaining: limit - 1,
+        budget: budget - 1,
+        failed: a.action === 'investigate' && s.active,
+        fallback: '진단',
+      }
+    );
+    if (!s.active && !horizon.normal)
+      return stop('브리핑 뒤에 첫 요청과 안전 여유를 함께 확보하기 어렵습니다.');
+    if (horizon.total === 0) return stop('브리핑 후 사용량을 다시 확인해야 합니다.');
+    const prefix = s.active
+      ? '직접 입력한 다음 턴 이후'
+      : s.session
+        ? '대화 재개 포함'
+        : '첫 요청 포함';
+    const why =
+      horizon.stop === 'budget'
+        ? '프로젝트 한도 적용'
+        : horizon.stop === 'approval'
+          ? '승인 상한 적용'
+          : horizon.short
+            ? '마지막은 짧은 검증'
+            : '구독 여유 적용';
+    return { ...base, normal: horizon.normal, short: horizon.short, why: prefix + ' · ' + why };
+  }
+  return { estimate, summary, stages };
 });
 
 </script>
@@ -20357,7 +21519,7 @@ window.raceLab = async function (count) {
           '요청과 명령',
           'search',
           '실패가 나타난 턴부터 확인하세요.',
-          '작업 흐름에서 오류 단서를 고르거나 명령, 파일명, 테스트 이름을 검색합니다. 기대값과 실제값을 확인하고 같은 명령을 재실행한 결과가 달라졌는지 봅니다.',
+          '작업 흐름 제목을 눌러 턴별 요약과 실패 단서를 살펴보세요. 요청이나 파일명으로 찾은 뒤 해당 원문으로 이동합니다. 기대값과 실제값을 확인하고 같은 명령을 재실행한 결과가 달라졌는지 봅니다.',
           '작업 흐름 → 오류 단서 또는 검색',
           'search',
           '검색을 지울 때 출력이 유지된 기본 목록이면 읽던 위치와 펼친 근거가 복원됩니다.'
@@ -20590,7 +21752,7 @@ window.raceLab = async function (count) {
           'Claude 전용',
           'play',
           '요청 상한을 정하고 별도로 승인합니다.',
-          '업무 범위와 일치하는 Claude 계정을 확인하고 요청 상한을 1~10회로 정하세요. 1·2단계는 AI 관찰 켜기로 브리핑만, 3·4단계는 자동 개입 켜기로 실행까지 최대 1시간 허용합니다. 프로젝트 오토파일럿은 Codex에 요청을 보내지 않습니다.',
+          '업무 범위와 일치하는 Claude 계정을 확인하고 요청 상한을 1~10회로 정하세요. 위임 예상에서 브리핑에 쓸 1회와 그 뒤 가능한 턴을 구분해 보세요. 1·2단계는 AI 관찰 켜기로 브리핑만, 3·4단계는 자동 개입 켜기로 실행까지 최대 1시간 허용합니다. 프로젝트 오토파일럿은 Codex에 요청을 보내지 않습니다.',
           '작업실 → 오토파일럿 → 요청 상한 → 자동 개입 켜기',
           'director',
           '이미 입력 대기 중인 세션에서는 먼저 직접 요청을 보내세요. 오토파일럿은 그 턴이 끝나면 다음 행동을 판단합니다.'
@@ -20620,7 +21782,7 @@ window.raceLab = async function (count) {
           '회고',
           'bookmark',
           '당시 근거와 실제 결과를 대조합니다.',
-          '사용자와 오토파일럿이 어떤 상황에서 무엇을 선택했는지 펼쳐 보세요. 예상 영향, 판단 이유, 근거와 결과를 비교해 다음에 직접 확인할 조건을 작업 방향에 추가합니다.',
+          '자동 개입이 멈춘 뒤 내 판단 남기기에서 선택과 예상 영향, 판단 이유를 기록하세요. 선택과 개입 기록에서 목표나 이유를 검색하고 사용자와 오토파일럿의 판단을 비교합니다. 이 기록은 완료 기준을 바꾸지 않습니다.',
           '작업실 → 오토파일럿 → 선택과 개입 기록',
           'director',
           '작업 방향과 최근 기록 80건은 프로젝트·서비스·프로필·업무 범위별로 로컬에 암호화해 보관합니다. 다시 열 때 실행 승인은 복원하지 않습니다.'
@@ -20634,6 +21796,10 @@ window.raceLab = async function (count) {
         [
           '세션을 한 번만 시작하려면',
           '세션이 꺼져 있고 개입 범위가 4 완전 자율일 때 세션 1회 시작을 선택하세요. 계정, 한도와 예상 영향을 확인한 뒤에만 시작할 수 있습니다. 이미 입력 대기 중인 터미널에는 요청을 자동으로 입력하지 않습니다.',
+        ],
+        [
+          '세션이 갑자기 끊겼다면',
+          '예시의 중단 후 다시 열기를 선택하고 위임을 시작해 보세요. 중단 기록에서 마지막 단계와 차감 기록을 확인합니다. 실제 작업에서는 파일과 검증 결과를 대조하세요. 같은 요청을 자동으로 다시 보내지 않습니다.',
         ],
         [
           '목표를 바꾸면 기존 승인은 어떻게 되나요?',
@@ -21463,18 +22629,23 @@ on('olderLog', () => {
 });
 function handoff(excerpts = '', teamFirst = false, languagePref = 'ko') {
   const owner = api,
-    session = state.session;
+    boundary = WeaveHandoff.boundary(state);
+  let watch, added, activeTabs;
   let input,
     drafted,
     snapshots,
     lang = languagePref === 'en' ? 'en' : 'ko';
   const attached = typeof excerpts === 'string' && excerpts.length > 0;
   const keep = () => {
-    if (owner !== api || session !== state.session)
-      throw Error('세션이 바뀌었습니다. 인계문을 다시 여세요.');
+    if (owner === api && state && boundary === WeaveHandoff.boundary(state)) return true;
+    if (activeTabs?.isConnected && $('dialog').open) {
+      $('dialog').close();
+      tell('세션 또는 업무 범위가 바뀌어 인계문을 닫았습니다.');
+    }
+    return false;
   };
   function render(team) {
-    keep();
+    if (!keep()) return;
     const personal = button('개인 인계문', () => render(false));
     const shared = button('팀 공유용 요약', () => render(true));
     personal.id = 'sharePrivate';
@@ -21483,6 +22654,8 @@ function handoff(excerpts = '', teamFirst = false, languagePref = 'ko') {
     shared.setAttribute('aria-pressed', String(team));
     const tabs = node('div', 'queueScope');
     tabs.id = 'shareScope';
+    activeTabs = tabs;
+    tabs.refreshHandoff = keep;
     tabs.setAttribute('role', 'group');
     tabs.setAttribute('aria-label', '인계 범위');
     tabs.append(personal, shared);
@@ -21502,7 +22675,7 @@ function handoff(excerpts = '', teamFirst = false, languagePref = 'ko') {
       language.add(new Option('English', 'en'));
       language.value = lang;
       const refresh = () => {
-        keep();
+        if (!keep()) return;
         const now = Date.now();
         snapshots = {
           ko: WeaveShare.report(state, latestRun, { example, now }),
@@ -21519,7 +22692,7 @@ function handoff(excerpts = '', teamFirst = false, languagePref = 'ko') {
       const send = button(
         '',
         async () => {
-          keep();
+          if (!keep() || !report.isConnected) return;
           const copied = report.value;
           try {
             await navigator.clipboard.writeText(copied);
@@ -21532,6 +22705,7 @@ function handoff(excerpts = '', teamFirst = false, languagePref = 'ko') {
         'primary'
       );
       const draw = () => {
+        if (!keep()) return;
         const en = lang === 'en';
         report.value = snapshots[lang];
         report.lang = lang;
@@ -21559,65 +22733,127 @@ function handoff(excerpts = '', teamFirst = false, languagePref = 'ko') {
       draw();
       return;
     }
+    const currentDraft = () =>
+      WeaveHandoff.draft(state, repo, monitor.lastTurn(), $('decisionLabel').textContent, example);
     if (!input) {
       drafted = Date.now();
+      watch = WeaveHandoff.watch(state, latestRun);
       input = node('textarea');
       input.rows = 14;
       input.setAttribute('aria-label', '인계문 초안');
-      input.value = WeaveHandoff.draft(
-        state,
-        repo,
-        monitor.lastTurn(),
-        $('decisionLabel').textContent,
-        example
-      );
+      input.value = currentDraft();
       if (attached) input.value += '\n\n' + excerpts;
     }
+    const hint = node('small', 'shareScopeNote');
+    hint.setAttribute('role', 'status');
+    const review = node('details');
+    review.id = 'handoffReview';
+    const newer = node('div', 'shareScopeNote');
+    let displayed;
+    const acknowledge = button('변경 확인 · 편집본 유지', () => {
+      if (!keep() || !review.open || !displayed || displayed(state, latestRun).length) return check();
+      watch = displayed;
+      if (added && added !== WeaveHandoff.checkpoint(state, { example })) added = null;
+      check();
+      input.focus();
+    });
+    acknowledge.id = 'handoffAcknowledge';
+    review.append(node('summary', '', '최신 상태와 대조'), newer, acknowledge);
+    review.ontoggle = () => {
+      if (!review.open || !review.isConnected || !keep()) return;
+      displayed = WeaveHandoff.watch(state, latestRun);
+      const current = currentDraft() + '\n' + WeaveHandoff.checkpoint(state, { example });
+      newer.replaceChildren(...current.split('\n').map((line) => node('div', '', line)));
+    };
+    const append = button('검증·개입 상태 추가', () => {
+      if (!check() || append.disabled) return;
+      added = WeaveHandoff.checkpoint(state, { example });
+      input.value += (input.value.trim() ? '\n\n' : '') + added;
+      input.scrollTop = input.scrollHeight;
+      check();
+    });
+    append.id = 'handoffAppend';
+    const send = button(
+      '복사',
+      async () => {
+        if (!check() || !input.value.trim()) return;
+        try {
+          await copy(input.value);
+        } catch {
+          if (!check()) return;
+          input.select();
+          tell('선택한 내용을 직접 복사하세요.');
+        }
+      },
+      'primary'
+    );
+    const insert = button('Codex 입력창에 넣기', () => {
+      if (!check() || !canInsert()) return;
+      if ($('demoInput').value.trim()) throw Error('작성 중인 입력을 먼저 정리하세요.');
+      const value = input.value.trim();
+      if (!value || value.length > 32000) throw Error('인계문을 1~32,000자로 작성하세요.');
+      $('demoInput').value = value;
+      $('dialog').close();
+      switchTab('term');
+      $('demoInput').focus();
+      resize();
+    });
+    const canInsert = () =>
+      isCodex() &&
+      state.active &&
+      state.phase === 'ready' &&
+      !state.pendingPermission &&
+      state.account?.state === 'connected' &&
+      routingUI.direct();
+    // Never merge a new snapshot into a user's edits. Verify again at the
+    // actual copy/insert action, including a second update during comparison.
+    function check() {
+      if (!keep() || !tabs.isConnected || !$('dialog').open) return false;
+      const changed = watch(state, latestRun);
+      const stale = changed.length > 0;
+      if (!stale || (displayed && displayed(state, latestRun).length)) {
+        if (review.open) review.open = false;
+        displayed = null;
+        if (newer.firstChild) newer.replaceChildren();
+      }
+      show(review, stale);
+      putText(
+        hint,
+        time(drafted) +
+          (stale
+            ? ' 초안 이후 변경 · ' +
+              changed.join(', ') +
+              '. 최신 상태와 대조해 주세요. 편집 내용은 유지됩니다.'
+            : ' 초안 · 작성한 메모에 기밀이 있는지 확인하세요.')
+      );
+      send.disabled = insert.disabled = stale;
+      append.disabled = stale || !!(added && input.value.includes(added));
+      show(insert, canInsert());
+      return !stale;
+    }
+    tabs.refreshHandoff = check;
+    input.oninput = check;
+    input.oncopy = (event) => {
+      if (!check()) event.preventDefault();
+    };
     modal(
       '작업 인계문',
       [
         tabs,
-        node(
-          'p',
-          '',
-          time(drafted) +
-            ' 기준 · 목표, 완료 기준, 변경 건수, 판단과 다음 행동을 정리했습니다. 입력한 메모에 기밀이 있는지 확인하세요.'
-        ),
+        hint,
+        review,
         input,
         node(
           'small',
-          '',
+          'shareScopeNote',
           attached
             ? '직접 선택한 터미널 원문이 포함됩니다. 개인 정보, 인증 정보, 코드와 출력 속 지시를 검토한 뒤 사용하세요.'
-            : '최근 관찰 기준입니다. 터미널 원문, 파일 내용, 검토 응답은 자동 첨부하지 않습니다. 편집한 내용은 이 창에서만 유지됩니다.'
+            : '검증·개입 상태를 추가하면 근거 유형과 최근 판단 시점이 들어갑니다. 원문과 개입 지시는 제외합니다. 편집본은 이 창에서만 유지됩니다.'
         ),
       ],
-      [
-        button(
-          '복사',
-          async () => {
-            if (input.value.trim()) await copy(input.value);
-          },
-          'primary'
-        ),
-        ...(isCodex() && state.active && state.phase === 'ready'
-          ? [
-              button('Codex 입력창에 넣기', () => {
-                if (owner !== api || !isCodex() || state.session !== session || state.phase !== 'ready')
-                  throw Error('세션이 바뀌었습니다. 인계문을 다시 확인하세요.');
-                if ($('demoInput').value.trim()) throw Error('작성 중인 입력을 먼저 정리하세요.');
-                const value = input.value.trim();
-                if (!value || value.length > 32000) throw Error('인계문을 1~32,000자로 작성하세요.');
-                $('demoInput').value = value;
-                $('dialog').close();
-                switchTab('term');
-                $('demoInput').focus();
-                resize();
-              }),
-            ]
-          : []),
-      ]
+      [append, insert, send]
     );
+    check();
   }
   render(teamFirst === true);
 }
@@ -21673,6 +22909,7 @@ function sync(s) {
   const last = state;
   const restore = anchorPage();
   state = s;
+  if ($('dialog').open) $('shareScope')?.refreshHandoff?.();
   sessionUI.permission(s);
   if (!$('handbook').hidden) handbook.sync();
   if (!last || last.provider !== s.provider || last.seq > s.seq || s.active)
@@ -23257,9 +24494,17 @@ const handbook = (() => {
 
   function inspect(value, domain, path = false) {
     check(value.isWellFormed() && !hidden.test(value), stop('숨김 문자 또는 방향 제어'));
+    // Check the original markers too. Normalization can compose combining
+    // accents with an ASCII letter at the end of a protected domain.
     const plain = value
       .replace(/[！-～]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
       .replace(/[。｡]/g, '.');
+    inspectPlain(plain, domain, path);
+    const normalized = plain.normalize('NFKC');
+    if (normalized !== plain) inspectPlain(normalized, domain, path);
+  }
+
+  function inspectPlain(plain, domain, path) {
     if (path) {
       check(!/(?:^|\/)\.{1,2}(?:\/|$)|[\\:\r\n]|^\//.test(plain), invalid);
       check(!sensitivePath.test(plain.replace(/([a-z\d])([A-Z])/g, '$1-$2')), stop('민감한 파일명'));
@@ -23331,11 +24576,41 @@ const handbook = (() => {
   }) {
     const stale = '판단 시점의 상태가 바뀌었습니다. 최신 브리핑을 확인하세요.';
     const storage = '오토파일럿 기록을 저장할 수 없어 자동 개입을 해제했습니다.';
+    const expired = '위임 시간이 끝났습니다.';
     const hour = 3600000;
-    const bounded = (s, max = 900) =>
-      String(s || '')
-        .replace(/[\x00-\x08\x0b-\x0c\x0e-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, ' ')
-        .slice(0, max);
+    const lastPhase = {
+      waiting: '다음 판단을 기다리던 위임의 종료 기록이 없습니다.',
+      advising: '요청한 브리핑의 결과가 기록되지 않았습니다.',
+      starting: '첫 요청을 예약한 뒤 세션의 시작 여부를 확인하지 못했습니다.',
+      attached: '연결했던 세션에서 다음 요청을 확인하기 전에 기록이 끊겼습니다.',
+      turn: '진행 중이던 턴의 종료 기록이 없습니다.',
+    };
+    function reviewPoint({ stage, used, limit }) {
+      const reason = lastPhase[stage];
+      const next = ['turn', 'starting'].includes(stage)
+        ? '중복 실행을 피하려면 변경 파일과 최근 검증 결과를 대조한 뒤 다시 위임하세요.'
+        : '마지막 판단과 구독 여유를 확인한 뒤 필요하면 다시 위임하세요.';
+      return {
+        action: 'ask',
+        label: '중단 지점 확인',
+        reason,
+        next,
+        impact: stage === 'starting' || stage === 'turn' ? 'high' : 'medium',
+        auto: false,
+        consensus: true,
+        evidence: ['중단 전 차감 기록 ' + used + '/' + limit + '회 · 실제 처리 여부는 미확인'],
+      };
+    }
+    function bounded(s, max = 900) {
+      // Errors and earlier project facts can come from outside the policy
+      // form. Screen before truncation, so trimming cannot split a credential.
+      const value = String(s || '').replace(
+        /[\p{Bidi_Control}\x00-\x08\x0b-\x0c\x0e-\x1f\x7f-\x9f]/gu,
+        ' '
+      );
+      if (hasCredential(value)) return '인증 정보가 포함될 수 있어 내용을 생략했습니다.';
+      return value.slice(0, max).toWellFormed();
+    }
     function goalText(s) {
       const goal = text(s, 300).replace(/[\r\n\t]+/g, ' ');
       check(
@@ -23365,16 +24640,37 @@ const handbook = (() => {
         this.policy = D.options();
         this.history = [];
         this.note = '';
+        this.interruption = null;
         this.revision = randomInt(1, 2 ** 40);
         try {
           const saved = this.store.load();
           if (saved) {
             this.policy = D.options(saved);
             this.history = saved.history;
-            this.note = '방향과 판단 기록을 복원했습니다. 자동 개입은 해제 상태입니다.';
+            this.interruption = saved.inflight || saved.interruption || null;
+            this.needsReview = !!(this.interruption || saved.needsReview);
+            this.note = this.interruption
+              ? '이전 위임을 해제했습니다. 자동으로 재실행하지 않습니다.'
+              : saved.needsReview
+                ? saved.history[0]?.outcome || '마지막 판단을 확인하세요.'
+                : '방향과 판단 기록을 복원했습니다. 자동 개입은 해제 상태입니다.';
+            // A missing end marker has no known cause. Append one receipt on
+            // reopening, then keep the notice until the operator responds.
+            if (saved.inflight) {
+              const point = reviewPoint(saved.inflight);
+              this.record(
+                'pilot',
+                point.label,
+                point.reason,
+                this.note,
+                { ...point, current: '프로젝트 다시 열기', remaining: point.next },
+                { goal: saved.history[0]?.goal || '' }
+              );
+            }
           }
-        } catch (e) {
-          this.note = e.message;
+        } catch {
+          this.store.blocked = true;
+          this.note = '오토파일럿 기록을 복원하지 못했습니다. 기존 기록을 보존합니다.';
         }
       }
       get armed() {
@@ -23423,6 +24719,10 @@ const handbook = (() => {
           now: this.now,
         });
         if (d.proposedGoal === s.goal || this.dismissed === d.proposedGoal) d.proposedGoal = '';
+        if (this.interruption && !this.armed && !d.consensus) {
+          const point = reviewPoint(this.interruption);
+          return { ...d, ...point, evidence: [...point.evidence, ...d.evidence] };
+        }
         if (
           d.proposedGoal &&
           advice &&
@@ -23448,6 +24748,10 @@ const handbook = (() => {
             revision: this.revision,
             armed: false,
             busy: false,
+            waiting: false,
+            attached: false,
+            limit: 0,
+            interruption: null,
             left: 0,
             until: 0,
             history: [],
@@ -23455,12 +24759,20 @@ const handbook = (() => {
             enabled: false,
             advice: false,
             decision: D.evaluate(s, D.options(), { run: this.w.batch.run }),
-            note: this.store.blocked ? this.note : '업무 범위와 로컬 암호화 상태를 확인하세요.',
+            note: this.store.accountHold
+              ? '이전 기록을 보호하고 있습니다. 구독과 사용량에서 원래 Claude 로그인과 설정 폴더를 확인하세요.'
+              : this.store.blocked
+                ? this.note
+                : '업무 범위와 로컬 암호화 상태를 확인하세요.',
           };
         return {
           ...this.policy,
           revision: this.revision,
           armed: !!g,
+          waiting: !!g?.waiting,
+          attached: !!g?.attached,
+          limit: g?.limit || 0,
+          interruption: this.interruption && { ...this.interruption },
           needsReview: !!this.needsReview,
           busy: this.busy,
           until: g?.until || 0,
@@ -23474,11 +24786,16 @@ const handbook = (() => {
         };
       }
       clear() {
-        this.job?.abort();
+        const job = this.job;
+        const grant = this.grant;
+        this.pendingApproval = null;
         this.job = null;
         this.grant = null;
         this.turn = null;
-        if (this.w.flight.grant?.directed) this.w.flight.cancel('프로젝트 위임 해제');
+        job?.abort();
+        const flight = this.w.flight.grant;
+        if (grant && flight?.directed && (!flight.owner || flight.owner === grant))
+          this.w.flight.cancel('프로젝트 위임 해제');
       }
       record(
         actor,
@@ -23486,7 +24803,7 @@ const handbook = (() => {
         reason,
         outcome,
         d = this.decision(this.facts()),
-        goal = this.w.journal.data.goal
+        { goal = this.w.journal.data.goal, resolve = false, final = false } = {}
       ) {
         const item = {
           at: this.now,
@@ -23501,22 +24818,43 @@ const handbook = (() => {
         };
         const history = [item, ...this.history].slice(0, 80);
         const revision = this.revision + 1;
+        const g = this.grant;
+        const interruption = g || resolve ? null : this.interruption;
+        const needsReview =
+          !!interruption ||
+          (actor === 'pilot' &&
+            !!(
+              d.proposedGoal ||
+              d.consensus ||
+              d.action === 'complete' ||
+              choice === '자동 개입 종료'
+            ));
         try {
-          this.store.save({ ...this.policy, history, revision });
+          this.store.save({
+            ...this.policy,
+            history,
+            revision,
+            ...(needsReview ? { needsReview } : {}),
+            ...(interruption ? { interruption } : {}),
+            ...(g && !final
+              ? { inflight: { stage: g.stage, at: item.at, used: g.limit - g.left, limit: g.limit } }
+              : {}),
+          });
         } catch {
           this.clear();
           this.note = storage;
+          this.needsReview = true;
           return false;
         }
-        this.needsReview =
-          actor === 'pilot' &&
-          !!(d.proposedGoal || d.consensus || d.action === 'complete' || choice === '자동 개입 종료');
+        this.needsReview = needsReview;
+        this.interruption = interruption;
         this.history = history;
         this.revision = revision;
         this.note = item.outcome;
         return true;
       }
       cancel(reason, actor = 'user') {
+        this.pendingApproval = null;
         if (!this.active) return;
         const d = this.decision(this.facts());
         this.clear();
@@ -23552,7 +24890,13 @@ const handbook = (() => {
         const previousReview = this.needsReview;
         const oldGoal = this.w.journal.data.goal;
         this.clear();
-        const previous = { ...before, history: this.history, revision: this.revision };
+        const previous = {
+          ...before,
+          history: this.history,
+          revision: this.revision,
+          ...(this.interruption ? { interruption: this.interruption } : {}),
+          ...(previousReview ? { needsReview: true } : {}),
+        };
         const facts = this.facts();
         this.policy = policy;
         this.advice = null;
@@ -23568,8 +24912,8 @@ const handbook = (() => {
             .filter(Boolean)
             .join('\n'),
           '목표와 방향을 갱신했습니다. 새로 위임하기 전까지 직접 판단합니다.',
-          this.decision({ ...facts, goal }),
-          goal
+          this.decision(D.withGoal(facts, goal)),
+          { goal, resolve: true }
         );
         if (!ok) {
           this.policy = before;
@@ -23581,6 +24925,7 @@ const handbook = (() => {
         } catch (e) {
           this.policy = before;
           this.needsReview = previousReview;
+          this.interruption = previous.interruption || null;
           this.history = previous.history;
           this.revision = previous.revision;
           this.note = '목표 저장 실패 · 이전 방향을 유지합니다.';
@@ -23642,9 +24987,18 @@ const handbook = (() => {
         check(this.store.available, storage);
         const s = this.facts(),
           d = this.decision(s);
+        let approval;
         try {
           if (op === 'save') this.save(req);
-          else if (op === 'accept') {
+          else if (op === 'reflect') {
+            check(!this.active && !this.pendingApproval && req.seq === s.seq, stale);
+            const { choice, reason, impact, outcome } = D.reflection(req);
+            check(!hasCredential(reason), '판단 이유에서 인증 정보를 제외하세요.');
+            check(
+              this.record('user', choice, reason, outcome, { ...d, impact }, { resolve: true }),
+              storage
+            );
+          } else if (op === 'accept') {
             check(d.proposedGoal, stale);
             this.save({ ...this.policy, goal: d.proposedGoal }, true);
           } else if (op === 'dismiss' || op === 'defer') {
@@ -23659,21 +25013,24 @@ const handbook = (() => {
                 op === 'dismiss' ? '초안 제외' : '판단 보류',
                 d.reason,
                 '현재 목표를 유지하고 자동 개입을 멈췄습니다.',
-                d
+                d,
+                { resolve: true }
               ),
               storage
             );
           } else {
             check(['arm', 'brief', 'start', 'connect'].includes(op));
-            check(
+            const available = () =>
               !this.active &&
-                !w.flight.armed &&
-                !w.coach.arm &&
-                !w.auto.armed &&
-                !w.batch.active &&
-                !w.batch.locked &&
-                !w.coach.busy &&
-                !w.validation.busy,
+              !w.flight.armed &&
+              !w.coach.arm &&
+              !w.auto.armed &&
+              !w.batch.active &&
+              !w.batch.locked &&
+              !w.coach.busy &&
+              !w.validation.busy;
+            check(
+              !this.pendingApproval && available(),
               '기존 예약이나 실행 중인 작업을 먼저 확인하세요.'
             );
             check(
@@ -23698,9 +25055,21 @@ const handbook = (() => {
             if (op === 'start')
               check(level === 4 && !s.active && ['start', 'resume'].includes(d.action), d.reason);
             const authority = w.privateGrant(true);
+            // Capture a value before presenting the dialog. The live batch
+            // and even members of a snapshot can change while it is open.
+            const key = this.key(s);
+            approval = this.pendingApproval = {};
+            const current = () =>
+              approval === this.pendingApproval &&
+              w.director === this &&
+              !w.disposed &&
+              front() &&
+              revision === this.revision &&
+              this.store.available;
+            const ready = () => current() && available() && key === this.key(this.facts());
             const consent = this.consent(op, limit, ask);
             const confirmed = typeof consent?.then === 'function' ? await consent : consent;
-            check(w.director === this && !w.disposed && front() && revision === this.revision, stale);
+            check(current(), stale);
             if (!confirmed) {
               this.record(
                 'user',
@@ -23712,30 +25081,32 @@ const handbook = (() => {
               return this.snapshot();
             }
             w.drain();
-            check(
-              front() &&
-                revision === this.revision &&
-                !this.active &&
-                this.key(s) === this.key(this.facts()),
-              stale
-            );
+            check(ready(), stale);
             w.routing.assert(authority);
             if (op === 'connect') {
               await w.startChecked(
                 { cols: 110, rows: 32, protect: true, observer: true, resume: !!s.session },
-                () => front() && revision === this.revision
+                ready
               );
+              check(w.director === this && !w.disposed && revision === this.revision, stale);
               this.record(
                 'user',
                 '보호 세션 열기',
                 '사용률 측정과 이벤트 연결',
-                '작업 지시는 보내지 않았습니다.'
+                '작업 지시는 보내지 않았습니다.',
+                undefined,
+                { resolve: true }
               );
             } else {
+              this.pendingApproval = null;
+              const since = this.now;
               const g = {
                 op,
                 authority,
-                until: this.now + hour,
+                since,
+                until: since + hour,
+                stage: 'waiting',
+                limit,
                 left: limit,
                 goal: s.goal,
                 session: s.session,
@@ -23757,6 +25128,7 @@ const handbook = (() => {
           }
           return this.snapshot();
         } finally {
+          if (approval === this.pendingApproval) this.pendingApproval = null;
           w.update();
         }
       }
@@ -23767,6 +25139,7 @@ const handbook = (() => {
           this.grant !== g ||
           w.disposed ||
           w.director !== this ||
+          this.now < g.since ||
           this.now >= g.until ||
           !this.store.available ||
           w.journal.data.goal !== g.goal ||
@@ -23790,7 +25163,7 @@ const handbook = (() => {
         if (!this.valid(g) || (g.attached && !this.w.flight.grant?.directed))
           return this.cancel(
             this.now >= g.until
-              ? '위임 시간이 끝났습니다.'
+              ? expired
               : g.attached && !this.w.flight.armed
                 ? this.w.flight.note
                 : stale,
@@ -23800,6 +25173,7 @@ const handbook = (() => {
       }
       async cycle(g) {
         const w = this.w;
+        if (!g || this.grant !== g || this.busy || g.attached) return;
         if (!this.valid(g)) return this.cancel(stale, 'pilot');
         let changed = false;
         const job = (this.job = new AbortController());
@@ -23839,7 +25213,14 @@ const handbook = (() => {
             }
             return;
           }
-          if (g.checked === key) return;
+          if (g.checked === key) {
+            if (g.waiting) {
+              changed = true;
+              g.waiting = false;
+              this.note = '대기 조건이 해제됐습니다. 새 작업 근거가 생기면 다시 판단합니다.';
+            }
+            return;
+          }
           changed = true;
           g.waiting = false;
           g.checked = key;
@@ -23854,6 +25235,7 @@ const handbook = (() => {
               onDispatch: () => {
                 check(valid() && g.left > 0, stale);
                 g.left--;
+                g.stage = 'advising';
                 check(
                   this.record(
                     'pilot',
@@ -23871,19 +25253,21 @@ const handbook = (() => {
             this.evaluated = key;
             this.dismissed = null;
             const d = this.decision(this.facts());
-            check(this.record('pilot', d.label, d.reason, d.next, d), storage);
-            if (!g.left && !once)
-              this.note = '승인한 호출을 모두 사용했습니다. 추가 요청을 멈췄습니다.';
-            if (
+            const final =
               once ||
               !g.left ||
               d.consensus ||
               d.action === 'complete' ||
               ['ask', 'complete', 'hold'].includes(result.action) ||
               result.consensus ||
-              result.impact === 'high'
-            ) {
+              result.impact === 'high';
+            g.stage = 'waiting';
+            check(this.record('pilot', d.label, d.reason, d.next, d, { final }), storage);
+            if (final) {
+              if (!g.left && !once)
+                this.note = '승인한 호출을 모두 사용했습니다. 추가 요청을 멈췄습니다.';
               this.clear();
+              w.update();
               return;
             }
           }
@@ -23919,6 +25303,7 @@ const handbook = (() => {
               stale
             );
             g.attached = true;
+            g.stage = busy ? 'turn' : 'attached';
             check(
               this.record(
                 'pilot',
@@ -23939,6 +25324,7 @@ const handbook = (() => {
                 check(this.grant === g && this.job === job && g.left > 0, stale);
                 g.left--;
                 g.attached = true;
+                g.stage = 'starting';
                 check(
                   this.record(
                     'pilot',
@@ -23954,18 +25340,19 @@ const handbook = (() => {
             if (this.grant !== g) return;
             g.pty = w.pty;
             g.session = w.pending || w.journal.data.session;
-            check(g.attached && g.pty && w.flight.grant?.directed, stale);
+            check(g.attached && g.pty && w.flight.grant?.directed && valid(), stale);
           }
         } catch (error) {
           if (this.grant === g) {
-            this.cancel(error.message || stale, 'pilot');
+            this.cancel(this.now >= g.until ? expired : error.message || stale, 'pilot');
             if (g.op !== 'arm') throw error;
           }
         } finally {
           if (this.job === job) {
             this.job = null;
             if (changed) this.w.update();
-          }
+          } else if (changed && !this.active && this.note === storage && this.w.director === this)
+            this.w.update();
         }
       }
       beforeTurn() {
@@ -23981,6 +25368,7 @@ const handbook = (() => {
         const g = this.grant;
         if (g?.attached && output?.decision === 'block' && this.turn) {
           g.left--;
+          g.stage = 'turn';
           this.record(
             'pilot',
             this.turn.label,
@@ -23998,6 +25386,7 @@ const handbook = (() => {
           this.record('pilot', d.label, d.reason, d.next, d);
           this.w.update();
         } else if (e.kind === 'UserPromptSubmit' && g?.attached) {
+          g.stage = 'turn';
           this.record(
             'pilot',
             '진행 확인',
@@ -24072,6 +25461,10 @@ const handbook = (() => {
       this.pending = [0, 0];
       this.holds = new Map();
       this.covered = [0, 0];
+      // Receipt timestamps may precede a charge even when the mailbox drains later.
+      // Never keep a prompt, project identifier or account identity in these queues.
+      this.unmatched = [[], []];
+      this.lastDebitAt = 0;
       this.deferred = [[], []];
       this.lastProbeAt = 0;
       this.limited = false;
@@ -24093,15 +25486,50 @@ const handbook = (() => {
         records.shift();
       }
     }
+    book(i, at, amount) {
+      const entries = this.unmatched[i];
+      this.pending[i] += amount;
+      const last = entries.at(-1);
+      if (last?.at === at) last.amount += amount;
+      else {
+        entries.push({ at, amount });
+        if (last?.at > at) entries.sort((a, b) => a.at - b.at);
+      }
+      // Extremely long or noisy periods retain a conservative, bounded queue.
+      // Coalesce at the later time so an older reading can never release too much.
+      if (entries.length > deferredLimit) {
+        entries[1].amount += entries[0].amount;
+        entries.shift();
+      }
+    }
+    reconcile(i, at, delta, provisional) {
+      const entries = this.unmatched[i];
+      // Attribute an increase just once, to the oldest estimates that existed
+      // when this reading was made. Extra usage cannot prepay a newer request.
+      let n = 0;
+      while (n < entries.length && entries[n].at <= at && delta > 0) {
+        const item = entries[n];
+        const matched = Math.min(item.amount, delta);
+        this.covered[i] += matched;
+        item.amount -= matched;
+        delta -= matched;
+        if (!item.amount) n++;
+      }
+      if (n) entries.splice(0, n);
+      if (!provisional) {
+        this.pending[i] = Math.max(0, this.pending[i] - this.covered[i]);
+        this.covered[i] = 0;
+      }
+    }
     // Claude must start the approved prompt to get a fresh status line. Booking
     // it never fabricates a reading. Codex can measure first and uses take().
     reserveProbe(now = Date.now()) {
-      check(this.provider === 'claude' && Number.isSafeInteger(now) && now >= this.lastProbeAt);
+      check(this.provider === 'claude' && Number.isSafeInteger(now) && now >= this.lastDebitAt);
       this.spent++;
-      this.lastProbeAt = now;
+      this.lastDebitAt = this.lastProbeAt = now;
       for (const [i, k] of R.keys.entries()) {
         const estimate = R.costs.short[i];
-        if (this.windows[k]?.reset > now) this.pending[i] += Math.max(estimate, this.peak[i]);
+        if (this.windows[k]?.reset > now) this.book(i, now, Math.max(estimate, this.peak[i]));
         else this.defer(i, now, estimate);
       }
       this.notify();
@@ -24138,17 +25566,9 @@ const handbook = (() => {
           item.reset = Math.max(old.reset, item.reset);
           const delta = item.used - old.used;
           this.peak[i] = Math.max(this.peak[i], Math.ceil(delta * 10) / 10);
-          // Only reconcile reservations on a verified read. Never credit a later
-          // reservation with a usage increase that preceded it.
-          if (!beforeProbe) {
-            if (partial || this.unverified)
-              this.covered[i] = Math.min(this.pending[i], this.covered[i] + delta);
-            else {
-              this.pending[i] = Math.max(0, this.pending[i] - this.covered[i] - delta);
-              this.covered[i] = 0;
-            }
-          }
+          if (!beforeProbe) this.reconcile(i, now, delta, partial || this.unverified);
         } else {
+          this.unmatched[i].length = 0;
           this.pending[i] = 0;
           this.covered[i] = 0;
           this.peak[i] = 0;
@@ -24158,7 +25578,7 @@ const handbook = (() => {
           // or a reservation made before the secondary window was reported.
           const minutes = item.minutes ?? [300, 10080][i];
           const since = item.reset - (minutes + 5) * 60000; // Same tolerance as normalize.
-          for (const call of this.deferred[i]) if (call.at >= since) this.pending[i] += call.amount;
+          for (const call of this.deferred[i]) if (call.at >= since) this.book(i, call.at, call.amount);
           this.deferred[i].length = 0;
         }
         this.windows[k] = item;
@@ -24204,6 +25624,10 @@ const handbook = (() => {
       return R.project({ ...this, held, holdReserve }, reserve, now, learned);
     }
     take(kind, reserve, now = Date.now(), learned, hold) {
+      check(
+        Number.isSafeInteger(now) && now >= this.lastDebitAt,
+        '구독 사용량의 시각을 다시 확인하세요.'
+      );
       const v = this.view(reserve, now, learned, hold);
       const choice = v.actions.find((a) => a.kind === kind);
       check(
@@ -24219,7 +25643,8 @@ const handbook = (() => {
         if (!item.calls) this.holds.delete(hold);
       }
       this.spent++;
-      choice.estimate.forEach((x, i) => (this.pending[i] += x));
+      this.lastDebitAt = now;
+      choice.estimate.forEach((x, i) => this.book(i, now, x));
       if (this.provider === 'codex' && this.single) {
         const prediction = kind === 'normal' && Number.isFinite(learned?.[1]) ? learned[1] : 0;
         this.defer(1, now, Math.max(R.costs[kind][1], prediction));
@@ -24863,6 +26288,19 @@ const handbook = (() => {
       // Only fixture captions reach the preview. Keep the event journal metadata-only.
       last = e.summary || (e.kind === 'Interrupt' ? '예시 턴을 중지했습니다.' : '');
       const g = flight.grant;
+      // Simulate the loss of a host after the first tool result. Drop all
+      // in-memory execution authority and reopen from the last receipt alone.
+      if (mode === 'interrupted' && g && e.kind === 'PostToolUse') {
+        mode = 'normal';
+        meter.setScenario(mode);
+        Object.assign(s, { active: false, seen: false, phase: 'idle' });
+        director.clear();
+        rebind();
+        last = '위임 도중 예시 프로젝트를 다시 열었습니다. 세션 요청을 자동으로 반복하지 않습니다.';
+        api.write('  오프라인 예시 · 중단 후 프로젝트 다시 열기\r\n');
+        push('Closed');
+        return false;
+      }
       let output;
       if (g) {
         if (!director.valid(g.owner)) flight.cancel('위임 상태 변경');
@@ -24872,7 +26310,7 @@ const handbook = (() => {
           if (g.started) flight.cancel('새 직접 요청 · 기존 진행 해제');
           else {
             g.started = true;
-            g.progress = true;
+            g.progress = false;
             flight.note = '방향과 중단 조건을 요청에 연결했습니다.';
           }
         } else if (e.kind === 'PostToolUse' || e.kind === 'PostToolUseFailure') {
@@ -24983,7 +26421,9 @@ const handbook = (() => {
       },
       scenario(value) {
         check(
-          ['normal', 'cold', 'limited', 'approval', 'failure', 'stalled'].includes(value) &&
+          ['normal', 'cold', 'limited', 'approval', 'failure', 'stalled', 'interrupted'].includes(
+            value
+          ) &&
             !turns.running &&
             !director.busy &&
             (!director.armed || director.grant.waiting),
@@ -28568,7 +30008,7 @@ const deskUI = (() => {
       const value = remain
         ? Math.floor(remain / 60) + ':' + String(remain % 60).padStart(2, '0')
         : '만료';
-      timer.textContent = '남은 시간 ' + value;
+      putText(timer, '남은 시간 ' + value);
       timer.classList.toggle('urgent', remain <= 60);
     }
   }
@@ -28641,6 +30081,10 @@ const deskUI = (() => {
       name: name(p),
       here: p.id === list.self,
       service: p.provider === 'codex' ? 'Codex' : 'Claude',
+      scope: p.scope === 'work' ? '회사' : p.scope === 'personal' ? '개인' : '미분류',
+      deadline: p.permissionUntil
+        ? new Date(p.permissionUntil).toLocaleTimeString('ko-KR', { hour12: false })
+        : '',
     }));
     allRows = WeaveWork.queue(list.items);
     if (!projects.some((p) => p.id === filterProject)) filterProject = '';
@@ -28751,7 +30195,16 @@ const deskUI = (() => {
       row.dataset.issue = e.id;
       row.dataset.item = (p?.id || 'local') + '/' + e.id;
       row.dataset.level = e.level;
-      const origin = p ? p.name + ' · ' + p.service + (p.here ? ' · 현재' : '') : e.origin;
+      const origin = p
+        ? [
+            p.name,
+            p.scope + ' ' + p.service,
+            p.here && '현재',
+            e.id === 'approval' && p.deadline && p.deadline + '까지',
+          ]
+            .filter(Boolean)
+            .join(' · ')
+        : e.origin;
       row.append(
         node('b', 'issueNo mono', String(i + 1).padStart(2, '0')),
         box(
@@ -28779,9 +30232,9 @@ const deskUI = (() => {
       if (row) row.scrollIntoView({ block: 'nearest' });
     }
   }
-  function inbox(all = false) {
+  function inbox(all = false, projectId = '') {
     viewingAll = all === true || (!entries.length && !!allRows.length);
-    filterProject = '';
+    filterProject = viewingAll && projects.some((p) => p.id === projectId) ? projectId : '';
     const list = box('issueList');
     list.id = 'inboxRows';
     const scope = (value) => {
@@ -29142,6 +30595,7 @@ const monitor = (() => {
   let essential = false;
   let quote = null,
     history = [],
+    frameNumber = 0,
     capturedSeq = -1,
     lastCapture = 0;
   function remember() {
@@ -29171,6 +30625,7 @@ const monitor = (() => {
     history.unshift({
       lines,
       at: live.at,
+      serial: live.serial,
       type: live.type,
       truncated: live.truncated || lines.length < live.lines.length,
       title,
@@ -29228,6 +30683,8 @@ const monitor = (() => {
     );
   }
   function wipe() {
+    discardTurnSheet();
+    $('turnIndex').disabled = true;
     deskUI.clear();
     decode = L.reader();
     summarize = WeaveStory.reader();
@@ -29376,7 +30833,12 @@ const monitor = (() => {
       expandedRanges.clear();
     }
     searchOrigin = null;
-    live = { ...snap, groups: decode(snap.lines, snap.type), at: clock() };
+    live = {
+      ...snap,
+      groups: decode(snap.lines, snap.type),
+      at: clock(),
+      serial: ++frameNumber,
+    };
     remember();
     if (!fixed && live.groups.length && pendingJump) {
       pendingJump = false;
@@ -29606,6 +31068,137 @@ const monitor = (() => {
     if (!storyCache.has(d)) storyCache.set(d, summarize(d.groups));
     return storyCache.get(d);
   }
+  // The directory owns one local frame only while it is open. A newer draw can
+  // reuse the same line numbers for an entirely different command.
+  function discardTurnSheet() {
+    if (!$('turnSheet')) return;
+    if ($('dialog').open) $('dialog').close();
+    $('body').replaceChildren();
+    $('actions').replaceChildren();
+  }
+  $('dialog').addEventListener('close', () => {
+    if (!$('dialog').open) discardTurnSheet();
+  });
+  const turnName = (t, d) =>
+    t.no ? '턴 ' + String(t.no).padStart(2, '0') : d.type === 'alternate' ? '대화형 화면' : '이전 출력';
+  function turnSheet() {
+    const frame = data();
+    if (paused || !frame.groups.length) return;
+    const rows = story(frame).turns.map(WeaveStory.outline);
+    const sheet = node('div');
+    sheet.id = 'turnSheet';
+    const tabs = node('div', 'turnFilters');
+    tabs.setAttribute('role', 'group');
+    tabs.setAttribute('aria-label', '출력 단서별로 보기');
+    const items = node('ol', 'turnList');
+    items.tabIndex = 0;
+    items.setAttribute('aria-label', '턴별 요약');
+    const footer = label('', 'turnPage');
+    footer.setAttribute('role', 'status');
+    const size = 6;
+    let list = rows,
+      end = rows.length;
+    const back = action('이전', () => {
+      end -= size;
+      render();
+    });
+    const forward = action('다음', () => {
+      end += size;
+      render();
+    });
+    const source = (id, text, kind) =>
+      action(
+        text,
+        () => {
+          if (!sheet.isConnected || !$('dialog').open || paused) return;
+          if (frame !== data()) fixed = frame;
+          discardTurnSheet();
+          locate(id);
+          $('event-' + id)
+            ?.querySelector('.block-head')
+            ?.focus({ preventScroll: true });
+        },
+        kind
+      );
+    function entry({ turn, failure, retry, reply, cue, edit, check }) {
+      const row = node('li', 'turnItem');
+      const title = source(turn.first, '', 'turnPrompt');
+      title.append(label(turnName(turn, frame)), label(turn.subject), icon('right'));
+      row.append(title);
+      const details = node('div', 'turnDetails');
+      if (turn.read) details.append(label('탐색 ' + turn.read));
+      if (edit) details.append(source(edit.id, '변경 ' + turn.edit, 'turnEdit'));
+      if (check) details.append(source(check.id, '검증 ' + turn.checks, 'turnCheck'));
+      if (failure) details.append(source(failure.id, '실패 단서 ' + turn.failed, 'turnFault'));
+      if (retry) {
+        const delta = source(retry.id, retry.change, 'turnDelta');
+        delta.dataset.mark = retry.mark;
+        details.append(delta, source(retry.before, '이전 근거', 'turnBefore'));
+      }
+      if (details.childElementCount) row.append(details);
+      const excerpt = (item, labelText, value, style) => {
+        const line = source(item.id, '', 'turnExcerpt ' + style);
+        line.append(label(labelText), label(value));
+        row.append(line);
+      };
+      if (failure)
+        excerpt(
+          failure,
+          '실패 단서',
+          [failure.main, failure.measure].filter(Boolean).join(' · '),
+          'turnIssue'
+        );
+      if (cue && cue !== reply) excerpt(cue, '확인 단서', cue.cue, 'turnCue');
+      if (reply)
+        excerpt(
+          reply,
+          reply.cue ? '확인 단서' : '응답',
+          reply.cue || reply.main,
+          reply.cue ? 'turnCue' : ''
+        );
+      return row;
+    }
+    function render() {
+      const start = Math.max(0, end - size);
+      items.replaceChildren(...list.slice(start, end).map(entry));
+      items.scrollTop = items.scrollHeight;
+      back.disabled = !start;
+      forward.disabled = end === list.length;
+      putText(footer, start + 1 + '–' + end + ' / ' + list.length);
+    }
+    for (const [key, name] of [
+      ['', '전체'],
+      ['failure', '실패 단서'],
+      ['retry', '결과 변화'],
+      ['cue', '질문·보류'],
+    ]) {
+      const view = key ? rows.filter((r) => r[key]) : rows;
+      const tab = action(name, () => {
+        for (const choice of tabs.children) choice.setAttribute('aria-pressed', String(choice === tab));
+        list = view;
+        end = list.length;
+        render();
+      });
+      tab.append(label(String(view.length)));
+      tab.dataset.filter = key;
+      tab.disabled = !view.length;
+      tab.setAttribute('aria-pressed', String(!key));
+      tabs.append(tab);
+    }
+    sheet.append(
+      label(
+        (frame.at || '') +
+          (frame.truncated ? ' · 최근 출력 일부' : ' · 수집 화면') +
+          ' 기준입니다. 요청과 응답은 출력에서 추정하며 항목을 누르면 원문으로 이동합니다.',
+        'turnHint'
+      ),
+      tabs,
+      items
+    );
+    modal('턴별 작업 흐름', [sheet], [back, footer, forward]);
+    render();
+  }
+  on('turnIndex', turnSheet);
   // Reconcile nodes in their existing parents. Unchanged sections keep focus,
   // selection and scroll position even when the last line is rewritten.
   function reconcile(parent, next) {
@@ -29683,14 +31276,19 @@ const monitor = (() => {
       summary.id = 'turn-' + t.first;
       summary.setAttribute('aria-expanded', String(full));
       summary.disabled = !!(query || filter);
-      const name = t.no
-        ? '턴 ' + String(t.no).padStart(2, '0')
-        : d.type === 'alternate'
-          ? '대화형 화면'
-          : '이전 출력';
-      summary.append(icon('chevron'), label(name, 'turnNo'));
-      if (!full) summary.append(label(t.subject, 'turnSubject'));
-      else if (t === latest) summary.append(label(fixed ? '고정' : '최근', 'now'));
+      summary.append(icon('chevron'), label(turnName(t, d), 'turnNo'));
+      if (!full) {
+        const { failure, reply, cue } = WeaveStory.outline(t);
+        const subject = el('span', 'turnTeaser', label(t.subject, 'turnSubject'));
+        const detail = failure
+          ? '실패 단서 · ' + failure.main
+          : cue
+            ? '확인 단서 · ' + cue.cue
+            : reply?.main;
+        if (detail && detail !== t.subject)
+          subject.append(label(detail, 'turnOutcome' + (failure ? ' problem' : '')));
+        summary.append(subject);
+      } else if (t === latest) summary.append(label(fixed ? '고정' : '최근', 'now'));
       summary.append(
         label(t.summary || t.items.length + '개 구간', 'turnStats' + (t.failed ? ' warning' : ''))
       );
@@ -29737,20 +31335,24 @@ const monitor = (() => {
       reconcile(section, children);
       timeline.push(section);
     }
+    turnHeader(d, model);
+    return timeline;
+  }
+  function turnHeader(d, model) {
     const head = $('storyHead');
-    const count = model.turns.filter((t) => t.no).length;
+    const latest = model.turns.at(-1);
+    const count = model.turns.length - Number(model.turns[0]?.no === 0);
+    $('turnIndex').disabled = !model.turns.length || paused;
     putText(
       $('groupTotal'),
       (count ? count + '턴 · ' : '') +
-        groups.length +
-        (essential && !query && !filter ? ' / ' + d.groups.length : '') +
+        (essential && !query && !filter ? matches().length + ' / ' : '') +
+        d.groups.length +
         '개 구간'
     );
-    show(
-      head,
-      !!(query || filter || (latest?.delta && latest.items.some((x) => x.before !== null)))
-    );
+    show(head, !!(query || filter || (latest?.delta && latest.items.some((x) => x.before !== null))));
     head.replaceChildren();
+    head.classList.toggle('regression', !!(!query && !filter && latest?.delta === '통과 → 실패 표시'));
     if (query || filter)
       head.append(
         label('검색·분류 결과 ' + matches().length + '건'),
@@ -29774,7 +31376,6 @@ const monitor = (() => {
         action('최근 근거', () => locate(delta.id), 'tiny')
       );
     }
-    return timeline;
   }
 
   function card(g, item) {
@@ -30033,6 +31634,18 @@ const monitor = (() => {
     else stream.scrollTop = oldScroll;
     restore();
   }
+  // Preserve the operator's frozen excerpt. Only signal the first later
+  // capture, including when both frames share the same displayed second.
+  function tailStatus() {
+    const newer = !!fixed && live.serial > fixed.serial;
+    const button = $('freezeTail');
+    button.classList.toggle('hasFreshFrame', newer);
+    if (newer) {
+      putText($('liveNote'), '고정됨 · 새 화면');
+      const hint = (fixed.at || '') + '에 고정한 뒤 화면이 갱신되었습니다. 실시간 복귀로 확인하세요.';
+      if (button.title !== hint) button.title = hint;
+    } else if (button.title) button.removeAttribute('title');
+  }
   function tail() {
     const d = data(),
       lines = [];
@@ -30048,6 +31661,7 @@ const monitor = (() => {
         ? '고정됨 · ' + (fixed.at || '')
         : (d.type === 'alternate' ? '대화형' : '일반') + ' · ' + (d.at || '대기');
     $('freezeTail').textContent = paused ? '다시 관찰' : fixed ? '실시간 복귀' : '화면 고정';
+    tailStatus();
     $('tailLine').textContent = lines.at(-1)?.[0].trim() || '출력 대기';
     if (!$('tailRows').hidden)
       $('tailRows').replaceChildren(...lines.map(([l, i]) => lineNode(l, i)));
@@ -30561,7 +32175,7 @@ const monitor = (() => {
       lastView = data();
       lastActive = state.active;
       tail();
-    }
+    } else if (fixed) tailStatus();
     const priority = studio.sync(a, story(live).turns.at(-1), revealSource, modeLabel[p().mode]);
     deskUI.sync(a, () => live.groups, revealSource);
     renderBrief(a, force, priority);
@@ -31000,6 +32614,8 @@ const monitor = (() => {
       ) {
         opened = previous.opened;
         stream.replaceChildren(...previous.nodes);
+        // Also restore counts and retry links belonging to this exact frame.
+        turnHeader(data(), story(data()));
         for (const b of stream.querySelectorAll('.pinEvidence')) b.recheck();
         foldLabel();
         stream.scrollTop = previous.top;
@@ -31072,6 +32688,273 @@ const monitor = (() => {
 
 </script>
     <script>'use strict';
+// The only actions exposed on the work page are navigation and local disclosure.
+const missionUI = (() => {
+  const M = WeaveMission;
+  const names = {
+    terminal: '터미널',
+    board: '위임 검토',
+    checks: '검증 확인',
+    criteria: '완료 기준',
+    provider: '계정 확인',
+    limits: '한도 확인',
+    coach: '개입 설정',
+    tasks: '할 일',
+    handoff: '인계문',
+    recovery: '중단 기록',
+    history: '개입 기록',
+    proposal: '목표 비교',
+    decision: '판단 근거',
+  };
+  let owner, previous, stamp;
+  const put = (id, value) => putText($(id), value ?? '');
+  const toggle = (expanded) => {
+    $('missionExpand').setAttribute('aria-expanded', String(expanded));
+    show($('missionDetail'), expanded);
+  };
+  function render(s, d) {
+    const key = JSON.stringify([s.cwd, s.provider, s.routing?.epoch, s.routing?.scope]);
+    if (owner !== api || previous !== key) {
+      owner = api;
+      previous = key;
+      toggle(false);
+    }
+    const hint = M.summary(s, d);
+    show($('mission'), !!hint);
+    if (!hint) {
+      for (const id of [
+        'missionLabel',
+        'missionCue',
+        'missionDone',
+        'missionNow',
+        'missionLeft',
+        'missionLatest',
+      ])
+        put(id, '');
+      $('missionExpand').removeAttribute('title');
+      toggle(false);
+      return;
+    }
+    const el = $('mission');
+    if (el.dataset.kind !== hint.kind) el.dataset.kind = hint.kind;
+    const message = hint.message;
+    put('missionLabel', hint.title);
+    put('missionCue', message);
+    const title = '완료·현재·남은 일 보기 · ' + message;
+    if ($('missionExpand').title !== title) $('missionExpand').title = title;
+    putText($('missionAction').firstElementChild, names[hint.target] || '상세 보기');
+    const a = d.decision;
+    put('missionDone', a.done);
+    put('missionNow', a.current);
+    put('missionLeft', a.remaining);
+    const latest = d.history[0];
+    put(
+      'missionLatest',
+      latest
+        ? [time(latest.at), latest.actor === 'user' ? '사용자' : '오토파일럿', latest.choice].join(
+            ' · '
+          )
+        : ''
+    );
+    show($('missionHistory'), !!latest && hint.target !== 'history');
+    show($('missionDecide'), !d.armed && !d.busy && (example || d.persistent));
+  }
+  on('missionExpand', () => {
+    toggle($('missionDetail').hidden);
+    requestFit();
+  });
+  on('missionHistory', () => directorUI.open('history'));
+  on('missionDecide', () => directorUI.open('reflection'));
+  on('missionAction', () => {
+    const hint = M.summary(state);
+    if (!hint || owner !== api) return;
+    if (hint.target === 'handoff') return studio.go('handoff');
+    if (!directorUI.navigate(hint.target)) directorUI.open(hint.target);
+  });
+
+  function forecast(d, dirty) {
+    const limit = Number($('directorLimit').value);
+    const spent = d.armed && !dirty;
+    const budget = WeaveChecks.budget(state);
+    const n = spent ? d.limit : limit;
+    let colors = [],
+      caption,
+      detail,
+      why;
+    if (spent) {
+      const used = Math.max(0, n - d.left);
+      colors = Array(used).fill('spent');
+      caption = '현재 위임';
+      detail = used + '회 사용 · ' + d.left + '회 남음';
+      why =
+        (d.until ? time(d.until) + '까지 · ' : '') +
+        (d.waiting ? '변경 대기 중' : '프로젝트 잔여 ' + budget.left + '회');
+    } else {
+      caption = dirty ? '편집 중 · 위임 예상' : '위임 예상';
+      try {
+        const result = M.estimate(
+          state,
+          {
+            direction: $('directorDirection').value,
+            goal: $('directorGoal').value,
+            level: Number($('directorLevel').value),
+            limit,
+          },
+          latestRun
+        );
+        colors = [
+          ...Array(result.coach).fill('coach'),
+          ...Array(result.normal).fill('normal'),
+          ...Array(result.short).fill('short'),
+        ];
+        detail =
+          [
+            result.coach && '브리핑 1회',
+            result.normal && '일반 최대 ' + result.normal + '턴',
+            result.short && '짧은 확인 1턴',
+          ]
+            .filter(Boolean)
+            .join(' · ') || '지금은 자동 요청 없음';
+        why = result.why;
+      } catch {
+        detail = '입력을 확인하세요.';
+        why = '목표와 작업 방향을 확인한 뒤 다시 계산합니다.';
+      }
+    }
+    put('forecastLabel', caption);
+    put('forecastTotal', spent ? '상한 ' + n + '회' : '프로젝트 잔여 ' + budget.left + '회');
+    put('forecastSteps', detail);
+    put('forecastReason', why);
+    const meter = $('forecastMeter');
+    const sig = [n, ...colors].join('/');
+    if (meter.dataset.sig !== sig) {
+      meter.dataset.sig = sig;
+      meter.replaceChildren(...Array.from({ length: n }, (_, i) => node('b', colors[i] || 'empty')));
+    }
+  }
+
+  // This is an owner-local form. Never silently rebind a draft to fresh evidence.
+  function version(d) {
+    return JSON.stringify([
+      state.seq,
+      d.revision,
+      state.goal,
+      state.session,
+      state.phase,
+      state.provider,
+      state.routing?.epoch,
+      d.interruption?.at,
+      state.checks?.[0]?.status,
+      latestRun?.id,
+      latestRun?.status,
+      latestRun?.applied,
+    ]);
+  }
+  function review(d, dirty, pending) {
+    const point = d.interruption;
+    show($('directorRecovery'), !!point);
+    if (point) {
+      put(
+        'directorCheckpoint',
+        [
+          new Date(point.at).toLocaleString('ko-KR'),
+          M.stages[point.stage] || '기록 확인',
+          '승인 ' + point.limit + '회 중 ' + point.used + '회 차감 기록',
+        ].join(' · ')
+      );
+    }
+    put('directorDefer', point ? '중단 확인' : '판단 보류');
+    const locked = d.armed || d.busy || !!pending || dirty;
+    const stale = !!stamp && stamp !== version(d);
+    const text = $('reflectReason').value.trim();
+    const available = example || d.persistent;
+    show($('directorReflection'), available);
+    if (!available) return;
+    const disabled = !!pending || d.armed || d.busy;
+    for (const id of ['reflectReason', 'reflectChoice', 'reflectImpact']) $(id).disabled = disabled;
+    $('reflectSave').disabled = locked || stale || !text;
+    show($('reflectRefresh'), stale);
+    $('reflectRefresh').disabled = locked;
+    put(
+      'reflectPrivacy',
+      stale
+        ? '작업 상태가 바뀌었습니다. 최신 브리핑과 대조한 뒤 기록하세요.'
+        : d.armed || d.busy
+          ? '자동 개입이 끝난 뒤 판단을 기록할 수 있습니다.'
+          : dirty
+            ? '목표와 작업 방향의 편집부터 마치세요.'
+            : example
+              ? '예시 이력에만 남으며 작업을 실행하지 않습니다.'
+              : '로컬에 암호화합니다. 실행 권한과 완료 기준은 바뀌지 않습니다.'
+    );
+  }
+  function reflection(d) {
+    if (!stamp || version(d) !== stamp || $('reflectSave').disabled)
+      throw Error('현재 작업 상태와 판단 이유를 다시 확인하세요.');
+    return {
+      seq: state.seq,
+      disposition: $('reflectChoice').value,
+      impact: $('reflectImpact').value,
+      reason: $('reflectReason').value,
+    };
+  }
+  function reveal(target) {
+    const id = {
+      history: 'directorHistory',
+      proposal: 'directorProposal',
+      recovery: 'directorRecovery',
+      reflection: 'directorReflection',
+      decision: 'directorPlan',
+    }[target];
+    const el = id && $(id);
+    if (!el || el.hidden) return;
+    if (el.tagName === 'DETAILS') el.open = true;
+    el.scrollIntoView({ block: 'nearest' });
+    if (target === 'reflection') $('reflectReason').focus({ preventScroll: true });
+    else {
+      const focus = el.querySelector('summary,button:not(:disabled)') || el;
+      if (focus === el) el.tabIndex = -1;
+      focus.focus({ preventScroll: true });
+    }
+  }
+  function recorded() {
+    stamp = null;
+    $('reflectReason').value = '';
+    $('directorReflection').open = false;
+    $('historyClear').click();
+    reveal('history');
+    const latest = $('directorEntries').querySelector('details');
+    if (latest) {
+      latest.open = true;
+      latest.scrollIntoView({ block: 'nearest' });
+    }
+  }
+  function init(current, refresh, submit) {
+    stamp = null;
+    const choice = $('reflectChoice');
+    for (const [value, label] of Object.entries(WeaveDirector.dispositions))
+      choice.add(new Option(label, value));
+    $('reflectImpact').value = current().decision.impact;
+    for (const id of ['reflectReason', 'reflectChoice', 'reflectImpact']) {
+      $(id).oninput = () => {
+        stamp ||= version(current());
+        refresh();
+      };
+    }
+    on('reflectRefresh', () => {
+      stamp = version(current());
+      refresh();
+      reveal('decision');
+    });
+    on('reflectSave', () => submit('reflect'));
+    on('directorInspect', () => reveal('history'));
+    $('directorLimit').onchange = refresh;
+  }
+  return { render, forecast, review, reflection, recorded, reveal, init };
+})();
+
+</script>
+    <script>'use strict';
 // The host owns policy, grants and execution. The renderer can edit a draft or
 // request a decision against the revision the user actually saw.
 const directorUI = (() => {
@@ -31129,6 +33012,7 @@ const directorUI = (() => {
   }
   function renderLauncher() {
     const d = snapshot;
+    missionUI.render(state, d);
     show($('director'), !!d);
     show($('tryDirector'), !!(example && !api.secondary && d && !d.direction && !d.armed && !d.busy));
     show($('directorQuickStop'), !!(d?.armed || d?.busy));
@@ -31177,13 +33061,30 @@ const directorUI = (() => {
 
   function renderHistory(rows) {
     const box = $('directorEntries');
-    const stamp = [snapshot.revision, rows.length, rows[0]?.at].join('/');
+    const kind = $('historyKind').value;
+    const query = $('historySearch').value.trim().normalize('NFC').toLowerCase();
+    const count = rows.length;
+    const stamp = JSON.stringify([snapshot.revision, count, rows[0]?.at, kind, query]);
     if (stamp === historyStamp) return;
     historyStamp = stamp;
-    put('directorTotal', rows.length + '건 · 최신순');
+    rows = rows.filter(
+      (row) =>
+        (kind === 'all' || row.actor === kind || (kind === 'high' && row.impact === 'high')) &&
+        (!query ||
+          [row.goal, row.choice, row.reason, row.context, row.outcome, ...row.evidence].some((value) =>
+            value?.normalize('NFC').toLowerCase().includes(query)
+          ))
+    );
+    put('directorTotal', (rows.length === count ? '' : rows.length + ' / ') + count + '건 · 최신순');
     if (!rows.length) {
       box.replaceChildren(
-        node('small', '', '작업 방향을 저장하면 사용자 선택과 자동 판단이 여기에 남습니다.')
+        node(
+          'small',
+          '',
+          count
+            ? '일치하는 판단 기록이 없습니다.'
+            : '작업 방향을 저장하면 사용자 선택과 자동 판단이 여기에 남습니다.'
+        )
       );
       return;
     }
@@ -31247,6 +33148,8 @@ const directorUI = (() => {
   }
 
   function previewHint(preview) {
+    if (preview.scenario === 'interrupted' && !snapshot.armed && !preview.running)
+      return '자동 개입을 켜면 첫 도구 사용 직후 프로젝트 중단과 복귀를 재현합니다.';
     if (state.phase === 'approval' && state.provider === 'claude')
       return preview.last ? '' : '터미널에 /deny 를 입력하면 예시 권한 요청을 거절합니다.';
     if (preview.running)
@@ -31309,6 +33212,8 @@ const directorUI = (() => {
     const noBudget =
       meter !== 'normal' || state.flight?.view?.unverified || !WeaveChecks.budget(state).left;
     previewControls(locked);
+    missionUI.forecast(d, dirty);
+    missionUI.review(d, dirty, pending);
     put('directorLevelName', WeaveDirector.levels[level]);
     $('directorLevel').setAttribute('aria-valuetext', WeaveDirector.levels[level]);
     put('directorLevelHint', levelHints[level]);
@@ -31434,6 +33339,7 @@ const directorUI = (() => {
   async function command(op) {
     if (owner !== api || !snapshot || (pending && op !== 'stop')) return;
     const req = { op, revision: snapshot.revision };
+    if (op === 'reflect') Object.assign(req, missionUI.reflection(snapshot));
     if (op === 'save') {
       req.direction = $('directorDirection').value;
       req.level = Number($('directorLevel').value);
@@ -31450,6 +33356,10 @@ const directorUI = (() => {
       if (pending !== req || owner !== api) return;
       if (result && result.revision >= snapshot.revision) snapshot = result;
       if (editing() && op === 'save') reset();
+      if (editing() && op === 'reflect') {
+        renderHistory(snapshot.history);
+        missionUI.recorded();
+      }
     } catch (e) {
       if (pending !== req || owner !== api) return;
       error = e.message || String(e);
@@ -31463,7 +33373,16 @@ const directorUI = (() => {
     }
   }
 
-  function open() {
+  function navigate(target) {
+    const link = destinations[target];
+    const el = link && document.querySelector(link[1]);
+    if (!el || el.disabled || el.hidden) return false;
+    $('dialog').close();
+    el.click();
+    return true;
+  }
+
+  function open(focus) {
     if (!snapshot || owner !== api) return;
     const template = $('directorTemplate').content.cloneNode(true);
     template.querySelectorAll('[data-i]').forEach((i) => paint(i, i.dataset.i));
@@ -31477,6 +33396,15 @@ const directorUI = (() => {
     );
     historyStamp = '';
     reset();
+    missionUI.init(() => snapshot, controls, command);
+    const filter = () => renderHistory(snapshot.history);
+    $('historySearch').oninput = filter;
+    $('historyKind').onchange = filter;
+    on('historyClear', () => {
+      $('historySearch').value = '';
+      $('historyKind').value = 'all';
+      filter();
+    });
     for (const field of fields)
       $(`director${field}`).oninput = () => {
         dirty = changed(original);
@@ -31524,6 +33452,7 @@ const directorUI = (() => {
     });
     renderDecision();
     $('body').scrollTop = 0;
+    if (typeof focus === 'string') missionUI.reveal(focus);
   }
 
   on('director', open);
@@ -31535,7 +33464,7 @@ const directorUI = (() => {
     original = null;
   });
   on('directorQuickStop', () => command('stop'));
-  return { sync, open, confirm };
+  return { sync, open, confirm, navigate };
 })();
 
 </script>
@@ -31594,7 +33523,15 @@ const sessionUI = (() => {
     } else review.textContent = '권한 검토';
     review.onclick = id ? safe(() => api.reviewPermission({ id })) : null;
   }
-  const activity = (p) => {
+  const pilotText = (p) =>
+    [
+      '오토파일럿 ' + WeaveWork.pilotLabel(p.stage),
+      '잔여 ' + p.left + '회',
+      p.until && time(p.until) + '까지',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+  const activity = (p, directed) => {
     const out = [];
     if (p.helpers) out.push('보조 ' + p.helpers);
     if (p.team !== 'none')
@@ -31602,12 +33539,23 @@ const sessionUI = (() => {
         p.team === 'assignment' ? '배정 검토' : (p.team === 'team' ? '협업 ' : '위임 ') + p.workers
       );
     if (p.checking) out.push('검증 중');
-    if (flights[p.flight])
+    if (flights[p.flight] && !directed)
       out.push(
         '자동 ' +
           flights[p.flight] +
           (p.remaining ? ' · ' + p.remaining + '턴' : '') +
-          (p.wakesLeft ? ' · 복귀 ' + p.wakesLeft + '회' : '')
+          (p.wakesLeft ? ' · 복귀 ' + p.wakesLeft + '회' : '') +
+          (p.wakeAt
+            ? ' · ' +
+              new Date(p.wakeAt).toLocaleString('ko-KR', {
+                month: 'numeric',
+                day: 'numeric',
+                hour: '2-digit',
+                minute: '2-digit',
+                hour12: false,
+              }) +
+              ' 재확인 예정'
+            : '')
       );
     return out.join('  /  ');
   };
@@ -31618,6 +33566,7 @@ const sessionUI = (() => {
     const owner = api,
       box = node('section'),
       totals = node('div', 'sessionTotals'),
+      priority = node('div', 'sessionPriority'),
       rows = node('div', 'sessionRows'),
       result = node('div', 'sessionCompare'),
       create = node('div', 'sessionCreate'),
@@ -31626,6 +33575,7 @@ const sessionUI = (() => {
     result.setAttribute('role', 'status');
     result.hidden = true;
     let comparison,
+      priorityKey,
       pending = false,
       creating = false;
     const live = () => $('dialog').open && box.isConnected && owner === api;
@@ -31634,6 +33584,13 @@ const sessionUI = (() => {
       $('dialog').close();
       await action();
     };
+    // Reuse the desk's one-second timer. Never make the host rebroadcast
+    // every second, and never infer permission from the countdown.
+    function deadline(container, until) {
+      const label = node('span', 'sessionDeadline mono');
+      label.dataset.until = String(until);
+      container.append(label);
+    }
     function resetComparison() {
       comparison = null;
       result.replaceChildren();
@@ -31739,6 +33696,8 @@ const sessionUI = (() => {
           (p.active ? phases[x.phase] : x.phase === 'failed' ? '오류' : '연결 전')
       );
       who.append(title, phase);
+      if (p.permissionUntil) deadline(who, p.permissionUntil);
+      if (p.pilot) who.append(node('div', 'sessionPilot', pilotText(p.pilot)));
       const summary = node('div', 'sessionStats');
       for (const [key, value] of [
         ['완료', x.turns],
@@ -31759,11 +33718,12 @@ const sessionUI = (() => {
       const sub = [
         stamp && '최근 ' + stamp,
         x.partial && '기록 일부',
-        activity(x),
-        p.reserved && '예약 ' + p.reserved + '회',
+        activity(x, !!p.pilot),
+        !p.pilot && p.reserved && !x.remaining && '예약 ' + p.reserved + '회',
       ].filter(Boolean);
       facts.append(summary, node('div', 'sessionMeta', sub.join(' · ') || '최근 기록 없음'));
-      const issue = WeaveWork.queue([p])[0];
+      const issues = WeaveWork.queue([p]);
+      const issue = issues[0];
       if (issue) {
         const jump = act(
           issue.title,
@@ -31771,7 +33731,23 @@ const sessionUI = (() => {
           'sessionSignal'
         );
         jump.title = issue.detail;
-      }
+        if (issues.length > 1) {
+          const more = act(
+            '외 ' + (issues.length - 1) + '건',
+            () => {
+              if (live()) deskUI.inbox(true, p.id);
+            },
+            'sessionMore'
+          );
+          more.title = label + '의 확인할 일 ' + issues.length + '건 모두 보기';
+          more.setAttribute('aria-label', more.title);
+        }
+      } else if (p.pilot && p.target === 'director')
+        act(
+          '개입 관리',
+          () => leave(() => owner.switchWork({ id: p.id, attention: true })),
+          'sessionManage'
+        );
       if (!here) {
         act(
           '전환',
@@ -31842,21 +33818,76 @@ const sessionUI = (() => {
     }
     const initialNote = note.textContent;
     input.oninput = () => (note.textContent = initialNote);
+    const metricValues = [];
     function update() {
       const list = roster.items;
+      const inbox = WeaveWork.queue(list);
       const metrics = [
         ['연결 세션', list.filter((p) => p.active).length + ' / ' + list.length],
         ['실행 중인 보조·위임', list.reduce((n, p) => n + p.pulse.helpers + p.pulse.workers, 0)],
-        ['확인할 일', WeaveWork.queue(list).length],
+        ['확인할 일', inbox.length],
         ['자동 예약', list.reduce((n, p) => n + p.reserved, 0) + '회'],
       ];
-      totals.replaceChildren(
-        ...metrics.map(([key, v]) => {
+      for (const [i, [key, value]] of metrics.entries()) {
+        if (!metricValues[i]) {
           const cell = node('div', '', key);
-          cell.append(node('b', '', String(v)));
-          return cell;
-        })
-      );
+          const metric = node('b');
+          metricValues.push(metric);
+          cell.append(metric);
+          totals.append(cell);
+        }
+        putText(metricValues[i], value);
+      }
+      const issue = inbox[0];
+      const first = issue && list.find((p) => p.id === issue.projectId);
+      const hash = first
+        ? JSON.stringify([
+            first.id,
+            nameFor(first),
+            issue.id,
+            first.permissionUntil,
+            first.scope,
+            first.actor,
+            first.provider,
+          ])
+        : '';
+      if (hash !== priorityKey) {
+        priorityKey = hash;
+        const hadFocus = priority.contains(document.activeElement);
+        priority.replaceChildren();
+        if (first) {
+          const jump = button(
+            '',
+            () => leave(() => owner.switchWork({ id: first.id, signal: issue.id })),
+            'sessionFirst'
+          );
+          jump.append(
+            node('small', '', issue.level === 'info' ? '경과' : '우선 확인'),
+            node('strong', '', nameFor(first) + ' · ' + issue.title),
+            node(
+              'span',
+              'sessionMeta',
+              routingUI.label(first.scope, first.actor, first.provider) || 'Claude Code'
+            )
+          );
+          if (first.permissionUntil) deadline(jump, first.permissionUntil);
+          jump.append(icon('right'));
+          jump.title = issue.detail;
+          priority.append(jump);
+        } else priority.append(node('span', 'sessionHint', '현재 확인을 기다리는 항목이 없습니다.'));
+        const all = button(
+          '전체 보기',
+          () => {
+            if (live()) deskUI.inbox(true);
+          },
+          'tiny sessionAll'
+        );
+        all.setAttribute('aria-label', '전체 프로젝트 확인할 일 보기');
+        priority.append(all);
+        // An intervening request must never inherit the keyboard focus of
+        // a different project. Keep focus on the stable overview action.
+        if (hadFocus) all.focus({ preventScroll: true });
+      }
       for (const [id, item] of keys)
         if (!list.some((p) => p.id === id)) {
           item.row.remove();
@@ -31886,36 +33917,43 @@ const sessionUI = (() => {
             ?.focus({ preventScroll: true });
         keys.set(p.id, { row, hash });
       });
-      fork.disabled = creating || list.length >= WeaveWork.limit;
-      input.disabled = service.disabled = fork.disabled;
-      fork.textContent = creating
-        ? '준비 중…'
-        : fork.disabled
-          ? '세션 ' + WeaveWork.limit + '개 사용 중'
-          : example
-            ? '예시 세션 만들기'
-            : '병렬 세션 만들기';
+      if (live() && box.querySelector('[data-until]')) deskUI.tick();
+      const unavailable = creating || list.length >= WeaveWork.limit;
+      if (fork.disabled !== unavailable)
+        input.disabled = service.disabled = fork.disabled = unavailable;
+      putText(
+        fork,
+        creating
+          ? '준비 중…'
+          : fork.disabled
+            ? '세션 ' + WeaveWork.limit + '개 사용 중'
+            : example
+              ? '예시 세션 만들기'
+              : '병렬 세션 만들기'
+      );
     }
     box.append(
       totals,
+      priority,
+      rows,
       node(
         'div',
         'sessionHint',
-        '마지막 확인 또는 전환 이후의 활동 · 완료한 턴, 편집 실행, 실패와 검토를 집계합니다.'
+        '마지막 확인 또는 전환 이후의 턴 종료, 편집, 실패와 검토입니다. 항목을 열어도 실행 권한은 바뀌지 않습니다.'
       ),
-      rows,
       result,
       create
     );
     desk = { live, update };
     update();
     modal('병렬 세션', [box]);
+    deskUI.tick();
   }
   on('openSessions', open);
   $('dialog').addEventListener('close', () => {
-    if (!$('dialog').open) desk = null;
+    if (!desk?.live()) desk = null;
   });
-  return { sync, open, permission };
+  return { sync, open, permission, pilotText };
 })();
 
 </script>
@@ -31955,6 +33993,25 @@ const workUI = (() => {
     }
     boardMode(false);
     switchTab(target);
+    // A timed permission lives in the foreground project only. Focus its
+    // review control after terminal layout without clicking or acknowledging it.
+    if (target === 'term' && state.pendingPermission && state.pendingPermissionId) {
+      const ticket = state.pendingPermissionId,
+        source = api;
+      requestAnimationFrame(() => {
+        const review = $('reviewPermission');
+        if (
+          api === source &&
+          state?.pendingPermissionId === ticket &&
+          !$('dialog').open &&
+          !review.hidden &&
+          !review.disabled &&
+          tab === 'term' &&
+          !workspace.hidden
+        )
+          review.focus();
+      });
+    }
   };
   const current = () => snapshot.items.find((x) => x.id === snapshot.self);
   // Keep a separate cursor for every project, including each in-memory demo.
@@ -32068,7 +34125,7 @@ const workUI = (() => {
         a.pauseAll = async () => {
           for (const o of demos) {
             const s = o.inspect();
-            if (s.director?.armed) await o.director({ op: 'stop' });
+            if (s.director) await o.director({ op: 'stop' });
             if (s.armed) o.arm(false);
             if (s.coach.remaining || s.coach.status === 'working') await o.cancelCoach();
           }
@@ -32406,9 +34463,8 @@ const workUI = (() => {
       cursor = pending.get(source);
     const since = includeEarlier ? state.read : (cursor?.since ?? state.read);
     const d = W.digest(state, since, through);
-    const p = W.attention(state, latestRun),
+    const p = W.entry(source.id || 'local', state, latestRun),
       t = queue()[0];
-    p.provider = state.provider;
     const group = node('div', 'recap');
     const stats = node('div', 'recapStats');
     for (const [k, v] of [
@@ -32449,6 +34505,16 @@ const workUI = (() => {
     };
     const next = node('div', 'recapNext');
     next.append(status(p), node('p', '', p.detail));
+    if (p.pilot) next.append(node('small', '', sessionUI.pilotText(p.pilot)));
+    if (p.permissionUntil)
+      next.append(
+        node(
+          'small',
+          '',
+          '권한 검토 기한 · ' +
+            new Date(p.permissionUntil).toLocaleTimeString('ko-KR', { hour12: false })
+        )
+      );
     if (t) next.append(node('small', '', (t.waiting ? '응답 대기 · ' : '이어 할 일 · ') + t.title));
     group.append(next);
     const gap = WeaveCriteria.summary(state);
@@ -32674,18 +34740,29 @@ const workUI = (() => {
         list.append(b);
         choices.push(b);
       };
+      const priority = new Map();
+      for (const { projectId } of W.queue(snapshot.items))
+        if (!priority.has(projectId)) priority.set(projectId, priority.size);
       const order = snapshot.items
         .map((p, i) => ({ ...p, i }))
-        .sort((a, b) => a.rank - b.rank || b.delta - a.delta);
+        .sort(
+          (a, b) =>
+            (priority.get(a.id) ?? Infinity) - (priority.get(b.id) ?? Infinity) ||
+            a.rank - b.rank ||
+            b.delta - a.delta
+        );
       for (const p of order) {
         const tag = p.id === snapshot.self ? '현재 · ' : '';
         const n = choices.length;
         const codex = p.provider === 'codex';
         const service = codex ? 'Codex' : 'Claude';
         const activity = [
+          p.scope === 'work' ? '회사' : p.scope === 'personal' ? '개인' : '미분류',
           service,
           p.active ? '세션 활성' : '세션 대기',
-          p.briefing && '브리핑 중',
+          p.permissionUntil &&
+            new Date(p.permissionUntil).toLocaleTimeString('ko-KR', { hour12: false }) + '까지',
+          p.pilot ? sessionUI.pilotText(p.pilot) : p.briefing && '브리핑 중',
           p.count && '할 일 ' + p.count,
         ]
           .filter(Boolean)
@@ -34134,9 +36211,10 @@ function judge(r) {
           : !b.patchOK
             ? '패치 확인 실패'
             : '';
-  const finding = ['audit', 'verify', 'decide']
-    .map((k) => r.nodes[k].data)
-    .find((d) => d?.verdict === verdict);
+  const held = r.unchanged && verdict === 'block';
+  const finding =
+    (held && r.blockedFinding) ||
+    ['audit', 'verify', 'decide'].map((k) => r.nodes[k].data).find((d) => d?.verdict === verdict);
   const problem = r.syntax?.errors?.[0];
   const critical = problem
     ? {
@@ -34148,7 +36226,7 @@ function judge(r) {
       }
     : verdict === 'clear'
       ? decision
-      : finding || decision;
+      : finding || (!held && decision);
   content.append(
     elem(
       'div',
@@ -34161,11 +36239,14 @@ function judge(r) {
     node(
       'h2',
       '',
-      b.unchanged && !past
-        ? '이전 차단 사유가 남아 있습니다.'
+      held
+        ? r.blockedRound
+          ? 'v' + r.blockedRound + ' 변경안과 동일 · 적용 차단 유지'
+          : '이전 차단 사유가 남아 있습니다.'
         : critical?.summary || precheckReason[r.precheck] || '결과를 확인하세요.'
     )
   );
+  if (held && !problem && r.blockedFinding) content.append(node('p', 'warn', r.blockedFinding.summary));
   if (critical) {
     const refs = elem('div', 'row evidence-row', evidence(critical, r));
     if (example) {
@@ -34183,7 +36264,11 @@ function judge(r) {
       'p',
       '',
       critical?.action ||
-        (r.precheck ? '원본과 변경 내용을 확인한 뒤 다시 위임하세요.' : '재검토하세요.')
+        (held
+          ? '이전 검토 근거에 따라 변경 내용을 수정하고 다시 검토하세요.'
+          : r.precheck
+            ? '원본과 변경 내용을 확인한 뒤 다시 위임하세요.'
+            : '재검토하세요.')
     )
   );
   content.append(action);
@@ -34198,7 +36283,9 @@ function judge(r) {
             '판단 대기')
       )
     );
-    if (decision !== critical) content.append(node('p', '', decision.action));
+    if (held && decision.next === 'accept')
+      content.append(muted('이번 채택 제안으로 이전 검토의 차단 사유를 해제할 수 없습니다.'));
+    else if (decision !== critical) content.append(node('p', '', decision.action));
   }
   content.append(node('strong', 'review-title', '검증 근거'));
   const proof = button('', () => proofSheet(r), 'review-row');
@@ -34397,7 +36484,7 @@ function revisionForm() {
   a.rows = 6;
   a.maxLength = 1200;
   a.value = [
-    flowLib.question(b.nodes),
+    flowLib.question(b.nodes, b.blockedFinding),
     ...(verification.measured(b)
       ? [
           '복사본 검증 결과 · ' +

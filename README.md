@@ -1,10 +1,16 @@
-# Weave · 0.23.1 offline preview
+# Weave · 0.24.0 offline preview
 
-[한국어 안내](https://github.com/d-j-lee/weave/blob/38437b90751cc92e62f729126ac3bbc98d160183/README.ko.md) · [Desktop app and source](https://github.com/d-j-lee/weave/tree/38437b90751cc92e62f729126ac3bbc98d160183) · [Download this demo](https://github.com/d-j-lee/weave/archive/refs/heads/preview.zip)
+[한국어 안내](https://github.com/d-j-lee/weave/blob/b07a9f77f341303008171f2e5a30e85e11d87afd/README.ko.md) · [Desktop app and source](https://github.com/d-j-lee/weave/tree/b07a9f77f341303008171f2e5a30e85e11d87afd) · [Download this demo](https://github.com/d-j-lee/weave/archive/refs/heads/preview.zip)
 
 Extract the ZIP and open **Weave-Preview.html** in a desktop browser. Choose **예시 · Tour → English** for a guided walkthrough. The controls remain in Korean. In a narrow window, use **Ctrl+Shift+P** and search for **Tour**.
 
 Trace a failed payment test, find a permission request in another project with **Alt+7**, review a blocked patch and prepare a team update in two languages. This example runs offline with simulated projects. It does not connect to an agent, read your working tree or launch a shell.
+
+## Return after an interrupted turn
+
+Choose **▶ 체험 → 예시 상황 → 중단 후 다시 열기 → 자동 개입 켜기 → 위임 시작**. The simulator reopens after the first tool use. The assessment and first turn cost two calls in the example. Read the last recorded stage and remaining work. An interrupted run never retries itself. Open **내 판단 남기기** to record a reason and impact. Search it under **선택과 개입 기록**. Reloading the HTML resets the example.
+
+On the payment project, expand the prompt under the goal to see done, current and remaining work. Select **작업 흐름** to jump from a per-turn summary to the original output. Try **Alt+8** to see where another session needs a decision.
 
 ## Try the project autopilot
 
@@ -32,6 +38,10 @@ Open **세션 오토파일럿** and select the last scenario under **오프라�
 
 ## 한국어로 체험하기
 
+**▶ 체험 → 예시 상황 → 중단 후 다시 열기 → 자동 개입 켜기 → 위임 시작**을 눌러 보세요. 첫 도구 사용 직후 예시 프로젝트가 다시 열립니다. 브리핑과 첫 요청 2회 차감 기록을 확인하세요. 이전 실행 권한은 사라지고 같은 요청을 자동으로 다시 보내지 않습니다. **내 판단 남기기**에서 이유와 영향을 기록하고 **선택과 개입 기록**에서 검색할 수 있습니다. 실제 파일과 계정은 사용하지 않습니다.
+
+결제 예시의 목표 아래 한 줄을 펼치면 완료·현재·남은 일이 보입니다. **작업 흐름**을 눌러 턴별 요약과 원문을 연결해 보세요. **Alt+8**에서 다른 프로젝트에 남은 결정을 확인할 수 있습니다.
+
 압축을 풀고 데스크톱 브라우저에서 **Weave-Preview.html**을 여세요. **예시 · Tour**에서 결제 테스트 실패의 원인, 다른 프로젝트의 권한 요청, 변경 적용을 막은 검토 의견, 팀 공유용 요약을 차례로 살펴볼 수 있습니다.
 
 첫 화면 목표 아래 **오토파일럿** 옆 **▶ 체험**을 누르세요. 안내서의 링크를 확인하는 별도 프로젝트가 열립니다. 처음에는 입력도 승인도 필요 없습니다.
@@ -56,4 +66,4 @@ Compare the result with SHA256SUMS.txt in this folder. 아래 명령의 결과�
 Get-FileHash -Algorithm SHA256 .\Weave-Preview.html
 ```
 
-This branch contains a snapshot of the preview for [source commit 38437b90](https://github.com/d-j-lee/weave/commit/38437b90751cc92e62f729126ac3bbc98d160183). The HTML includes the license notices for xterm.js and its fit addon.
+This branch contains a snapshot of the preview for [source commit b07a9f77](https://github.com/d-j-lee/weave/commit/b07a9f77f341303008171f2e5a30e85e11d87afd). The HTML includes the license notices for xterm.js and its fit addon.

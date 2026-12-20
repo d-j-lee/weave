@@ -136,9 +136,13 @@ test('resident workflow from cold project through real hook dispatch, bounded fo
   assert.equal(x.calls, 1);
   assert.equal(x.launches, 1, w.director.note);
   assert.equal(w.director.snapshot().left, 1);
+  assert.deepEqual(w.director.history[0].trace.grant, { used: 2, limit: 3 });
+  assert.equal(w.director.history[0].trace.action, 'start');
+  assert.equal(w.director.history[0].trace.phase, 'idle');
+  assert.equal(w.director.history[0].trace.revision, w.director.revision);
   assert.equal(w.entry('one', 0).reserved, 1);
   assert.equal(w.journal.data.policy.charges.length, 2);
-  assert.doesNotMatch(JSON.stringify(w.entry('one', 0)), /인덱스|검색 응답|모델 의견/);
+  assert.doesNotMatch(JSON.stringify(w.entry('one', 0)), /인덱스|검색 응답|모델 의견|"trace"/);
   post('SessionStart');
   const prompt = JSON.parse(await hook(w, 'UserPromptSubmit', { prompt: w.pty.args.at(-1) }));
   assert.ok(prompt.hookSpecificOutput.additionalContext.includes(direction));
@@ -148,6 +152,13 @@ test('resident workflow from cold project through real hook dispatch, bounded fo
   assert.match(result, /"block"/, JSON.stringify(w.director.snapshot()));
   assert.equal(w.director.snapshot().left, 0);
   assert.equal(w.journal.data.policy.charges.length, 3);
+  assert.deepEqual(w.director.history[0].trace.grant, { used: 3, limit: 3 });
+  assert.equal(w.director.history[0].trace.action, 'continue');
+  assert.equal(w.director.history[0].trace.phase, 'ready');
+  assert.match(w.director.history[0].context, /입력 대기/);
+  assert.equal(w.phase, 'busy');
+  assert.equal(w.director.history[0].trace.revision, w.director.revision);
+  assert.deepEqual(w.director.store.load().history, w.director.history);
   await hook(w, 'Stop', { stop_hook_active: true });
   assert.equal(w.director.active, false);
   assert.ok(w.pty);
@@ -390,4 +401,239 @@ test('same-profile account change hides prior directions before and after rebind
     assert.equal(w.snapshot().director.armed, false);
     assert.equal(x.calls + x.launches, 0);
   }
+});
+
+test('receipts match goal invalidation, including recovery from a failed edit after restart', async (t) => {
+  const { w, save } = await setup(t);
+  await save();
+  const c = { id: 'proof', seq: 0, status: 'verified' };
+  w.journal.setCriteria([{ ...c, at: 1, title: '결과 확인', note: '직접 확인' }]);
+  const before = await save();
+  const after = await save({ goal: '다른 목표', level: 2 });
+  assert.deepEqual(before.history[0].trace.criteria, [c]);
+  const saved = w.director.store.load();
+  const trace = saved.history[0].trace;
+  assert.deepEqual(trace.criteria, [{ ...c, status: 'stale' }]);
+  assert.equal(trace.level, 2);
+  assert.equal(trace.revision, after.revision);
+  assert.equal(trace.action, after.decision.action);
+  assert.equal(trace.target, 'criteria');
+  assert.ok(!Object.hasOwn(w.snapshot().director.decision, 'trace'));
+  assert.ok(!Object.hasOwn(w.snapshot(false), 'director'));
+
+  w.director = new Director(w);
+  const live = w.director.revision;
+  w.setGoal = () => {
+    throw Error('journal');
+  };
+  await assert.rejects(save(), /journal/);
+  assert.equal(w.director.revision, live);
+  assert.deepEqual(w.director.store.load(), saved);
+  assert.equal(w.director.store.available, true);
+});
+
+test('declining consent observes changes while the dialog was open without dispatching', async (t) => {
+  const x = await setup(t);
+  x.sample();
+  await x.save();
+  await x.cmd('connect');
+  x.post('SessionStart');
+  const denied = await x.cmd('arm', { limit: 3 }, async () => {
+    x.w.phase = 'approval';
+    return false;
+  });
+  const row = denied.history[0];
+  assert.equal(row.trace.revision, denied.revision);
+  assert.equal(row.trace.phase, 'approval');
+  assert.equal(row.trace.permission, true);
+  assert.equal(row.trace.target, 'terminal');
+  assert.equal(row.trace.action, 'ask');
+  assert.equal(row.trace.grant, null);
+  assert.match(row.context, /권한 확인 대기/);
+  assert.equal(x.launches, 1);
+  assert.equal(x.calls, 0);
+});
+
+test('a reading that expires during consent cannot support a fresh start receipt', async (t) => {
+  const x = await setup(t);
+  await x.save();
+  x.sample();
+  const armed = await x.cmd('arm', { limit: 2 }, async () => {
+    x.elapsed = 601000;
+    return true;
+  });
+  const [waiting, approved] = armed.history;
+  assert.equal(approved.choice, '위임 시작');
+  assert.equal(approved.trace.quota, 'unknown');
+  assert.equal(approved.trace.action, 'hold');
+  assert.equal(approved.trace.target, 'limits');
+  assert.deepEqual(approved.evidence, waiting.evidence);
+  assert.deepEqual(approved.trace.grant, { used: 0, limit: 2 });
+  assert.equal(x.launches + x.calls, 0);
+});
+
+test('a first turn records the qualifying reading and confirmed debit even if it exhausts room', async (t) => {
+  const x = await setup(t);
+  await x.save();
+  const point = { used_percentage: 76, resets_at: Math.floor(Date.now() / 1000) + 1200 };
+  const { flight } = x.w;
+  flight.meter.sample({ five_hour: point, seven_day: point }, flight.clock());
+  assert.equal(flight.view().level, 'normal');
+  const { history } = await x.cmd('start');
+  assert.equal(x.launches, 1);
+  assert.equal(flight.view().level, 'wait');
+  assert.equal(history[0].trace.action, 'start');
+  assert.equal(history[0].trace.quota, 'normal');
+  assert.deepEqual(history[0].trace.grant, { used: 1, limit: 1 });
+});
+
+test('an attached candidate observes a busy session and a restart never fabricates new observations', async (t) => {
+  const { w, cmd, save, sample, post } = await setup(t);
+  await save();
+  await cmd('connect');
+  post('SessionStart');
+  post('UserPromptSubmit');
+  sample();
+  const armed = await cmd('arm', { limit: 2 });
+  const { choice, reason, context, outcome, trace } = armed.history[0];
+  assert.equal(choice, '세션 연결');
+  assert.match(context, /작업 중/);
+  assert.match(reason, /작업 중/);
+  assert.doesNotMatch(context + reason, /입력 대기/);
+  assert.match(outcome, /종료 신호.*진행 근거와 한도/);
+  assert.equal(trace.phase, 'busy');
+  assert.equal(trace.action, 'wait');
+  assert.equal(trace.quota, 'normal');
+  assert.deepEqual(trace.grant, { used: 0, limit: 2 });
+  w.director.clear();
+  w.director = new Director(w);
+  const { history, armed: running } = w.director.snapshot();
+  assert.equal(running, false);
+  assert.equal(history[0].choice, '중단 지점 확인');
+  assert.equal(Object.hasOwn(history[0], 'trace'), false);
+  assert.deepEqual(history[1].trace, trace);
+  assert.deepEqual(w.director.store.load().history, history);
+});
+
+test('an intervening goal change in another provider breaks the old path after return', async (t) => {
+  const { build, review } = require('../src/core/decision-path.js');
+  const { w, save } = await setup(t);
+  await save();
+  const epoch = w.snapshot().goalEpoch;
+  assert.ok(epoch > 0);
+  assert.equal(review(build(w.snapshot()), 0).liveState, 'linked');
+  await save();
+  assert.equal(w.snapshot().goalEpoch, epoch);
+  assert.equal(review(build(w.snapshot()), 1).nextState, 'linked');
+  const stream = w.snapshot().director.stream;
+  w.selectProvider('codex');
+  w.setGoal('다른 요청');
+  w.setGoal(goal);
+  w.selectProvider('claude');
+  const state = w.snapshot();
+  assert.notEqual(state.director.stream, stream);
+  assert.notEqual(state.goalEpoch, epoch);
+  assert.equal(review(build(state), 0).liveState, 'goal');
+  await save();
+  const after = build(w.snapshot());
+  assert.equal(review(after, 0).liveState, 'linked');
+  assert.equal(review(after, 1).nextState, 'goal');
+  assert.equal(review(after, 2).nextState, 'linked');
+  assert.equal(review(after, 2).liveState, 'goal');
+});
+
+for (const mode of ['failed write', 'expired hook']) {
+  test('directed Stop keeps the debit but withholds the follow-up · ' + mode, async (t) => {
+    const { w, save, sample, post, cmd } = await setup(t);
+    await save();
+    sample();
+    await cmd('arm', { limit: 4 });
+    post('SessionStart');
+    await hook(w, 'UserPromptSubmit', { prompt: w.pty.args.at(-1) });
+    post('PostToolUse', { tool: 'Read' });
+    const { store } = w.director;
+    const before = store.load();
+    const persist = store.save.bind(store);
+    const clock = w.flight.clock;
+    let attempts = 0;
+    store.save = (data) => {
+      if (++attempts === 1) {
+        if (mode === 'failed write') throw Error('disk');
+        w.flight.clock = () => clock() + 2200;
+      }
+      persist(data);
+    };
+    const out = await hook(w, 'Stop');
+    assert.equal(out, '');
+    assert.equal(w.phase, 'ready');
+    assert.equal(w.flight.armed, false);
+    assert.equal(w.director.active, false);
+    assert.equal(w.journal.data.policy.charges.length, 3);
+    assert.equal(w.director.snapshot().needsReview, true);
+    if (mode === 'failed write') {
+      assert.equal(attempts, 1);
+      assert.match(w.director.note, /저장할 수 없/);
+      assert.deepEqual(store.load(), before);
+      const restored = new Director(w);
+      assert.equal(restored.active, false);
+      assert.equal(restored.interruption.used, 2);
+    } else {
+      const rows = store.load().history.filter((x) => x.outcome.includes('후속 요청 1회'));
+      assert.equal(rows.length, 1);
+      assert.deepEqual(rows[0].trace.grant, { used: 3, limit: 4 });
+      assert.equal(rows[0].trace.phase, 'ready');
+      assert.match(w.director.note, /기한/);
+    }
+  });
+}
+
+test('an unsaved first reflection cannot follow the same wording into a new goal', async (t) => {
+  const { w } = await setup(t);
+  w.setGoal(goal);
+  const { seq, director } = w.snapshot();
+  const input = {
+    op: 'reflect',
+    seq,
+    revision: director.revision,
+    reason: '첫 목표의 근거를 검토했습니다.',
+    disposition: 'reviewed',
+    impact: 'low',
+  };
+  w.setGoal('다른 목표');
+  w.setGoal(goal);
+  assert.equal(w.snapshot().seq, seq);
+  await assert.rejects(w.director.command(input), /판단 시점/);
+  assert.equal(w.director.history.length, 0);
+  await w.director.command({ ...input, revision: w.director.revision });
+  assert.equal(w.director.history[0].trace.goalEpoch, w.snapshot().goalEpoch);
+});
+
+test('a failed change receipt still invalidates drafts tied to the previous shared goal', async (t) => {
+  const { w, save } = await setup(t);
+  await save();
+  const { seq, director } = w.snapshot();
+  const { store } = w.director;
+  const original = store.save;
+  store.save = () => {
+    throw Error('disk');
+  };
+  try {
+    w.setGoal('다른 요청');
+    w.setGoal(goal);
+  } finally {
+    store.save = original;
+  }
+  const input = {
+    op: 'reflect',
+    revision: director.revision,
+    seq,
+    reason: '이전 기준 확인',
+    disposition: 'reviewed',
+    impact: 'low',
+  };
+  await assert.rejects(w.director.command(input), /판단 시점/);
+  assert.deepEqual(w.director.history, director.history);
+  assert.equal(w.director.active, false);
+  await w.director.command({ ...input, revision: w.director.revision });
+  assert.equal(store.load().history[0].trace.goalEpoch, w.snapshot().goalEpoch);
 });

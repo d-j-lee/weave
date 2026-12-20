@@ -59,14 +59,20 @@
     });
     const missing = !rows.length || rows.some((r) => !r.verified);
     const subscriptionAt =
-      !missing && view.level !== 'normal' && view.normalAt > now ? view.normalAt : 0;
+      !missing &&
+      view.level !== 'normal' &&
+      Number.isSafeInteger(view.normalAt) &&
+      view.normalAt > now &&
+      view.normalAt <= 8640000000000000
+        ? view.normalAt
+        : 0;
     const checkAt = budget.limit ? Math.max(projectAt, subscriptionAt) : 0;
     const constrained =
       !budget.left ||
       missing ||
       view?.level !== 'normal' ||
       !view.actions?.find((x) => x.kind === 'coach')?.ok;
-    const beyond = !!checkAt && checkAt >= deadline;
+    const beyond = Number.isSafeInteger(deadline) && deadline > now && checkAt >= deadline;
     const why = !budget.limit
       ? '이 프로젝트의 자동 호출이 꺼져 있습니다.'
       : !budget.left

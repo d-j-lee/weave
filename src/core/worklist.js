@@ -1,21 +1,26 @@
 // Shared deterministic projection. Never pass a workspace or an event payload to other renderers.
 (function (root, build) {
   if (typeof module === 'object')
-    module.exports = build(require('./lens.js'), require('./criteria.js'), require('./oversight.js'));
-  else root.WeaveWork = build(root.WeaveLens, root.WeaveCriteria, root.WeaveChecks);
-})(globalThis, function (lens, C, O) {
+    module.exports = build(
+      require('./lens.js'),
+      require('./criteria.js'),
+      require('./oversight.js'),
+      require('./mission.js')
+    );
+  else root.WeaveWork = build(root.WeaveLens, root.WeaveCriteria, root.WeaveChecks, root.WeaveMission);
+})(globalThis, function (lens, C, O, M) {
   'use strict';
   const limit = 5;
   // Before provider switching existed the journal stored only Claude events.
   const belongs = (e, s) => !e.nested && (e.provider ?? 'claude') === (s.provider ?? 'claude');
   // The sidebar needs one primary status. The cross-project inbox can show
   // several independent decisions. Derive their shared facts once per entry.
-  function facts(s) {
+  function facts(s, now) {
     const events = s.events || [];
     const since = s.coach?.since || 1;
     const f = s.flight;
     return {
-      pilot: pilot(s),
+      pilot: pilot(s, now),
       approval: s.active && s.phase === 'approval',
       failed: !!s.problem || s.phase === 'failed',
       wake: f?.armed && ['cooldown', 'parking', 'parked', 'waking'].includes(f.status),
@@ -32,17 +37,21 @@
   // A project grant may be waiting without any terminal, or already attached to
   // a session. Send only timing, counters and a bounded stage to peer windows.
   const timestamp = (n) => (Number.isSafeInteger(n) && n > 0 && n <= 8640000000000000 ? n : 0);
-  function pilot(s) {
+  function pilot(s, now) {
     const d = s.director;
     if (!d?.armed && !d?.busy) return null;
     const f = s.flight;
-    const level = f?.view?.level;
     let stage = 'watch';
     if (d.busy) stage = 'assessing';
     else if (f?.armed) stage = f.status === 'armed' ? 'input' : 'running';
     else if (d.waiting) {
-      if (level === 'unknown' || f?.view?.unverified) stage = 'measurement';
-      else if (level === 'limited' || level === 'wait') stage = 'quota';
+      // An exhausted project can outlast the grant even with a full subscription.
+      // Only the owning project's forecast may include the readings and charges.
+      const cap = M.capacity(s, d, now);
+      if (cap.beyond) stage = 'expiry';
+      else if (!cap.left) stage = 'quota';
+      else if (cap.missing || f?.view?.level === 'unknown') stage = 'measurement';
+      else if (cap.constrained) stage = 'quota';
       else stage = 'waiting';
     }
     return { stage, left: count(d.left, 10), until: timestamp(d.until) };
@@ -52,6 +61,7 @@
     watch: '변화 관찰',
     waiting: '조건 대기',
     quota: '한도 대기',
+    expiry: '한도 대기 · 위임 만료 예상',
     measurement: '사용률 대기',
     input: '직접 요청 대기',
     running: '턴 진행',
@@ -60,7 +70,7 @@
   // Navigation and status must point to the same actionable concern across the
   // rail, return sheet, command palette, Alt+7 and Alt+8. Localize short labels
   // only here. The owner always validates the live signal again on navigation.
-  function attention(s, run, f = facts(s), ids = signals(s, run, f)) {
+  function primary(s, run, f, ids = signalIds(s, run, f)) {
     const result = (rank, label, target, detail) => ({ rank, label, target, detail });
     const id = ids[0];
     if (id) {
@@ -131,6 +141,12 @@
       '자동 진행을 다시 켜기 전에 저장 상태를 점검하세요.',
       'flight',
     ],
+    directorExpiry: [
+      'risk',
+      '한도 대기 중 만료 예상',
+      '현재 추정으로는 위임 기한 안에 추가 요청을 보낼 수 없습니다. 한도 근거를 확인하세요.',
+      'director',
+    ],
     directorMeter: [
       'risk',
       '사용률 확인',
@@ -140,7 +156,7 @@
     directorLimit: [
       'risk',
       '개입 한도 대기',
-      '추가 요청 없이 대기 중입니다. 구독 잔량과 승인 만료 시각을 확인하세요.',
+      '추가 요청 없이 대기 중입니다. 프로젝트 호출 한도와 구독 여유를 확인하세요.',
       'director',
     ],
     quota: ['risk', '한도 주의', '구독 잔여량과 다음 요청에 필요한 여유를 확인하세요.', 'flight'],
@@ -173,13 +189,14 @@
     proposal: ['info', '변경안 최종 검토', '원본과 변경안을 대조해 적용 여부를 결정하세요.', 'board'],
   };
   const order = Object.keys(catalog);
-  function signals(s, run, f = facts(s)) {
+  function signalIds(s, run, f) {
     const hits = new Set();
     if (f.approval) hits.add('approval');
     if (f.failed) hits.add('failed');
     if (s.flight?.status === 'error') hits.add('flightError');
     // A scheduled wait already has a recovery path. An actual limit takes priority.
-    if (f.pilot?.stage === 'measurement') hits.add('directorMeter');
+    if (f.pilot?.stage === 'expiry') hits.add('directorExpiry');
+    else if (f.pilot?.stage === 'measurement') hits.add('directorMeter');
     else if (f.pilot?.stage === 'quota') hits.add('directorLimit');
     else if (f.quota && (!f.wake || s.flight.view.level === 'limited')) hits.add('quota');
     else if (f.wake) hits.add('wake');
@@ -251,9 +268,9 @@
     }
     return rows;
   }
-  function entry(id, s, run, away) {
-    const f = facts(s);
-    const ids = signals(s, run, f);
+  function entry(id, s, run, away, now) {
+    const f = facts(s, now);
+    const ids = signalIds(s, run, f);
     const activity = pulse(s, run, away);
     return {
       id,
@@ -263,7 +280,7 @@
       ...(['company', 'personal', 'unknown'].includes(s.routing?.kind)
         ? { actor: s.routing.kind }
         : {}),
-      ...attention(s, run, f, ids),
+      ...primary(s, run, f, ids),
       ...(f.approval && s.provider === 'codex' && timestamp(s.pendingPermissionUntil)
         ? { permissionUntil: s.pendingPermissionUntil }
         : {}),
@@ -515,8 +532,8 @@
     return { tasks };
   }
   return {
-    attention,
-    signals,
+    attention: (s, run, now) => primary(s, run, facts(s, now)),
+    signals: (s, run, now) => signalIds(s, run, facts(s, now)),
     queue,
     entry,
     pulse,

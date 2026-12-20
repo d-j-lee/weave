@@ -65,6 +65,32 @@
       elapsed: m.elapsed,
     };
   }
+  // A stale record may retain a historical test attachment. Check the same
+  // measurement contract without changing the record's current status.
+  function supportsPass(x) {
+    const { before, result, delta } = x;
+    if (
+      !result ||
+      result.code !== 0 ||
+      result.passed !== result.total ||
+      result.failed ||
+      result.skipped
+    )
+      return false;
+    if (!x.runId) return !before && !delta && x.target === x.revision;
+    return !!(
+      before &&
+      delta &&
+      before.node === result.node &&
+      before.total === result.total &&
+      before.code === Number(before.failed > 0) &&
+      before.skipped === 0 &&
+      delta.fixed === before.failed &&
+      delta.missing === 0 &&
+      delta.added === 0 &&
+      delta.regressed === 0
+    );
+  }
   function restore(d) {
     const { policy = defaults(), checks = [] } = d;
     verify(
@@ -122,23 +148,11 @@
           }
         }
         if (out.status === 'passed') {
-          const { before, result, delta } = out;
+          const { result } = out;
           verify(result?.code === 0 && result.passed === result.total);
           // A green candidate alone cannot certify a comparison. Keep older
           // partial records readable, but require a new check before reuse.
-          const supported = out.runId
-            ? before &&
-              delta &&
-              before.node === result.node &&
-              before.total === result.total &&
-              before.code === Number(before.failed > 0) &&
-              !before.skipped &&
-              delta.fixed === before.failed &&
-              !delta.missing &&
-              !delta.added &&
-              !delta.regressed
-            : !before && !delta && out.target === out.revision;
-          if (!supported) {
+          if (!supportsPass(out)) {
             out.status = 'incomplete';
             delete out.reviewed;
           }
@@ -234,6 +248,7 @@
     limits,
     initial,
     restore,
+    supportsPass,
     budget,
     summary,
     gate,

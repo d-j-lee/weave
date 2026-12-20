@@ -213,3 +213,60 @@ test('invalid values are rejected both ways and a failed read blocks overwrite u
     assert.equal(locked.available, true);
   }
 });
+
+test('traces share the private history cap, preserve legacy rows and bind to the saved revision', (t) => {
+  const { ws, store } = setup(t);
+  const trace = {
+    v: 1,
+    revision: 1,
+    phase: 'busy',
+    action: 'wait',
+    target: '',
+    level: 4,
+    permission: false,
+    criteria: [{ id: 'condition', seq: 10, status: 'blocked' }],
+    tasks: 1,
+    waiting: 0,
+    check: { id: 'test', time: 2, status: 'failed' },
+    quota: 'short',
+    grant: { used: 2, limit: 3 },
+  };
+  const newest = { ...entry, at: 1, goal: '작업', trace };
+  const prior = { ...newest, at: 100, trace: { ...trace, revision: 99001 } };
+  const history = [newest, prior, ...Array(79).fill(entry)];
+  store.save({
+    ...record,
+    history: [
+      {
+        ...newest,
+        trace: {
+          ...trace,
+          account: 'private',
+          grant: { ...trace.grant, session: 'private' },
+          criteria: [{ ...trace.criteria[0], note: 'private' }],
+          check: { ...trace.check, names: ['private'] },
+        },
+      },
+      ...history.slice(1),
+    ],
+  });
+  const decoded = cipher.decryptString(fs.readFileSync(store.file));
+  assert.doesNotMatch(decoded, /private/);
+  assert.deepEqual(new DirectorStore(ws, cipher).load().history, history.slice(0, 80));
+
+  for (const bad of [
+    { revision: 2 },
+    { level: 1 },
+    { history: [{ ...newest, trace: null }] },
+    { history: [{ ...newest, trace: { ...trace, waiting: 2 } }] },
+    { history: [{ ...entry, trace }] },
+  ]) {
+    assert.throws(() => store.save({ ...record, history, ...bad }));
+    const damaged = cipher.encryptString(JSON.stringify({ ...JSON.parse(decoded), ...bad }));
+    fs.writeFileSync(store.file, damaged);
+    const locked = new DirectorStore(ws, cipher);
+    assert.throws(() => locked.load());
+    assert.throws(() => locked.save(record));
+    assert.deepEqual(fs.readFileSync(store.file), damaged);
+  }
+});

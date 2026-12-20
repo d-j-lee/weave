@@ -88,7 +88,7 @@
     text,
     hasCredential: WeaveClearance.hasCredential,
     abstain: WeaveLens.abstain,
-    budget: WeaveChecks.budget,
+    capacity: WeaveMission.capacity,
     randomInt: () => crypto.getRandomValues(new Uint32Array(1))[0] + 1,
     DirectorStore: MemoryStore,
     async advise(w, request) {
@@ -262,8 +262,11 @@
         this.routing.assert(grant);
       },
       drain() {},
-      setGoal(value) {
-        if (s.goal !== value) s.criteria = WeaveCriteria.invalidate(s.criteria, 'goal');
+      setGoal(value, byDirector, goalEpoch) {
+        if (s.goal !== value) {
+          s.criteria = WeaveCriteria.invalidate(s.criteria, 'goal');
+          s.goalEpoch = goalEpoch;
+        }
         s.goal = value;
         cancel();
       },
@@ -323,8 +326,11 @@
         mode = 'normal';
         meter.setScenario(mode);
         Object.assign(s, { active: false, seen: false, phase: 'idle' });
+        // In this rehearsal the same operator stays in the recovery editor.
+        const stream = director.stream;
         director.clear();
         rebind();
+        director.stream = stream;
         last = '위임 도중 예시 프로젝트를 다시 열었습니다. 세션 요청을 자동으로 반복하지 않습니다.';
         api.write('  오프라인 예시 · 중단 후 프로젝트 다시 열기\r\n');
         push('Closed');
@@ -373,7 +379,14 @@
                 g.handled ||= !!g.failed;
                 g.failed = false;
                 g.finish = !g.left || choice.kind === 'short';
-                flight.note = g.finish ? '마지막 승인 단계' : '다음 한 단위를 요청했습니다.';
+                check(
+                  flight.grant === g &&
+                    director.commitTurn(e, g.owner) &&
+                    flight.grant === g &&
+                    director.valid(g.owner),
+                  '후속 요청 기록이나 위임 상태를 확인하세요.'
+                );
+                flight.note = g.finish ? '마지막 승인 단계' : '다음 한 단위를 예약했습니다.';
                 output = { decision: 'block' };
               } catch (error) {
                 flight.cancel(error.message);
@@ -419,11 +432,14 @@
         );
         return { ...answer, persistent: false };
       },
+      expire() {
+        director.expire();
+      },
       stop(reason) {
         director.cancel(reason);
       },
-      changed(reason) {
-        director.changed(reason);
+      changed(reason, options) {
+        director.changed(reason, options);
       },
       get active() {
         return director.active;

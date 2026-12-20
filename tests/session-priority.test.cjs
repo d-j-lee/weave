@@ -3,9 +3,25 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { entry, attention, queue } = require('../src/core/worklist.js');
 const { Workspace } = require('../src/core/workspace.cjs');
+const { project } = require('../src/core/runway.js');
 
 const base = { name: 'demo', seq: 0, read: 0, active: true, seen: true, phase: 'ready' };
 const due = 1800000000000;
+const now = due - 3600000;
+function reading(used, reset = now + 60000, limited = false) {
+  return project(
+    {
+      provider: 'claude',
+      limited,
+      windows: {
+        five_hour: { at: now, used, reset },
+        seven_day: { at: now, used: 20, reset: now + 86400000 },
+      },
+    },
+    15,
+    now
+  );
+}
 const waiting = {
   ...base,
   provider: 'codex',
@@ -50,16 +66,20 @@ test('a sessionless director can wait for fresh usage or capacity without exposi
       interruption: { at: due, used: 3, stage: 'PRIVATE' },
       history: [{ reason: 'PRIVATE' }],
     },
-    flight: { enabled: false, view: { level: 'unknown', why: 'PRIVATE' } },
+    flight: { enabled: false },
   };
-  for (const [level, stage, signal] of [
-    ['unknown', 'measurement', 'directorMeter'],
-    ['limited', 'quota', 'directorLimit'],
-    ['wait', 'quota', 'directorLimit'],
-    ['normal', 'waiting', null],
+  for (const [view, stage, signal] of [
+    [project({}, 15, now), 'measurement', 'directorMeter'],
+    [{ level: 'normal' }, 'measurement', 'directorMeter'],
+    [reading(30, due, true), 'quota', 'directorLimit'],
+    [reading(90), 'quota', 'directorLimit'],
+    [reading(80), 'quota', 'directorLimit'],
+    [reading(80, due), 'expiry', 'directorExpiry'],
+    [reading(90, due + 1), 'expiry', 'directorExpiry'],
+    [reading(30), 'waiting', null],
   ]) {
-    s.flight.view.level = level;
-    const item = entry('one', s);
+    s.flight.view = { ...view, why: 'PRIVATE' };
+    const item = entry('one', s, null, undefined, now);
     assert.deepEqual(item.pilot, { stage, left: 3, until: due });
     assert.deepEqual(item.signals, signal ? [signal] : undefined);
     assert.equal(item.target, 'director');
@@ -145,6 +165,7 @@ test('native roster reads only the Codex deadline and a disabled meter only when
       },
     },
     flight: {
+      clock: () => now,
       activity: () => ({ enabled: false }),
       view() {
         reads++;
@@ -169,4 +190,18 @@ test('native roster reads only the Codex deadline and a disabled meter only when
   assert.equal(item.permissionUntil, undefined);
   assert.deepEqual(item.pilot, { stage: 'measurement', left: 3, until: due });
   assert.doesNotMatch(JSON.stringify(item), /PRIVATE/);
+  w.flight.view = () => reading(30);
+  w.journal.data.policy = { limit: 1, charges: [{ time: now, kind: 'coach' }] };
+  const full = read();
+  assert.deepEqual(full.pilot, { stage: 'expiry', left: 3, until: due });
+  assert.deepEqual(full.signals, ['directorExpiry']);
+  assert.doesNotMatch(JSON.stringify(full), /PRIVATE|coach|charges|policy/);
+  const link = queue([full])[0];
+  assert.equal(link.target, 'director');
+  w.journal.data.policy.charges[0].time = now - 86400000;
+  assert.equal(
+    queue([read()]).find((r) => r.id === link.id),
+    undefined
+  );
+  assert.equal(read().pilot.stage, 'waiting');
 });

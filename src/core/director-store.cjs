@@ -12,6 +12,7 @@ const {
 } = require('./record-scope.cjs');
 const { check } = require('./policy.cjs');
 const { secure } = require('./session-owner.cjs');
+const Trace = require('./decision-trace.js');
 
 // This is a record of intent and decisions only. An execution grant, session,
 // account identifier, terminal stream or provider response is never restored.
@@ -31,8 +32,10 @@ function text(s, max) {
 function decision(row) {
   check(row && typeof row === 'object', invalid);
   const { at, actor, choice, context, reason, impact, evidence, outcome, goal } = row;
+  const trace = row.trace === undefined ? null : Trace.restore(row.trace);
   check(
-    Number.isSafeInteger(at) &&
+    (row.trace === undefined || (trace && goal !== undefined)) &&
+      Number.isSafeInteger(at) &&
       at >= 0 &&
       at <= 8640000000000000 &&
       ['user', 'pilot'].includes(actor) &&
@@ -51,6 +54,7 @@ function decision(row) {
     evidence: Array.from(evidence, (s) => text(s, 400)),
     outcome: text(outcome, 900),
     ...(goal === undefined ? {} : { goal: text(goal, 300) }),
+    ...(trace ? { trace } : {}),
   };
 }
 // Only the last confirmed accounting point, never a runnable grant. Rebuild
@@ -86,11 +90,15 @@ function record(data) {
       (inflight === undefined || interruption === undefined),
     invalid
   );
-  // Entries arrive newest first. Keep that order even after a system clock adjustment.
+  // Each reopened director gets a fresh revision seed. Only the newest entry
+  // can be checked against this save. Never sort by revision or wall clock.
+  const rows = Array.from(history.slice(0, limit), decision);
+  const latest = rows[0]?.trace;
+  if (latest) check(latest.revision === revision && latest.level === level, invalid);
   return {
     direction: text(direction, 2400),
     level,
-    history: Array.from(history.slice(0, limit), decision),
+    history: rows,
     revision,
     ...(needsReview ? { needsReview: true } : {}),
     ...(inflight !== undefined ? { inflight: checkpoint(inflight) } : {}),

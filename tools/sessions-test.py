@@ -13,6 +13,7 @@ with sync_playwright() as pw:
     page.on("console", lambda msg: errors.append(msg.text) if msg.type == "error" else None)
     page.on("request", lambda req: requests.append(req.url))
     url = (Path(__file__).resolve().parents[1] / "dist" / "Weave-Preview.html").as_uri()
+    page.add_init_script("const clock=Date.now.bind(Date); window.offsetMs=0; Date.now=()=>clock()+offsetMs")
     page.goto(url)
     loc, js, click = page.locator, page.evaluate, page.click
     loc("#lensStream .has-fail").first.wait_for()
@@ -107,6 +108,8 @@ with sync_playwright() as pw:
     click("#directorConfirm")
     page.wait_for_function("() => state.director.waiting && !state.director.busy")
     assert js("!state.active && !state.policy.charges.length")
+    receipt = "[api.id, state.seq, state.read, state.director.revision, state.director.left]"
+    before = js(receipt)
     click("#close")
     click("#openSessions")
     expect(loc(".sessionRow.current .sessionPilot")).to_contain_text("한도 대기")
@@ -115,13 +118,35 @@ with sync_playwright() as pw:
     click("#openSessions")
     trial = rows.filter(has_text="guide-links")
     expect(trial.locator(".sessionPilot")).to_contain_text("잔여 5회")
+    expect(trial.locator(".sessionSignal")).to_have_text("한도 대기 중 만료 예상")
     assert "사용 안내의 링크를 확인한다." not in dialog.inner_text()
     for width in [320, 390, 820, 1440]:
         page.set_viewport_size({"width": width, "height": 840})
         fits()
+    # Only the clock changes. No open PTY, extra debit, approval or journal entry.
+    js("window.offsetMs=601000")
+    expect(trial.locator(".sessionSignal")).to_have_text("사용률 확인")
+    js("window.offsetMs=0")
+    expect(trial.locator(".sessionSignal")).to_have_text("한도 대기 중 만료 예상")
     trial.locator(".sessionSignal").click()
     expect(loc("#directorPanel")).to_be_visible()
+    expect(loc("#directorQuota")).to_have_attribute("open", "")
+    expect(loc("#directorQuota summary")).to_be_focused()
+    expect(loc("#forecastReason")).to_contain_text("승인 만료 이후")
+    assert js(receipt) == before
     assert js("state.director.armed && !state.session && !state.policy.charges.length")
+    # An older inbox link cannot reopen the forecast for a different reason.
+    page.select_option("#directorScenario", "cold")
+    page.wait_for_function("() => state.director.waiting && !state.director.busy")
+    assert js("""async () => {
+      const list = await api.worklist()
+      const current = list.items.find(p => p.id === list.self)
+      if (!current.signals?.includes('directorMeter')) return false
+      try { await api.switchWork({id: list.self, signal: 'directorExpiry'}) }
+      catch (error) { return error.message.includes('확인할 일이 바뀌었습니다') }
+      return false
+    }""")
+    assert js(receipt) == before
     click("#directorStop")
     click("#close")
     click("#openSessions")
@@ -144,5 +169,5 @@ with sync_playwright() as pw:
     expect(loc("#scopeAll")).to_have_attribute("aria-pressed", "true")
     expect(loc("#queueProject")).to_have_value("")
     assert requests == [url, url] and not errors, (requests, errors)
-    print("PASS project-filtered inbox, hidden usage wait, deadlines and approval-free navigation")
+    print("PASS filtered inbox, grant expiry forecast, stale link rejection and approval-free navigation")
     browser.close()

@@ -94,6 +94,65 @@ test('repeated and identical outputs keep separate ids through grouping and turn
     [1, 1, 2, 2]
   );
 });
+test('distinct results of one command survive reordering and expire after one frame', () => {
+  const read = L.reader(),
+    story = S.reader();
+  const run = (n) => ['❯ 재검증', '● Bash(npm test)', '사례 ' + n, n % 2 ? 'FAIL' : 'PASS', '끝'];
+  const ids = Array.from({ length: 1024 }, (_, i) => i);
+  const before = read(ids.flatMap(run));
+  story(before);
+  const frame = ids.reverse().flatMap(run);
+  const after = read(frame);
+  const fresh = L.digest(frame);
+  assert.deepEqual(after, fresh);
+  assert.deepEqual(story(after), S.build(fresh));
+  for (const [i, id] of ids.entries())
+    assert.equal(after[2 * i + 1].lines, before[2 * id + 1].lines);
+  const kept = read(run(0));
+  assert.equal(kept[1].lines, before[1].lines);
+  assert.notEqual(read(run(1))[1].lines, before[3].lines);
+});
+test('interior blanks and long rows remain distinct with identical headings and tails', () => {
+  const read = L.reader();
+  const head = '● Bash(npm test)',
+    detail = '한글💻.'.repeat(1600),
+    tail = 'PASS 끝';
+  const a = read([head, detail, '', tail, '  '])[0];
+  assert.equal(read([head, detail, ' ', '', tail])[0], a);
+  const frames = [
+    [head, detail, tail],
+    [head, '', detail, tail],
+    [head, detail.slice(0, -1) + '!', tail],
+    [head, detail + '\n한 줄', tail],
+    [head, detail, '한 줄', tail],
+    [head, '\u202e다른 결과', tail],
+  ];
+  for (const lines of frames) {
+    const groups = read(Object.freeze(lines));
+    assert.deepEqual(groups, L.digest(lines));
+    assert.notEqual(groups[0].lines, a.lines);
+    assert.equal(read(lines)[0], groups[0]);
+  }
+});
+test('a shifted continuation keeps the current command and retry links across 120-row chunks', () => {
+  const read = L.reader(),
+    story = S.reader();
+  const run = (result) => ['● Bash(npm test)', ...Array(119).fill('검증 중'), result];
+  const output = [...run('FAIL 오류'), '❯ 다시', ...run('PASS 성공')];
+  for (const [lines, previous] of [
+    [['❯ 시작', ...output], 122],
+    [output, 121],
+    [output.slice(122), null],
+  ]) {
+    const current = read(lines);
+    const fresh = L.digest(lines);
+    const summary = story(current);
+    assert.deepEqual(current, fresh);
+    assert.deepEqual(summary, S.build(fresh));
+    assert.equal(current.at(-1).from, current.at(-2).id);
+    assert.equal(summary.byId.get(current.at(-1).id).before, previous);
+  }
+});
 test('incremental and full parsers agree under rewrites, repeated scroll, blanks and 120-line boundaries', () => {
   let seed = 61;
   const next = (n) => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) % n;

@@ -118,9 +118,10 @@ with sync_playwright() as pw:
     tap("#reflectRefresh")
     expect(loc("#reflectSave")).to_be_enabled()
     tap("#reflectSave")
-    expect(loc("#directorRecovery")).not_to_be_visible()
+    expect(loc("#directorRecovery")).to_be_visible()
+    expect(loc("#reflectPrivacy")).to_contain_text("중단 지점은 남습니다")
     expect(loc("#directorEntries details").first).to_contain_text(note)
-    assert not js("state.director.interruption || state.active || state.director.armed")
+    assert js("!!state.director.interruption && !state.active && !state.director.armed")
     assert js("state.director.history[0].choice") == "추가 검증 필요"
     assert js("state.director.history[0].impact") == "high"
     assert note not in js("JSON.stringify([state.events,api.screen,state.tasks,state.goal])")
@@ -132,6 +133,11 @@ with sync_playwright() as pw:
     expect(loc("#directorEntries")).to_contain_text("일치하는")
     tap("#historyClear")
     assert loc("#directorEntries details").count() == last[1]+1
+    expect(loc("#directorDefer")).to_have_text("중단 확인")
+    tap("#directorDefer")
+    expect(loc("#directorRecovery")).not_to_be_visible()
+    assert not js("state.director.interruption || state.active || state.director.armed")
+    assert js("state.director.history[0].choice") == "중단 확인"
     tap("#directorReflection > summary")
     loc("#reflectReason").fill("유지할 입력")
     for w in [1440, 740, 390, 320]:

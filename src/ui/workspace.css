@@ -1910,14 +1910,13 @@ footer :is(#signalText, #cli, #signal) {
     min-width: 0;
   }
 }
-@media (min-width: 761px) and (max-height: 880px) {
-  #monitor .lens-tail {
-    min-height: 26px;
-    padding-block: 2px;
+@media (min-width: 761px) and (max-height: 920px) {
+  #monitor #progressTools {
+    height: 40px;
   }
   #monitor
     #lensStream
-    .output-block:is([data-kind='read'], [data-kind='edit']):not(.expanded)
+    .output-block:is([data-kind='read'], [data-kind='edit']):not(.expanded, .has-fail)
     .group-text {
     display: flex;
     flex-direction: row;
@@ -1931,8 +1930,11 @@ footer :is(#signalText, #cli, #signal) {
     flex-shrink: 0;
     max-width: 100%;
   }
-  #monitor #lensStream .block-head {
-    min-height: 30px;
+}
+@media (min-width: 761px) and (max-height: 880px) {
+  #monitor .lens-tail {
+    min-height: 26px;
+    padding-block: 2px;
   }
   #monitor #lensStream .output-block {
     margin-block: 0;
@@ -1952,18 +1954,52 @@ footer :is(#signalText, #cli, #signal) {
   #activityBox .minuteBars {
     height: 33px;
   }
-}
-@media (min-width: 761px) and (max-height: 755px) {
   #monitor #lensStream .output-block:not(.has-fail, .expanded) .group-text {
     display: flex;
     flex-direction: row;
     align-items: baseline;
     gap: 10px;
   }
+  #monitor #lensStream .output-block[data-kind='reply']:not(.expanded) .group-text {
+    flex-wrap: wrap;
+    row-gap: 1px;
+  }
   #monitor #term .tools {
     min-height: 31px;
     height: 31px;
   }
+  #monitor #lensStream .block-head {
+    min-height: 29px;
+    padding-block: 2px;
+  }
+  #monitor #progressTools {
+    height: 38px;
+  }
+}
+@media (min-width: 1021px) and (max-height: 920px) {
+  #monitor .lens-tail {
+    padding-block: 0;
+  }
+  #monitor .lens-tail .row {
+    height: 29px;
+  }
+}
+@media (min-width: 1021px) and (max-height: 755px) {
+  #monitor .lens-heading {
+    padding-top: 4px;
+  }
+  #monitor #progressTools {
+    height: 35px;
+  }
+  #monitor #lensStream .block-head {
+    min-height: 27px;
+  }
+  #monitor .turnSummary {
+    min-height: 25px;
+    padding-block: 2px;
+  }
+}
+@media (min-width: 761px) and (max-height: 755px) {
   #monitor #lensStream {
     padding-bottom: 3px;
   }
@@ -1981,9 +2017,6 @@ footer :is(#signalText, #cli, #signal) {
   }
   #monitor #journey {
     padding: 6px 0 8px;
-  }
-  #progressTools {
-    height: 39px;
   }
 }
 

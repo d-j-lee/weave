@@ -34,6 +34,7 @@ jobs:
       - run: npm run test:startup
       - run: npm run test:recent
       - run: npm run test:resilience
+      - run: npm run test:presence
       - run: npm run test:ui
       - run: npm run test:load
         timeout-minutes: 4

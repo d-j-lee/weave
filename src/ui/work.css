@@ -213,6 +213,25 @@
   #dialog:has(.jumpList) .dialog-title {
     margin: 0 3px 12px;
   }
+  #dialog .dialog-title:has(#pendingJump:not([hidden])) {
+    flex-wrap: wrap;
+  }
+  #pendingJump:not([hidden]) {
+    display: flex;
+    flex: 1 0 100%;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    color: var(--ink);
+    background: var(--brand-surface);
+    padding: 6px 10px;
+    border-radius: 8px;
+    font-size: 13px;
+    word-break: keep-all;
+  }
+  #cancelJump {
+    flex-shrink: 0;
+  }
   .jumpSearch,
   .taskForm input:not([type='checkbox']) {
     width: 100%;

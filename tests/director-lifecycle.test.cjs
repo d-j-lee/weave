@@ -140,6 +140,190 @@ function interrupted(x, state, stage, used, limit) {
   assert.doesNotMatch(JSON.stringify(x.w.entry('one', 0)), /예시 입력|중단 지점|interruption|advising/);
 }
 
+async function pendingLaunch(t) {
+  const x = await fixture(t);
+  x.sample();
+  await x.cmd('arm', { limit: 4 });
+  const state = x.reload(true);
+  interrupted(x, state, 'starting', 2, 4);
+  x.now += 1000;
+  x.unresolved = (s = x.w.director.snapshot()) => {
+    assert.deepEqual(s.interruption, state.interruption);
+    assert.equal(s.needsReview, true);
+    assert.equal(s.armed || s.busy || x.w.flight.armed, false);
+    assert.equal(s.decision.auto, false);
+    assert.ok(x.w.entry('one', 0).signals.includes('director'));
+  };
+  return x;
+}
+
+test('meter-only connections and policy changes keep an unresolved launch visible across restarts', async (t) => {
+  const x = await pendingLaunch(t);
+  x.unresolved(await x.cmd('connect', {}, () => false));
+  const verify = x.w.verifyClaude;
+  x.w.verifyClaude = async () => {
+    throw Error('offline');
+  };
+  await assert.rejects(x.cmd('connect'), /offline/);
+  x.unresolved();
+  x.w.verifyClaude = verify;
+  x.unresolved(await x.cmd('connect'));
+  x.post('SessionStart');
+  x.unresolved(x.reload());
+  x.unresolved(await x.cmd('save', { goal: '새 목표', direction: '다른 방향', level: 2 }));
+  x.unresolved(x.reload());
+  assert.equal(x.requests, 1);
+  assert.equal(x.launches, 2);
+  assert.equal(x.w.journal.data.policy.charges.length, 2);
+  const checked = await x.cmd('defer');
+  assert.equal(checked.history[0].choice, '중단 확인');
+  assert.equal(checked.interruption, null);
+  assert.equal(x.reload().needsReview, false);
+});
+
+test('one-off advice and goal proposals cannot acknowledge a previous interrupted launch', async (t) => {
+  const x = await pendingLaunch(t);
+  x.sample();
+  for (const op of ['dismiss', 'accept']) {
+    x.answer.goal = '다른 목표 ' + op;
+    const proposal = await x.cmd('brief');
+    assert.equal(proposal.decision.proposedGoal, x.answer.goal);
+    x.unresolved(proposal);
+    x.unresolved(await x.cmd(op));
+    x.unresolved(x.reload());
+    x.sample();
+  }
+  assert.equal(x.w.journal.data.goal, x.answer.goal);
+  assert.equal(x.requests, 3);
+  assert.equal(x.launches, 1);
+});
+
+test('a second interruption or cancellation during a read-only briefing preserves the earlier checkpoint', async (t) => {
+  const x = await pendingLaunch(t);
+  for (const crash of [false, true]) {
+    x.sample();
+    const pause = Promise.withResolvers();
+    x.pause = pause.promise;
+    const pending = x.cmd('brief');
+    if (crash) x.reload(true);
+    else await x.cmd('stop');
+    assert.equal(x.signal.aborted, true);
+    pause.resolve();
+    await pending;
+    x.unresolved(x.reload());
+  }
+  assert.equal(x.requests, 3);
+  assert.equal(x.launches, 1);
+  assert.equal(x.w.journal.data.policy.charges.length, 4);
+  assert.equal(x.w.director.history.filter((h) => h.choice === 'Claude 자문').length, 3);
+});
+
+test('only the verified owner can acknowledge an interruption or replace it with a new grant', async (t) => {
+  const x = await pendingLaunch(t);
+  const { routing } = x.w;
+  const probe = routing.probe;
+  const file = x.w.director.store.file;
+  const before = fs.readFileSync(file);
+  const confirmation = Promise.withResolvers();
+  const pending = x.cmd('arm', { limit: 3 }, () => confirmation.promise);
+  routing.probe = async () => ({ kind: 'personal' });
+  await routing.refresh();
+  confirmation.resolve(true);
+  await assert.rejects(pending);
+  const hidden = x.reload();
+  assert.equal(hidden.interruption, null);
+  assert.equal(hidden.persistent, false);
+  assert.equal(Object.hasOwn(hidden, 'stream'), false);
+  assert.deepEqual(hidden.history, []);
+  assert.ok(!x.w.entry('one', 0).signals?.includes('director'));
+  await assert.rejects(x.cmd('defer'));
+  await assert.rejects(x.cmd('reflect', reflection));
+  assert.deepEqual(fs.readFileSync(file), before);
+  routing.probe = probe;
+  await routing.refresh();
+  x.unresolved(x.reload());
+  const retry = await x.cmd('arm', { limit: 3 }, (title, detail) => {
+    assert.match(detail, /중단 확인/);
+    return true;
+  });
+  assert.equal(retry.interruption, null);
+  assert.equal(retry.waiting, true);
+  assert.equal(x.requests, 1);
+  assert.equal(x.launches, 1);
+  interrupted(x, x.reload(true), 'waiting', 0, 3);
+});
+
+test('a private assessment never clears a checkpoint, including deferred decisions after restart', async (t) => {
+  const x = await pendingLaunch(t);
+  for (const disposition of ['defer', 'verify', 'reviewed', 'handoff']) {
+    x.unresolved(await x.cmd('reflect', { ...reflection, disposition }));
+    x.unresolved(x.reload());
+    await assert.rejects(x.cmd('start'));
+  }
+  assert.equal(x.launches, 1);
+  assert.equal(x.requests, 1);
+  await x.cmd('defer');
+  assert.equal(x.reload().interruption, null);
+});
+
+test('declining a new approval and opening a meter do not acknowledge an expired grant', async (t) => {
+  const x = await fixture(t);
+  await x.cmd('arm', { limit: 5 });
+  x.now += 3600001;
+  x.w.director.tick();
+  const expired = x.w.director.snapshot();
+  assert.equal(expired.needsReview, true);
+  assert.match(expired.note, /위임 시간이 끝/);
+  for (const op of ['arm', 'brief', 'connect']) {
+    const cancelled = await x.cmd(op, { limit: 5 }, () => false);
+    assert.equal(cancelled.history[0].choice, '실행 승인 취소');
+    assert.equal(cancelled.needsReview, true);
+    assert.equal(cancelled.note, expired.note);
+    assert.equal(x.reload().note, expired.note);
+    assert.ok(x.w.entry('one', 0).signals.includes('director'));
+  }
+  assert.equal(x.requests + x.launches, 0);
+  assert.equal((await x.cmd('connect')).needsReview, true);
+  x.post('SessionStart');
+  assert.equal(x.reload().note, expired.note);
+  await x.cmd('defer');
+  assert.equal(x.reload().needsReview, false);
+});
+
+test('failed saves cannot acknowledge an interruption or authorize a replacement', async (t) => {
+  const x = await pendingLaunch(t);
+  const store = x.w.director.store;
+  const file = fs.readFileSync(store.file);
+  store.save = () => {
+    throw Error('disk');
+  };
+  for (const [op, args] of [['defer'], ['reflect', reflection], ['arm', { limit: 3 }]]) {
+    await assert.rejects(x.cmd(op, args), /저장할 수 없/);
+    x.unresolved();
+    assert.deepEqual(fs.readFileSync(store.file), file);
+  }
+  x.unresolved(x.reload());
+  assert.equal(x.requests, 1);
+  assert.equal(x.launches, 1);
+});
+
+test('the owner revision stream stays local, advances independently of its ID and resets on reopen', async (t) => {
+  const x = await fixture(t);
+  const first = x.w.director.snapshot();
+  assert.ok(Number.isSafeInteger(first.stream) && first.stream > 0);
+  assert.equal(first.revision, first.stream + 1);
+  const second = await x.cmd('reflect', reflection);
+  assert.equal(second.stream, first.stream);
+  assert.equal(second.revision, first.revision + 1);
+  const saved = JSON.parse(cipher.decryptString(fs.readFileSync(x.w.director.store.file)));
+  assert.equal(Object.hasOwn(saved, 'stream'), false);
+  assert.doesNotMatch(JSON.stringify(x.w.entry('one', 0)), /"stream"/);
+  const restored = x.reload();
+  assert.notEqual(restored.stream, first.stream);
+  assert.equal(restored.revision, restored.stream);
+  assert.deepEqual(restored.history, second.history);
+});
+
 test('unfinished waiting grant becomes one durable review without authority, even over repeated restarts', async (t) => {
   const x = await fixture(t);
   const waiting = await x.cmd('arm', { limit: 5 });
@@ -243,8 +427,8 @@ test('a reflection is scoped, durable and local, and never approves a former pro
   assert.equal(x.w.director.history.length, issue.history.length);
   const state = await x.cmd('reflect', reflection, () => assert.fail('no model confirmation'));
   assert.equal(x.w.journal.data, before);
-  assert.equal(state.interruption, null);
-  assert.equal(state.needsReview, false);
+  assert.deepEqual(state.interruption, issue.interruption);
+  assert.equal(state.needsReview, true);
   assert.equal(state.history[0].reason, reflection.reason);
   assert.equal(state.history[0].impact, reflection.impact);
   assert.equal(state.history[0].actor, 'user');
@@ -422,4 +606,22 @@ test('a goal change records the same stale criterion as the live briefing', asyn
   assert.equal(x.w.journal.data.criteria[0].status, 'stale');
   assert.match(next.history[0].context, /재확인 기준 결과 정렬/);
   assert.equal(next.history[0].context, next.decision.current + ' · ' + next.decision.remaining);
+});
+
+test('returning before the next heartbeat only settles an elapsed grant and never starts a cycle', async (t) => {
+  const x = await fixture(t);
+  await x.cmd('arm', { limit: 5 });
+  const d = x.w.director;
+  const revision = d.revision;
+  d.cycle = () => assert.fail('a focus event cannot start work');
+  d.expire();
+  assert.equal(d.revision, revision);
+  x.now = d.grant.until;
+  d.expire();
+  d.expire();
+  d.tick();
+  assert.equal(d.revision, revision + 1);
+  assert.equal(d.armed, false);
+  assert.match(d.snapshot().note, /위임 시간이 끝/);
+  assert.equal(x.requests + x.launches, 0);
 });

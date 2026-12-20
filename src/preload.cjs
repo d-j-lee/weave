@@ -12,6 +12,7 @@ for (const method of [
   'director',
   'autopilot',
   'worklist',
+  'attentionCue',
   'switchWork',
   'forkWork',
   'compareWork',

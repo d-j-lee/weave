@@ -264,12 +264,15 @@
   // A reader owns just the preceding frame. Buffer line numbers are not stable across
   // scrollback rotation, resize or a cursor rewrite. Match text, never position.
   function reader() {
-    let prior;
+    let prior,
+      serial = 0;
     return (lines, type = 'normal') => {
       const cache = {
         prior: prior?.type === type ? prior : null,
         rows: new Map(),
         groups: new Map(),
+        keys: [],
+        next: () => '.' + ++serial,
       };
       const result = digest(lines, type, cache);
       prior = { type, rows: cache.rows, groups: cache.groups };
@@ -335,6 +338,13 @@
         };
         if (from) g.from = from;
         out.push(g);
+        cache?.keys.push(g.kind + (from || ''));
+      }
+      if (cache) {
+        // Reuse the row token's local number instead of serializing the whole
+        // output. A double dot marks an interior blank. Trailing blanks drop out.
+        fact.key ??= cache.next();
+        cache.keys[out.length - 1] += (g.lines.at(-1) === '' ? '.' : '') + fact.key;
       }
       g.lines.push(l);
       if (summary && (!g.totals || tone === 'neg' || (!g.totals.failed && !g.totals.errors)))
@@ -351,11 +361,11 @@
       const el = out[i];
       if (!el.lines.at(-1)) el.lines.pop();
       if (cache) {
-        // Match the entire group and kind. The same heading may conceal changed
-        // assertions, timestamps or code. Rebuild ids and turn links on every pass.
-        const key = el.kind + (el.from || '') + JSON.stringify(el.lines);
+        // The key selects a candidate. Verify every line before reusing its
+        // analysis, and keep the current frame's position and turn.
+        const key = cache.keys[i];
         const old = cache.prior?.groups.get(key) || cache.groups.get(key);
-        if (old) {
+        if (old && old.lines.length === el.lines.length && old.lines.every((l, j) => l === el.lines[j])) {
           out[i] =
             old.id === el.id && old.turn === el.turn ? old : { ...old, id: el.id, turn: el.turn };
           cache.groups.set(key, out[i]);

@@ -54,27 +54,13 @@ for (const f of [
   'node_modules/node-pty/lib/worker/conoutSocketWorker.js',
 ])
   assert(fs.existsSync(path.join(root, f)));
-fs.copyFileSync(path.join(base, 'docs/WINDOWS.md'), path.join(dist, 'START-HERE.md'));
-fs.mkdirSync(path.join(dist, 'media'), { recursive: true });
-fs.copyFileSync(path.join(base, 'docs/media/recovery.png'), path.join(dist, 'media/recovery.png'));
-fs.copyFileSync(path.join(base, 'THIRD-PARTY.md'), path.join(dist, 'THIRD-PARTY.md'));
-fs.copyFileSync(path.join(base, 'docs/INSTALL.ko.md'), path.join(dist, 'INSTALL.ko.md'));
-// Keep the offline operator checklist navigable inside the distribution.
-const history = '(https://github.com/d-j-lee/weave/blob/main/docs/STATUS.md)';
-fs.writeFileSync(
-  path.join(dist, 'SECURITY.md'),
-  fs
-    .readFileSync(path.join(base, 'SECURITY.md'), 'utf8')
-    .replace('(docs/WINDOWS.md)', '(START-HERE.md)')
-    .replace('(docs/STATUS.md)', history)
-);
-fs.writeFileSync(
-  path.join(dist, 'ACCEPTANCE.ko.md'),
-  fs
-    .readFileSync(path.join(base, 'docs/ACCEPTANCE.ko.md'), 'utf8')
-    .replace('(../SECURITY.md)', '(SECURITY.md)')
-    .replace('(STATUS.md)', history)
-);
+const { packagedGuides, media } = require('./package-guides.cjs');
+const docs = packagedGuides((file) => fs.readFileSync(path.join(base, file), 'utf8'));
+for (const [name, content] of Object.entries(docs)) fs.writeFileSync(path.join(dist, name), content);
+for (const file of media) {
+  fs.mkdirSync(path.join(dist, path.dirname(file)), { recursive: true });
+  fs.copyFileSync(path.join(base, 'docs', file), path.join(dist, file));
+}
 for (const file of ['Weave-Setup.cjs', 'Weave-Setup.cmd', 'Weave-Shortcut.ps1']) {
   const value = fs.readFileSync(path.join(__dirname, 'installer', file), 'utf8');
   fs.writeFileSync(
@@ -87,7 +73,7 @@ const digest = setup.build(dist);
 const image = setup.verify(dist, digest);
 assert.equal(image.version, pkg.version);
 const names = new Set(image.files.map((file) => file.name));
-const guides = ['START-HERE.md', 'INSTALL.ko.md', 'ACCEPTANCE.ko.md', 'SECURITY.md', 'THIRD-PARTY.md'];
+const guides = Object.keys(docs);
 const { count } = require('./check-links.cjs').checkLinks(names, guides, (page) =>
   fs.readFileSync(path.join(dist, page), 'utf8')
 );

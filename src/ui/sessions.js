@@ -31,27 +31,38 @@ const sessionUI = (() => {
     if (desk?.live()) desk.update();
   }
   function permission(s) {
-    const review = $('reviewPermission'),
-      id = s.pendingPermissionId;
+    const id = s.pendingPermissionId;
     if (ticket === id) return;
+    // Chromium remembers the pre-dialog focus even while a modal is open.
+    // Bind each ticket to its own element so a replacement cannot inherit it.
+    const previous = $('reviewPermission');
+    const review = previous.cloneNode(false);
+    previous.replaceWith(review);
     ticket = id;
     clearInterval(timer);
     show(review, !!(s.pendingPermission && id));
     review.disabled = false;
     const until = s.pendingPermissionUntil;
+    const tick = () => {
+      const seconds = Math.max(0, Math.ceil((until - Date.now()) / 1000));
+      review.textContent = seconds ? '권한 검토 · ' + seconds + '초' : '시간 만료';
+      if (!seconds) {
+        review.disabled = true;
+        clearInterval(timer);
+      }
+    };
     if (id && Number.isFinite(until)) {
-      const tick = () => {
-        const seconds = Math.max(0, Math.ceil((until - Date.now()) / 1000));
-        review.textContent = seconds ? '권한 검토 · ' + seconds + '초' : '시간 만료';
-        if (!seconds) {
-          review.disabled = true;
-          clearInterval(timer);
-        }
-      };
+      // Focus can return from a modal before a suspended timer has run.
+      review.onfocus = tick;
       timer = setInterval(tick, 1000);
       tick();
     } else review.textContent = '권한 검토';
-    review.onclick = id ? safe(() => api.reviewPermission({ id })) : null;
+    if (id)
+      review.onclick = safe(() => {
+        if (ticket !== id || !review.isConnected) return;
+        if (Number.isFinite(until) && Date.now() >= until) return tick();
+        return api.reviewPermission({ id });
+      });
   }
   const pilotText = (p) =>
     [
@@ -111,8 +122,15 @@ const sessionUI = (() => {
     const live = () => $('dialog').open && box.isConnected && owner === api;
     const leave = async (action) => {
       if (!live()) return;
-      $('dialog').close();
-      await action();
+      leaveDialog();
+      try {
+        await action();
+      } catch (error) {
+        // The host may reject an issue that expired while it was visible.
+        // Refresh its source before the next visit. Never retry the action.
+        if (owner === api) safe(workUI.fetchList)();
+        throw error;
+      }
     };
     // Reuse the desk's one-second timer. Never make the host rebroadcast
     // every second, and never infer permission from the countdown.

@@ -842,11 +842,19 @@ class Flight {
       'active',
       decision.kind === 'short'
         ? '한 가지 검증과 인계로 범위를 줄였습니다.'
-        : '다음 한 단위를 요청했습니다.',
+        : '다음 한 단위를 예약했습니다.',
       kind,
       v
     );
     if (this.grant !== g) return;
+    if (g.owner) {
+      // A host receipt must be durable before an automatic Stop reply. A
+      // failed save can itself revoke this grant. Never release the debit.
+      const committed = w.director?.commitTurn?.(e, g.owner);
+      if (this.grant !== g) return;
+      if (committed !== true || !w.director?.valid?.(g.owner))
+        return this.cancel('후속 요청 기록이나 위임 상태를 확인하세요.', 'eligibility');
+    }
     if (!this.valid(e) || this.eligibility(true) || !w.pty || w.closing)
       return this.cancel('응답 기한이나 세션 상태가 달라졌습니다.', 'timing');
     g.reduced = decision.kind === 'short' && !g.handled;

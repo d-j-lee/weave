@@ -244,7 +244,8 @@ class Workspace {
         },
       },
       this.batch.run,
-      away
+      away,
+      f.clock?.()
     );
   }
   snapshot(includeDirector = true) {
@@ -347,12 +348,13 @@ class Workspace {
     this.update();
     return true;
   }
-  setGoal(goal, byDirector = false) {
+  setGoal(goal, byDirector = false, goalEpoch) {
     if (this.journal.data.goal === goal) return;
     const rows = this.journal.data.criteria;
     const criteria = C.invalidate(rows, 'goal');
-    if (rows === criteria) this.journal.set({ goal });
-    else this.journal.setCriteria(criteria, { goal }, 'stale');
+    const patch = byDirector && goalEpoch ? { goal, goalEpoch } : { goal };
+    if (rows === criteria) this.journal.set(patch);
+    else this.journal.setCriteria(criteria, patch, 'stale');
     if (!byDirector) this.director.changed('목표 변경');
     this.flight.cancel('목표 변경');
     this.coach.clear('목표 변경 · 기존 AI 예약과 결과를 초기화했습니다.');

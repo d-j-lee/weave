@@ -7,6 +7,7 @@ const {
   WebContentsView,
   dialog,
   ipcMain,
+  powerMonitor,
   protocol,
   session,
 } = require('electron');
@@ -41,6 +42,8 @@ const assets = {
   '/team.js': ['ui/team.js', 'text/javascript'],
   '/team.css': ['ui/team.css', 'text/css'],
   '/clearance.js': ['core/clearance.cjs', 'text/javascript'],
+  '/decision-trace.js': ['core/decision-trace.js', 'text/javascript'],
+  '/decision-path.js': ['core/decision-path.js', 'text/javascript'],
   '/routing.js': ['ui/routing.js', 'text/javascript'],
   '/subscriptions.js': ['ui/subscriptions.js', 'text/javascript'],
   '/subscriptions.css': ['ui/subscriptions.css', 'text/css'],
@@ -60,6 +63,10 @@ const assets = {
   '/mission-ui.js': ['ui/mission-ui.js', 'text/javascript'],
   '/director-ui.js': ['ui/director-ui.js', 'text/javascript'],
   '/director.css': ['ui/director.css', 'text/css'],
+  '/evidence.js': ['core/evidence.js', 'text/javascript'],
+  '/trace-ui.js': ['ui/trace-ui.js', 'text/javascript'],
+  '/evidence-ui.js': ['ui/evidence-ui.js', 'text/javascript'],
+  '/evidence.css': ['ui/evidence.css', 'text/css'],
   '/autopilot.js': ['ui/autopilot.js', 'text/javascript'],
   '/autopilot.css': ['ui/autopilot.css', 'text/css'],
   '/focus.js': ['core/focus.js', 'text/javascript'],
@@ -78,6 +85,7 @@ const assets = {
   '/sessions.js': ['ui/sessions.js', 'text/javascript'],
   '/work.js': ['ui/work.js', 'text/javascript'],
   '/worklist.js': ['core/worklist.js', 'text/javascript'],
+  '/return-window.js': ['core/return-window.js', 'text/javascript'],
   '/': ['ui/index.html', 'text/html'],
   '/lens.js': ['core/lens.js', 'text/javascript'],
   '/monitor.js': ['ui/monitor.js', 'text/javascript'],
@@ -110,6 +118,13 @@ const { randomUUID } = require('node:crypto');
 const work = require('./core/worklist.js');
 const { locate, inherit, suspend } = require('./core/projects.cjs');
 const slots = new Map();
+const attentionCue = require('./core/attention-cue.cjs').createAttentionCue();
+let cueEnabled = false;
+const visits = require('./core/presence.cjs').presence((slot, data) => {
+  if (quitting) return;
+  send(slot, 'arrival', data);
+  schedule();
+});
 const prefs = () => ({
   preload: path.join(__dirname, 'preload.cjs'),
   contextIsolation: true,
@@ -127,6 +142,11 @@ function send(slot, name, data) {
 function entries() {
   return projects().map((s) => s.ws.entry(s.id, s.away));
 }
+// Visibility is about attached views only. It never grants input or changes
+// the foreground checks for permissions. Both windows can be visible at once.
+function presented(slot) {
+  return slot === front || slot === companion;
+}
 function roster(slot, items = entries()) {
   // A lineage is only a navigation hint, never proof of repository identity.
   // Compare and create both re-read Git. No path or stable repo identifier leaves main.
@@ -135,17 +155,39 @@ function roster(slot, items = entries()) {
         .filter((s) => s !== slot && s.lineage === slot.lineage)
         .map((s) => s.id)
     : [];
-  return { self: slot.id, items, related, root: root.id, detached: companion?.id || null };
+  return {
+    self: slot.id,
+    items,
+    related,
+    root: root.id,
+    detached: companion?.id || null,
+    cueEnabled,
+    presented: presented(slot),
+    order: ++slot.rosterOrder,
+  };
 }
 function broadcast() {
   clearTimeout(rosterTimer);
   rosterTimer = null;
   if (quitting) return;
   const items = entries();
-  const key = JSON.stringify([items, root.id, companion?.id]);
+  attentionCue.update({
+    enabled: cueEnabled,
+    windows: [win, companion?.window],
+    requests: cueEnabled
+      ? projects()
+          .filter((s) => !s.recovering)
+          .map((s) => ({ ws: s.ws, window: owner(s) }))
+      : [],
+  });
+  const key = JSON.stringify([items, root.id, companion?.id, cueEnabled]);
   for (const s of projects()) {
-    if (s.lastRoster === key) continue;
-    s.lastRoster = key;
+    // Detached from both windows: notify once on departure, then catch up
+    // on attachment. Explicit worklist() queries still read live host state.
+    const next = presented(s) ? key : false;
+    // Recovery drops all pushes until viewReady. Don't cache a lost delivery.
+    if (s.recovering || s.lastRoster === next) continue;
+    s.lastRoster = next;
     send(s, 'roster', roster(s, items));
   }
 }
@@ -241,12 +283,7 @@ function separate(s) {
       }
       dock(s, !quitting);
     });
-    side.on('focus', () => {
-      if (companion === s && !s.closed && !quitting && !s.wc.isDestroyed()) {
-        s.wc.focus();
-        refreshChecks(s);
-      }
-    });
+    visits.watch(side, () => (companion?.window === side ? companion : null), refreshChecks);
     fit();
     side.show();
     activate(s);
@@ -256,13 +293,12 @@ function separate(s) {
     throw error;
   }
 }
-function activate(s, target) {
+function activate(s, target, signal) {
   check(s && !s.closed && !s.wc.isDestroyed(), '프로젝트가 닫혔습니다.');
   const prev = front;
   if (prev !== s && s !== companion) {
     if (prev) {
-      const data = prev.ws?.journal.data;
-      if (data) prev.away = Math.max(prev.unseen ?? data.seq, data.read);
+      visits.leave(prev);
       prev.reader.hide();
       if (prev.view) win.contentView.removeChildView(prev.view);
     }
@@ -271,11 +307,9 @@ function activate(s, target) {
     fitFront();
   }
   present(s);
-  const since = s.away;
-  if (s.ws && since < s.ws.journal.data.seq) s.unseen = since;
-  s.away = undefined;
+  const arrival = visits.select(owner(s), s, target);
   broadcast();
-  send(s, 'arrival', { since, target });
+  if (arrival) send(s, 'arrival', signal ? { ...arrival, signal } : arrival);
 }
 function detach(s, crashed = false) {
   if (companion && (companion === s || (front === s && projects().length === 2))) {
@@ -339,6 +373,7 @@ function rendererLost(slot) {
   const previous = incidents.get(wc);
   incidents.set(wc, performance.now());
   slot.recovering = true;
+  visits.leave(slot);
   slot.lastRoster = null;
   slot.channel.close();
   try {
@@ -370,7 +405,7 @@ function rendererLost(slot) {
   });
 }
 function register(wc, view = null) {
-  const slot = { wc, view, id: randomUUID(), epoch: 0 };
+  const slot = { wc, view, id: randomUUID(), epoch: 0, rosterOrder: 0 };
   slot.channel = channel((name, data) => {
     if (!slot.closed && !wc.isDestroyed() && !wc.isCrashed()) wc.send(name, data);
   });
@@ -551,9 +586,9 @@ async function open(slot, pilot, saved, fork, group) {
     if (dest !== slot) {
       await dest.wc.loadURL(origin);
       check(!quitting && !dest.closed);
-      if (group) dest.away = dest.ws.journal.data.read;
+      if (group) visits.leave(dest);
       else activate(dest);
-    }
+    } else visits.sync(dest);
     if (dest.ws.journal.recovered) {
       dest.restoredJournal = true;
       if (!group)
@@ -593,13 +628,32 @@ async function handle(slot, key, arg) {
       ['init', 'viewReady', 'worklist', 'git', 'diff', 'recheck', 'recall', 'hide'].includes(key),
     '현재 프로젝트에서 다시 요청하세요.'
   );
-  if (key === 'worklist') return roster(slot);
+  if (key === 'worklist') {
+    // A direct read can see a transient change between two broadcasts.
+    // Do not suppress the next correction if the old value returns.
+    if (presented(slot)) slot.lastRoster = null;
+    return roster(slot);
+  }
+  if (key === 'attentionCue') {
+    check(
+      ws &&
+        !slot.recovering &&
+        typeof arg?.enabled === 'boolean' &&
+        arg.previous === cueEnabled &&
+        Object.keys(arg).length === 2,
+      '보기 설정이 바뀌었습니다. 다시 열어 확인하세요.'
+    );
+    cueEnabled = arg.enabled;
+    broadcast();
+    return cueEnabled;
+  }
   if (key === 'viewReady') {
     check(slot.recovering && slot.incident && arg === slot.incident, '이미 열린 작업실입니다.');
     slot.recovering = false;
     slot.incident = null;
     ws?.batch.engine.emit();
     ws?.update();
+    visits.sync(slot);
     broadcast();
     return true;
   }
@@ -695,7 +749,7 @@ async function handle(slot, key, arg) {
       check(row, '확인할 일이 바뀌었습니다. 최신 목록에서 다시 선택하세요.');
       target = row.target;
     } else if (arg.attention === true) target = dest.ws.entry(dest.id, dest.away).target;
-    activate(dest, target);
+    activate(dest, target, arg.signal);
     return true;
   }
   if (key === 'closeWork') {
@@ -1374,7 +1428,7 @@ async function handle(slot, key, arg) {
         ? require('./core/journal.cjs').next(ws.journal.data, { kind: 'Note', message })
         : {};
       ws.journal.set({ ...patch, tasks });
-      if (ws.director.active) ws.director.changed('등록한 업무 변경');
+      ws.director.changed('등록한 업무 변경', { recordIdle: false });
       ws.update();
       return true;
     }
@@ -1397,8 +1451,7 @@ async function handle(slot, key, arg) {
         '확인 범위를 다시 선택하세요.'
       );
       ws.journal.set({ read: Math.max(read || 0, through) });
-      if (through >= seq) slot.unseen = undefined;
-      else if (slot.unseen !== undefined) slot.unseen = Math.max(slot.unseen, through);
+      visits.read(slot);
       ws.update();
       break;
     }
@@ -1411,7 +1464,6 @@ async function handle(slot, key, arg) {
           '삭제'
         )
       ) {
-        slot.away = slot.unseen = undefined;
         ws.routing.busy = true;
         try {
           await ws.routing.forget();
@@ -1420,6 +1472,7 @@ async function handle(slot, key, arg) {
         }
         ws.meters.claude = profileMeters.get(ws.routing);
         ws.forgetProfiles();
+        slot.away = slot.unseen = undefined;
         ws.recovery.remove();
         ws.validation.reset();
         ws.coach.end();
@@ -1431,6 +1484,7 @@ async function handle(slot, key, arg) {
         ws.problem = '';
         ws.seen = false;
         ws.update();
+        visits.sync(slot);
         await recents
           .forget(ws.cwd)
           .catch(() =>
@@ -1506,7 +1560,8 @@ app
     win.removeMenu();
     root = front = register(win.webContents);
     win.on('resize', fitFront);
-    win.on('focus', () => refreshChecks(front));
+    visits.watch(win, () => front, refreshChecks);
+    visits.monitor(powerMonitor);
     ipcMain.handle('weave', async (e, key, arg) => {
       try {
         const slot = local(e);
@@ -1560,6 +1615,7 @@ app
         return;
       }
       quitting = true;
+      attentionCue.dispose();
       clearTimeout(rosterTimer);
       if (companion) {
         const side = companion.window;

@@ -25,6 +25,7 @@
     <link rel="stylesheet" href="handbook.css" />
     <link rel="stylesheet" href="sessions.css" />
     <link rel="stylesheet" href="director.css" />
+    <link rel="stylesheet" href="evidence.css" />
   </head>
   <body>
     <header>
@@ -162,6 +163,7 @@
                   </dl>
                   <div class="missionLine">
                     <small id="missionLatest"></small>
+                    <button class="plain" id="missionEvidence" aria-haspopup="dialog"><i data-i="branch"></i>근거 지도</button>
                     <button class="plain" id="missionHistory" aria-haspopup="dialog">개입 기록</button>
                     <button class="plain" id="missionDecide" aria-haspopup="dialog">내 판단 남기기</button>
                   </div>
@@ -494,6 +496,35 @@
       <div class="space"></div>
       <span id="cli"></span><span class="mono">Weave 1.0.0-rc.1</span>
     </footer>
+    <template id="evidenceTemplate">
+      <section id="evidenceMap" aria-label="현재 프로젝트의 판단 근거">
+        <div class="evidenceToolbar">
+          <label for="evidencePicker">항목 탐색</label>
+          <select id="evidencePicker"></select>
+          <button id="evidenceReset" class="tiny">우선 확인</button>
+        </div>
+        <div id="evidenceChange" hidden>
+          <span role="status">근거가 바뀌었습니다. 최신 상태에서 다시 확인하세요.</span>
+          <button id="evidenceRefresh" class="tiny">최신 상태로 보기</button>
+        </div>
+        <div id="evidencePath" role="navigation" aria-label="목표에서 선택 항목까지"></div>
+        <div class="evidenceNetwork">
+          <section id="evidenceIn" aria-label="이 항목을 참조하는 항목"></section>
+          <article id="evidenceFocus" tabindex="-1"></article>
+          <section id="evidenceOut" aria-label="이 항목에서 참조하는 항목"></section>
+        </div>
+        <section id="evidenceImpact" aria-label="연결된 완료 기준"></section>
+        <details id="evidenceTimeline" hidden>
+          <summary>판단 경과 <span id="traceHint"></span></summary>
+          <div class="traceTools">
+            <select id="tracePicker" aria-label="비교할 판단 기록"></select>
+            <button id="traceRecord" class="tiny">당시 기록 보기</button>
+          </div>
+          <div id="traceComparison" class="traceReview"></div>
+        </details>
+        <small id="evidenceNote">연결은 기록된 관계를 보여 줍니다. 검증 통과와 사용자의 완료 확인은 별도입니다.</small>
+      </section>
+    </template>
     <template id="directorTemplate">
       <section id="directorPanel">
         <div class="directorRow directorContext">
@@ -672,6 +703,10 @@
         <h2 id="title"></h2>
         <div class="space"></div>
         <button id="close" class="icon" title="닫기" aria-label="닫기"><i data-i="x"></i></button>
+        <div id="pendingJump" hidden>
+          <span role="status"></span>
+          <button id="cancelJump" class="tiny">이동 취소</button>
+        </div>
       </div>
       <div id="body"></div>
       <div class="row actions" id="actions"></div>
@@ -686,19 +721,23 @@
     <script src="criteria.js"></script>
     <script src="lens.js"></script>
     <script src="story.js"></script>
+    <script src="runway.js"></script>
+    <script src="director.js"></script>
+    <script src="mission.js"></script>
     <script src="worklist.js"></script>
+    <script src="return-window.js"></script>
     <script src="share.js"></script>
     <script src="handoff.js"></script>
     <script src="focus.js"></script>
     <script src="desk.js"></script>
-    <script src="runway.js"></script>
-    <script src="director.js"></script>
-    <script src="mission.js"></script>
     <script src="adapt.js"></script>
     <script src="handbook.js"></script>
+    <script src="evidence.js"></script>
     <script src="app.js"></script>
     <script src="handbook-ui.js"></script>
     <script src="clearance.js"></script>
+    <script src="decision-trace.js"></script>
+    <script src="decision-path.js"></script>
     <script src="director-engine.js"></script>
     <script src="meter.js"></script>
     <script src="preview-meter.js"></script>
@@ -714,6 +753,8 @@
     <script src="workspace.js"></script>
     <script src="desk-ui.js"></script>
     <script src="monitor.js"></script>
+    <script src="trace-ui.js"></script>
+    <script src="evidence-ui.js"></script>
     <script src="mission-ui.js"></script>
     <script src="director-ui.js"></script>
     <script src="sessions.js"></script>

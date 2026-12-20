@@ -56,6 +56,7 @@ const continuityUI = (() => {
   function mini(f) {
     if (f.wakeReview) return R.cooldownHints.wakeReview;
     if (f.confirming) return f.note;
+    if (f.intent?.returning) return '이번 턴 뒤 인계 · 자동 후속 없음';
     const hold = R.cooldownHold(f);
     if (hold) return hold === 'wakeHeld' ? '협업 보호분 확인 중' : '복귀 조건 재확인 필요';
     if (f.status === 'cooldown') return '복귀 후보 · ' + when(f.wakeAt);
@@ -125,7 +126,13 @@ const continuityUI = (() => {
       segments.append(cell);
     }
     const stage = paused(f) || f.confirming;
-    const heading = f.confirming ? '요청 출력 확인 중' : stage ? mini(f) : count(h);
+    const heading = f.confirming
+      ? '요청 출력 확인 중'
+      : opts.returning
+        ? '턴 뒤 인계 · 0회'
+        : stage
+          ? mini(f)
+          : count(h);
     const meta = row(
       'horizonMeta',
       node('span', '', (f.armed ? '남은 승인 ' : '진행 상한 ') + opts.remaining + '회'),
@@ -145,6 +152,7 @@ const continuityUI = (() => {
     let why = stopText[h.stop];
     if (blockedWake) why = blockedWake;
     else if (f.confirming) why = '훅의 출력만으로 모델의 수신이나 실행을 확인할 수 없습니다.';
+    else if (opts.returning) why = '인계 조건이 충족돼 남은 승인 횟수를 사용하지 않습니다.';
     else if (f.status === 'cooldown')
       why = '한도와 대기 조건을 다시 확인한 뒤에만 터미널을 닫고 복귀를 예약합니다.';
     else if (stage)

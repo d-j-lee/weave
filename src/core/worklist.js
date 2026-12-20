@@ -69,7 +69,19 @@
       else if (cap.constrained) stage = 'quota';
       else stage = 'waiting';
     }
-    return { stage, left: count(d.left, 10), until: timestamp(d.until) };
+    const handback = d.armed && ['edit', 'failure'].includes(d.handback) && d.handback;
+    const returning = handback && !!d.handbackCue;
+    return {
+      stage: returning ? 'returning' : stage,
+      left: count(d.left, 10),
+      until: timestamp(d.until),
+      ...(handback ? { handback, ...(returning ? { returning } : {}) } : {}),
+    };
+  }
+  function guidance(id, codex) {
+    return id === 'approval' && codex
+      ? '해당 세션에서 권한 검토를 눌러 요청 범위와 남은 시간을 확인하세요.'
+      : catalog[id][2];
   }
   const pilotLabels = {
     assessing: '판단 중',
@@ -81,6 +93,7 @@
     input: '직접 요청 대기',
     confirming: '요청 출력 확인 중',
     running: '턴 진행',
+    returning: '이번 턴 뒤 인계',
   };
   const pilotLabel = (stage) => (Object.hasOwn(pilotLabels, stage) ? pilotLabels[stage] : '');
   // Navigation and status must point to the same actionable concern across the
@@ -90,7 +103,7 @@
     const result = (rank, label, target, detail) => ({ rank, label, target, detail });
     const id = ids[0];
     if (id) {
-      const [level, title, detail, target] = catalog[id];
+      const [level, title, , target] = catalog[id];
       const label =
         {
           approval: '권한 확인',
@@ -105,7 +118,7 @@
           human: '판단 요청',
         }[id] || title;
       const rank = id === 'approval' ? 0 : level === 'risk' || id === 'assignment' ? 1 : 2;
-      return result(rank, label, target, detail);
+      return result(rank, label, target, guidance(id, s.provider === 'codex'));
     }
     if (f.checking) return result(4, '검증 중', 'validation', '검증 진행 상황을 확인하세요.');
     if (f.pilot)
@@ -113,7 +126,9 @@
         4,
         '개입 · ' + pilotLabel(f.pilot.stage),
         'director',
-        '프로젝트의 개입 상태와 남은 승인 횟수를 확인하세요.'
+        f.pilot.returning
+          ? '자동 후속 없음 · 이번 턴이 끝나면 출력과 변경 파일을 대조하세요.'
+          : '프로젝트의 개입 상태와 남은 승인 횟수를 확인하세요.'
       );
     const { review } = f;
     if (run?.archived || run?.applied) run = null;
@@ -149,8 +164,13 @@
   // Order is shared by all inboxes. Only the keys leave the owning project.
   // Details are fixed guidance, never an exception, prompt, filename or excerpt.
   const catalog = {
-    account: ['risk', '계정 재확인', '입력이 보류됐습니다. 해당 세션에서 계정 안내를 확인하세요.', 'term'],
     approval: ['risk', '권한 확인', '터미널에서 요청 내용과 대상 경로를 확인하세요.', 'term'],
+    account: [
+      'risk',
+      '계정 재확인',
+      '입력이 보류됐습니다. 해당 세션에서 계정 안내를 확인하세요.',
+      'term',
+    ],
     failed: ['risk', '세션 점검', '세션 연결과 마지막 오류를 확인하세요.', 'term'],
     flightError: [
       'risk',
@@ -214,6 +234,26 @@
     ],
     proposal: ['info', '변경안 최종 검토', '원본과 변경안을 대조해 적용 여부를 결정하세요.', 'board'],
   };
+  // Severity and the need for a decision are independent. A clear proposal
+  // still needs a person. A failed tool call alone is evidence to inspect.
+  const lanes = Object.freeze({ decide: '직접 판단', check: '문제 점검', watch: '진행·대기' });
+  const decisions = new Set([
+    'approval',
+    'account',
+    'assignment',
+    'decision',
+    'proposal',
+    'criteria',
+    'director',
+    'human',
+    'wakeReview',
+  ]);
+  function lane(row) {
+    const id = row.signal || row.id;
+    if (decisions.has(id)) return 'decide';
+    if (['wake', 'confirming', 'running', 'test'].includes(id)) return 'watch';
+    return 'check';
+  }
   const order = Object.keys(catalog);
   function signalIds(s, run, f) {
     const hits = new Set();
@@ -260,6 +300,7 @@
     // ties. Keep the project list's stable order within each category.
     const projects = new Map();
     const deadlines = new Map();
+    const codex = new Set();
     for (const item of items) {
       if (
         typeof item?.id !== 'string' ||
@@ -269,6 +310,7 @@
         continue;
       if (!projects.has(item.id)) {
         projects.set(item.id, new Set());
+        if (item.provider === 'codex') codex.add(item.id);
         if (
           item.provider === 'codex' &&
           item.active &&
@@ -283,7 +325,7 @@
     }
     const rows = [];
     for (const id of order) {
-      const [level, title, detail, target] = catalog[id];
+      const [level, title, , target] = catalog[id];
       // Timed Codex requests expire even when the project is hidden. Untimed
       // Claude requests retain their original order, as do equal deadlines.
       const peers =
@@ -293,7 +335,15 @@
             )
           : projects;
       for (const [projectId, ids] of peers)
-        if (ids.has(id)) rows.push({ projectId, id, level, title, detail, target });
+        if (ids.has(id))
+          rows.push({
+            projectId,
+            id,
+            level,
+            title,
+            detail: guidance(id, codex.has(projectId)),
+            target,
+          });
     }
     return rows;
   }
@@ -324,8 +374,10 @@
         count(s.remaining, 5) +
         count(s.coach?.remaining, 3) +
         Number(!!s.coach?.investigation) +
-        Math.max(activity.remaining, s.director?.armed ? f.pilot.left : 0) +
-        activity.wakesLeft,
+        // The unused allowance stays on the receipt when no follow-up can run.
+        (f.pilot?.returning
+          ? 0
+          : Math.max(activity.remaining, s.director?.armed ? f.pilot.left : 0) + activity.wakesLeft),
     };
   }
   const editTools = ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'];
@@ -574,6 +626,8 @@
     signals: (s, run, now) => signalIds(s, run, facts(s, now)),
     unreadReview,
     queue,
+    lane,
+    lanes,
     entry,
     pulse: (s, run, away) => pulse(s, run, away, R.cooldownHold(s.flight)),
     pilotLabel,

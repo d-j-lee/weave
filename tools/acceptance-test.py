@@ -110,7 +110,10 @@ with TemporaryDirectory(prefix="weave-acceptance-") as sandbox, sync_playwright(
         })
 
     expect(integrity).to_have_attribute("data-state", "empty")
-    expect(cases).to_have_count(10)
+    total = 12
+    expect(cases).to_have_count(total)
+    for title in ("턴 뒤 인계", "복귀 판단"):
+        expect(cases.filter(has_text=title)).to_have_count(1)
     expect(loc("#hash")).to_have_text(expected)
     expect(decision).to_have_value("pending")
     assert all(status == "pending" for status, _ in capture()[2])
@@ -130,10 +133,10 @@ with TemporaryDirectory(prefix="weave-acceptance-") as sandbox, sync_playwright(
         row.locator("select").select_option(status)
         row.locator("textarea").fill(note if i == 0 else "다음 재검토 " + str(i))
     expect(loc("#progress")).to_have_js_property("value", 1)
-    for key, count in (("pass", 1), ("pending", 7), ("hold", 1), ("fail", 1)):
+    for key, count in (("pass", 1), ("pending", total - 3), ("hold", 1), ("fail", 1)):
         expect(loc("#" + key)).to_have_text(str(count))
     baseline = capture()
-    for key, count in (("open", 9), ("hold", 1), ("fail", 1), ("all", 10)):
+    for key, count in (("open", total - 1), ("hold", 1), ("fail", 1), ("all", total)):
         loc("#filter").select_option(key)
         visible = loc(".case:visible")
         expect(visible).to_have_count(count)
@@ -153,7 +156,7 @@ with TemporaryDirectory(prefix="weave-acceptance-") as sandbox, sync_playwright(
     assert report["reason"] == original[3] and report["version"] == loc("#version").inner_text()
     entries = report["cases"]
     assert [[x["status"], x["note"]] for x in entries] == original[2]
-    print("PASS ten checks, 320px and 1440px, filter stability, Korean evidence and JSON download")
+    print("PASS twelve checks, 320px and 1440px, filter stability, Korean evidence and JSON download")
 
     page.reload()
     expect(integrity).to_have_attribute("data-state", "empty")

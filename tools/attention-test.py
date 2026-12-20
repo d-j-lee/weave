@@ -58,6 +58,29 @@ with sync_playwright() as pw:
     before = js("[state.seq, state.read, state.session]")
     click("#allIssues")
     global_queue()
+    decide = loc('#queueCount [data-lane="decide"]')
+    check = loc('#queueCount [data-lane="check"]')
+    progress = loc('#queueCount [data-lane="watch"]')
+    outside = loc('#queueOutside')
+    expect(decide).to_have_text("직접 판단 2")
+    expect(check).to_have_text("문제 점검 2")
+    expect(progress).to_have_text("진행·대기 0")
+    decide.click()
+    expect(rows).to_have_count(2)
+    expect(rows.first).to_have_attribute("data-issue", "approval")
+    expect(rows.last).to_have_attribute("data-issue", "criteria")
+    expect(outside).to_be_hidden()
+    check.click()
+    expect(rows).to_have_count(2)
+    expect(approval).to_have_count(0)
+    expect(outside).to_contain_text("목록 밖 권한 1건")
+    progress.click()
+    expect(rows).to_have_count(0)
+    expect(loc("#inboxRows")).to_contain_text("진행·대기")
+    expect(outside).to_be_visible()
+    outside.click()
+    global_queue()
+    expect(loc("#scopeAll")).to_be_focused()
     click("#close")
     expect(loc("#demoInput")).to_have_value(unsent)
     assert js("[state.seq, state.read, state.session]") == before
@@ -78,7 +101,10 @@ with sync_playwright() as pw:
     expect(approval).to_be_visible()
     page.select_option("#queueProject", label="storefront-web")
     expect(rows).to_have_count(0)
-    expect(loc("#queueCount")).to_contain_text("우선 확인 0")
+    expect(decide).to_have_text("직접 판단 0")
+    expect(check).to_have_text("문제 점검 0")
+    expect(progress).to_have_text("진행·대기 0")
+    expect(outside).to_be_visible()
     click("#scopeHere")
     expect(loc("#scopeHere")).to_have_attribute("aria-pressed", "true")
     expect(loc("#queueProject")).to_be_hidden()
@@ -103,6 +129,11 @@ with sync_playwright() as pw:
     page.set_viewport_size({"width": 390, "height": 740})
     click("#workMenu")
     click("#queueJump")
+    global_queue()
+    check.click()
+    fits("#queueCount", "#queueOutside", "#inboxRows")
+    expect(outside).to_be_visible()
+    outside.click()
     global_queue()
     approval.focus()
     # A user in the other simulated session resolves the request while this list stays open.
@@ -224,4 +255,23 @@ with sync_playwright() as pw:
     assert js("state.read") == snapshot[1]
     assert requests == [url] and not errors, (requests, errors)
     print("PASS exact failed review and fallback to its event after result eviction")
+    js("""async () => {
+        window.timedList = await api.worklist();
+        const peer = timedList.items.find(p => p.name === 'identity-api');
+        peer.provider='codex';
+        peer.active=true;
+        peer.pulse.phase='approval';
+        peer.signals=['approval'];
+        peer.permissionUntil=Date.now()+100000;
+        deskUI.roster(timedList, p=>p.name);
+        deskUI.inbox(true);
+        document.querySelector('[data-issue=approval]').focus();
+        peer.permissionUntil+=5000;
+        deskUI.roster(timedList, p=>p.name);
+    }""")
+    expect(approval).to_contain_text("권한 검토")
+    expect(approval).to_contain_text("남은 시간")
+    expect(loc("#scopeAll")).to_be_focused()
+    assert requests == [url] and not errors, (requests, errors)
+    print("PASS a replacement Codex deadline releases the old focus")
     browser.close()

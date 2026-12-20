@@ -26,7 +26,8 @@ function build(zip, version) {
             .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
         )
     );
-  assert(rows.length === 10 && rows.every((row) => row.length === 3 && row.every(Boolean)));
+  assert(rows.length === 12 && rows.every((row) => row.length === 3 && row.every(Boolean)));
+  assert.equal(new Set(rows.map(([name]) => name)).size, rows.length);
   const data = { version, bytes: zip.length, sha256: sum(zip), rows };
   const script =
     "'use strict';\nconst build = " +

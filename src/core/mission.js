@@ -140,6 +140,14 @@
     return null;
   }
 
+  // The receipt describes the delegation that ended. A new policy decision
+  // (for example a level 3 review or quota hold) may already be different.
+  function handback(d) {
+    if (d.armed || d.busy || !d.needsReview || d.interruption) return;
+    const row = d.history?.find((item) => item.actor === 'pilot');
+    if (row?.choice === '자동 개입 종료' && row.outcome === d.note) return row.trace?.grant;
+  }
+
   const summary = (s, d = s.director, now = Date.now()) => {
     if (!d?.decision) return null;
     const a = d.decision;
@@ -161,6 +169,8 @@
       );
     if (d.busy)
       return row('live', '판단 중', d.note || '현재 목표와 사용량을 확인하고 있습니다.', 'history');
+    if (d.armed && d.handbackCue)
+      return row('wait', '턴 뒤 인계', d.handbackCue + ' · 자동 후속 없음', 'terminal');
     if (d.armed && d.waiting) {
       const cap = capacity(s, d, now);
       if (cap.constrained)
@@ -179,6 +189,8 @@
       if (gap.blocked || gap.stale)
         return row('alert', gap.blocked ? '기준 막힘' : '근거 재확인', gap.first.title, 'criteria');
     }
+    if (handback(d) && !a.target && a.impact !== 'high' && a.action !== 'complete')
+      return row('review', '결과 확인', d.note, 'decision');
     if (a.consensus)
       return row(
         a.impact === 'high' ? 'alert' : 'review',
@@ -333,5 +345,5 @@
             : '구독 여유 적용';
     return { ...base, normal: horizon.normal, short: horizon.short, why: prefix + ' · ' + why };
   }
-  return { estimate, summary, stages, capacity, access, conflict };
+  return { estimate, summary, stages, capacity, access, conflict, handback };
 });

@@ -223,7 +223,8 @@ const deskUI = (() => {
   let allRows = [],
     projects = [],
     viewingAll = false,
-    filterProject = '';
+    filterProject = '',
+    filterLane = '';
   function roster(list, name) {
     cueEnabled = list.cueEnabled === true;
     projects = list.items.map((p) => ({
@@ -232,9 +233,7 @@ const deskUI = (() => {
       here: p.id === list.self,
       service: p.provider === 'codex' ? 'Codex' : 'Claude',
       scope: p.scope === 'work' ? '회사' : p.scope === 'personal' ? '개인' : '미분류',
-      deadline: p.permissionUntil
-        ? new Date(p.permissionUntil).toLocaleTimeString('ko-KR', { hour12: false })
-        : '',
+      deadline: p.permissionUntil || 0,
     }));
     allRows = WeaveWork.queue(list.items);
     if (!projects.some((p) => p.id === filterProject)) filterProject = '';
@@ -283,12 +282,23 @@ const deskUI = (() => {
   }
   function renderInbox(list) {
     const filtered = filterProject ? allRows.filter((r) => r.projectId === filterProject) : allRows;
-    const rows = viewingAll ? filtered : entries;
+    const scope = viewingAll ? filtered : entries;
+    const rows = filterLane ? scope.filter((r) => WeaveWork.lane(r) === filterLane) : scope;
+    // Filters are a reading aid. Keep out-of-scope permission requests visible
+    // without moving focus to a new request or changing the user's filter.
+    const visible = new Set(
+      rows
+        .filter((r) => r.id === 'approval')
+        .map((r) => r.projectId || projects.find((p) => p.here)?.id)
+    );
+    const outside = allRows.filter((r) => r.id === 'approval' && !visible.has(r.projectId)).length;
     const sig = JSON.stringify([
       viewingAll,
       filterProject,
+      filterLane,
+      outside,
       projects,
-      rows,
+      scope,
       entries.length,
       allRows.length,
     ]);
@@ -308,24 +318,30 @@ const deskUI = (() => {
     putText($('scopeAll'), '전체 주요 상태 ' + allRows.length);
     $('scopeHere').setAttribute('aria-pressed', String(!viewingAll));
     $('scopeAll').setAttribute('aria-pressed', String(viewingAll));
-    const risks = rows.filter((r) => r.level === 'risk').length;
-    const asks = rows.filter((r) => r.level === 'ask').length;
+    for (const control of $('queueCount').children) {
+      const lane = control.dataset.lane;
+      const count = lane ? scope.filter((r) => WeaveWork.lane(r) === lane).length : scope.length;
+      control.setAttribute('aria-pressed', String(filterLane === lane));
+      putText(control, (WeaveWork.lanes[lane] || '모두') + ' ' + count);
+    }
+    const alert = $('queueOutside');
+    if (!outside && document.activeElement === alert) $('scopeAll').focus({ preventScroll: true });
+    show(alert, !!outside);
+    putText(alert, '목록 밖 권한 ' + outside + '건 · 전체 보기');
+    show(project, viewingAll);
+    const hint = $('queueNote');
     putText(
-      $('queueCount'),
-      '우선 확인 ' + risks + '  ·  판단 ' + asks + '  ·  경과 ' + (rows.length - risks - asks)
-    );
-    show($('queueSummary'), viewingAll);
-    putText(
-      $('queueNote'),
+      hint,
       viewingAll
-        ? '프로젝트의 주요 상태만 모았습니다. 항목을 선택해 해당 화면에서 직접 확인하세요.'
-        : state.name + ' · 이 프로젝트의 터미널 단서와 자세한 근거를 함께 표시합니다.'
+        ? '선택하면 해당 화면으로 이동합니다. 권한은 직접 확인하세요.'
+        : state.name + ' · 터미널 단서와 이 프로젝트의 근거를 포함합니다.'
     );
+    show(hint, !outside);
     const focused = document.activeElement?.dataset.item;
     const scroll = list.scrollTop;
     const here = projects.find((p) => p.here);
     list.replaceChildren();
-    for (const [i, e] of rows.entries()) {
+    for (const e of rows) {
       const p = e.projectId && projects.find((p) => p.id === e.projectId);
       const row = button(
         '',
@@ -352,38 +368,43 @@ const deskUI = (() => {
         'issue'
       );
       row.dataset.issue = e.id;
-      row.dataset.item = (p?.id || 'local') + '/' + (e.signal || e.id);
+      row.dataset.item = [
+        p?.id || 'local',
+        e.signal || e.id,
+        e.id === 'approval' && (p || here)?.deadline,
+      ].join('/');
       row.dataset.level = e.level;
+      const lane = WeaveWork.lane(e);
+      row.dataset.lane = lane;
       const origin = p
-        ? [
-            p.name,
-            p.scope + ' ' + p.service,
-            p.here && '현재',
-            e.id === 'approval' && p.deadline && p.deadline + '까지',
-          ]
-            .filter(Boolean)
-            .join(' · ')
-        : e.id === 'approval' && here?.deadline
-          ? e.origin + ' · ' + here.deadline + '까지'
-          : e.origin;
-      row.append(
-        node('b', 'issueNo mono', String(i + 1).padStart(2, '0')),
-        box(
-          'issueText',
-          node('span', '', origin),
-          node('strong', '', e.title),
-          node('small', '', e.detail)
-        ),
-        icon('right')
+        ? [p.name, p.scope + ' ' + p.service, p.here && '현재'].filter(Boolean).join(' · ')
+        : e.origin;
+      const text = box(
+        'issueText',
+        node('span', '', origin),
+        node('strong', '', e.title),
+        node('small', '', e.detail)
       );
+      const until = (p || here)?.deadline;
+      if (e.id === 'approval' && until) {
+        const timer = node('span', 'deadline mono');
+        timer.dataset.until = String(until);
+        text.append(timer);
+      }
+      row.append(node('b', 'issueNo', WeaveWork.lanes[lane]), text, icon('right'));
       list.append(row);
     }
+    if (list.querySelector('[data-until]')) tick();
     if (!rows.length)
       list.append(
         node(
           'p',
           'muted',
-          '현재 대기 중인 판단이 없습니다. 완료 기준과 테스트 실행 여부는 별도로 확인하세요.'
+          filterLane === 'watch'
+            ? '표시할 진행·대기 신호가 없습니다. 실행 중인 턴과 위임은 세션 현황에서 확인하세요.'
+            : filterLane
+              ? '선택한 범위에 ‘' + WeaveWork.lanes[filterLane] + '’ 항목이 없습니다.'
+              : '표시할 항목이 없습니다. 실행 중인 작업은 세션 현황에서 확인하세요.'
         )
       );
     list.scrollTop = scroll;
@@ -393,15 +414,16 @@ const deskUI = (() => {
       if (row) row.scrollIntoView({ block: 'nearest' });
     }
   }
-  function inbox(all = false, projectId = '') {
+  function inbox(all = false, projectId = '', lane = '') {
     if (workspace.hidden) refreshInbox();
-    viewingAll = all === true || (!entries.length && !!allRows.length);
+    viewingAll = all === true || (!lane && !entries.length && !!allRows.length);
     filterProject = viewingAll && projects.some((p) => p.id === projectId) ? projectId : '';
+    filterLane = Object.hasOwn(WeaveWork.lanes, lane) ? lane : '';
     const list = box('issueList');
     list.id = 'inboxRows';
     const scope = (value) => {
       viewingAll = value;
-      filterProject = '';
+      filterProject = filterLane = '';
       renderInbox(list);
       list.scrollTop = 0;
     };
@@ -417,11 +439,32 @@ const deskUI = (() => {
       renderInbox(list);
       list.scrollTop = 0;
     };
-    const count = node('span');
+    const count = box('queueLanes');
     count.id = 'queueCount';
-    count.setAttribute('role', 'status');
+    count.setAttribute('role', 'group');
+    count.setAttribute('aria-label', '내가 할 일로 필터');
+    for (const lane of ['', ...Object.keys(WeaveWork.lanes)]) {
+      const control = button('', () => {
+        filterLane = lane;
+        renderInbox(list);
+        list.scrollTop = 0;
+      });
+      control.dataset.lane = lane;
+      count.append(control);
+    }
     const summary = box('queueSummary', picker, count);
     summary.id = 'queueSummary';
+    const outside = button(
+      '',
+      () => {
+        scope(true);
+        $('scopeAll').focus({ preventScroll: true });
+      },
+      'plain'
+    );
+    outside.id = 'queueOutside';
+    const notice = box('queueNotice', outside);
+    notice.setAttribute('role', 'status');
     const hint = node('small', 'muted');
     hint.id = 'queueNote';
     const switcher = box('queueScope', here, every);
@@ -442,8 +485,20 @@ const deskUI = (() => {
       const next = { Home: 0, End: rows.length - 1, ArrowDown: index + 1, ArrowUp: index - 1 }[e.key];
       rows[Math.min(rows.length - 1, Math.max(0, next))].focus();
     };
-    modal('확인할 일', [switcher, summary, hint, list], [button('닫기', dismiss)]);
+    notice.append(hint);
+    const sessions = button(
+      '세션 현황',
+      () => {
+        sessionUI.open();
+        if ($('sessionDesk')) $('close').focus({ preventScroll: true });
+      },
+      'plain'
+    );
+    modal('확인할 일', [switcher, summary, notice, list], [sessions, button('닫기', dismiss)]);
     renderInbox(list);
+    (filterLane ? count.querySelector('[aria-pressed=true]') : viewingAll ? every : here).focus({
+      preventScroll: true,
+    });
   }
   function pinCount() {
     $('pinList').querySelector('b').textContent = pins.length;

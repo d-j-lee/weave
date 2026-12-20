@@ -442,6 +442,10 @@ const workUI = (() => {
         .find((b) => b.dataset.project === focus)
         ?.focus({ preventScroll: true });
   }
+  // Permission and assignment changes need not advance the journal or director.
+  function syncRecap() {
+    if ($('dialog').open) document.querySelector('.recapRefresh')?.sync();
+  }
   function update(last) {
     if (
       deferred &&
@@ -449,6 +453,7 @@ const workUI = (() => {
     )
       cancelJump();
     if (last && last.seq > state.seq) pending.delete(api);
+    syncRecap();
     if (!last && !example && state.seq > state.read)
       pending.set(api, { since: state.read, switched: false });
     if (
@@ -458,8 +463,6 @@ const workUI = (() => {
       last.director?.revision !== state.director?.revision ||
       WeaveReturn.scope(last) !== WeaveReturn.scope(state)
     ) {
-      const refresh = document.querySelector('.recapRefresh');
-      if (refresh && $('dialog').open) refresh.sync();
       returnStatus();
     }
     if (last && JSON.stringify(last.tasks) === JSON.stringify(state.tasks)) return;
@@ -646,6 +649,11 @@ const workUI = (() => {
         e.seq <= through &&
         (e.provider ?? 'claude') === (state.provider ?? 'claude')
     );
+    const permission = state.pendingPermissionId;
+    const statusKey = (item) =>
+      JSON.stringify([item.signals, item.label, item.target, item.pilot, item.permissionUntil]);
+    const current = (live) =>
+      permission === state.pendingPermissionId && statusKey(p) === statusKey(live);
     const refresh = button('', () => recap(includeEarlier), 'recapRefresh');
     refresh.sync = () => {
       if (source !== api || scope !== WeaveReturn.scope(state) || through > state.seq) {
@@ -659,8 +667,13 @@ const workUI = (() => {
         pending.set(source, { since: Math.max(since, state.read), switched: false });
       const extra = state.director?.revision - revision;
       if (extra > 0) decisions.observe(api, state, revision);
-      show(refresh, delta > 0 || extra > 0);
-      const updates = [delta && delta + '건 추가', extra > 0 && '판단 ' + extra + '건 추가'];
+      const changed = !current(W.entry(p.id, state, latestRun));
+      show(refresh, delta > 0 || extra > 0 || changed);
+      const updates = [
+        changed && '확인할 일 변경',
+        delta && delta + '건 추가',
+        extra > 0 && '판단 ' + extra + '건 추가',
+      ];
       refresh.textContent = '읽는 동안 ' + updates.filter(Boolean).join(' · ') + ' · 최신으로 보기';
     };
     refresh.sync();
@@ -681,6 +694,34 @@ const workUI = (() => {
       ),
       refresh
     );
+    const next = node('div', 'recapNext');
+    const now = node('div', 'recapNow');
+    now.append(status(p));
+    const decisionsDue = W.queue([p]).filter((r) => W.lane(r) === 'decide').length;
+    if (decisionsDue) {
+      now.append(
+        button('직접 판단 ' + decisionsDue + '건 보기', () => {
+          if (api !== source || scope !== WeaveReturn.scope(state)) return;
+          if (!current(W.entry(p.id, state, latestRun))) return recap(includeEarlier);
+          deskUI.inbox(false, '', 'decide');
+        })
+      );
+    }
+    next.append(now, node('p', '', p.detail));
+    if (p.pilot) next.append(node('small', '', sessionUI.pilotText(p.pilot)));
+    if (p.permissionUntil)
+      next.append(
+        node(
+          'small',
+          '',
+          '권한 검토 기한 · ' +
+            new Date(p.permissionUntil).toLocaleTimeString('ko-KR', { hour12: false })
+        )
+      );
+    if (t) next.append(node('small', '', (t.waiting ? '응답 대기 · ' : '이어 할 일 · ') + t.title));
+    group.append(next);
+    const gap = WeaveCriteria.summary(state);
+    if (gap.total) group.append(node('small', '', '완료 기준 · ' + gap.text));
     if (receipt) {
       const card = node('div', 'recapDecisions');
       const latest = receipt.latest;
@@ -689,7 +730,7 @@ const workUI = (() => {
         node(
           'strong',
           '',
-          '판단 ' + receipt.count + '건' + (receipt.partial ? ' · 보관된 일부만 표시' : '')
+          '그사이의 판단 ' + receipt.count + '건' + (receipt.partial ? ' · 보관된 일부만 표시' : '')
         ),
         button(
           '개입 기록',
@@ -743,22 +784,6 @@ const workUI = (() => {
       leaveDialog();
       go(target);
     };
-    const next = node('div', 'recapNext');
-    next.append(status(p), node('p', '', p.detail));
-    if (p.pilot) next.append(node('small', '', sessionUI.pilotText(p.pilot)));
-    if (p.permissionUntil)
-      next.append(
-        node(
-          'small',
-          '',
-          '권한 검토 기한 · ' +
-            new Date(p.permissionUntil).toLocaleTimeString('ko-KR', { hour12: false })
-        )
-      );
-    if (t) next.append(node('small', '', (t.waiting ? '응답 대기 · ' : '이어 할 일 · ') + t.title));
-    group.append(next);
-    const gap = WeaveCriteria.summary(state);
-    if (gap.total) group.append(node('small', '', '완료 기준 · ' + gap.text));
     if (d.steps.length) {
       const timeline = node('ol', 'recapSteps');
       group.append(node('small', '', '주요 경과 · 선택하면 해당 기록으로 이동합니다'));
@@ -831,18 +856,13 @@ const workUI = (() => {
       review: '검토 결과 보기',
       validation: '검증 기록 보기',
     };
-    const permission = state.pendingPermissionId;
     actions.push(
       button(
         nextLabel[p.target] || '확인할 위치로',
         () => {
           if (api !== source || scope !== WeaveReturn.scope(state)) return;
           const live = W.entry(source.id || 'local', state, latestRun);
-          if (
-            p.target !== live.target ||
-            p.label !== live.label ||
-            permission !== state.pendingPermissionId
-          ) {
+          if (!current(live)) {
             recap(includeEarlier);
             tell('상황이 달라져 최신 요약을 열었습니다. 다음 행동을 다시 확인하세요.');
             return;
@@ -1295,7 +1315,7 @@ const workUI = (() => {
       );
       for (const control of [jump, sessions])
         if (restore === control.id) control.focus({ preventScroll: true });
-      if (n || count) {
+      if (n || count || snapshot.items.some((p) => p.pilot?.returning)) {
         const pause = button(
           '전체 예약 해제',
           async () => {
@@ -1408,6 +1428,7 @@ const workUI = (() => {
     taskForm,
     tasks,
     recap,
+    syncRecap,
     headerLabel,
   };
 })();

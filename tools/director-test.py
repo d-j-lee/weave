@@ -96,6 +96,7 @@ with sync_playwright() as pw:
     assert not js("state.director.armed || state.director.direction")
     click("#directorSave")
     assert js("[state.director.direction, state.director.level]") == [rules, 0]
+    expect(loc("#directorHandback")).not_to_be_visible()
     assert not js("state.director.armed")
     expect(loc("#directorArm")).to_be_disabled()
     level.press("End")
@@ -232,6 +233,7 @@ with sync_playwright() as pw:
     expect(direction).to_have_value("")
     assert not js("state.director.history.length || state.director.enabled")
     expect(loc("#directorArm")).not_to_be_visible()
+    expect(loc("#directorHandback")).not_to_be_visible()
     expect(loc("#directorBrief")).to_be_disabled()
     click("#close")
 
@@ -251,6 +253,7 @@ with sync_playwright() as pw:
     # A single call covers the briefing only, leaving no grant to open a session.
     page.select_option("#directorLimit", "1")
     expect(loc("#directorTerms")).to_contain_text("승인 시 브리핑만")
+    expect(loc("#directorHandback")).not_to_be_visible()
     authorize("Arm")
     assert not js("state.active || state.director.armed || state.director.left")
     page.select_option("#directorLimit", "5")

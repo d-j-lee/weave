@@ -25,7 +25,15 @@ const directorUI = (() => {
   // A new step may be possible even though the last delegation handed back
   // control. Show the handback first, leaving the host's policy unchanged.
   const handedBack = (d) =>
-    !d.armed && !d.busy && d.needsReview && ['continue', 'investigate'].includes(d.decision.action);
+    !d.armed &&
+    !d.busy &&
+    d.needsReview &&
+    (['continue', 'investigate'].includes(d.decision.action) ||
+      (!!WeaveMission.handback(d) &&
+        !d.decision.target &&
+        !d.decision.proposedGoal &&
+        d.decision.impact !== 'high' &&
+        d.decision.action !== 'complete'));
   function destination() {
     const { target } = snapshot.decision;
     if (target === 'limits' && !state.flight?.armed) return null;
@@ -60,6 +68,7 @@ const directorUI = (() => {
     if (d.busy) return '판단 중';
     if (d.attached && state.flight?.confirming) return '요청 출력 확인 중';
     if (d.armed) {
+      if (d.handbackCue) return '이번 턴 뒤 인계';
       const mode = d.waiting
         ? WeaveMission.capacity(state, d).constrained
           ? '한도 대기'
@@ -78,6 +87,7 @@ const directorUI = (() => {
       return '프로젝트 위임 꺼짐 · ' + (state.flight?.armed ? '세션 위임 중' : status(d));
     return [
       d.limit === 1 ? '1회 승인' : '현재 위임 · ' + WeaveDirector.levels[d.level],
+      d.handback && d.handback !== 'standard' && '인계 조건 · ' + WeaveDirector.handbacks[d.handback],
       status(d),
       d.until && time(d.until) + '까지',
     ]
@@ -274,12 +284,14 @@ const directorUI = (() => {
 
   function renderDecision() {
     const d = snapshot;
-    const decision = handedBack(d)
+    const returned = handedBack(d);
+    const debit = WeaveMission.handback(d);
+    const decision = returned
       ? {
           ...d.decision,
           label: '결과 확인',
           reason: d.note || '자동 개입이 종료됐습니다.',
-          next: '터미널 출력과 개입 기록을 확인한 뒤 다음 작업을 결정하세요.',
+          next: '터미널 출력과 변경 파일을 대조한 뒤 다음 작업을 결정하세요.',
           auto: false,
         }
       : d.decision;
@@ -302,7 +314,12 @@ const directorUI = (() => {
     put('directorSource', d.advice ? '진행 브리핑 · Claude' : '진행 브리핑 · 로컬');
     for (const field of ['done', 'current', 'remaining', 'reason', 'next', 'label'])
       put('director' + field[0].toUpperCase() + field.slice(1), decision[field]);
-    put('directorImpact', '영향 ' + impacts[decision.impact] + (decision.auto ? ' · 자동' : ''));
+    put(
+      'directorImpact',
+      debit
+        ? '위임 ' + debit.used + '/' + debit.limit + '회 차감'
+        : '영향 ' + impacts[decision.impact] + (decision.auto ? ' · 자동' : '')
+    );
     $('directorPlan').dataset.impact = decision.impact;
     const list = $('directorEvidence').querySelector('ul');
     if (list.textContent !== decision.evidence.join(''))
@@ -315,6 +332,7 @@ const directorUI = (() => {
     put('directorNote', [decision.next, decision.reason].includes(d.note) ? '' : d.note);
     const link = destination();
     show($('directorFollow'), !!link);
+    show($('directorReviewChanges'), !!debit || returned);
     if (link) put('directorFollow', link[0]);
     renderHistory(d.history);
     controls();
@@ -469,6 +487,7 @@ const directorUI = (() => {
     const leaving = dirty || locked || writing;
     for (const id of [
       'directorFollow',
+      'directorReviewChanges',
       'directorFlight',
       'directorCoach',
       'directorChanges',
@@ -479,6 +498,11 @@ const directorUI = (() => {
     $('directorReflect').disabled = locked || dirty || !editable;
     $('directorResolve').disabled = locked || dirty;
     show($('directorBudget'), stopped && !dirty && level > 0 && d.enabled);
+    show(
+      $('directorBoundary'),
+      stopped && !dirty && level >= 3 && d.enabled && (state.active || $('directorLimit').value !== '1')
+    );
+    $('directorHandback').disabled = locked;
     show($('directorArm'), stopped && !dirty && level > 0 && d.enabled);
     put('directorArm', level < 3 ? 'AI 관찰 켜기' : '자동 개입 켜기');
     $('directorArm').disabled = blocked;
@@ -507,7 +531,10 @@ const directorUI = (() => {
       terms = '권한 요청은 터미널에서 직접 확인하세요.';
       target = 'terminal';
     } else if (d.armed) {
-      if (d.waiting && cap.constrained) {
+      if (d.handbackCue) {
+        terms = d.handbackCue + ' · 이번 턴이 끝나면 자동 요청을 멈춥니다.';
+        target = 'terminal';
+      } else if (d.waiting && cap.constrained) {
         terms = cap.beyond
           ? '현재 추정으로는 여유가 생기기 전에 위임이 끝납니다. 만료 후에는 다시 승인하세요.'
           : cap.missing && !state.active
@@ -565,6 +592,9 @@ const directorUI = (() => {
         '승인 시 ' + scope,
         '최대 60분',
         Number.isFinite(cap.reserve) && '안전 여유 ' + cap.reserve + '%',
+        !$('directorBoundary').hidden &&
+          $('directorHandback').value !== 'standard' &&
+          '이번 위임에서 조건이 맞는 턴 뒤에 인계합니다. 현재 턴이나 셸 변경은 막지 않습니다.',
         briefFirst && '현재는 브리핑 1회로 종료 예상',
         terms,
       ]
@@ -639,7 +669,10 @@ const directorUI = (() => {
       req.goal = $('directorGoal')
         .value.replace(/[\r\n]+/g, ' ')
         .trim();
-    } else if (op === 'arm') req.limit = Number($('directorLimit').value);
+    } else if (op === 'arm') {
+      req.limit = Number($('directorLimit').value);
+      if (!$('directorBoundary').hidden) req.handback = $('directorHandback').value;
+    }
     pending = req;
     error = '';
     renderLauncher();
@@ -649,6 +682,13 @@ const directorUI = (() => {
       if (pending !== req || owner !== api) return;
       if (result && result.revision >= snapshot.revision) snapshot = result;
       if (editing() && op === 'save') reset();
+      // A briefing can consume the final slot before command() resolves.
+      if (
+        editing() &&
+        op === 'arm' &&
+        (result?.armed || result?.history.find((row) => row.actor === 'user')?.trace?.grant)
+      )
+        $('directorHandback').value = 'standard';
       if (editing() && op === 'reflect') {
         renderHistory(snapshot.history);
         missionUI.recorded();
@@ -689,6 +729,10 @@ const directorUI = (() => {
     const limit = template.querySelector('#directorLimit');
     for (let i = 1; i <= 10; i++) limit.add(new Option(i + '회', String(i)));
     limit.value = '5';
+    const boundary = template.querySelector('#directorHandback');
+    for (const [value, label] of Object.entries(WeaveDirector.handbacks))
+      boundary.add(new Option(label, value));
+    boundary.onchange = controls;
     modal(
       '프로젝트 오토파일럿',
       [template.querySelector('#directorPanel')],
@@ -748,6 +792,7 @@ const directorUI = (() => {
       on('directorStep', () => api.previewStep());
     }
     on('directorChanges', () => navigate('changes'));
+    on('directorReviewChanges', () => navigate('changes'));
     on('directorChecks', () => navigate('checks'));
     on('directorCap', () => verification.limits());
     on('directorResolve', () => {

@@ -199,7 +199,7 @@
   color: var(--ink);
 }
 #directorConsent[open] {
-  width: min(530px, 94vw);
+  width: min(680px, 94vw);
   max-height: 92dvh;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
@@ -417,18 +417,39 @@
   color: var(--danger);
   margin-bottom: 6px;
 }
-#directorBudget {
+#directorBudget,
+#directorBoundary {
   display: flex;
   align-items: center;
   gap: 7px;
+  min-width: 0;
+  max-width: 100%;
+}
+#directorBudget {
+  margin-right: auto;
+}
+#directorBudget:has(+ #directorBoundary:not([hidden])) {
+  margin-right: 8px;
+}
+#directorBoundary {
   margin-right: auto;
 }
 #directorControls :is(select, button) {
   padding: 7px 12px;
 }
-#directorControls #directorLimit {
+#directorControls :is(#directorLimit, #directorHandback) {
   width: auto;
+  min-width: 0;
   background: var(--surface);
+}
+@media (max-width: 570px) {
+  #directorBoundary {
+    order: -1;
+    flex-basis: 100%;
+  }
+  #directorBudget:has(+ #directorBoundary:not([hidden])) {
+    margin-right: auto;
+  }
 }
 @media (max-width: 740px) {
   #directorPreview {

@@ -28,7 +28,13 @@ const flightUI = (() => {
     delegate: '위임 한 단계',
   };
   const statusLabel = (f, blockedWake) =>
-    blockedWake ? '복귀 보류' : f.confirming ? '요청 출력 확인 중' : labels[f.status];
+    blockedWake
+      ? '복귀 보류'
+      : f.confirming
+        ? '요청 출력 확인 중'
+        : f.intent?.returning
+          ? '턴 뒤 인계'
+          : labels[f.status];
   const when = (ms) =>
     new Date(ms).toLocaleString('ko-KR', {
       month: 'numeric',
@@ -152,7 +158,7 @@ const flightUI = (() => {
       stamp = key;
       const blockedWake = continuityUI.cooldownHold(f);
       let stateText = f.wakeReview ? '자동 복귀 해제' : statusLabel(f, blockedWake);
-      if (f.armed && !blockedWake && !f.confirming) {
+      if (f.armed && !blockedWake && !f.confirming && !f.intent?.returning) {
         if (linked(f)) stateText = '프로젝트 위임';
         stateText += f.wakeAt ? ' · ' + time(f.wakeAt) : ' · ' + f.remaining + '회';
       }
@@ -167,7 +173,7 @@ const flightUI = (() => {
       el.replaceChildren(head);
       el.dataset.level = f.armed && f.wakeAt ? 'wait' : v.level;
       el.dataset.armed = String(!!f.armed);
-      el.title = f.wakeReview ? summary : blockedWake || f.note || v.why;
+      el.title = f.wakeReview || f.intent?.returning ? summary : blockedWake || f.note || v.why;
       if (f.enabled || f.point) {
         const info = row('flightMini');
         for (const r of v.rows) {
@@ -487,6 +493,7 @@ const flightUI = (() => {
         { remaining: current.armed ? current.remaining : plan.max, ...current.intent }
       );
       const blockedWake = continuityUI.cooldownHold(current);
+      const returning = current.intent?.returning && continuityUI.mini(current);
       const stop = current.armed && !projection.total;
       const action = stop && next.kind !== 'wait' ? 'hold' : next.kind;
       cue.dataset.level = action;
@@ -496,6 +503,7 @@ const flightUI = (() => {
           'p',
           '',
           blockedWake ||
+            returning ||
             (stop
               ? current.note
               : next.kind === 'hold'
@@ -560,9 +568,15 @@ const flightUI = (() => {
       putText(
         scope,
         [
-          current.armed
-            ? '후속 ' + current.remaining + '회 남음 · ' + when(current.until) + '까지'
-            : (example ? '예측 전용' : '승인 시') + ' · 후속 최대 ' + plan.max + '회 · ' + plan.days + '일',
+          returning ||
+            (current.armed
+              ? '후속 ' + current.remaining + '회 남음 · ' + when(current.until) + '까지'
+              : (example ? '예측 전용' : '승인 시') +
+                ' · 후속 최대 ' +
+                plan.max +
+                '회 · ' +
+                plan.days +
+                '일'),
           '안전 여유 ' + view.reserve + '%',
           plan.wake
             ? current.armed
@@ -574,7 +588,7 @@ const flightUI = (() => {
       status.textContent = example
         ? '실제 권한과 완료 기준은 계산에서 제외합니다.'
         : liveState.armed
-          ? blockedWake || liveState.note
+          ? blockedWake || returning || liveState.note
           : why || '다음 요청부터 적용합니다. 프로젝트의 자동 호출 한도도 확인합니다.';
       if (liveState.wakeReview)
         status.textContent = R.cooldownHints.wakeReview + (why ? ' · ' + why : '');
@@ -596,7 +610,7 @@ const flightUI = (() => {
             (x.lastTool ? '최근 ' + x.lastTool + ' · ' : '') +
               '도구 ' +
               x.steps +
-              '회 · 편집 ' +
+              '회 · 편집 도구 호출 ' +
               x.edits +
               '회 · 실패 ' +
               x.failures +

@@ -505,7 +505,7 @@ test('untrusted status input only forwards time and usage fields, never paths or
   assert.equal(result.status, 0);
   assert.match(result.stdout, /5h 27% left/);
   assert(!result.stdout.includes('PRIVATE'));
-  const [log] = fs.readdirSync(x.desk.inbox);
+  const [log] = fs.readdirSync(x.desk.inbox).filter((name) => name.endsWith('.json'));
   assert(!fs.readFileSync(path.join(x.desk.inbox, log), 'utf8').includes('PRIVATE'));
   x.desk.drain();
   assert.equal(x.meter.windows.five_hour.used, 73);

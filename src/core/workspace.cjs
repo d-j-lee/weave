@@ -797,7 +797,7 @@ class Workspace {
         this.dir = fs.mkdtempSync(path.join(this.base, 'run-'));
         this.runStamp = Inbox.identity(this.dir);
         this.inbox = path.join(this.dir, 'inbox');
-        fs.mkdirSync(this.inbox);
+        Inbox.create(this.inbox);
         settings = path.join(this.dir, 'observer.json');
         fs.writeFileSync(
           settings,

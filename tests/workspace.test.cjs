@@ -510,6 +510,18 @@ test('an incomplete local publication requires a fresh connection', (t) => {
   assert.match(desk.problem, /다시 연결/);
 });
 
+test('a retired connection stays retired until a new session opens', (t) => {
+  const { desk } = setup(t);
+  desk.start(dims);
+  const marker = path.join(desk.inbox, 'observation.ready');
+  assert.equal(fs.statSync(marker).size, 0);
+  fs.unlinkSync(marker);
+  desk.drain();
+  desk.drain();
+  assert.ok(desk.observerMuted && !fs.existsSync(marker));
+  assert.match(desk.problem, /다시 연결/);
+});
+
 test('an unreadable local record stops the queue without skipping ahead', (t) => {
   const { desk } = setup(t);
   desk.start(dims);

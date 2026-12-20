@@ -95,7 +95,8 @@ function enqueue(dir, event, mode) {
       try {
         fs.closeSync(fs.openSync(path.join(dir, 'observation.gap'), 'wx', 0o600));
       } catch (gapError) {
-        if (gapError.code !== 'EEXIST') fs.rmSync(path.join(dir, 'relay.active'), { force: true });
+        if (gapError.code !== 'EEXIST')
+          fs.unlinkSync(path.join(dir, 'observation.ready'));
       }
     }
     throw error;

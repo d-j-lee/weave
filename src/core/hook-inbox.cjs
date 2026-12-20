@@ -9,9 +9,16 @@ const attempts = 4;
 const batch = 100;
 const conflict = (err) => ['EPERM', 'EBUSY', 'EACCES'].includes(err?.code);
 
+// Provision a connection marker while the folder is writable. It can be
+// withdrawn without allocating another file. Only a new connection creates it.
+function create(dir) {
+  fs.mkdirSync(dir);
+  fs.writeFileSync(path.join(dir, 'observation.ready'), '', { flag: 'wx', mode: 0o600 });
+}
+
 function list(dir, pending) {
   const names = fs.readdirSync(dir);
-  check(!names.includes('observation.gap'));
+  check(names.includes('observation.ready') && !names.includes('observation.gap'));
   const items = names
     .filter((f) => /^\d{13}-[a-f0-9-]{36}\.json$/.test(f))
     .sort();
@@ -62,4 +69,4 @@ async function retire(dir, stamp) {
   return false;
 }
 
-module.exports = { attempts, batch, conflict, list, take, identity, retire };
+module.exports = { create, attempts, batch, conflict, list, take, identity, retire };

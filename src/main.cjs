@@ -32,6 +32,10 @@ const profileMeters = new (require('./core/profile-meters.cjs').ProfileMeters)()
 const codexMeter = new (require('./core/meter.cjs').Meter)('codex');
 const origin = 'weave://desk/';
 const assets = {
+  '/assistant.css': ['ui/assistant.css', 'text/css'],
+  '/assistant-ui.js': ['ui/assistant-ui.js', 'text/javascript'],
+  '/assistant-dialog.js': ['core/assistant-dialog.js', 'text/javascript'],
+  '/assistant-facts.js': ['core/assistant-facts.js', 'text/javascript'],
   '/share.js': ['core/share.js', 'text/javascript'],
   '/handbook.js': ['core/handbook.js', 'text/javascript'],
   '/handbook-ui.js': ['ui/handbook-ui.js', 'text/javascript'],
@@ -121,6 +125,12 @@ const work = require('./core/worklist.js');
 const { locate, inherit, suspend } = require('./core/projects.cjs');
 const slots = new Map();
 const attentionCue = require('./core/attention-cue.cjs').createAttentionCue();
+const assistant = require('./core/assistant-host.cjs').assistantHost({
+  notify(ws, pending) {
+    const slot = projects().find(s => s.ws === ws);
+    if (slot) send(slot, 'assistantNotice', pending);
+  },
+});
 let cueEnabled = false;
 const visits = require('./core/presence.cjs').presence((slot, data) => {
   if (quitting) return;
@@ -325,6 +335,7 @@ function detach(s, crashed = false) {
   s.channel.close();
   slots.delete(s.wc);
   s.reader.close();
+  if (s.ws) assistant.release(s.ws);
   s.ws?.dispose();
   if (s.view) {
     if (front === s) activate(root);
@@ -382,6 +393,7 @@ function rendererLost(slot) {
     slot.reader.close();
     slot.reader = new Reader(owner(slot), slot.emit);
     if (ws) {
+      assistant.release(ws);
       suspend([slot]);
       if (ws.batch.engine.running && !ws.batch.locked) ws.batch.engine.stop();
     }
@@ -414,6 +426,8 @@ function register(wc, view = null) {
   slots.set(wc, slot);
   slot.emit = (name, data) => {
     if (slot.closed) return;
+    if (slot.ws && (name === 'state' || name === 'flow'))
+      assistant.sync(slot.ws, name === 'state' ? data : undefined);
     send(slot, name, data);
     if (name === 'state' || name === 'flow') schedule();
   };
@@ -890,6 +904,9 @@ async function handle(slot, key, arg) {
   )
     throw Error('프로젝트 오토파일럿을 먼저 중지하세요.');
   switch (key) {
+    case 'assistant':
+      check(!opening && isFront(), '현재 프로젝트에서 다시 확인하세요.');
+      return assistant.handle(ws, arg, ask, isFront);
     case 'routeProbe': {
       check(arg === undefined);
       try {
@@ -1627,6 +1644,7 @@ app
       for (const s of slots.values()) {
         s.closed = true;
         s.channel.close();
+        if (s.ws) assistant.release(s.ws);
         s.ws?.dispose();
         s.reader.close();
         if (s.view && !s.wc.isDestroyed()) s.wc.close();

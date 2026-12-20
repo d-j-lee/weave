@@ -1,5 +1,13 @@
 # 1.0.0-rc.1 · 2026-12-20 검증과 인계
 
+## 개인 프로젝트 음성·화면 비서
+
+[연결 안내와 기기 점검](ASSISTANT.ko.md) · [호스트 검사](../tests/assistant-host.test.cjs) · [모바일 화면 검사](../tools/assistant-mobile-test.py) · [PC 검토 검사](../tools/assistant-test.py) · [Home Assistant 검사](../integrations/home-assistant/tests/test_assist.py)
+
+- Linux x64와 Node 24.22.3에서 **실제 루프백 HTTP와 모의 프로젝트**로 프로젝트 전환, 공유 계정 신뢰 상실, 버전 충돌, 검증 요약과 ChatGPT 반환 코드의 일회성을 대조했다. 선택 중 다른 기기가 안건을 바꾼 경우를 회귀 검사에 포함한다. 로컬 MCP 검사는 실제 stdio와 HTTP를 사용하며 Windows 입력창은 대체한다.
+- Chromium에서 브리핑·선택·정정·PC 검토, 예시 화면의 근거 지도와 편집 가능한 요청문을 검사한다. 모바일 음성·공유는 모의 API다. 390px에서 머리글이 11px 넘쳤던 조건을 포함해 좁은 화면에서도 메뉴와 비서 패널을 검사한다. Linux 헤드리스 Electron에서는 업무 분류에 따른 접근 제한과 연결 전 초안 검토를 시험했다.
+- Python 3.14의 Home Assistant Core 2026.12.3에서 실제 대화 엔티티와 위브 서버로 등록·재인증·알림, 재호출과 충돌 뒤 초안 재확인, 예시 자동화 구성을 시험했다. HTTPS 주소를 테스트용 루프백으로 연결했다. Android 실기기 호출어·한국어 음성·알림 도착, 사설 HTTPS와 실계정 ChatGPT Voice·원격 MCP는 별도 확인 대상이다.
+
 ## 변경 검토
 
 [PR 검사](../.github/workflows/windows.yml)는 Windows에서 실행·설치·복원과 ZIP 인수 페이지를, Linux에서 [오프라인 브라우저 시나리오](../tools/browser-check.py)를 실행한다. 두 작업이 모두 성공해야 **Weave PR quality**가 통과한다. 실행 결과는 해당 커밋의 Checks에서 확인한다. [검토 절차](../CONTRIBUTING.md#review-and-merge)와 저장소의 병합 제한 설정, 현장 인수는 별개다.

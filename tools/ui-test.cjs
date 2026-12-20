@@ -285,6 +285,7 @@ app.once('browser-window-created', (_, win) => {
           "desk.routeSave({scope:'personal',domain:'',profile:'keep',path:'wrong'}).then(()=>false,()=>true)"
         )
       );
+      assert(await js("desk.assistant({op:'view'}).then(()=>false,()=>true)"));
       const unit = await js("desk.unitPreview({names:['once.cjs'],brief:'간단한 중복 요청 방지'})");
       assert.deepEqual(
         unit.files.map((f) => f.name),
@@ -303,6 +304,18 @@ app.once('browser-window-created', (_, win) => {
       await until("state.routing.scope==='personal'");
       await until("state.routing.privateClaude && !document.querySelector('#newHelper').disabled");
       if (await js("document.querySelector('#dialog').open")) await click('#close');
+      await click('#assistant');
+      await until("document.querySelectorAll('#assistantPanel .asChoices button').length > 1");
+      assert.equal((await js("desk.assistant({op:'view'})")).enabled, false);
+      await click('.asChoices button');
+      await until("document.querySelector('.asDecision .primary')?.textContent==='선택 확정'");
+      await click('.asDecision .primary');
+      await until("document.querySelector('#assistant').classList.contains('pending')");
+      assert((await js("desk.assistant({op:'view'})")).view.draft.confirmed);
+      await click('.asDecision .plain');
+      await until("!document.querySelector('.asDecision .primary')");
+      await click('#close');
+      console.log('PASS personal-only assistant IPC, review and discard with networking off');
       console.log(
         'PASS encrypted project classification, private-by-default access, scoped unit preview and local rejection'
       );

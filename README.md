@@ -19,6 +19,10 @@ Extract the unsigned Windows x64 ZIP to a clean folder. Launch **Weave.exe** the
 
 Open **함께 열기** when at least two recent projects are available. Pick up to five in order and confirm their paths. No agent starts automatically. If a view crashes, Weave attempts to restore its host and revokes its automatic reservations. Terminal output lost with the view is not replayed. The private handoff can prepare a status-only restart prompt for your review.
 
+## Review a decision from your phone
+
+Open **비서** in a personal project to see one priority, its evidence and choices. The [Korean setup guide](docs/ASSISTANT.ko.md) covers the Android screen, Home Assistant wake words, ChatGPT Voice handoff and optional local MCP tools. The phone and PC share a review draft. Only the PC can submit work or grant permissions. Device access is off by default.
+
 ## Find the decision that needs you
 
 1. Read the line under the goal. Open it for completed, current and remaining work. Select **작업 흐름** to search by turn and jump to the original output. A failure cue helps you find evidence. Only a recorded check can establish the result.

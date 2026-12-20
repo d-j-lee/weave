@@ -1,0 +1,22 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Pair Weave Assist",
+        "description": "Use your own private HTTPS address and a fresh code for the personal project open on your PC. Korean requests from Home Assistant administrators go to this PC.",
+        "data": {"url": "Weave Assist HTTPS address", "code": "One-time code"}
+      },
+      "reauth_confirm": {
+        "title": "Reconnect Weave Assist",
+        "description": "Check the project on your PC and generate a fresh code.",
+        "data": {"code": "New one-time code"}
+      }
+    },
+    "error": {
+      "invalid_url": "Enter an HTTPS origin without a path or credentials.",
+      "invalid_auth": "The code is invalid. Generate another code on your PC.",
+      "cannot_connect": "Check your private network, HTTPS address and PC connection."
+    },
+    "abort": {"already_configured": "Only one personal project can be connected at a time."}
+  }
+}

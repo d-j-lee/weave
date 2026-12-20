@@ -1115,6 +1115,7 @@ function sync(s) {
     $('liveReadiness')?.refresh();
   }
   detailGuard.sync();
+  assistantUI.sync();
   sessionUI.permission(s);
   if (!$('handbook').hidden) handbook.sync();
   if (!last || last.provider !== s.provider || last.seq > s.seq || s.active)

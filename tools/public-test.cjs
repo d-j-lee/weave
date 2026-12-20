@@ -52,7 +52,8 @@ function documentation() {
   console.log('PASS ' + count + ' local links across ' + pages.length + ' Markdown files');
 
   // A link can work in the repository but escape the ZIP after the guide moves.
-  const { packagedGuides, media } = require('./package-guides.cjs');
+  const { packagedGuides, media, integrations } = require('./package-guides.cjs');
+  for (const file of integrations) assert(paths.has(file), 'Missing assistant integration ' + file);
   const docs = packagedGuides(read);
   const guides = Object.keys(docs);
   for (const file of media) assert(paths.has('docs/' + file), 'Missing guide asset ' + file);

@@ -2,6 +2,7 @@
 const { contextBridge, ipcRenderer } = require('electron');
 const api = {};
 for (const method of [
+  'assistant',
   'routeProbe',
   'routeSave',
   'unitPreview',
@@ -78,7 +79,7 @@ for (const method of [
 }
 for (const method of ['input', 'size', 'bounds'])
   api[method] = (arg) => ipcRenderer.send('direct', method, arg);
-for (const type of ['roster', 'arrival', 'flow', 'state', 'data', 'location', 'fault', 'reference'])
+for (const type of ['assistantNotice', 'roster', 'arrival', 'flow', 'state', 'data', 'location', 'fault', 'reference'])
   api['on' + type] = (fn) => {
     ipcRenderer.removeAllListeners(type);
     ipcRenderer.on(type, (_, arg) => fn(arg));

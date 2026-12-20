@@ -1,0 +1,123 @@
+#assistant { color: var(--brand); flex: none; }
+#assistant.pending { position: relative; }
+#assistant.pending::after {
+  position: absolute;
+  inset: 0 0 auto auto;
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ochre);
+}
+@media (max-width: 1280px) {
+  #assistant span { display: none; }
+  #assistant { padding: 5px; }
+}
+@media (min-width: 880px) and (max-width: 1150px) {
+  header:has(#assistant:not([hidden])) #project { max-width: 10vw; }
+}
+@media (max-width: 420px) {
+  header:has(#assistant:not([hidden])) .brand { display: none; }
+}
+@media (max-width: 345px) {
+  header:has(#assistant:not([hidden])) #project { max-width: 28px; }
+  header:has(#assistant:not([hidden])) #project :is(strong, i:last-child) { display: none; }
+}
+#dialog[open]:has(#assistantPanel) {
+  width: min(910px, 96vw);
+  max-width: 96vw;
+  max-height: 93dvh;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  padding: 0;
+}
+#dialog:has(#assistantPanel) > :is(.dialog-title, #actions) {
+  margin: 0;
+  padding: 12px 20px;
+}
+#dialog:has(#assistantPanel) > #body {
+  overflow: auto;
+  min-width: 0;
+  padding: 0 20px 12px;
+  overscroll-behavior: contain;
+}
+#assistantPanel { overflow-wrap: anywhere; color: var(--ink); }
+#assistantPanel :is(p, h3) { margin: 0; }
+#assistantPanel :is(p, small, li, .asControls span) { color: var(--sub); }
+#assistantPanel .asHeading {
+  --tone: var(--brand);
+  padding: 14px 17px;
+  border-left: 4px solid var(--tone);
+  background: color-mix(in srgb, var(--tone) 7%, var(--surface));
+  border-radius: 0 8px 8px 0;
+}
+#assistantPanel .asHeading[data-tone=warn] { --tone: var(--ochre); }
+#assistantPanel .asHeading[data-tone=risk] { --tone: var(--danger); }
+.asLine, .asStrip, .asDecision, .asEntry, .asControls {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.asDecision, .asControls, .asLine { flex-wrap: wrap; }
+.asLine { color: var(--tone); font-weight: 650; font-size: 13px; }
+.asLine small, .asControls span { margin-left: auto; font-weight: 400; font-size: 12px; }
+.asHeading strong { display: block; font-size: 21px; margin: 3px 0; }
+.asGrid, .asLinks {
+  display: grid;
+  gap: 20px;
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+}
+.asGrid { margin-block: 17px; }
+.asCard, .asMatch { min-width: 0; }
+.asStrip, .asMatch h3 { font-size: 14px; min-height: 24px; }
+.asStrip progress { accent-color: var(--brand); flex: 1; height: 10px; }
+.asCard ul { padding: 0; margin: 10px 0; list-style: none; font-size: 13px; }
+.asCard li { padding-block: 8px; border-bottom: 1px solid var(--rule-color); }
+#assistantPanel .asAdvice { font-weight: 600; color: var(--ink); }
+#assistantPanel .asChoices button {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 24px 1fr;
+  gap: 1px 9px;
+  padding: 9px 10px;
+  text-align: left;
+  margin-top: 7px;
+  white-space: normal;
+}
+#assistantPanel .asChoices [aria-pressed=true] {
+  border-color: var(--brand);
+  background: color-mix(in srgb, var(--brand) 7%, var(--surface));
+}
+.asChoices button span {
+  grid-row: span 2;
+  display: grid;
+  place-items: center;
+  background: var(--panel-bg);
+  border-radius: 50%;
+  height: 24px;
+  color: var(--brand);
+  font-weight: 650;
+}
+.asChoices small, .asDecision small { font-size: 12px; }
+.asDecision { margin-top: 10px; }
+.asDecision b { margin-right: auto; color: var(--brand); }
+#assistantPanel .asEntry input { min-width: 0; flex: 1; margin: 0; width: 0; }
+.asEntry, .asControls { margin-top: 10px; }
+.asEntry label { font-weight: 600; }
+#assistantPanel .asFeedback:not(:empty), #assistantPanel .asError {
+  margin-top: 10px;
+  color: var(--brand);
+}
+#assistantPanel .asError { color: var(--danger); }
+.asLinks { border-top: 1px solid var(--rule-color); margin-top: 16px; padding-top: 12px; }
+.asLinks summary { cursor: pointer; font-weight: 600; }
+.asLinks summary span { font-size: 12px; color: var(--sub); margin-left: 10px; }
+#assistantPanel .asLinks p { margin-block: 8px; font-size: 13px; }
+.asLinks button + button { margin-left: 8px; }
+.asLinks output { display: block; margin-top: 10px; font-size: 17px; font-weight: 600; }
+#assistantPanel .asLinks textarea { margin-top: 10px; width: 100%; font-size: 13px; }
+@media (max-width: 720px) {
+  .asGrid, .asLinks { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .asEntry { flex-wrap: wrap; }
+  .asEntry label { width: 100%; }
+}

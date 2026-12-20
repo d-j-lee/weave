@@ -87,7 +87,7 @@
       /^24\.\d+\.\d+$/.test(m.node)
     );
   }
-  function verification(s, t) {
+  function verification(s, t, lastKnown = false) {
     const x = Array.isArray(s.checks) && s.checks[0];
     if (!x)
       return {
@@ -161,9 +161,15 @@
 
     const scope =
       s.testMatch === 'target'
-        ? t('작업 파일과 일치', 'Working files match the tested copy')
+        ? t(
+            lastKnown ? '마지막 대조 당시 작업 파일과 일치' : '작업 파일과 일치',
+            'Working files match the tested copy'
+          )
         : x.runId && s.testMatch === 'original'
-          ? t('현재 원본 유지', 'Working files still match the original')
+          ? t(
+              lastKnown ? '마지막 대조 당시 원본과 일치' : '현재 원본 유지',
+              'Working files still match the original'
+            )
           : t('작업 파일 대조 전', 'Working files not yet compared');
     const score = x.runId
       ? t('원본 ', 'Baseline ') + fraction(before) + t(' → 변경안 ', ' → proposed ') + fraction(result)
@@ -373,5 +379,5 @@
     );
     return lines.join('\n');
   }
-  return { report };
+  return { report, testSummary: (s) => verification(s, (ko) => ko, true).text };
 });

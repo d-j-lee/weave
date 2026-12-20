@@ -12,7 +12,7 @@
   "scripts": {
     "start": "electron .",
     "doctor": "node tools/doctor.cjs",
-    "test": "node --test tests/*.test.cjs",
+    "test": "node --test tests/*.test.cjs integrations/codex/weave.test.cjs",
     "preview": "node tools/preview.cjs",
     "smoke:windows": "electron tools/smoke.cjs",
     "verify:win": "electron tools/verify-portable.cjs",

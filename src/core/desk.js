@@ -1,144 +1,125 @@
 // Pure, local projections. A row can navigate to a source, never authorize an action.
 (function (root, build) {
   if (typeof module === 'object')
-    module.exports = build(require('./criteria.js'), require('./oversight.js'));
-  else root.WeaveDesk = build(root.WeaveCriteria, root.WeaveChecks);
-})(globalThis, (criteria, checks) => {
+    module.exports = build(
+      require('./criteria.js'),
+      require('./oversight.js'),
+      require('./worklist.js')
+    );
+  else root.WeaveDesk = build(root.WeaveCriteria, root.WeaveChecks, root.WeaveWork);
+})(globalThis, (criteria, checks, work) => {
   'use strict';
-  function queue(s, run, analysis, flight = s.flight) {
-    const entries = [];
-    const add = (id, level, origin, title, detail, target) =>
-      entries.push({ id, level, origin, title, detail, target });
-    const r = run?.archived ? null : run;
-    const waiting = s.active && s.phase === 'approval';
-    if (waiting)
-      add(
-        'approval',
-        'risk',
-        '핵심 세션',
-        '권한 요청을 직접 확인하세요',
-        '실행 대상과 요청 범위를 터미널에서 확인합니다.',
-        'term'
-      );
-    if (s.problem || s.phase === 'failed')
-      add(
-        'environment',
-        'risk',
-        '실행 환경',
-        '세션 연결 점검',
-        '현재 오류와 연결 상태를 먼저 확인하세요.',
-        'term'
-      );
-    if (r?.team && r.awaiting && r.status === 'running')
-      add(
-        'assignment',
-        'ask',
-        'Claude 지휘',
-        '구현 배정 승인 대기',
-        r.names.length +
-          '개 파일 · ' +
-          r.nodes.plan.data.assignments.length +
-          '개 구현 세션 · 전송 전 확인',
-        'board'
-      );
-    const f = flight;
-    if (
-      f?.enabled &&
-      (['limited', 'wait'].includes(f.view?.level) ||
-        (f.armed && ['hold', 'parked', 'error', 'waking'].includes(f.status)))
-    )
-      add(
-        'usage',
-        'ask',
-        '오토파일럿',
-        f.status === 'parked'
-          ? '자동 복귀 예약 확인'
-          : f.armed
-            ? '자동 진행 상태 확인'
-            : '구독 잔여량 확인',
-        f.note || f.view?.why || '실행 상태와 잔여량을 확인하세요.',
-        'flight'
-      );
+  // The public signal owns the decision and destination. Enrich it only in
+  // the owning view, where original evidence and local progress are available.
+  function queue(s, run, analysis) {
+    const signals = work.signals(s, run);
+    const rows = work.queue([{ id: 'local', signals }]);
+    const r = run?.archived || run?.applied ? null : run;
     const check = s.checks?.[0];
-    if (check && checks.hold(s))
-      add(
-        'test',
-        check.status === 'running' ? 'info' : 'risk',
-        check.runId ? '변경안 비교' : '로컬 테스트',
-        checks.summary(check),
-        checks.scope(s, check) || '검증 범위와 종료 상태를 확인하세요.',
-        'validation'
-      );
-    if (!waiting && analysis?.code === 'risk')
-      add(
-        'terminal',
-        'risk',
-        '터미널 단서',
-        analysis.title,
-        analysis.values
-          ? '기대 ' +
-              analysis.values.expected +
-              ' · 실제 ' +
-              analysis.values.received +
-              ' · 원문에서 대조하세요.'
-          : '출력에서 관찰한 단서입니다. 실제 검증 결과와 대조하세요.',
-        analysis.target != null ? 'evidence' : 'term'
-      );
-    if (r && !r.applied && ['ready', 'failed'].includes(r.status)) {
-      const gate = checks.gate(s, r);
-      const title =
-        r.status === 'failed'
-          ? '위임 작업 중단'
-          : r.stale
-            ? '원본 변경 감지'
-            : r.verdict === 'block' || !r.patchOK
-              ? '변경안 적용 차단'
-              : r.verdict === 'check'
-                ? '직접 판단 필요'
-                : gate
-                  ? '비교 검증 필요'
-                  : '변경안 최종 검토';
-      const blocked = !!(r.stale || r.verdict !== 'clear' || !r.patchOK || gate);
-      add(
-        'review',
-        blocked ? 'ask' : 'info',
-        r.team ? '멀티 세션 협업' : '위임 검토',
-        title,
-        'v' + r.round + ' · ' + (r.repairHeld || gate || '검토 근거와 적용 조건을 대조하세요.'),
-        'board'
-      );
-    }
-    const gap = criteria.summary(s);
-    if (gap.blocked || gap.stale)
-      add(
-        'criteria',
-        'ask',
-        '완료 기준',
-        gap.blocked ? '막힌 기준 ' + gap.blocked + '건' : '근거 재확인 ' + gap.stale + '건',
-        gap.text,
-        'criteria'
-      );
+    const test = () => ({
+      id: 'test',
+      origin: check.runId ? '변경안 비교' : '로컬 테스트',
+      title: checks.summary(check),
+      detail: checks.scope(s, check) || '검증 범위와 종료 상태를 확인하세요.',
+    });
+    const terminal = !signals.includes('approval') && analysis?.code === 'risk';
+    const clue = () => ({
+      id: 'terminal',
+      level: 'risk',
+      origin: '터미널 단서',
+      title: analysis.title,
+      detail: analysis.values
+        ? '기대 ' +
+          analysis.values.expected +
+          ' · 실제 ' +
+          analysis.values.received +
+          ' · 원문에서 대조하세요.'
+        : '출력에서 관찰한 단서입니다. 실제 검증 결과와 대조하세요.',
+      target: analysis.target != null ? 'evidence' : 'term',
+    });
+    const entries = rows.map(({ id, level, title, detail, target }) => {
+      const row = { id, signal: id, level, title, detail, target, origin: '핵심 세션' };
+      if (id === 'approval')
+        return {
+          ...row,
+          title: '권한 요청을 직접 확인하세요',
+          detail: s.pendingPermission
+            ? '권한 검토에서 요청 범위와 남은 시간을 확인하세요.'
+            : '실행 대상과 요청 범위를 터미널에서 확인합니다.',
+        };
+      if (id === 'failed')
+        return { ...row, id: 'environment', origin: '실행 환경', title: '세션 연결 점검' };
+      if (id === 'assignment')
+        return {
+          ...row,
+          origin: 'Claude 지휘',
+          title: '구현 배정 승인 대기',
+          detail:
+            r.names.length +
+            '개 파일 · ' +
+            r.nodes.plan.data.assignments.length +
+            '개 구현 세션 · 전송 전 확인',
+        };
+      if (target === 'flight')
+        return {
+          ...row,
+          id: id === 'quota' || id === 'wake' ? 'usage' : id,
+          origin: '세션 오토파일럿',
+          detail: id === 'quota' ? s.flight.view.why || detail : detail,
+        };
+      if (target === 'director') return { ...row, origin: '프로젝트 오토파일럿' };
+      if (target === 'validation') return { ...row, ...test() };
+      // A local excerpt is a direct link into this turn, not a second failure.
+      if (id === 'tool' && terminal && analysis.target != null) return { ...row, ...clue() };
+      if (id === 'reviewFailed') return { ...row, origin: '보조 에이전트' };
+      if (id === 'human') return { ...row, origin: 'AI 브리핑' };
+      if (target === 'board')
+        return {
+          ...row,
+          id: 'review',
+          origin: r.team ? '멀티 세션 협업' : '위임 검토',
+          detail: 'v' + r.round + ' · ' + (r.repairHeld || checks.gate(s, r) || detail),
+        };
+      if (target === 'criteria') {
+        const gap = criteria.summary(s);
+        return {
+          ...row,
+          id: 'criteria',
+          origin: '완료 기준',
+          title: gap.blocked
+            ? '막힌 기준 ' + gap.blocked + '건'
+            : '근거 재확인 ' + gap.stale + '건',
+          detail: gap.text,
+        };
+      }
+      return row;
+    });
+    if (terminal && !signals.includes('tool')) entries.push(clue());
+    if (check?.status === 'running')
+      entries.push({ ...test(), level: 'info', target: 'validation' });
     if (r?.status === 'running' && !r.awaiting)
-      add(
-        'running',
-        'info',
-        r.team ? '멀티 세션 협업' : '위임 검토',
-        'v' + r.round + ' 진행 중',
-        progress(r).text,
-        'board'
-      );
-    const rank = {
-      approval: 0,
-      environment: 1,
-      assignment: 2,
-      usage: 3,
-      test: 4,
-      terminal: 5,
-      review: 6,
-      criteria: 7,
-      running: 8,
+      entries.push({
+        id: 'running',
+        level: 'info',
+        origin: r.team ? '멀티 세션 협업' : '위임 검토',
+        title: 'v' + r.round + ' 진행 중',
+        detail: progress(r).text,
+        target: 'board',
+      });
+    // Keep time-sensitive permissions and assignments ahead of local details.
+    const rank = (e) => {
+      if (e.id === 'approval') return 0;
+      if (e.id === 'environment') return 1;
+      if (e.id === 'assignment') return 2;
+      if (e.target === 'flight') return e.level === 'info' ? 8 : 3;
+      if (e.target === 'director' && e.level === 'risk') return 3;
+      if (e.id === 'test') return 4;
+      if (e.id === 'terminal' || e.id === 'tool') return 5;
+      if (e.id === 'review' || e.id === 'reviewFailed') return 6;
+      if (e.id === 'running') return 9;
+      return 7;
     };
-    return entries.sort((a, b) => rank[a.id] - rank[b.id]);
+    return entries.sort((a, b) => rank(a) - rank(b));
   }
   function progress(run) {
     const nodes = run.nodes;

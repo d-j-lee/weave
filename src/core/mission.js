@@ -185,6 +185,13 @@
         a.target || 'decision'
       );
     if (a.action === 'complete') return row('done', '기준 확인', a.reason, 'handoff');
+    if (s.flight?.armed && s.flight.confirming)
+      return row(
+        'wait',
+        '요청 출력 확인 중',
+        '로컬 훅의 출력을 확인하고 있습니다. 모델의 수신과 실행은 세션에서 확인하세요.',
+        'limits'
+      );
     if (d.armed) {
       if (s.phase === 'busy') return row('live', '진행 중', a.current, 'terminal');
       if (d.attached && s.active && s.phase === 'ready')
@@ -192,13 +199,18 @@
       return row('live', d.level < 3 ? '관찰 중' : '자동 개입', d.note || a.next, 'history');
     }
     if (d.needsReview) return row('review', '결과 확인', d.note || a.reason, 'history');
-    if (s.flight?.armed)
+    if (s.flight?.wakeReview)
+      return row('review', '자동 복귀 해제', R.cooldownHints.wakeReview, 'limits');
+    if (s.flight?.armed) {
+      const hold = R.cooldownHold(s.flight);
+      if (hold) return row('wait', '복귀 보류', R.cooldownHints[hold], 'limits');
       return row(
         'live',
         '세션 위임',
         s.flight.note || '세션의 후속 턴과 복귀 설정이 적용 중입니다.',
         'limits'
       );
+    }
     if (d.persistent === false && s.routing?.scope && s.routing.scope !== 'unset')
       return row('alert', '기록 보호', access(s, d), 'provider');
     if (!d.direction && !d.history?.length) return null;

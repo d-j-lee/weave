@@ -112,6 +112,33 @@ test('helper results stay in memory, never auto-write to the main PTY', async (t
   assert.equal(proc.written, undefined);
   assert.equal(desk.auto.armed, false);
 });
+test('concurrent reviews link to their own completion events in the owner view only', async (t) => {
+  const { desk, children, messages } = setup(t);
+  const first = await desk.review('review', 'first');
+  const second = await desk.review('test', 'second');
+  children[1].stdout.write(JSON.stringify({ result: 'SECOND_RESULT' }));
+  children[1].emit('close', 0);
+  children[0].emit('close', 1);
+  const state = messages.at(-1)[1];
+  assert.deepEqual(
+    state.helpers.map((h) => [h.id, state.events.find((e) => e.seq === h.completedSeq)?.kind]),
+    [
+      [first, 'ReviewFailed'],
+      [second, 'ReviewDone'],
+    ]
+  );
+  const exported = JSON.stringify(desk.entry('owner')) + fs.readFileSync(desk.journal.file, 'utf8');
+  for (const value of [first, second, 'completedSeq', 'SECOND_RESULT'])
+    assert(!exported.includes(value));
+
+  const third = await desk.review('map', 'third');
+  desk.record('ReviewFailed');
+  desk.journal.add = () => {
+    throw Error('disk full');
+  };
+  children[2].emit('close', 1);
+  assert.equal(desk.helpers.get(third).completedSeq, undefined);
+});
 test('limits concurrent helpers, cancels and rejects malformed output', async (t) => {
   const { desk, children } = setup(t);
   const first = await desk.review('review', 'test');

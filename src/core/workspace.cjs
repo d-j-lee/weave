@@ -8,12 +8,16 @@ const { ReviewWindow, Journal } = require('./journal.cjs');
 const { config, EVENTS } = require('./hook.cjs');
 const git = require('./git.cjs');
 const work = require('./worklist.js');
+const R = require('./runway.js');
 const claudeOwner = require('./claude-owner.cjs');
 const C = require('./criteria.js');
 const O = require('./oversight.js');
 const { Validation } = require('./validation.cjs');
 const { capture, allowed, revisions } = require('./batch.cjs');
 const roleNames = { map: '구조 탐색', review: '코드 검토', test: '테스트 설계' };
+function resumeIssue(ws) {
+  return ws.provider === 'codex' ? require('./codex-owner.cjs').issue(ws) : claudeOwner.issue(ws);
+}
 class Workspace {
   constructor({
     cwd,
@@ -75,7 +79,10 @@ class Workspace {
           this.director.tick();
           if (this.flight.enabled) {
             const view = this.flight.view();
-            const key = view.level + view.wake;
+            // A stale window can invalidate an unchanged reset in the wait level.
+            const hold =
+              this.flight.status === 'cooldown' ? R.cooldownHold(this.flight.activity(), view) : '';
+            const key = view.level + view.wake + hold;
             if (key !== this.lastLevel) {
               this.lastLevel = key;
               this.update();
@@ -223,7 +230,6 @@ class Workspace {
     const flight = {
       ...f.activity(),
       view: f.enabled || this.director.armed ? f.view() : null,
-      wakeAt: f.wakeAt,
     };
     return work.entry(
       id,
@@ -232,7 +238,7 @@ class Workspace {
         name: path.basename(this.cwd) || this.cwd,
         routing: this.routing?.snapshot(),
         phase: this.phase,
-        problem: this.problem,
+        problem: !!this.problem || (!this.pty && !!resumeIssue(this)),
         // Only the absolute deadline leaves this view. The permission ticket
         // and the requested operation never travel in the project roster.
         pendingPermissionUntil: this.provider === 'codex' ? this.pty?.pendingPermissionUntil : null,
@@ -259,8 +265,7 @@ class Workspace {
   }
   snapshot(includeDirector = true) {
     const { alternate, ...current } = this.journal.data;
-    const resumeBlocked =
-      this.provider === 'codex' ? require('./codex-owner.cjs').issue(this) : claudeOwner.issue(this);
+    const resumeBlocked = resumeIssue(this);
     if (resumeBlocked) current.session = null;
     const pendingPermissionId =
       this.provider === 'codex' ? (this.pty?.pendingPermissionId ?? null) : null;
@@ -832,9 +837,17 @@ class Workspace {
       h.proc = null;
       h.status = state;
       h.result = message.slice(0, 32000);
-      this.record(
-        state === 'done' ? 'ReviewDone' : state === 'cancelled' ? 'ReviewCancelled' : 'ReviewFailed'
-      );
+      // Start order can differ from completion order. Only link a result to
+      // its own persisted event, never the previous one after a failed write.
+      const kind =
+        state === 'done' ? 'ReviewDone' : state === 'cancelled' ? 'ReviewCancelled' : 'ReviewFailed';
+      const before = this.journal.data.seq;
+      this.record(kind, {}, true);
+      const event = this.journal.data.events.at(-1);
+      if (event?.seq > before && event.kind === kind) {
+        h.completedSeq = event.seq;
+        this.update();
+      }
     };
     h.cancel = () => {
       h.proc?.kill();

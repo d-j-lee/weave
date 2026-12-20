@@ -1013,24 +1013,61 @@ app.once('browser-window-created', (_, win) => {
       // 8-second transition and terminal lifetime are tested in flight.test.
       const snapshot = flight.snapshot;
       try {
-        flight.snapshot = () => ({
-          ...snapshot.call(flight),
-          armed: true,
-          status: 'cooldown',
-          wakeAt: now + 7200000,
-          view: heldView,
-          note: '8초 후 대화 세션을 대기 상태로 전환합니다.',
-        });
+        const clearView = flight.view();
+        const note = '8초 후 대화 세션을 대기 상태로 전환합니다.';
+        let view = heldView;
+        let wakeAt = clearView.wake;
+        flight.snapshot = () => {
+          const saved = snapshot.call(flight);
+          return {
+            ...saved,
+            armed: true,
+            status: 'cooldown',
+            wakeAt,
+            view,
+            note,
+            point: { ...saved.point, status: 'cooldown', note },
+            history: [...saved.history, { ...saved.history.at(-1), kind: 'cooldown', wakeAt }],
+          };
+        };
+        const read = (selector) => childJS(`document.querySelector('${selector}').textContent`);
+        const expectText = async (selector, pattern) => {
+          for (let i = 0; i < 100 && !pattern.test(await read(selector)); i++) await wait(20);
+          assert.match(await read(selector), pattern);
+        };
         hostB.update();
-        const header = () => childJS("document.querySelector('#autopilot .flightHead').textContent");
-        for (let i = 0; i < 100 && !(await header()).includes('복귀 보류'); i++) await wait(20);
-        assert.match(await header(), /복귀 보류/);
-        assert.doesNotMatch(await header(), /대기 전환|\d+:\d+/);
+        const header = '#autopilot .flightHead';
+        await expectText(header, /복귀 보류/);
+        assert.doesNotMatch(await read(header), /대기 전환|\d+:\d+/);
         assert.match(await childJS("document.querySelector('#autopilot').title"), /협업 보호분/);
         await childJS("document.querySelector('#autopilot').click()");
-        const hint = await childJS("document.querySelector('.flightAdvice').textContent");
-        assert.match(hint, /협업 보호분/);
-        assert.doesNotMatch(hint, /8초 후|복귀 예정/);
+        const checkHold = async (reason) => {
+          for (const selector of ['.flightAdvice', '#flightHorizon', '.flightStatus']) {
+            const hint = await read(selector);
+            assert.match(hint, reason);
+            assert.doesNotMatch(hint, /8초 후|복귀 예정|복귀 후보/);
+          }
+          assert.doesNotMatch(await read('.flightPoint'), /8초 후/);
+          assert.match(await read('#flightEvidence'), /당시 복귀 후보/);
+          assert.doesNotMatch(await read('#autopilot .flightNext'), /복귀 예정|복귀 후보/);
+        };
+        await checkHold(/협업 보호분/);
+        view = clearView;
+        hostB.update();
+        await expectText(header, /대기 전환 중/);
+        assert.match(await read('#flightHorizon'), /복귀 후보/);
+        wakeAt -= 60000;
+        hostB.update();
+        await expectText(header, /복귀 보류/);
+        await checkHold(/최신 사용률/);
+        await childJS("document.querySelector('#close').click()");
+        await childJS("document.querySelector('#inbox').click()");
+        await childJS("document.querySelector('#scopeHere').click()");
+        await expectText('#inboxRows', /복귀 보류 · 조건 변경/);
+        view = heldView;
+        hostB.update();
+        await expectText('#inboxRows', /복귀 보류 · 협업 보호분/);
+        assert.doesNotMatch(await read('#inboxRows'), /8초 후|자동 복귀 확인|조건 변경/);
         await childJS("document.querySelector('#close').click()");
       } finally {
         flight.snapshot = snapshot;

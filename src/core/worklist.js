@@ -5,14 +5,28 @@
       require('./lens.js'),
       require('./criteria.js'),
       require('./oversight.js'),
-      require('./mission.js')
+      require('./mission.js'),
+      require('./runway.js')
     );
-  else root.WeaveWork = build(root.WeaveLens, root.WeaveCriteria, root.WeaveChecks, root.WeaveMission);
-})(globalThis, function (lens, C, O, M) {
+  else
+    root.WeaveWork = build(
+      root.WeaveLens,
+      root.WeaveCriteria,
+      root.WeaveChecks,
+      root.WeaveMission,
+      root.WeaveRunway
+    );
+})(globalThis, function (lens, C, O, M, R) {
   'use strict';
   const limit = 5;
   // Before provider switching existed the journal stored only Claude events.
   const belongs = (e, s) => !e.nested && (e.provider ?? 'claude') === (s.provider ?? 'claude');
+  function unreadReview(s) {
+    const review = (s.events || []).findLast(
+      (e) => (e.kind === 'ReviewDone' || e.kind === 'ReviewFailed') && belongs(e, s)
+    );
+    return review?.seq > s.read ? review : null;
+  }
   // The sidebar needs one primary status. The cross-project inbox can show
   // several independent decisions. Derive their shared facts once per entry.
   function facts(s, now) {
@@ -24,14 +38,14 @@
       approval: s.active && s.phase === 'approval',
       failed: !!s.problem || s.phase === 'failed',
       wake: f?.armed && ['cooldown', 'parking', 'parked', 'waking'].includes(f.status),
+      hold: R.cooldownHold(f),
+      confirming: f?.armed && f.confirming === true,
       quota: f?.enabled && ['limited', 'wait'].includes(f.view?.level),
       tool: s.active && lens.signal(events.filter((e) => e.seq >= since && belongs(e, s))).failures,
       issue: O.attention(s),
       checking: s.checks?.[0]?.status === 'running',
       gap: C.summary(s),
-      review: events.findLast(
-        (e) => (e.kind === 'ReviewDone' || e.kind === 'ReviewFailed') && belongs(e, s)
-      ),
+      review: unreadReview(s),
     };
   }
   // A project grant may be waiting without any terminal, or already attached to
@@ -43,6 +57,7 @@
     const f = s.flight;
     let stage = 'watch';
     if (d.busy) stage = 'assessing';
+    else if (f?.armed && f.confirming === true) stage = 'confirming';
     else if (f?.armed) stage = f.status === 'armed' ? 'input' : 'running';
     else if (d.waiting) {
       // An exhausted project can outlast the grant even with a full subscription.
@@ -64,6 +79,7 @@
     expiry: '한도 대기 · 위임 만료 예상',
     measurement: '사용률 대기',
     input: '직접 요청 대기',
+    confirming: '요청 출력 확인 중',
     running: '턴 진행',
   };
   const pilotLabel = (stage) => (Object.hasOwn(pilotLabels, stage) ? pilotLabels[stage] : '');
@@ -116,7 +132,7 @@
       return result(4, '작업 중', 'monitor', '최근 출력을 확인할 수 있습니다.');
     if (s.active && (!s.seen || s.observerMuted))
       return result(4, '터미널 연결', 'term', 'Hooks가 연결되지 않아 작업 단계를 알 수 없습니다.');
-    if (review && review.seq > s.read)
+    if (review)
       return result(
         3,
         review.kind === 'ReviewDone' ? '검토 도착' : '검토 오류',
@@ -180,6 +196,15 @@
     ],
     director: ['ask', '오토파일럿 확인', '프로젝트에서 제안과 판단 근거를 확인하세요.', 'director'],
     human: ['ask', '브리핑 판단 요청', '직접 판단이 필요한 사항과 제안을 검토하세요.', 'monitor'],
+    wakeHeld: ['info', '복귀 보류 · 협업 보호분', R.cooldownHints.wakeHeld, 'flight'],
+    wakeChanged: ['info', '복귀 보류 · 조건 변경', R.cooldownHints.wakeChanged, 'flight'],
+    wakeReview: ['info', '자동 복귀 해제', R.cooldownHints.wakeReview, 'flight'],
+    confirming: [
+      'info',
+      pilotLabels.confirming,
+      '로컬 훅의 요청 출력을 확인하고 있습니다. 모델의 수신과 실행은 세션에서 확인하세요.',
+      'flight',
+    ],
     wake: [
       'info',
       '자동 복귀 확인',
@@ -199,7 +224,9 @@
     else if (f.pilot?.stage === 'measurement') hits.add('directorMeter');
     else if (f.pilot?.stage === 'quota') hits.add('directorLimit');
     else if (f.quota && (!f.wake || s.flight.view.level === 'limited')) hits.add('quota');
-    else if (f.wake) hits.add('wake');
+    else if (f.wake) hits.add(f.hold || 'wake');
+    if (s.flight?.wakeReview) hits.add('wakeReview');
+    if (f.confirming) hits.add('confirming');
     if (f.tool) hits.add('tool');
     if (f.issue) {
       const status = s.checks[0].status;
@@ -208,7 +235,7 @@
       else if (['error', 'incomplete', 'interrupted'].includes(status)) hits.add('testError');
     }
     const { review, gap } = f;
-    if (review?.kind === 'ReviewFailed' && review.seq > s.read) hits.add('reviewFailed');
+    if (review?.kind === 'ReviewFailed') hits.add('reviewFailed');
     if (gap.blocked) hits.add('criteria');
     else if (gap.stale) hits.add('criteriaStale');
     if (s.director?.needsReview && !f.approval && !f.failed) hits.add('director');
@@ -271,7 +298,7 @@
   function entry(id, s, run, away, now) {
     const f = facts(s, now);
     const ids = signalIds(s, run, f);
-    const activity = pulse(s, run, away);
+    const activity = pulse(s, run, away, f.hold);
     return {
       id,
       name: s.name,
@@ -321,7 +348,7 @@
   }
   // Peers receive counters and fixed enums only. Check the journal's coverage
   // before filtering nested and other-provider events, which also consume seqs.
-  function pulse(s, run, away) {
+  function pulse(s, run, away, hold) {
     const through = count(s.seq, Number.MAX_SAFE_INTEGER);
     const since = Math.max(count(s.read, through), count(away, through));
     const seen = new Set();
@@ -343,7 +370,11 @@
     }
     const f = s.flight;
     const armed = f?.armed === true && runningFlight.includes(f.status);
-    const peerHold = f?.status === 'cooldown' && f.view?.rows?.some((r) => r.held);
+    const flight = armed
+      ? hold || (f.confirming === true ? 'confirming' : f.status)
+      : inactiveFlight.includes(f?.status)
+        ? f.status
+        : 'off';
     return {
       phase: phases.includes(s.phase) && (s.active || s.phase !== 'approval') ? s.phase : 'unknown',
       lastAt,
@@ -351,14 +382,11 @@
       partial: retained < through - since,
       helpers: (s.helpers || []).filter((h) => h.status === 'running').length,
       ...delegation(run),
-      flight: armed || inactiveFlight.includes(f?.status) ? f.status : 'off',
+      flight,
       remaining: armed ? count(f.remaining, 12) : 0,
       wakesLeft: armed ? count(f.wakesLeft, 3) : 0,
       checking: s.checks?.[0]?.status === 'running',
-      ...(armed &&
-      !peerHold &&
-      ['parking', 'parked', 'cooldown'].includes(f.status) &&
-      timestamp(f.wakeAt)
+      ...(['parking', 'parked', 'cooldown'].includes(flight) && timestamp(f.wakeAt)
         ? { wakeAt: f.wakeAt }
         : {}),
     };
@@ -538,9 +566,10 @@
   return {
     attention: (s, run, now) => primary(s, run, facts(s, now)),
     signals: (s, run, now) => signalIds(s, run, facts(s, now)),
+    unreadReview,
     queue,
     entry,
-    pulse,
+    pulse: (s, run, away) => pulse(s, run, away, R.cooldownHold(s.flight)),
     pilotLabel,
     limit,
     changes,

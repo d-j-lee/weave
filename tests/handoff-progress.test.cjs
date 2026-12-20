@@ -161,6 +161,52 @@ test('frozen private draft detects edits, file scope and late decisions independ
   assert.doesNotMatch(watch(s, r).join(), /PRIVATE/);
 });
 
+test('handoff changes follow the return decision and output check, not every meter reading', () => {
+  const s = project();
+  s.director.armed = false;
+  const row = { status: 'fresh', held: 0, label: secret };
+  const view = { level: 'wait', wake: now + 60000, rows: [row], why: secret };
+  s.flight = { armed: true, enabled: true, status: 'cooldown', note: secret, view, wakeAt: view.wake };
+  const wait = H.watch(s);
+  row.held = 4;
+  assert.deepEqual(wait(s), ['개입']);
+  const check = (text) => {
+    for (const note of [H.checkpoint(s), H.resume(s)]) {
+      assert.ok(note.includes('자동 개입 · ' + text));
+      assert.doesNotMatch(note, /PRIVATE|세션 자동 진행 예약 중/);
+    }
+  };
+  check('복귀 보류 · 협업 보호분');
+  const held = H.watch(s);
+  row.held = 8;
+  assert.deepEqual(held(s), []);
+  row.held = 0;
+  assert.deepEqual(held(s), ['개입']);
+  assert.deepEqual(wait(s), []);
+  view.wake += 60000;
+  assert.deepEqual(wait(s), ['개입']);
+  check('복귀 보류 · 조건 변경');
+  const beforeCancel = H.watch(s);
+  Object.assign(s.flight, { armed: false, status: 'hold', wakeReview: true });
+  assert.deepEqual(beforeCancel(s), ['개입']);
+  check('자동 복귀 해제');
+  assert.match(H.checkpoint(s), /다시 승인/);
+  assert.match(report(s), /자동 복귀 해제/);
+  assert.match(report(s, null, { lang: 'en' }), /New approval required/);
+  Object.assign(s.flight, { armed: true, wakeReview: false });
+  s.director.armed = true;
+  s.flight.status = 'active';
+  s.phase = 'busy';
+  const active = H.watch(s);
+  s.flight.confirming = true;
+  assert.deepEqual(active(s), ['개입']);
+  check('요청 출력 확인 중');
+  const pending = H.watch(s);
+  s.flight.confirming = false;
+  assert.deepEqual(pending(s), ['개입']);
+  assert.match(H.checkpoint(s), /프로젝트 위임 중/);
+});
+
 test('private handoff stays with its original project, provider, login epoch, scope and session', () => {
   const s = project(),
     key = H.boundary(s);

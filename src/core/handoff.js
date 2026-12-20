@@ -4,10 +4,11 @@
     module.exports = build(
       require('./worklist.js'),
       require('./criteria.js'),
-      require('./oversight.js')
+      require('./oversight.js'),
+      require('./runway.js')
     );
-  else root.WeaveHandoff = build(root.WeaveWork, root.WeaveCriteria, root.WeaveChecks);
-})(globalThis, function (W, C, O) {
+  else root.WeaveHandoff = build(root.WeaveWork, root.WeaveCriteria, root.WeaveChecks, root.WeaveRunway);
+})(globalThis, function (W, C, O, R) {
   'use strict';
   const line = (s, n = 300) =>
     String(s || '')
@@ -189,6 +190,7 @@
         d?.history?.[0]?.at,
         s.flight?.armed,
         s.flight?.status,
+        flightNotice(s.flight),
         s.flight?.point?.same,
         s.flight?.point?.time,
         quotaHold(s),
@@ -246,7 +248,25 @@
       !!(s.director?.armed || s.flight?.enabled) && ['limited', 'wait'].includes(s.flight?.view?.level)
     );
   }
-  function followUp(s, x, gap, run) {
+  function flightNotice(f) {
+    if (f?.wakeReview) return 'wakeReview';
+    if (!f?.armed) return '';
+    return f.confirming === true ? 'confirming' : R.cooldownHold(f);
+  }
+  function intervention(s, notice) {
+    const d = s.director;
+    if (d?.interruption) return '이전 위임 중단 · 결과 미확인';
+    if (d?.busy) return '프로젝트 판단 중';
+    if (notice === 'confirming') return '요청 출력 확인 중';
+    if (notice === 'wakeHeld') return '복귀 보류 · 협업 보호분';
+    if (notice === 'wakeChanged') return '복귀 보류 · 조건 변경';
+    if (notice === 'wakeReview') return '자동 복귀 해제 · 자동 진행은 재승인 필요';
+    if (d?.armed) return '프로젝트 위임 중';
+    if (s.flight?.armed)
+      return s.flight.status === 'cooldown' ? '대기 전환 중' : '세션 자동 진행 예약 중';
+    return d?.needsReview ? '판단 결과 확인 필요' : '프로젝트 위임 없음';
+  }
+  function followUp(s, x, gap, run, notice) {
     const d = s.director;
     if (s.pendingPermission || s.phase === 'approval') return '권한 요청 범위를 직접 확인하세요.';
     if (s.problem || s.phase === 'failed') return '세션 연결 상태와 오류를 점검하세요.';
@@ -259,6 +279,8 @@
       if (run.status === 'ready' && !run.applied && (run.verdict === 'block' || run.patchOK === false))
         return '적용이 차단된 이유와 재검증할 범위를 확인하세요.';
     }
+    if (notice === 'confirming') return '훅의 출력과 모델의 실제 응답을 따로 확인하세요.';
+    if (notice) return R.cooldownHints[notice];
     if (s.phase === 'busy' || x?.status === 'running' || d?.busy)
       return '진행 중인 작업의 종료와 결과를 확인하세요.';
     if (x === null || (x && x.status !== 'passed')) return '검증 범위와 최신 실행 결과를 확인하세요.';
@@ -303,22 +325,10 @@
       lines.push(
         '최근 판단 · ' + (actor.actor === 'user' ? '사용자' : '오토파일럿') + ' · ' + stamp(actor.at)
       );
-    lines.push(
-      '자동 개입 · ' +
-        (d?.interruption
-          ? '이전 위임 중단 · 결과 미확인'
-          : d?.busy
-            ? '프로젝트 판단 중'
-            : d?.armed
-              ? '프로젝트 위임 중'
-              : s.flight?.armed
-                ? '세션 자동 진행 예약 중'
-                : d?.needsReview
-                  ? '판단 결과 확인 필요'
-                  : '프로젝트 위임 없음')
-    );
+    const notice = flightNotice(s.flight);
+    lines.push('자동 개입 · ' + intervention(s, notice));
     if (quotaHold(s)) lines.push('구독 한도 · 자동 진행 전 사용 여유와 저장된 진행 지점을 확인하세요.');
-    lines.push('다음 확인 · ' + followUp(s, x, gap, run), '이 기록에는 실행 권한이 없습니다.');
+    lines.push('다음 확인 · ' + followUp(s, x, gap, run, notice), '이 기록에는 실행 권한이 없습니다.');
     return lines.filter(Boolean).join('\n');
   }
   // No project text by default. The optional labels are deliberately restricted

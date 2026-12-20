@@ -46,6 +46,7 @@ window.makeExample = (index = 0, fork, pool) => {
         name: '코드 검토',
         role: 'review',
         status: 'done',
+        completedSeq: inputs.findIndex(([kind]) => kind === 'ReviewDone') + 1,
         time: stamp(4),
         result:
           '검토 결과 · 예시\n\n동일한 요청 키를 재사용하는 흐름은 확인했습니다. 서로 다른 인스턴스에서 동시에 같은 키가 들어오는 경우는 검증되지 않았습니다.\n\n근거\nsrc/payments/authorize.ts 42행\n조회와 저장 사이에 외부 승인 호출이 있습니다.\n\n제안\n저장소에 원자적으로 키를 선점하고, 두 요청이 동시에 도착하는 통합 테스트를 추가하세요.',
@@ -321,6 +322,7 @@ window.makeExample = (index = 0, fork, pool) => {
           (role === 'map'
             ? 'authorize → keys.find → gateway.charge → keys.save'
             : state.helpers[role === 'test' ? 1 : 0]?.result || '검토 예시가 완료되었습니다.');
+        h.completedSeq = state.seq + 1;
         push('ReviewDone');
       }, 1300);
       return h.id;
@@ -831,6 +833,7 @@ window.makeExample = (index = 0, fork, pool) => {
         name: '범위 검토',
         time: Date.now(),
         status: 'done',
+        completedSeq: state.seq + 1,
         result: request + '\n\n' + reason,
       };
       state.helpers.push(h);

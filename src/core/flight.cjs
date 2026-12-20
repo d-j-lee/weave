@@ -48,6 +48,10 @@ function reply(dir, file, e, output) {
   }, 4500).unref();
 }
 class Flight {
+  // One idle session may need a fresh grant after a failed parking check.
+  // This notice is never saved with the checkpoint or restored on restart.
+  #wakeReview = false;
+
   constructor(ws, meter, cipher, clock = () => Date.now()) {
     this.ws = ws;
     this.clock = clock;
@@ -165,13 +169,37 @@ class Flight {
   view() {
     return this.meter.view(this.config.reserve, this.clock(), this.forecast());
   }
-  activity() {
+  activity(allowed) {
+    const g = this.grant;
+    const w = this.ws;
     return {
       enabled: this.enabled,
       armed: this.armed,
       status: this.status,
-      remaining: this.grant?.left || 0,
-      wakesLeft: this.grant && this.config.wake ? this.config.cycles - this.grant.wakes : 0,
+      remaining: g?.left || 0,
+      wakesLeft: g && this.config.wake ? this.config.cycles - g.wakes : 0,
+      wakeAt: this.wakeAt,
+      confirming: !!(g?.receipt && (allowed ?? this.canShowCheckpoint())),
+      wakeReview: !!(
+        this.#wakeReview &&
+        !g &&
+        this.status === 'hold' &&
+        w.pty &&
+        !w.closing &&
+        w.phase === 'ready' &&
+        this.point?.session === w.journal.data.session &&
+        this.point?.goal === w.journal.data.goal &&
+        (allowed ?? this.canShowCheckpoint())
+      ),
+      intent: g
+        ? {
+            failed: !!g.failed,
+            handled: !!g.handled,
+            progress: !g.started || !!g.progress,
+            reduced: !!g.reduced,
+            finish: !!g.finish,
+          }
+        : null,
     };
   }
   canShowCheckpoint() {
@@ -197,8 +225,7 @@ class Flight {
     const same =
       x && x.session === this.ws.journal.data.session && x.goal === this.ws.journal.data.goal;
     return {
-      ...this.activity(),
-      confirming: !!(allowed && g?.receipt),
+      ...this.activity(allowed),
       note: allowed
         ? g?.receipt
           ? 'Claude Code 훅의 요청 출력을 확인하고 있습니다.'
@@ -208,17 +235,7 @@ class Flight {
           : '',
       config: allowed ? this.config : R.defaults(),
       until: this.grant?.until || 0,
-      wakeAt: this.wakeAt,
       view: this.view(),
-      intent: g
-        ? {
-            failed: !!g.failed,
-            handled: !!g.handled,
-            progress: !g.started || !!g.progress,
-            reduced: !!g.reduced,
-            finish: !!g.finish,
-          }
-        : null,
       history: same ? this.history : [],
       point: x ? { ...x, same } : null,
     };
@@ -317,6 +334,7 @@ class Flight {
     this.enabled = false;
   }
   cancel(note, reason = 'external', view) {
+    this.#wakeReview = false;
     if (!this.grant) return;
     clearTimeout(this.grant.relay);
     this.discardReceipt();
@@ -325,7 +343,11 @@ class Flight {
       if (this.scope !== History.scope(this.ws) || !History.accountMatches(this.ws, this.scope)) {
         this.status = 'hold';
         this.note = accountHold;
-      } else this.save('hold', note, 'hold', view, reason);
+      } else {
+        const review = reason === 'quota' && ['cooldown', 'parking'].includes(this.status);
+        this.save('hold', note, 'hold', view, reason);
+        this.#wakeReview = review;
+      }
     } catch {}
     this.grant = null;
     this.wakeAt = 0;
@@ -539,6 +561,7 @@ class Flight {
       '기존 진행 지점의 로그인 계정이나 설정 폴더를 확인하세요.'
     );
     this.wakeAt = 0;
+    this.#wakeReview = false;
     this.grant = {
       authority,
       id,
@@ -702,6 +725,7 @@ class Flight {
     const w = this.ws,
       g = this.grant;
     if (e.nested) return;
+    this.#wakeReview = false;
     if (g && e.kind === 'SessionStart' && g.started && this.status !== 'waking')
       return this.cancel('세션 재연결 · 자동 진행을 해제했습니다.', 'session');
     if (e.kind === 'StopFailure' && e.limited) this.meter.rateLimit(this.clock());
@@ -917,7 +941,7 @@ class Flight {
         g.parkAt = this.clock() + 8000;
         this.save(
           'cooldown',
-          '8초 후 대화 세션을 대기 상태로 전환합니다. 입력하면 취소됩니다.',
+          '8초 뒤 대기 조건을 다시 확인합니다. 입력하면 취소됩니다.',
           'cooldown',
           v
         );
@@ -1042,22 +1066,24 @@ class Flight {
         return this.cancel('입력 또는 대기 상태가 바뀌었습니다.', 'activity');
       const reason = this.eligibility();
       const view = this.view();
+      const cooldown = this.activity();
       if (
         reason ||
         w.phase !== 'ready' ||
         !w.pty ||
         w.closing ||
         w.coach.arm ||
-        w.auto.armed ||
-        view.unverified ||
-        (g.reduced ? view.normalAt : view.wake) !== this.wakeAt ||
-        view.rows.some((x) => x.status !== 'fresh' || x.held)
+        w.auto.armed
       )
         return this.cancel(reason || '대기 조건이 달라졌습니다.', 'eligibility');
+      if (R.cooldownHold(cooldown, view))
+        return this.cancel('복귀 한도 조건이 달라져 자동 진행을 해제했습니다.', 'quota', view);
       const target = w.pty;
       this.save('parking', '세션 연결 정리 중', 'parking');
       const at = this.clock();
       if (this.grant !== g) return;
+      // The checkpoint write can outlast a reading. Recheck the original
+      // candidate just before closing, even though save advanced the status.
       if (
         w.pty !== target ||
         w.closing ||
@@ -1070,6 +1096,9 @@ class Flight {
           (!w.inbox || fs.readdirSync(w.inbox).some((n) => n.endsWith('.json'))))
       )
         return this.cancel('세션을 닫기 전 대기 조건이 바뀌었습니다.', 'activity');
+      const latest = this.view();
+      if (R.cooldownHold(cooldown, latest))
+        return this.cancel('복귀 한도 조건이 달라져 자동 진행을 해제했습니다.', 'quota', latest);
       target.kill();
     } else if (this.status === 'parked' && now >= this.wakeAt) {
       if (now - this.wakeAt > 5 * 60000)

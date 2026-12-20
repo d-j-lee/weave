@@ -236,11 +236,16 @@ test('untrusted enum values and missing inputs cannot introduce markup or throw'
   assert.equal(report(null, null, null), report());
 });
 
-test('standalone renderer and Node produce identical snapshots marked as simulations', () => {
+function standalone() {
   const sandbox = {};
-  vm.runInNewContext(fs.readFileSync(require.resolve('../src/core/share.js'), 'utf8'), sandbox);
+  for (const file of ['runway', 'share'])
+    vm.runInNewContext(fs.readFileSync(require.resolve('../src/core/' + file + '.js'), 'utf8'), sandbox);
+  return sandbox.WeaveShare;
+}
+
+test('standalone renderer and Node produce identical snapshots marked as simulations', () => {
   const s = project();
-  const text = sandbox.WeaveShare.report(s, null, example);
+  const text = standalone().report(s, null, example);
   assert.equal(text, report(s, null, example));
   assert.match(text, /오프라인 예시/);
   assert.match(text, /예시 데이터/);
@@ -255,6 +260,30 @@ function english(s, run, opts = {}) {
   assert.deepEqual(text.match(/\d+/g), report(s, run, opts).match(/\d+/g));
   return text;
 }
+
+test('team updates disclose only the current return or output check, in both languages', () => {
+  const renderer = standalone();
+  const s = project();
+  const view = { rows: [{ status: 'fresh', held: 4, label: secret }], level: 'wait', wake: now };
+  Object.assign(s.flight, { armed: true, status: 'cooldown', wakeAt: now, view });
+  const check = (ko, en) => {
+    const text = report(s);
+    assert.equal(renderer.report(s), text);
+    assert.match(text, ko);
+    assert.doesNotMatch(text, /PRIVATE|자동 복귀 대기|복귀 예정/);
+    assert.match(english(s), en);
+  };
+  check(/복귀 보류 · 협업 보호분/, /on hold for shared capacity/);
+  delete view.rows[0].held;
+  assert.match(report(s), /자동 복귀 대기/);
+  view.rows[0].status = 'stale';
+  check(/복귀 보류 · 조건 변경/, /on hold pending a usage check/);
+  s.flight.status = 'parked';
+  assert.match(report(s), /자동 복귀 대기/);
+  s.flight.status = 'active';
+  s.flight.confirming = true;
+  check(/요청 출력 확인 중/, /Checking local request output/);
+});
 
 test('English reports preserve snapshot counts and privacy while Korean remains the exact default', () => {
   const s = { ...project(), checks: [comparison()], testMatch: 'original' };
@@ -289,9 +318,7 @@ test('English reports preserve snapshot counts and privacy while Korean remains 
   ]) {
     assert.equal(report(s, run, { ...example, lang }), defaultText);
   }
-  const sandbox = {};
-  vm.runInNewContext(fs.readFileSync(require.resolve('../src/core/share.js'), 'utf8'), sandbox);
-  assert.equal(sandbox.WeaveShare.report(s, run, { ...example, lang: 'en' }), text);
+  assert.equal(standalone().report(s, run, { ...example, lang: 'en' }), text);
 });
 
 test('English prioritizes human review and never converts a test summary into permission', () => {

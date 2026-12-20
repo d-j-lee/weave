@@ -218,8 +218,60 @@
     if (/^(?:warn(?:ing)?\b|경고|⚠)/i.test(t)) return 'warn';
     return '';
   }
+  // The cursor can rewrite any row on the bottom page. Only reuse text that
+  // was already in scrollback last time, anchored to an xterm marker so that
+  // trimming a full ring cannot shift one command's output onto another.
+  function scrollback(term) {
+    let marker,
+      rows = [];
+    function clear() {
+      marker?.dispose();
+      marker = null;
+      rows = [];
+    }
+    // A reset can replace the normal buffer without disposing its old markers.
+    const resize = term.onResize(clear);
+    const change = term.buffer.onBufferChange(clear);
+    function begin(buffer) {
+      const end = buffer.baseY - 1;
+      if (buffer !== term.buffer.active || buffer.type !== 'normal' || end < term.rows) {
+        clear();
+        return;
+      }
+      const prior = rows,
+        previousEnd = marker?.line ?? -1;
+      if (previousEnd !== end) {
+        clear();
+        marker = term.registerMarker(-buffer.cursorY - 1);
+        if (!marker || marker.line !== end) {
+          clear();
+          return;
+        }
+      }
+      rows = [];
+      return (row, i, trim) => {
+        // Re-read both edges of the circular buffer, including the first
+        // page that xterm 6 can touch with an origin-relative alignment test.
+        if (i > end || i < term.rows) return row.translateToString(trim);
+        const old = i <= previousEnd ? prior[previousEnd - i] : null;
+        const entry = old?.trim === trim ? old : { trim, text: row.translateToString(trim) };
+        rows[end - i] = entry;
+        return entry.text;
+      };
+    }
+    return {
+      begin,
+      clear,
+      dispose() {
+        clear();
+        resize.dispose();
+        change.dispose();
+      },
+    };
+  }
   // Read the xterm screen after parsing VT, including wrapped logical lines and active alternate buffer.
-  function screen(buffer, maxRows = 6500, maxChars = 500000) {
+  function screen(buffer, maxRows = 6500, maxChars = 500000, history) {
+    const translate = history?.begin(buffer);
     let lines = [],
       size = 0,
       i = buffer.length - 1,
@@ -229,7 +281,7 @@
     for (; i >= floor; i--) {
       const row = buffer.getLine(i);
       if (!row) continue;
-      const text = row.translateToString(!wrap);
+      const text = translate ? translate(row, i, !wrap) : row.translateToString(!wrap);
       size += text.length;
       partial = text + partial;
       wrap = row.isWrapped;
@@ -599,6 +651,7 @@
     abstain,
     types,
     screen,
+    scrollback,
     digest,
     reader,
     assess,

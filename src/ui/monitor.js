@@ -14,6 +14,8 @@ const monitor = (() => {
   const idle = () => ({ groups: [], lines: [], type: 'normal', truncated: false });
   let decode = L.reader(),
     summarize = WeaveStory.reader(),
+    scrollback,
+    nextCapture = 0,
     cost = 24;
   let essential = false;
   let quote = null,
@@ -59,6 +61,7 @@ const monitor = (() => {
   }
   function historyDialog() {
     const view = node('div', 'recent-frames');
+    view.id = 'frameHistory';
     for (const snap of history) {
       const k = action(
         '',
@@ -106,11 +109,13 @@ const monitor = (() => {
     );
   }
   function wipe() {
-    discardTurnSheet();
+    discardReading();
     $('turnIndex').disabled = true;
     deskUI.clear();
+    scrollback?.clear();
     decode = L.reader();
     summarize = WeaveStory.reader();
+    nextCapture = 0;
     cost = 24;
     lastView = '';
     searchOrigin = null;
@@ -147,6 +152,7 @@ const monitor = (() => {
     busy = false,
     version = 0,
     timer = null,
+    stopTimer = null,
     paused = false,
     disposables = [],
     lastView = '',
@@ -195,13 +201,16 @@ const monitor = (() => {
     $('moreTail').setAttribute('aria-expanded', 'false');
     show($('tailRows'), false);
     clearTimeout(timer);
+    clearTimeout(stopTimer);
     timer = null;
+    stopTimer = null;
     busy = false;
     paused = false;
     previousAlt = fixed = null;
     live = idle();
     for (const d of disposables) d.dispose();
     disposables = [];
+    scrollback = null;
     opened.clear();
     query = filter = lastView = lastNotice = '';
     page = 50;
@@ -211,17 +220,21 @@ const monitor = (() => {
     $('monFlag').hidden = true;
   }
   function bind(t) {
+    scrollback = L.scrollback(t);
     const schedule = () => {
       if (paused || timer !== null || t !== term) return;
+      // Batch the first burst after an idle period for one frame. During
+      // sustained output, charge the work to the sample that just ran.
       timer = setTimeout(
         () => {
           timer = null;
           if (t === term && !paused) capture(t);
         },
-        root.hidden ? 300 : Math.round(Math.max(100, Math.min(350, 5 * cost)))
+        root.hidden ? 300 : Math.max(16, Math.ceil(nextCapture - performance.now()))
       );
     };
     disposables.push(
+      scrollback,
       t.onWriteParsed(schedule),
       t.onResize(schedule),
       t.buffer.onBufferChange((buffer) => {
@@ -234,7 +247,15 @@ const monitor = (() => {
   }
   function capture(t) {
     const started = performance.now();
-    const snap = L.screen(t.buffer.active);
+    const snap = L.screen(t.buffer.active, undefined, undefined, scrollback);
+    applyScreen(snap);
+    // Include unchanged frames in the work budget. The terminal itself
+    // still receives all bytes as soon as they arrive.
+    const end = performance.now();
+    cost = 0.65 * cost + 0.35 * Math.min(100, end - started);
+    nextCapture = end + Math.max(50, Math.min(350, 5 * cost));
+  }
+  function applyScreen(snap) {
     if (
       live.at &&
       snap.type === live.type &&
@@ -268,37 +289,31 @@ const monitor = (() => {
       scrollEnd();
     }
     refresh();
-    // Adapt the next sample to measured work. xterm always receives its bytes immediately.
-    const elapsed = performance.now() - started;
-    cost = 0.65 * cost + 0.35 * Math.min(100, elapsed);
   }
   function update(last) {
     if (!state) return;
-    const cleared =
+    // A newly attached transport can still report the previous journal ID.
+    // Keep its early output when the first hook confirms the session.
+    const replaced =
       last &&
       (last.provider !== state.provider ||
         last.seq > state.seq ||
-        (state.active && last.session && last.session !== state.session));
-    if (cleared || (last && state.active && !last.active)) {
-      wipe();
-      quote = null;
-      fixed = previousAlt = null;
-      live = idle();
-      opened.clear();
-      lastView = lastNotice = '';
-      paused = false;
-      term?.reset();
-      actionView = 'local';
-      resetList();
+        (state.active && !last.active) ||
+        (last.session !== state.session &&
+          (state.active ? last.seen : !last.active && last.session)));
+    if (replaced) {
+      reset();
+      openTerm();
     }
-    if ((!last || cleared || !last.active) && state.active && learningUI.profile().applied.view) {
+    if ((!last || replaced) && state.active && learningUI.profile().applied.view) {
       essential = true;
       $('essential').setAttribute('aria-pressed', 'true');
     }
     if (last && state.seq !== last.seq && state.events.at(-1)?.kind === 'Stop' && !paused && term) {
-      const ticket = version;
-      setTimeout(() => {
-        if (version === ticket && !paused && term) capture(term);
+      clearTimeout(stopTimer);
+      stopTimer = setTimeout(() => {
+        stopTimer = null;
+        if (!paused && term) capture(term);
       }, 200);
     }
     if (state.coach?.status === 'done' && last?.coach?.result?.time !== state.coach.result?.time)
@@ -337,8 +352,9 @@ const monitor = (() => {
     page = 50;
   }
   function scrollEnd() {
+    const ticket = version;
     requestAnimationFrame(() => {
-      stream.scrollTop = stream.scrollHeight;
+      if (ticket === version) stream.scrollTop = stream.scrollHeight;
     });
   }
   function locate(id) {
@@ -494,14 +510,14 @@ const monitor = (() => {
   }
   // The directory owns one local frame only while it is open. A newer draw can
   // reuse the same line numbers for an entirely different command.
-  function discardTurnSheet() {
-    if (!$('turnSheet')) return;
+  function discardReading() {
+    if (!$('turnSheet') && !$('frameHistory')) return;
     if ($('dialog').open) $('dialog').close();
     $('body').replaceChildren();
     $('actions').replaceChildren();
   }
   $('dialog').addEventListener('close', () => {
-    if (!$('dialog').open) discardTurnSheet();
+    if (!$('dialog').open) discardReading();
   });
   const turnName = (t, d) =>
     t.no ? '턴 ' + String(t.no).padStart(2, '0') : d.type === 'alternate' ? '대화형 화면' : '이전 출력';
@@ -536,7 +552,7 @@ const monitor = (() => {
         () => {
           if (!sheet.isConnected || !$('dialog').open || paused) return;
           if (frame !== data()) fixed = frame;
-          discardTurnSheet();
+          discardReading();
           locate(id);
           $('event-' + id)
             ?.querySelector('.block-head')

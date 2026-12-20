@@ -1,10 +1,16 @@
-# Weave · 0.24.0 offline preview
+# Weave · 1.0.0-rc.1 offline preview
 
-[한국어 안내](https://github.com/d-j-lee/weave/blob/b07a9f77f341303008171f2e5a30e85e11d87afd/README.ko.md) · [Desktop app and source](https://github.com/d-j-lee/weave/tree/b07a9f77f341303008171f2e5a30e85e11d87afd) · [Download this demo](https://github.com/d-j-lee/weave/archive/refs/heads/preview.zip)
+[한국어 안내](https://github.com/d-j-lee/weave/blob/b7690e407c6ce20cdcc67e3a7c74dd8dc2eb7a99/README.ko.md) · [Desktop app and source](https://github.com/d-j-lee/weave/tree/b7690e407c6ce20cdcc67e3a7c74dd8dc2eb7a99) · [Download this demo](https://github.com/d-j-lee/weave/archive/refs/heads/preview.zip)
 
 Extract the ZIP and open **Weave-Preview.html** in a desktop browser. Choose **예시 · Tour → English** for a guided walkthrough. The controls remain in Korean. In a narrow window, use **Ctrl+Shift+P** and search for **Tour**.
 
 Trace a failed payment test, find a permission request in another project with **Alt+7**, review a blocked patch and prepare a team update in two languages. This example runs offline with simulated projects. It does not connect to an agent, read your working tree or launch a shell.
+
+## Check the release candidate offline
+
+Try **▶ 체험 → 예시 상황 → 한도 대기** and inspect the quota details. Compare each subscription window and the project spending cap with the time left on the grant. A wait can outlast the approval. After a simulated interruption, use **변경 파일** or **검증 기록** to check the evidence. The private handoff can draft a restart request using only status or include the goal and next titles by explicit choice.
+
+Installation, real account ownership checks, opening trusted folders together, and renderer recovery require the Windows desktop app. [Windows setup](https://github.com/d-j-lee/weave/blob/b7690e407c6ce20cdcc67e3a7c74dd8dc2eb7a99/docs/INSTALL.ko.md) · [Operator checks](https://github.com/d-j-lee/weave/blob/b7690e407c6ce20cdcc67e3a7c74dd8dc2eb7a99/docs/ACCEPTANCE.ko.md)
 
 ## Return after an interrupted turn
 
@@ -38,6 +44,8 @@ Open **세션 오토파일럿** and select the last scenario under **오프라�
 
 ## 한국어로 체험하기
 
+**▶ 체험 → 예시 상황 → 한도 대기**에서 실제 위임 만료 시각과 한도 초기화 시각의 차이를 확인하세요. **중단 후 다시 열기**에서는 변경 파일, 검증 기록, 사용자 판단으로 이동할 수 있습니다. 인계문의 **재개 요청문 · 상태만**은 개인 메모나 목표를 넣지 않습니다. Windows 설치와 실제 계정 대조, 최근 폴더 함께 열기, 화면 장애 복구는 데스크톱 앱에서 실행합니다.
+
 **▶ 체험 → 예시 상황 → 중단 후 다시 열기 → 자동 개입 켜기 → 위임 시작**을 눌러 보세요. 첫 도구 사용 직후 예시 프로젝트가 다시 열립니다. 브리핑과 첫 요청 2회 차감 기록을 확인하세요. 이전 실행 권한은 사라지고 같은 요청을 자동으로 다시 보내지 않습니다. **내 판단 남기기**에서 이유와 영향을 기록하고 **선택과 개입 기록**에서 검색할 수 있습니다. 실제 파일과 계정은 사용하지 않습니다.
 
 결제 예시의 목표 아래 한 줄을 펼치면 완료·현재·남은 일이 보입니다. **작업 흐름**을 눌러 턴별 요약과 원문을 연결해 보세요. **Alt+8**에서 다른 프로젝트에 남은 결정을 확인할 수 있습니다.
@@ -66,4 +74,4 @@ Compare the result with SHA256SUMS.txt in this folder. 아래 명령의 결과�
 Get-FileHash -Algorithm SHA256 .\Weave-Preview.html
 ```
 
-This branch contains a snapshot of the preview for [source commit b07a9f77](https://github.com/d-j-lee/weave/commit/b07a9f77f341303008171f2e5a30e85e11d87afd). The HTML includes the license notices for xterm.js and its fit addon.
+This branch contains a snapshot of the preview for [source commit b7690e40](https://github.com/d-j-lee/weave/commit/b7690e407c6ce20cdcc67e3a7c74dd8dc2eb7a99). The HTML includes the license notices for xterm.js and its fit addon.

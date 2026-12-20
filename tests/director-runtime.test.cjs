@@ -102,9 +102,10 @@ async function setup(t) {
     w.flight.meter.sample({ five_hour: point, seven_day: point }, w.flight.clock());
   };
   const post = (kind, fields = {}) => {
+    const observedAt = fields.at ?? w.flight.clock();
     fs.writeFileSync(
-      path.join(w.inbox, Date.now() + '-' + randomUUID() + '.json'),
-      JSON.stringify({ kind, session: w.pending, ...fields })
+      path.join(w.inbox, w.flight.clock() + '-' + randomUUID() + '.json'),
+      JSON.stringify({ kind, session: w.pending, observedAt, ...fields })
     );
     w.drain();
   };
@@ -1122,6 +1123,7 @@ async function pendingReply(t, first = false, writeError = false) {
     x.sample();
     await cmd('arm', { limit: 5 });
     post('SessionStart');
+    x.elapsed++;
     kind = 'UserPromptSubmit';
     fields = { directorNonce: w.flight.grant.initial.nonce };
   } else {
@@ -1283,10 +1285,12 @@ test('relay · collection grace never extends the hook output deadline', async (
 });
 
 test('relay · an initial account check failure cannot teach the usage model', async (t) => {
-  const { w, sample, cmd, post } = await outcomeFixture(t);
+  const x = await outcomeFixture(t);
+  const { w, sample, cmd, post } = x;
   sample();
   await cmd('arm', { limit: 4 });
   post('SessionStart');
+  x.elapsed++;
   w.routing.verify = async () => {
     throw Error('account');
   };

@@ -6,6 +6,7 @@ const sessionUI = (() => {
     idle: '대기',
     started: '시작 중',
     checking: '연결 확인',
+    held: '계정 재확인',
     ready: '입력 대기',
     busy: '작업 중',
     approval: '승인 대기',
@@ -34,7 +35,7 @@ const sessionUI = (() => {
     if (desk?.live()) desk.update();
   }
   function permission(s) {
-    const id = s.pendingPermissionId;
+    const id = s.inputBlocked ? null : s.pendingPermissionId;
     if (ticket === id) return;
     // Chromium remembers the pre-dialog focus even while a modal is open.
     // Bind each ticket to its own element so a replacement cannot inherit it.

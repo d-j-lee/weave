@@ -418,12 +418,11 @@ test('lightweight roster agrees with full workspace state across approvals, quot
   desk.recovery.cipher = null;
 });
 
-async function companyDesk(t) {
+async function companyDesk(t, login = { actor: Object.freeze({ kind: 'company', reason: 'domain' }) }) {
   const { Routing } = require('../src/core/routing.cjs');
   const fixture = setup(t);
   const w = fixture.desk;
   w.cap.batch = true;
-  const login = { actor: Object.freeze({ kind: 'company', reason: 'domain' }) };
   const route = (w.routing = new Routing({
     cwd: w.cwd,
     base: w.base,
@@ -434,6 +433,164 @@ async function companyDesk(t) {
   await route.refresh();
   return { ...fixture, route, login };
 }
+
+async function sharedDesks(t) {
+  const pool = new (require('../src/core/profile-meters.cjs').ProfileMeters)();
+  const first = await companyDesk(t);
+  const peer = await companyDesk(t, first.login);
+  await pool.refresh(first.desk, { initial: true });
+  await pool.refresh(peer.desk, { initial: true });
+  assert.equal(first.desk.meters.claude, peer.desk.meters.claude);
+  return { pool, first, peer };
+}
+
+test('a matching login or a local probe failure leaves peer input available', async (t) => {
+  const { pool, first, peer } = await sharedDesks(t);
+  await peer.desk.startChecked(dims, () => true);
+  const grant = peer.desk.coreAuthority;
+  await pool.refresh(first.desk);
+  peer.route.assert(grant);
+  first.route.probe = async () => ({ kind: 'unknown', reason: 'unavailable' });
+  await pool.refresh(first.desk);
+  assert.throws(() => first.route.pinClaude());
+  peer.route.assert(grant);
+  peer.desk.input('계속');
+  assert.equal(peer.proc.written, '계속');
+});
+
+for (const trigger of ['refresh', 'verify']) {
+  test('a shared Claude login change holds both live terminals on ' + trigger, async (t) => {
+    const { pool, first, peer } = await sharedDesks(t);
+    const owner = first.login.actor;
+    for (const { desk, post } of [first, peer]) {
+      await desk.startChecked({ ...dims, protect: true }, () => true);
+      post({ kind: 'SessionStart', session: desk.pending });
+      desk.coach.configure({
+        scope: 'session',
+        policy: { mode: 'prepare', trigger: 'edit', direction: '근거 확인' },
+      });
+      desk.coach.reserve(1, () => true);
+      desk.arm(true);
+      desk.input('기존 입력');
+    }
+    const probe = Promise.withResolvers();
+    const started = Promise.withResolvers();
+    const original = peer.route.probe;
+    peer.route.probe = () => {
+      started.resolve();
+      return probe.promise;
+    };
+    const pending = peer.desk.review('review', '대기 중', true);
+    await started.promise;
+    const helper = [...peer.desk.helpers.values()][0];
+    first.login.actor = Object.freeze({ ...owner });
+    await assert.rejects(
+      trigger === 'verify'
+        ? first.route.verify(first.desk.coreAuthority)
+        : pool.refresh(first.desk),
+      /계정/
+    );
+    assert.equal(helper.status, 'cancelled');
+    peer.route.probe = original;
+    first.login.actor = owner;
+    for (const { desk, proc, post, messages } of [first, peer]) {
+      assert.equal(desk.pty, proc);
+      assert(desk.snapshot().inputBlocked);
+      assert(!desk.auto.armed && !desk.coach.arm);
+      assert.throws(() => desk.privateGrant());
+      assert.throws(() => desk.routing.pinClaude());
+      const session = desk.journal.data.session;
+      proc.data('원문 출력');
+      assert.deepEqual(messages.at(-1), ['data', '원문 출력']);
+      post({ kind: 'PermissionRequest', session });
+      assert.equal(desk.phase, 'approval');
+      const item = desk.entry('peer', 0);
+      assert.equal(item.signals[0], 'account');
+      assert.equal(item.pulse.phase, 'held');
+      assert(!item.signals.includes('approval'));
+      desk.input('y\r');
+      const sample = { used_percentage: 9, resets_at: Math.floor(Date.now() / 1000) + 1200 };
+      post({ kind: 'Meter', session, rates: { five_hour: sample, seven_day: sample } });
+      assert.deepEqual(desk.flight.meter.windows, {});
+      post({ kind: 'StopFailure', session, limited: true });
+      assert(!desk.flight.meter.limited);
+      post({ kind: 'SessionStart', session: crypto.randomUUID() });
+      assert.equal(desk.journal.data.session, session);
+      await assert.rejects(pool.refresh(desk), /계정/);
+      desk.input('새 입력\r');
+      assert.equal(proc.written, '기존 입력');
+      assert(!fs.readFileSync(desk.journal.file, 'utf8').includes('원문 출력'));
+      const prior = desk.coreAuthority;
+      desk.kill();
+      await pool.refresh(desk);
+      assert.throws(() => desk.routing.assert(prior));
+      await desk.startChecked(dims, () => true);
+      desk.input('재확인');
+      assert.equal(proc.written, '재확인');
+      assert(!desk.auto.armed && !desk.coach.arm);
+    }
+    probe.resolve(owner);
+    await pending;
+    assert.equal(peer.children.length, 0);
+    assert.equal(peer.desk.journal.data.policy.charges.length, 0);
+  });
+}
+
+test('a delayed file capture cannot carry a request across a peer login change', async (t) => {
+  const { pool, first, peer } = await sharedDesks(t);
+  const { desk } = peer;
+  const original = first.login.actor;
+  const capture = Promise.withResolvers();
+  desk.batch.snapshot = () => capture.promise;
+  const confirm = t.mock.fn(() => false);
+  const request = desk.batch.launch({ cap: 1, goal: '검토', names: ['a.js'] }, confirm);
+  first.login.actor = Object.freeze({ ...original });
+  await pool.refresh(first.desk);
+  first.login.actor = original;
+  await pool.refresh(desk);
+  capture.resolve({ files: [{ name: 'a.js', content: '1' }] });
+  await assert.rejects(request, /계정/);
+  assert.equal(confirm.mock.callCount(), 0);
+});
+
+test('a peer login change withdraws a team assignment awaiting approval', async (t) => {
+  const { pool, first, peer } = await sharedDesks(t);
+  const { desk } = peer;
+  const engine = desk.batch.engine;
+  const files = [{ name: 'a.js', content: '1' }];
+  engine.call = t.mock.fn(async (key, input, schema, signal, cap, context) => {
+    context.dispatched();
+    return {
+      data: {
+        summary: '두 단계',
+        steps: ['구현', '검증'],
+        criteria: ['성공'],
+        assignments: [{ task: '구현', files: ['a.js'] }],
+        audit: '검토',
+        verify: '검증',
+      },
+    };
+  });
+  const id = crypto.randomUUID();
+  const request = engine.execute({
+    id,
+    files,
+    team: true,
+    unit: 'shared',
+    checkpoint: true,
+    goal: '구현',
+    brief: '공유',
+  });
+  await tick();
+  assert(desk.batch.run.awaiting);
+  first.login.actor = { kind: 'unknown', reason: 'signedOut' };
+  await pool.refresh(first.desk);
+  assert(!desk.batch.run.awaiting);
+  assert.equal(desk.batch.run.status, 'cancelled');
+  assert.throws(() => engine.release(id));
+  await request;
+  assert.equal(engine.call.mock.callCount(), 1);
+});
 
 test('a classified Claude terminal requires the approved principal and the same foreground workspace', async (t) => {
   const { desk, proc, login, route } = await companyDesk(t);
@@ -578,4 +735,13 @@ test('unclassified projects keep local work available with no model sessions or 
   assert.equal(state.policy.charges.length, 0);
   assert(!desk.auto.armed && !desk.coach.arm && !desk.pty && !proc.exe);
   assert.equal(children.length, 0);
+});
+
+test('a closed workspace cannot register another profile observer', async () => {
+  const { ProfileMeters } = require('../src/core/profile-meters.cjs');
+  const pool = new ProfileMeters();
+  const closed = { disposed: true, routing: {} };
+  await assert.rejects(pool.refresh(closed), /닫힌 프로젝트/);
+  assert.equal(closed.releaseProfile, undefined);
+  assert.equal(closed.routing.observed, undefined);
 });

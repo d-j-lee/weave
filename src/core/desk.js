@@ -109,7 +109,7 @@
     // Keep time-sensitive permissions and assignments ahead of local details.
     const rank = (e) => {
       if (e.id === 'approval') return 0;
-      if (e.id === 'environment') return 1;
+      if (e.id === 'account' || e.id === 'environment') return 1;
       if (e.id === 'assignment') return 2;
       if (e.target === 'flight') return e.level === 'info' ? 8 : 3;
       if (e.target === 'director' && e.level === 'risk') return 3;

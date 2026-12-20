@@ -218,30 +218,75 @@ for (const stop of ['revoke', 'logout', 'change account']) {
     const started = Promise.withResolvers(),
       resume = Promise.withResolvers(),
       done = Promise.withResolvers();
-    const { device, pc, post, ws } = await fixture(t, {
+    const { device, pair, pc, post, ws } = await fixture(t, {
       prepare: async () => ({
         valid: yes,
         detail: '',
-        run: async (allowed) => {
-          started.resolve();
+        run: async (allowed, lifetime) => {
+          started.resolve(lifetime);
           await resume.promise;
           done.resolve(allowed());
           return { ok: false, held: true, summary: '보류' };
         },
       }),
     });
-    await device.grant();
+    const { delegate } = await device.grant();
     await device.say('테스트 재실행');
     await device.say('실행 확정');
-    await started.promise;
+    const { signal, until } = await started.promise;
+    assert.equal(until, delegate.voice.until);
+    if (stop === 'logout') await post('logout', {}, (await pair()).token);
+    assert.equal(signal.aborted, false);
     if (stop === 'revoke') await pc('revoke');
     else if (stop === 'logout') await post('logout', {}, device.token);
     else ws.state.routing.epoch++;
+    if (stop !== 'change account') assert.equal(signal.aborted, true);
     resume.resolve();
     assert.equal(await done.promise, false);
+    assert.equal(signal.aborted, true);
     assert.equal((await pc('view')).delegate, null);
   });
 }
+
+function speaker(dialog) {
+  const base = { revision: 'initial' };
+  const get = () => dialog.dispatch('view', {}, base);
+  return (text, v = get()) =>
+    dialog.dispatch('say', { text, revision: v.revision }, base, null, 'android');
+}
+
+test('a quiet voice grant expires once and directs an unfinished job back to the PC', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 });
+  const started = Promise.withResolvers();
+  const result = Promise.withResolvers();
+  const scope = {
+    valid: yes,
+    run(_, { signal }) {
+      started.resolve(signal);
+      return result.promise;
+    },
+  };
+  const dialog = voice.create({
+    plans: [{ action: 'verify', scope, limit: 3 }],
+    until: Date.now() + 60000,
+    authorized: yes,
+  });
+  const say = speaker(dialog);
+  say('테스트 재실행');
+  say('실행 확정');
+  const signal = await started.promise;
+  t.mock.timers.tick(59999);
+  assert.equal(signal.aborted, false);
+  t.mock.timers.tick(1);
+  assert.equal(signal.aborted, true);
+  const ended = dialog.snapshot();
+  assert.equal(ended.job.status, 'held');
+  assert.match(ended.job.summary, /PC에서 확인/);
+  assert.equal(ended.actions[0].left, 0);
+  result.resolve({ ok: true, summary: '완료' });
+  await new Promise(setImmediate);
+  assert.equal(say('결과 알려줘').spoken, ended.job.summary);
+});
 
 test('the read-back expires at 90s and grant expiry retains a completed receipt without another attempt', async () => {
   let time = 1000,
@@ -264,10 +309,7 @@ test('the read-back expires at 90s and grant expiry retains a completed receipt 
     until: 100000,
     authorized: yes,
   });
-  const base = { revision: 'initial' };
-  const get = () => dialog.dispatch('view', {}, base);
-  const say = (text, v = get()) =>
-    dialog.dispatch('say', { text, revision: v.revision }, base, null, 'android');
+  const say = speaker(dialog);
   const v = say('테스트 재실행');
   time += 90000;
   assert.throws(() => say('실행 확정', v), { status: 409 });

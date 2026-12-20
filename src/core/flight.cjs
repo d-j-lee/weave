@@ -11,6 +11,7 @@ const { Meter } = require('./meter.cjs');
 const { mailbox, replyWindow } = require('./hook.cjs');
 const { directorOptions, deadline } = require('./director-launch.cjs');
 const History = require('./flight-history.cjs');
+const timeline = require('./turn-window.cjs');
 const { ownerFields, acceptOwner } = require('./record-scope.cjs');
 const { secure } = require('./session-owner.cjs');
 const hour = 3600000;
@@ -66,6 +67,7 @@ class Flight {
     this.history = [];
     this.changed = () => {
       if (!ws.disposed) {
+        if (this.grant?.receipt?.reserved) this.checkReceipt();
         this.signal();
         ws.update();
       }
@@ -356,12 +358,12 @@ class Flight {
   }
   // Publishing an answer commits the debit, not the delivery. A receipt
   // proves only that the local hook wrote stdout, never model execution.
-  prepareReceipt(e, confirmed) {
+  prepareReceipt(e, confirmed, reserved) {
     const w = this.ws,
       g = this.grant;
     check(g && !g.receipt && this.valid(e));
     const files = mailbox(w.inbox, e.ticket);
-    const end = Math.min(g.until, g.initialDeadline ?? Infinity, e.at + replyWindow);
+    const end = timeline.deadline(g, e.at + replyWindow);
     delete g.initialDeadline;
     const opened = this.clock();
     check(opened < end);
@@ -370,6 +372,7 @@ class Flight {
       opened,
       end,
       confirmed,
+      reserved,
       pty: w.pty,
       generation: w.generation,
       // Allow two mailbox polls for collection, never for emitting the reply.
@@ -401,6 +404,22 @@ class Flight {
     this.cancel(note, 'signal');
     if (owner) w.director.unconfirmed(owner, note);
   }
+  acceptObservation(event, queued) {
+    const grant = this.grant;
+    if (!grant) return true;
+    const start = timeline.observation(event, queued, this.clock(), grant.since);
+    if (start !== null) {
+      this.checkReceipt(start);
+      return grant === this.grant;
+    }
+    const note = '승인 이후의 작업인지 확인되지 않습니다. 터미널을 확인하세요.';
+    if (grant.receipt || grant.confirmedAt || grant.initial) this.unconfirmed(note);
+    else {
+      this.ws.experience.clear();
+      this.cancel(note, 'timing');
+    }
+    return false;
+  }
   checkReceipt(eventAt) {
     const w = this.ws,
       g = this.grant,
@@ -428,7 +447,11 @@ class Flight {
     let completed;
     try {
       const sent = fs.lstatSync(r.sent, { throwIfNoEntry: false });
-      if (!sent && eventAt === undefined) return;
+      if (!sent && eventAt === undefined) {
+        if (r.reserved && !this.reserveIntact(this.view()))
+          this.unconfirmed('요청을 확인하는 중 한도가 바뀌었습니다. 터미널을 확인하세요.');
+        return;
+      }
       if (sent?.isFile() && sent.size === 13) completed = Number(fs.readFileSync(r.sent, 'utf8'));
     } catch {
       return this.unconfirmed();
@@ -496,15 +519,23 @@ class Flight {
       this.currentAccount() &&
       !this.ws.disposed &&
       this.clock() < g.until &&
+      this.reserveIntact(after)
+    );
+  }
+  reserveIntact({ unverified, rows, reserve }) {
+    return (
       !this.meter.limited &&
-      !after.unverified &&
-      after.rows.every((r) => r.status === 'fresh' && r.left > after.reserve)
+      !unverified &&
+      rows.every(({ status, left }) => status === 'fresh' && left > reserve)
     );
   }
   currentAccount() {
     const grant = this.grant;
     try {
-      if (this.ws.provider === 'codex') this.ws.routing?.assertDirect();
+      if (this.ws.provider === 'codex') {
+        if (this.ws.inputBlocked) return false;
+        this.ws.routing?.assertDirect();
+      }
       if (grant?.authority) this.ws.routing.assert(grant.authority);
       return true;
     } catch {
@@ -775,12 +806,7 @@ class Flight {
       const reason = this.eligibility();
       if (reason) return this.cancel(reason, 'eligibility');
       const v = this.view();
-      if (
-        initial &&
-        (this.meter.limited ||
-          v.unverified ||
-          v.rows.some((r) => r.status !== 'fresh' || r.left <= v.reserve))
-      )
+      if (initial && !this.reserveIntact(v))
         return this.cancel('시작 한도 조건이 달라졌습니다. 직접 확인하세요.', 'quota', v);
       if (initial) {
         g.initialDeadline = initial.expires;

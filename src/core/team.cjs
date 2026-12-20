@@ -129,8 +129,14 @@ class Team {
     // Stop Claude without marking the whole Flow as user-cancelled. The Flow
     // still needs to record a failed run with the actual disconnect reason.
     this.coordinator = new AbortController();
+    this.accountEpoch = usage.accountEpoch(ws.meters.codex);
     this.checkSharedLimit = () => {
       const { claude, codex } = this.ws.meters;
+      if (this.accountEpoch !== usage.accountEpoch(codex)) {
+        this.ws.account = { state: 'changed' };
+        return this.fail('Codex 계정이 바뀌어 협업을 중지했습니다.');
+      }
+      if (!this.checked) return;
       if (codex.limited) this.fail('Codex 구독 사용 제한으로 협업을 중지했습니다.');
       else if (claude.limited) this.fail('Claude Code 구독 사용 제한으로 협업을 중지했습니다.');
       else if (codex.unverified)
@@ -141,6 +147,7 @@ class Team {
   }
   live() {
     this.signal.throwIfAborted();
+    check(this.accountEpoch === usage.accountEpoch(this.ws.meters.codex), 'Codex 계정이 바뀌었습니다.');
     this.ws.routing?.assert(this.authority);
     check(
       !this.closed && !this.ws.disposed && !this.rpc?.closed,
@@ -157,6 +164,8 @@ class Team {
       this.ws.childFactory,
       { cwd: this.cwd, flags }
     );
+    // A peer can observe logout during initialization, before our first read.
+    this.ws.meters.codex.listeners.add(this.checkSharedLimit);
     await this.rpc.init();
     verifyConfig(
       (await this.rpc.request('config/read', { cwd: this.cwd, includeLayers: false })).config
@@ -167,21 +176,27 @@ class Team {
   async read() {
     const job = async () => {
       this.live();
+      const checkRead = usage.beginRead(this.ws);
       // Latch inside the RPC parser. A login change can follow the first
       // account reply in the same chunk, before this await resumes.
       const raw = await this.rpc.request('account/read', { refreshToken: false }, 20000, (reply) => {
         this.pendingPlan = usage.accountInfo(reply).plan;
       });
       this.live();
+      checkRead(raw);
+      if (this.routingPlan != null && this.routingPlan !== this.pendingPlan) {
+        this.invalidateAccount('Codex 구독 정보가 달라져 협업을 중지했습니다.');
+        throw Error(this.error);
+      }
       const observedAt = this.ws.flight.clock();
-      const data = this.pendingPlan
-        ? await this.rpc.request('account/rateLimits/read', {}, usage.readTimeout)
-        : null;
+      const data = await this.rpc.request('account/rateLimits/read', {}, usage.readTimeout);
       this.live();
+      checkRead();
       const w = this.ws,
         m = w.meters.codex;
       try {
-        usage.update(w, raw, data, null, m, observedAt, this);
+        usage.update(w, raw, data, { meter: m, observedAt, source: this });
+        checkRead();
         this.checked = true;
       } finally {
         this.pendingPlan = undefined;
@@ -235,8 +250,7 @@ class Team {
     this.live();
     // Ordinary reservation changes are rechecked at dispatch. Explicit stops
     // also apply to other projects currently using these same subscriptions.
-    for (const meter of [this.ws.meters.claude, this.ws.meters.codex])
-      meter.listeners.add(this.checkSharedLimit);
+    this.ws.meters.claude.listeners.add(this.checkSharedLimit);
     this.checkSharedLimit();
     await this.verify();
     const fits = capacity(this.ws, 'codex', 3);
@@ -338,16 +352,18 @@ class Team {
       return this.fail('Codex 협업 세션이 추가 권한을 요청해 중지했습니다.');
     }
     const plan = this.pendingPlan || this.ws.account?.plan;
-    if (
-      method === 'account/updated' &&
-      (this.checked || this.pendingPlan) &&
-      !(
-        p.reason === 'workspaceRoutingReady' &&
-        p.authMode === 'chatgpt' &&
-        (!p.planType || p.planType === plan)
+    if (method === 'account/updated') {
+      // A routing hint can precede the first account reply. It may constrain
+      // the expected plan, but cannot establish the identity on its own.
+      const firstRead = !this.checked && this.pendingPlan == null;
+      if (firstRead) this.routingPlan ??= p.planType;
+      if (
+        usage.routingHint(this.ws.meters.codex, p, this, !this.reading && !this.checked) &&
+        (p.planType == null || p.planType === (firstRead ? this.routingPlan : plan))
       )
-    )
+        return;
       return this.invalidateAccount('계정이 바뀌어 협업을 멈췄습니다.');
+    }
     if (method === 'account/rateLimits/updated') {
       if (
         ((this.checked || this.pendingPlan) && !usage.matchesPlan(p, plan)) ||
@@ -398,9 +414,7 @@ class Team {
   }
   invalidateAccount(reason) {
     this.error ||= reason;
-    this.ws.account = { state: 'changed' };
-    this.ws.meters.codex.unverified = true;
-    this.ws.meters.codex.notify();
+    usage.invalidateAccount(this.ws.meters.codex, this.ws);
     this.ws.update();
     this.fail(reason);
   }

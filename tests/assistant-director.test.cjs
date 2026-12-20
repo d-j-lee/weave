@@ -105,9 +105,10 @@ async function setup(t, level = 4) {
   ws.flight.meter.sample({ five_hour: point, seven_day: point }, ws.flight.clock());
   function post(kind, fields = {}) {
     const ticket = randomUUID();
+    const at = ws.flight.clock();
     fs.writeFileSync(
-      path.join(ws.inbox, Date.now() + '-' + randomUUID() + '.json'),
-      JSON.stringify({ kind, session: ws.pending, at: Date.now(), ticket, chain: false, ...fields })
+      path.join(ws.inbox, at + '-' + randomUUID() + '.json'),
+      JSON.stringify({ kind, session: ws.pending, at, observedAt: at, ticket, chain: false, ...fields })
     );
     ws.drain();
     return path.join(ws.inbox, ticket + '.reply');

@@ -89,7 +89,9 @@ class LearningStore {
       !w.disposed &&
       !route.broken &&
       protectedRecord(w) &&
-      (codex ? Codex.verified(w) && w.meters.codex.owner : route.privateClaude && route.actor);
+      (codex
+        ? Codex.verified(w) && w.meters.codex.owner
+        : route.privateClaude && route.actor);
     if (!actor) {
       this.cache = null;
       return {

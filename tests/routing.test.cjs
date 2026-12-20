@@ -603,6 +603,30 @@ test('same-account workspaces never accept each other’s host authority', async
   assert.throws(() => a.assert(second));
 });
 
+test('a peer login change invalidates live and pending work clearances', async (t) => {
+  const x = await fixture(t);
+  x.actor = account('company');
+  const route = await x.ready();
+  const team = await grant(route);
+  const pending = await preview(route);
+  assert.equal(route.observePeer(account('company')), false);
+  route.assert(team);
+  assert.equal(route.pending.ticket, pending.ticket);
+  assert(route.observePeer(account('company', 'other')));
+  assert.equal(route.pending, null);
+  assert.throws(() => route.assert(team));
+  await route.refresh();
+  await assert.rejects(route.authorize(share(pending.ticket), snapshot));
+  assert.throws(() => route.assert(team));
+  const capture = Promise.withResolvers();
+  const delayed = route.preview({ names: selected, brief }, () => capture.promise);
+  assert(route.observePeer(account('company', 'other')));
+  await route.refresh();
+  capture.resolve(snapshot);
+  await assert.rejects(delayed);
+  route.assert(await grant(route));
+});
+
 test('latest refresh wins, and clearing one project discards pending approvals and outstanding probes', async (t) => {
   const x = await fixture(t);
   const r = await x.ready(),

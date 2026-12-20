@@ -80,8 +80,12 @@ function setup(t, real = false, meter = new Meter()) {
   const id = desk.pending,
     fl = desk.flight;
   function post(kind, extras = {}) {
-    const name = Date.now() + '-' + crypto.randomUUID() + '.json';
-    fs.writeFileSync(path.join(desk.inbox, name), JSON.stringify({ kind, session: id, ...extras }));
+    const observedAt = clock();
+    const name = observedAt + '-' + crypto.randomUUID() + '.json';
+    fs.writeFileSync(
+      path.join(desk.inbox, name),
+      JSON.stringify({ kind, session: id, observedAt, ...extras })
+    );
     desk.drain();
   }
   post('SessionStart');
@@ -371,6 +375,7 @@ test('a classified Claude hook checks the login before sending direction or char
     const x = await managed(t);
     if (kind === 'Stop') x.begin();
     else x.arm();
+    x.advance(1);
     x.actor = Object.freeze({ kind: 'personal' });
     const ticket = crypto.randomUUID();
     x.post(kind, { ticket, at: x.clock(), chain: false, idle: true });
@@ -386,6 +391,7 @@ test('verified Claude hook replies are single-use even when a new turn overtakes
   for (const mode of ['valid', 'overtaken', 'queued', 'expired']) {
     const x = await managed(t);
     x.begin();
+    x.advance(1);
     const probe = Promise.withResolvers();
     x.route.probe = () => probe.promise;
     const ticket = crypto.randomUUID();

@@ -98,6 +98,36 @@ test('only the exact two Gmail domains and a user-approved company domain are cl
   }
 });
 
+test('a login outside the local company domain can contradict a peer but cannot grant access', async (t) => {
+  const { output } = fixture(t);
+  const { Routing } = require('../src/core/routing.cjs');
+  const { recordProof } = require('../src/core/identity.cjs');
+  const personal = await probe(exe);
+  output.status = { ...active, email: 'fixture@corp.example' };
+  const company = await probe(exe, 'corp.example');
+  const other = await probe(exe);
+  const route = new Routing({});
+  assert.deepEqual(other, { kind: 'unknown', reason: 'unmatched' });
+  assert(!same(company, other) && !same(other, other));
+  assert.equal(recordProof(other, 'weave:record:v1:' + '1'.repeat(64) + ':' + '2'.repeat(32)), null);
+  assert(route.conflicts(personal, other));
+  assert(!route.conflicts(company, other));
+  output.status = { ...output.status, accountId: 'other' };
+  assert(route.conflicts(company, await probe(exe)));
+});
+
+test('a profile selected explicitly and as the default can share a login observation only', async (t) => {
+  const { output } = fixture(t);
+  const { Routing } = require('../src/core/routing.cjs');
+  const route = new Routing({});
+  const first = await probe(exe);
+  const explicit = await probe(exe, '', home);
+  assert(!same(first, explicit));
+  assert(!route.conflicts(first, explicit) && !route.conflicts(explicit, first));
+  output.status = { ...active, orgId: 'changed' };
+  assert(route.conflicts(first, await probe(exe, '', home)));
+});
+
 test('credential ambiguity and expired, invalid or unsupported subscriptions never grant identity', async (t) => {
   const { output } = fixture(t);
   for (const patch of [

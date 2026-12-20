@@ -447,6 +447,7 @@
       detail,
       action,
       alt,
+      mismatch = false,
       target = visible.at(-1),
       code = 'quiet';
     if (!active) {
@@ -454,6 +455,14 @@
       detail = '세션을 시작하면 이 화면에서 최근 출력과 도구 흐름을 함께 볼 수 있습니다.';
       action = '아래 터미널을 열어 새 세션을 시작하세요.';
       alt = '이전 기록과 Git 변경부터 확인해도 됩니다.';
+    } else if (s.inputBlocked) {
+      code = 'hold';
+      title = '계정을 다시 확인하세요';
+      detail = '새 입력과 승인을 보류했습니다. 먼저 터미널과 변경 파일을 확인하세요.';
+      action = s.provider === 'codex'
+        ? '구독과 사용량에서 구독 확인을 누르세요.'
+        : '세션을 종료하고 계정과 업무 범위를 확인하세요.';
+      alt = '이미 전달한 작업은 계속될 수 있습니다.';
     } else if (approval) {
       code = 'hold';
       title = '권한 요청을 직접 확인하세요';
@@ -463,14 +472,14 @@
     } else if (hasRisk) {
       code = 'risk';
       target = problem || test || target;
-      title =
-        problem?.values && problem.values.expected !== problem.values.received
-          ? '기대값과 실제값이 다릅니다'
-          : problem
-            ? problem.totals && (problem.totals.failed || problem.totals.errors)
-              ? '테스트 집계에 실패나 오류가 있습니다'
-              : '오류로 보이는 출력이 있습니다'
-            : '실패 이벤트가 관찰됐습니다';
+      mismatch = !!problem?.values && problem.values.expected !== problem.values.received;
+      title = mismatch
+        ? '기대값과 실제값이 다릅니다'
+        : problem
+          ? problem.totals && (problem.totals.failed || problem.totals.errors)
+            ? '테스트 집계에 실패나 오류가 있습니다'
+            : '오류로 보이는 출력이 있습니다'
+          : '실패 이벤트가 관찰됐습니다';
       detail = problem
         ? '출력 단서 · ' +
           (problem.totals && (problem.totals.failed || problem.totals.errors)
@@ -508,11 +517,12 @@
     const hold =
       abstain(p) ||
       !active ||
+      s.inputBlocked ||
       approval ||
       p.mode === 'watch' ||
       s.phase === 'failed' ||
       s.phase === 'ending';
-    const ready = s.phase === 'ready' && s.seen && !!f.turn && f.stopped;
+    const ready = !s.inputBlocked && s.phase === 'ready' && s.seen && !!f.turn && f.stopped;
     const gap = C.summary(s);
     // Keep titles and notes local. Only generic guidance can reach a prepared draft.
     if (!hold && ready && gap.total) {
@@ -576,6 +586,7 @@
       focus,
       draft,
       target: target?.id,
+      mismatch,
       values: target?.values,
       f,
     };

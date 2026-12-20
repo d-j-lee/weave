@@ -31,12 +31,14 @@
     ],
   ];
   function create({ plans, until, authorized, now = Date.now }) {
+    const controller = new AbortController();
     let stamp = id(),
       baseStamp,
       job,
       pending,
       menuTurn,
       menuUntil,
+      timer,
       revoked = false;
     const entries = plans.map(({ action, limit, scope }) => ({
       id: action,
@@ -53,12 +55,38 @@
       pending = null;
       menuTurn = null;
     };
-    const revoke = () => {
-      revoked = true;
-      reset();
-    };
-    const allowed = () => !revoked && now() < until && authorized() === true;
     const running = () => job?.status === 'running';
+    const revoke = () => {
+      if (revoked) return;
+      revoked = true;
+      clearTimeout(timer);
+      reset();
+      for (const entry of entries) entry.left = 0;
+      if (running())
+        job = {
+          ...job,
+          status: 'held',
+          summary: '위임이 끝나 결과 확인을 멈췄어요. 이미 전달한 작업은 계속될 수 있어요. PC에서 확인하세요.',
+          updatedAt: now(),
+        };
+      change();
+      controller.abort();
+    };
+    // The timer also ends a quiet grant. Check wall time on access in case
+    // the PC resumed from sleep before its timers ran.
+    function expire() {
+      const remaining = until - now();
+      if (!(remaining > 0)) return revoke();
+      timer = setTimeout(expire, Math.min(remaining, 2147483647));
+      timer.unref?.();
+    }
+    if (Number.isSafeInteger(until)) expire();
+    else revoke();
+    const live = () => {
+      if (!revoked && !(now() < until)) revoke();
+      return !revoked;
+    };
+    const allowed = () => live() && authorized() === true && live();
     const safe = (entry) => {
       try {
         return entry.scope.valid() === true;
@@ -67,13 +95,14 @@
       }
     };
     function observe(base) {
+      if (!live()) return;
       if (baseStamp !== base.revision) {
         reset();
         baseStamp = base.revision;
       }
       if (menuTurn && now() >= menuUntil) reset();
       for (const entry of entries) {
-        if (entry.left && (now() >= until || (!running() && !safe(entry)))) {
+        if (entry.left && !running() && !safe(entry)) {
           entry.left = 0;
           reset();
           change();
@@ -81,6 +110,7 @@
       }
     }
     function snapshot() {
+      live();
       return {
         until,
         actions: entries.map(({ id, title, detail, left }) => ({ id, title, detail, left })),
@@ -101,17 +131,20 @@
       };
       change();
       const finish = (status, summary) => {
+        if (!live()) return;
         job = { ...job, status, summary, updatedAt: now() };
         change();
       };
       Promise.resolve()
         .then(async () => {
-          if (!allowed() || !safe(entry))
+          if (!safe(entry) || !allowed())
             return finish('held', '실행 직전 위임 조건이 달라져 보류했어요.');
-          const outcome = await entry.scope.run(allowed);
+          const outcome = await entry.scope.run(allowed, { signal: controller.signal, until });
           finish(outcome.ok ? 'succeeded' : outcome.held ? 'held' : 'failed', outcome.summary);
         })
-        .catch(() => finish('held', '실행 결과를 확인하지 못했어요. 자동으로 다시 시도하지 않아요.'));
+        .catch(() =>
+          finish('held', '실행 결과를 확인하지 못했어요. 자동으로 다시 시도하지 않아요. PC에서 확인하세요.')
+        );
     }
     function dispatch(op, body, base, fallback, client, turn) {
       observe(base);
@@ -119,8 +152,8 @@
       if (op !== 'view' && body.revision !== revision()) stale();
       const reply = (spoken, listen = false) => ({
         ...base,
-        revision: revision(),
         voice: snapshot(),
+        revision: revision(),
         spoken,
         listen,
       });

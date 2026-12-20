@@ -35,7 +35,7 @@
     const f = s.flight;
     return {
       pilot: pilot(s, now),
-      approval: s.active && s.phase === 'approval',
+      approval: !s.inputBlocked && s.active && s.phase === 'approval',
       failed: !!s.problem || s.phase === 'failed',
       wake: f?.armed && ['cooldown', 'parking', 'parked', 'waking'].includes(f.status),
       hold: R.cooldownHold(f),
@@ -149,6 +149,7 @@
   // Order is shared by all inboxes. Only the keys leave the owning project.
   // Details are fixed guidance, never an exception, prompt, filename or excerpt.
   const catalog = {
+    account: ['risk', '계정 재확인', '입력이 보류됐습니다. 해당 세션에서 계정 안내를 확인하세요.', 'term'],
     approval: ['risk', '권한 확인', '터미널에서 요청 내용과 대상 경로를 확인하세요.', 'term'],
     failed: ['risk', '세션 점검', '세션 연결과 마지막 오류를 확인하세요.', 'term'],
     flightError: [
@@ -216,6 +217,7 @@
   const order = Object.keys(catalog);
   function signalIds(s, run, f) {
     const hits = new Set();
+    if (s.inputBlocked) hits.add('account');
     if (f.approval) hits.add('approval');
     if (f.failed) hits.add('failed');
     if (s.flight?.status === 'error') hits.add('flightError');
@@ -376,7 +378,11 @@
         ? f.status
         : 'off';
     return {
-      phase: phases.includes(s.phase) && (s.active || s.phase !== 'approval') ? s.phase : 'unknown',
+      phase: s.inputBlocked
+        ? 'held'
+        : phases.includes(s.phase) && (s.active || s.phase !== 'approval')
+          ? s.phase
+          : 'unknown',
       lastAt,
       ...stats,
       partial: retained < through - since,

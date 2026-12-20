@@ -1162,7 +1162,9 @@ function sync(s) {
 }
 function updateConnection(s, last) {
   const problem = s.inputBlocked
-    ? '계정 확인이 만료되어 입력을 멈췄습니다. 세션을 종료하고 계정과 업무 범위를 확인하세요.'
+    ? isCodex()
+      ? 'Codex 계정이 바뀌어 전송을 멈췄습니다. 구독과 사용량에서 구독 확인을 다시 눌러 주세요.'
+      : '계정 확인이 만료되어 입력을 멈췄습니다. 세션을 종료하고 계정과 업무 범위를 확인하세요.'
     : s.problem;
   putText($('problem'), problem || '');
   show($('problem'), !!problem);
@@ -1171,7 +1173,7 @@ function updateConnection(s, last) {
 
   show($('launch'), !s.active);
   show($('stop'), s.active);
-  show($('interrupt'), s.active && !s.inputBlocked);
+  show($('interrupt'), s.active && (isCodex() || !s.inputBlocked));
   show($('prompt'), example && s.active);
   $('start').disabled = !info.claude;
   $('ps').disabled = !info.pwsh;
@@ -1567,8 +1569,11 @@ function setupDock() {
   const grip = $('dockGrip');
   const height = () => Number(grip.getAttribute('aria-valuenow'));
   // Reserve enough space for a typical six-step turn above the input on a desktop.
-  const baseline = () =>
-    Math.max(24, Math.min(42, Math.floor((1 - (innerHeight <= 830 ? 588 : 700) / innerHeight) * 100)));
+  const baseline = () => {
+    // Wider workspaces fit the goal and its controls on the same line.
+    const reserved = innerHeight > 830 ? 700 : innerWidth >= 1200 ? 552 : 588;
+    return Math.max(24, Math.min(42, Math.floor((1 - reserved / innerHeight) * 100)));
+  };
   let custom = false;
   function change(v, manual = true) {
     custom = manual;

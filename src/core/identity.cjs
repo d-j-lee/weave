@@ -11,6 +11,9 @@ const { check } = require('./policy.cjs');
 
 const salt = randomBytes(32);
 const identities = new WeakMap();
+// An otherwise valid login may be outside this project's configured domain.
+// It can invalidate another estimate but is never a grant or a record key.
+const observations = new WeakMap();
 // Keep account material inside the host. A challenge answer can be persisted
 // only inside the matching encrypted record. Live approval still uses same().
 const recordKeys = new WeakMap();
@@ -115,10 +118,20 @@ function classify(raw, company, profile) {
   if (user.startsWith('.') || user.endsWith('.') || user.includes('..') || !validDomain(site))
     return unknown('invalid');
   const domain = site.toLowerCase();
-  if (!personal.has(domain) && domain !== company) return unknown('unmatched');
-  const result = Object.freeze(
-    personal.has(domain) ? { kind: 'personal', reason: 'gmail' } : { kind: 'company', reason: 'domain' }
+  const result = personal.has(domain)
+    ? Object.freeze({ kind: 'personal', reason: 'gmail' })
+    : domain === company
+      ? Object.freeze({ kind: 'company', reason: 'domain' })
+      : unknown('unmatched');
+  // Peers already share a resolved config path. Selecting that path explicitly
+  // in just one project does not mean that its login changed.
+  observations.set(
+    result,
+    createHmac('sha256', salt)
+      .update(JSON.stringify(['profile', user, domain, orgId, accountId, subscriptionType]))
+      .digest('hex')
   );
+  if (result.kind === 'unknown') return result;
   recordKeys.set(
     result,
     createHash('sha256')
@@ -134,6 +147,11 @@ function classify(raw, company, profile) {
       .digest('hex')
   );
   return result;
+}
+
+function contradicts(actor, observation) {
+  if (!observations.has(actor)) return undefined;
+  return observations.get(actor) !== observations.get(observation);
 }
 
 function same(before, after) {
@@ -210,4 +228,4 @@ async function probe(exe, domain = '', profile = '') {
     if (cwd) await fs.rm(cwd, { force: true, recursive: true, maxRetries: 3 }).catch(() => {});
   }
 }
-module.exports = { probe, same, recordProof, normalizeDomain, workerEnv, restrictedEnv };
+module.exports = { probe, same, contradicts, recordProof, normalizeDomain, workerEnv, restrictedEnv };

@@ -1,6 +1,7 @@
 'use strict';
 
 const { createHash, createHmac } = require('node:crypto');
+const { accountEpoch } = require('./codex-usage.cjs');
 
 // Host-only proof. Neither identity fields, the proof key nor an account-wide
 // identifier belong in the journal, UI, or files used for automatic recovery.
@@ -18,7 +19,8 @@ const verified = (w) => {
     w.routing?.settings.scope === 'personal' &&
     w.account?.state === 'connected' &&
     key.owner &&
-    key.owner === w.meters.codex.owner
+    key.owner === w.meters.codex.owner &&
+    key.epoch === accountEpoch(w.meters.codex)
   );
 };
 // Called only after the full account read and meter-owner comparison succeed.
@@ -30,7 +32,7 @@ function bind(w, raw, limits) {
   const key = createHash('sha256')
     .update(JSON.stringify([identity, raw.account.workspaceName, limits.accountId]))
     .digest();
-  keys.set(w, { key, owner: w.meters.codex.owner });
+  keys.set(w, { key, owner: w.meters.codex.owner, epoch: accountEpoch(w.meters.codex) });
   return first;
 }
 function proof(w, challenge) {
@@ -79,4 +81,13 @@ function forget(w) {
   keys.delete(w);
   store.forget(w);
 }
-module.exports = { required, verified, bind, proof, issue, remember, checkResume: store.checkResume, forget };
+module.exports = {
+  required,
+  verified,
+  bind,
+  proof,
+  issue,
+  remember,
+  checkResume: store.checkResume,
+  forget,
+};

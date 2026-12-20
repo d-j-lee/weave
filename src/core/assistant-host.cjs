@@ -6,6 +6,8 @@ const { create } = require('./assistant-dialog.js');
 const { project } = require('./assistant-facts.js');
 const voice = require('./assistant-voice.js');
 const { check } = require('./policy.cjs');
+const codexOwner = require('./codex-owner.cjs');
+const { accountEpoch } = require('./codex-usage.cjs');
 
 const deny = () => {
   throw Object.assign(
@@ -24,7 +26,10 @@ function eligible(ws, s) {
   )
     return false;
   return s.provider === 'codex'
-    ? s.account?.state === 'connected' && !!ws.meters.codex.owner && !ws.meters.codex.unverified
+    ? s.account?.state === 'connected' &&
+        !!ws.meters.codex.owner &&
+        !ws.meters.codex.unverified &&
+        (!codexOwner.required(ws) || codexOwner.verified(ws))
     : s.provider === 'claude' && s.routing.kind === 'personal' && s.routing.privateClaude;
 }
 
@@ -45,17 +50,19 @@ function assistantHost({
   function release(ws) {
     const ch = channels.get(ws);
     if (!ch) return;
-    revoke(ch);
     channels.delete(ws);
     if (owner === ch) owner = undefined;
+    revoke(ch);
     if (ch.server) void ch.server.close();
     notify(ws, false);
   }
 
   function revoke(ch) {
     ch.preparing = null;
-    ch.grant?.dialog.revoke();
+    // End ownership before a subscriber can synchronously refresh the channel.
+    const { grant } = ch;
     ch.grant = null;
+    grant?.dialog.revoke();
   }
 
   function devices(ch) {
@@ -138,14 +145,20 @@ function assistantHost({
     }
   }
 
+  // A Claude login can change the routing epoch without changing the project
+  // settings or the independently authenticated personal Codex connection.
+  const scope = (ws, s) =>
+    s.provider === 'codex' ? (ws.routing.settings ?? s.routing.epoch) : s.routing.epoch;
+
   function validate(ws, s) {
     const ch = channels.get(ws);
     if (!ch) return;
     if (
       !eligible(ws, s) ||
       s.provider !== ch.provider ||
-      s.routing.epoch !== ch.epoch ||
-      (s.provider === 'codex' && ws.meters.codex.owner !== ch.account)
+      scope(ws, s) !== ch.scope ||
+      (s.provider === 'codex' &&
+        (ws.meters.codex.owner !== ch.account || accountEpoch(ws.meters.codex) !== ch.accountEpoch))
     )
       release(ws);
   }
@@ -168,8 +181,9 @@ function assistantHost({
     const ch = {
       pending: false,
       provider: s.provider,
-      epoch: s.routing.epoch,
+      scope: scope(ws, s),
       account: s.provider === 'codex' ? ws.meters.codex.owner : null,
+      accountEpoch: s.provider === 'codex' ? accountEpoch(ws.meters.codex) : null,
       dispatch(op, body, client, device) {
         const state = ws.snapshot();
         validate(ws, state);
@@ -237,7 +251,10 @@ function assistantHost({
         owner = ch;
         ch.starting = true;
         try {
-          ch.server = server({ port, dispatch: ch.dispatch });
+          const onDisconnect = (device) => {
+            if (device && ch.grant?.device === device) revoke(ch);
+          };
+          ch.server = server({ port, dispatch: ch.dispatch, onDisconnect });
           await ch.server.start();
           sync(ws, ws.snapshot());
           check(front() && channels.get(ws) === ch);

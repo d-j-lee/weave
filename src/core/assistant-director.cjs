@@ -11,7 +11,7 @@ const hold = (summary) => ({ ok: false, held: true, summary });
 function report(op, monitor) {
   const { advice, stop, interrupted, delivered } = monitor;
   if (op === 'brief') {
-    if (!advice) return hold('새 브리핑 결과를 확인하지 못했어요.');
+    if (!advice) return hold('새 브리핑 결과를 확인하지 못했어요. PC에서 확인하세요.');
     const action = {
       continue: '한 단계 진행',
       investigate: '근거 보강',
@@ -37,7 +37,7 @@ function report(op, monitor) {
   if (interrupted === 'StopFailure')
     return { ok: false, summary: '클로드에서 오류 신호를 받아 위임을 멈췄어요.' };
   if (interrupted === 'Interrupt' || interrupted === 'SessionEnd')
-    return hold('중단 또는 세션 종료 신호를 받았어요. 턴 완료는 확인되지 않았어요.');
+    return hold('중단 또는 세션 종료 신호를 받았어요. 턴 완료 여부는 PC에서 확인하세요.');
   if (stop) {
     const { steps, edits, failures, halt, inspect } = stop;
     if (inspect && edits)
@@ -59,8 +59,8 @@ function report(op, monitor) {
   }
   return hold(
     delivered
-      ? '첫 요청을 전달했지만 위임이 끝나 턴 종료를 확인하지 못했어요.'
-      : '첫 요청의 전달을 확인하지 못했어요.'
+      ? '첫 요청을 전달했지만 위임이 끝나 턴 종료를 확인하지 못했어요. PC에서 확인하세요.'
+      : '첫 요청의 전달을 확인하지 못했어요. PC에서 확인하세요.'
   );
 }
 
@@ -172,10 +172,11 @@ async function prepare(ws, op) {
   }
   check(valid(), changed);
 
-  async function run(stillAuthorized) {
+  async function run(stillAuthorized, { signal, until } = {}) {
     const ready = valid();
     used = true;
-    if (!ready) return hold('위임 범위나 작업 상태가 달라져 요청을 보류했어요.');
+    if (!ready || signal?.aborted || (until !== undefined && !Number.isSafeInteger(until)))
+      return hold('위임 범위나 작업 상태가 달라져 요청을 보류했어요.');
     const closed = Promise.withResolvers();
     let revoked = false;
     // Once dispatched, the work key and revision will advance. Keep the
@@ -191,19 +192,35 @@ async function prepare(ws, op) {
     };
     function authorized() {
       try {
-        if (!revoked && stillAuthorized() === true && scope() && sameWork()) return true;
+        if (
+          !revoked &&
+          stillAuthorized() === true &&
+          scope() &&
+          sameWork() &&
+          !signal?.aborted &&
+          (until === undefined || director.now < until)
+        )
+          return true;
       } catch {}
       revoked = true;
       return false;
     }
-    const monitor = { authorized, end: closed.resolve };
+    const monitor = { authorized, end: closed.resolve, until };
+    function revoke() {
+      revoked = true;
+      if (director.grant?.monitor === monitor)
+        director.cancel('음성 위임 종료 · 이미 전달한 작업은 PC에서 확인하세요.', 'pilot');
+    }
     const front = () => authorized() && current();
+    signal?.addEventListener('abort', revoke, { once: true });
     try {
       ws.drain();
       await director.command({ op, revision }, (...args) => matches(args) && front(), front, monitor);
       if (director.grant?.monitor === monitor) await closed.promise;
     } catch {
       if (director.grant?.monitor === monitor) director.cancel('위임 조건 확인 실패', 'pilot');
+    } finally {
+      signal?.removeEventListener('abort', revoke);
     }
     return report(op, monitor);
   }

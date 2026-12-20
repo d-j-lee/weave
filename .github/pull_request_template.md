@@ -1,13 +1,13 @@
-## Change · 변경 내용
+## User impact · 사용자가 체감하는 변화
 
-<!-- Describe the user problem and what changes. Link a related issue if available. -->
+<!-- What was difficult? Give the shortest before/after reproduction. Link a prerequisite PR and explain the merge order if this is stacked. -->
 
-## Verification · 검증
+## Evidence · 검증 근거
 
-<!-- Give a short reproduction, commands and results. Distinguish fixtures, native Windows and live CLI checks. Note anything untested. -->
+<!-- Link results for the proposed commit. Distinguish fixtures, Windows, and live CLI or device checks. Preserve the first failure and its recheck. For performance give the workload, baseline, distribution and data integrity checks. -->
 
-## Impact · 영향 범위
+## Review and recovery · 판단과 복구
 
-<!-- If relevant, describe changes to permissions, provider calls, local data, recovery or input behavior. Link updated documentation. -->
+<!-- Call out changes to account boundaries, permissions, calls, persistent data or input. What remains unverified? How would we recover if this change failed? -->
 
-<!-- This PR is public. Use sample data and remove real paths, private code, session IDs, credentials and logs. For sensitive reports, follow SECURITY.md. -->
+<!-- Public repository. Use synthetic examples. Keep real paths, logs, credentials, proprietary code and session IDs private. See SECURITY.md for reporting sensitive issues. -->

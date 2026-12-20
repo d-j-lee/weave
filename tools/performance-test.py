@@ -114,7 +114,7 @@ MEASURE = r"""async ({count}) => {
 
 
 def measure(browser, path, count):
-    p = browser.new_page(viewport={"width": 1440, "height": 920})
+    p = browser.new_page(offline=True, viewport={"width": 1440, "height": 920})
     errors, urls = [], []
     p.on("pageerror", lambda e: errors.append(str(e)))
     p.on("request", lambda r: urls.append(r.url))

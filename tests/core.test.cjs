@@ -67,6 +67,16 @@ test('malformed hook input cannot become a persisted event', (t) => {
   assert.equal(r.status, 0);
   assert.deepEqual(fs.readdirSync(dir), []);
 });
+test('an interrupted observation carries no input, session data or request', (t) => {
+  const dir = temp(t);
+  const cfg = config(process.execPath, dir, true).hooks.PostToolUse[0].hooks[0];
+  const r = spawnSync(cfg.command, cfg.args, { input: '{"private":"fixture' });
+  assert.equal(r.status, 0);
+  assert.equal(r.stdout.length + r.stderr.length, 0);
+  const files = fs.readdirSync(dir);
+  assert.equal(files.length, 1);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, files[0]))), { kind: 'ObservationGap' });
+});
 test('ring retains exactly the last 300 events, sequence remains monotonic', () => {
   let d = initial();
   for (let i = 0; i < 340; i++) d = next(d, { kind: 'Stop', message: 'SECRET' }, i);

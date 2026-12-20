@@ -6,6 +6,12 @@
 - [프로젝트 위임](../tools/director-test.py)과 [세션 예측](../tools/horizon-test.py)은 다음 위임의 설정, 현재 승인 주체와 한도 추정을 구분한다. 프로젝트의 남은 횟수와 별도 한도 실험의 가정은 다를 수 있다.
 - [계정 범위](../tests/record-scope.test.cjs), [세션](../tests/workspace.test.cjs), [Codex](../tests/codex.test.cjs), [시점 판정](../tests/turn-window.test.cjs)은 계정과 구독을 대역으로 검사한다. 계정 확인이 필요한 동안에는 해당 세션의 입력과 권한 검토를 보류하고 목록에도 **계정 재확인**을 표시한다. 현장 도입 전에는 [인수 점검표](ACCEPTANCE.ko.md)에 대상 단말과 계정에서 얻은 결과를 기록한다.
 
+## 로컬 기록의 확인과 복구
+
+- [세션 기록](../tests/workspace.test.cjs)은 파일 목록·열기·수거 중 일시적 경합에서 순서를 유지한다. 한 파일을 최대 네 번 시도하고, 반복 실패나 손상은 수신 중단으로 표시한다. 종료 시 한 번에 처리할 수 있는 100건을 넘거나 수신이 끊긴 경우 누락을 알리고 확인한 완료 기준을 다시 점검하게 한다. 재연결과 재승인은 별도다. Linux의 파일 오류 대역으로 실제 Windows 잠금 원인까지 판정하지 않는다.
+- [판단 기록](../tools/ui-test.cjs)은 저장하지 못한 초안과 한글 선택을 유지한다. Linux 헤드리스 Electron에서 저장 방해물을 제거하고 다시 저장한 뒤 기록 번호가 한 번 증가했다. 저장과 되돌리기가 연이어 실패해 결과가 불분명하면 프로젝트를 다시 열어 확인한다.
+- [읽은 위치](../tests/record-pair.test.cjs)를 다시 확인할 때는 같은 세대의 두 사본과 대조값이 모두 일치해야 쓰기를 생략한다. Linux Node 24.22.3의 합성 기록 300건에서 같은 위치를 240번 확인하는 동안 동기화 옵션을 켠 파일 쓰기가 720회에서 0회로 줄었다. 위치가 매번 달라지면 양쪽 모두 720회였다. 새 기록과 차감은 각 저장 시점에 동기화한다.
+
 ## 개인 프로젝트 음성·화면 비서
 
 [설치·위임·실기 점검](ASSISTANT.ko.md) · [연결과 대화](../tests/assistant-voice.test.cjs) · [검증기](../tests/assistant-validation.test.cjs) · [지휘기](../tests/assistant-director.test.cjs) · [Android 화면](../tools/assistant-mobile-test.py) · [Assist](../integrations/home-assistant/tests/test_assist.py) · [MCP](../integrations/codex/weave.test.cjs)

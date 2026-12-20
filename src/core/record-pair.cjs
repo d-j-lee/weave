@@ -98,7 +98,8 @@ class RecordPair {
     this.previous = mirror;
     return mirror;
   }
-  write(bytes) {
+  write(bytes, { reuse = false } = {}) {
+    check(!this.uncertain, changed);
     check(Buffer.isBuffer(bytes) && bytes.length && bytes.length <= this.max);
     const { file, mirror, head } = this;
     check(directory(file));
@@ -117,6 +118,22 @@ class RecordPair {
       } else check(seal?.toString('utf8') === this.stamp, changed);
     }
     const stamp = this.digest(bytes);
+    // A repeated acknowledgement can reuse a complete commit. The seal
+    // alone says nothing about damage to either copy since the last open.
+    if (
+      reuse &&
+      exists &&
+      !this.legacy &&
+      !this.repair &&
+      !this.recovered &&
+      stamp === this.stamp &&
+      read(file, this.max)?.equals(bytes) &&
+      read(mirror, this.max)?.equals(bytes) &&
+      [file, head, mirror].every((name) => !regular(name + '.tmp'))
+    ) {
+      this.previous = bytes;
+      return;
+    }
     let installed = false,
       committed = false;
     try {
@@ -145,6 +162,9 @@ class RecordPair {
       // mirror remains intact until the last rename. Roll the head back first
       // so a second interruption can still use the previous committed bytes.
       if (installed) {
+        // A second I/O failure can leave the new or old generation on disk.
+        // Do not let this writer assume either one until the next open.
+        this.uncertain = true;
         if (this.previous) {
           if (committed && !this.legacy) {
             stage(head, this.stamp);
@@ -154,6 +174,7 @@ class RecordPair {
           fs.renameSync(file + '.tmp', file);
         } else remove(file);
         if (committed && (!this.previous || this.legacy)) remove(head);
+        this.uncertain = false;
       }
       throw err;
     } finally {
@@ -170,6 +191,7 @@ class RecordPair {
       for (const name of [file + '.tmp', mirror + '.tmp', head + '.tmp', mirror, file, head])
         remove(name);
     this.stamp = null;
+    this.uncertain = false;
     this.recovered = false;
     this.repair = this.previous = null;
   }

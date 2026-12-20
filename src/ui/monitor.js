@@ -1649,16 +1649,7 @@ const monitor = (() => {
           '입력 대기 중인 빈 프롬프트인지 확인하세요. Enter는 보내지 않습니다. 판단 기록은 평문으로 저장됩니다.'
         ),
       ],
-      [
-        action('판단 기록에 저장', async () => {
-          if (input.value.trim()) {
-            await api.note(input.value);
-            $('dialog').close();
-            tell('판단 기록에 저장했습니다.');
-          }
-        }),
-        put,
-      ]
+      [noteButton(input, '판단 기록에 저장'), put]
     );
   }
   function reference(ref) {

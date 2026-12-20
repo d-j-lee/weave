@@ -5,7 +5,8 @@ const path = require('node:path'),
 const { spawn } = require('node:child_process');
 const { check, size, uuid, launch, reviewPrompt, reviewArgs } = require('./policy.cjs');
 const { ReviewWindow, Journal } = require('./journal.cjs');
-const { config, EVENTS } = require('./hook.cjs');
+const { config } = require('./hook.cjs');
+const Inbox = require('./hook-inbox.cjs');
 const git = require('./git.cjs');
 const work = require('./worklist.js');
 const R = require('./runway.js');
@@ -428,7 +429,9 @@ class Workspace {
       '작업 상태가 바뀌었습니다. 기준을 다시 열어 주세요.'
     );
     check(
-      cmd?.op !== 'verified' || !this.pty || !['busy', 'approval', 'ending'].includes(this.phase),
+      cmd?.op !== 'verified' ||
+        !this.pty ||
+        (!this.inboxHold && !['busy', 'approval', 'ending'].includes(this.phase)),
       '핵심 세션이 입력 대기로 돌아온 뒤 확인하세요.'
     );
     const rows = C.modify(this.journal.data, cmd, randomUUID, source);
@@ -482,8 +485,26 @@ class Workspace {
       return !current ? 'unavailable' : current !== c.source.revision ? 'file' : '';
     });
   }
+  saveNote(value) {
+    check(!this.disposed, '현재 프로젝트를 다시 확인하세요.');
+    const message = require('./clearance.cjs').noteText(value);
+    const seq = this.journal.data.seq + 1;
+    try {
+      this.journal.add({ kind: 'Note', message });
+      this.update();
+    } catch {
+      if (this.journal.uncertain)
+        throw Error('판단 기록의 저장 결과를 확인할 수 없습니다. 다시 저장하기 전에 프로젝트를 다시 열어 기록을 확인하세요.');
+      // Journal publishes data only after the primary and mirror commit.
+      // A subsequent notification failure must not invite a duplicate save.
+      const last = this.journal.data.events.at(-1);
+      if (last?.seq === seq && last.kind === 'Note' && last.message === message)
+        return { warning: '판단 기록은 저장했습니다. 화면을 갱신하지 못해 프로젝트를 다시 열어야 합니다.' };
+      throw Error('판단 기록을 저장하지 못했습니다. 저장 공간과 폴더 권한을 확인하세요.');
+    }
+  }
   record(kind, fields = {}, defer = false, learn = true) {
-    if (this.disposed) return;
+    if (this.disposed) return false;
     const before = this.journal.data.criteria;
     try {
       const event = { ...fields, kind };
@@ -492,10 +513,14 @@ class Workspace {
         this.coach.clear('근거 재확인 필요 · AI 예약과 이전 결과를 초기화했습니다.');
     } catch {
       if (C.reasonFor({ ...fields, kind })) this.invalidateCriteria(C.reasonFor({ ...fields, kind }));
-      this.problem = '로컬 기록을 저장할 수 없습니다. 디스크 상태를 확인하세요.';
+      const warning = '로컬 기록을 저장할 수 없습니다. 디스크 상태를 확인하세요.';
+      if (!this.problem.includes(warning)) this.problem = [this.problem, warning].filter(Boolean).join(' ');
+      this.update();
+      return false;
     }
     if (defer && !this.problem) this.pendingState = true;
     else this.update();
+    return true;
   }
   rememberSession(id) {
     // Only an ID we produced for a fresh terminal can establish ownership.
@@ -506,29 +531,67 @@ class Workspace {
     }
     this.journal.set({ session: id });
   }
+  pauseInbox(file, transient) {
+    const previous = this.inboxHold;
+    const attempts = (previous?.attempts || 0) + 1;
+    const stopped = !transient || attempts >= Inbox.attempts || this.closing;
+    const detail = stopped
+      ? '세션 기록 일부를 처리하지 못했습니다. 변경 사항과 완료 기준을 확인하고 세션을 다시 연결하세요.'
+      : '세션 기록을 다시 읽고 있습니다. 자동 예약은 해제했습니다.';
+    const prior = this.problem === previous?.note ? previous.prior : this.problem;
+    const note = [prior, detail].filter(Boolean).join(' ');
+    this.inboxHold = { file, attempts, stopped, note, prior };
+    this.problem = note;
+    this.observerMuted = true;
+    if (!previous) {
+      // Invalidate pending dispatches as well as the reservations on screen.
+      const reason = '세션 기록 확인 필요 · 자동 예약 해제';
+      const review = this.auto.armed;
+      this.generation++;
+      this.auto.set(false);
+      this.experience.clear();
+      if (this.coach.arm || this.coach.busy) this.coach.clear(reason);
+      if (this.flight.grant?.receipt) this.flight.unconfirmed();
+      else this.flight.cancel(reason, 'signal');
+      this.director.cancel(reason, 'pilot');
+      if (review && !stopped && !this.record('Disarmed')) return this.pauseInbox(null, false);
+    }
+    if (this.phase === 'ready') this.phase = 'checking';
+    if (stopped) {
+      clearInterval(this.interval);
+      if (!['approval', 'ending'].includes(this.phase)) this.phase = 'failed';
+      this.invalidateCriteria('blind');
+      if (!this.problem.includes(detail)) this.problem += ' ' + detail;
+    }
+    this.update();
+  }
   drain() {
-    if (!this.inbox) return;
+    if (!this.inbox || this.inboxHold?.stopped) return;
     this.coach.tick();
     if (this.auto.expired()) {
       this.auto.set(false);
       this.record('Disarmed');
     }
+    let receiving = true;
+    let pending = this.inboxHold?.file;
     try {
-      const items = fs
-        .readdirSync(this.inbox)
-        .filter((f) => /^\d{13}-[a-f0-9-]{36}\.json$/.test(f))
-        .sort();
+      const items = Inbox.list(this.inbox, pending);
+      receiving = false;
       this.flight.checkReceipt();
-      const blocked = items.length > 0 && this.inputBlocked;
-      for (const f of items.slice(0, 100)) {
-        const file = path.join(this.inbox, f);
-        let e;
-        try {
-          if (fs.lstatSync(file).isFile() && fs.statSync(file).size < 1024)
-            e = JSON.parse(fs.readFileSync(file, 'utf8'));
-        } catch {
-        } finally {
-          fs.rmSync(file, { force: true });
+      // On exit we can retain one bounded page. Never run an action or
+      // learn from the prefix of a session whose ending is unavailable.
+      const incomplete = this.closing && items.length > Inbox.batch;
+      const blocked = items.length > 0 && (incomplete || this.inputBlocked);
+      for (const f of items.slice(0, Inbox.batch)) {
+        // Only advance after claiming this file. A sharing violation leaves
+        // it at the head of the queue for the next poll, without blocking UI.
+        pending = f;
+        receiving = true;
+        const e = Inbox.take(this.inbox, f);
+        receiving = false;
+        if (this.inboxHold) {
+          this.inboxHold.file = null;
+          this.inboxHold.attempts = 0;
         }
         if (e?.kind === 'Meter') {
           if (
@@ -555,7 +618,6 @@ class Workspace {
           }
           continue;
         }
-        if (!e || !EVENTS.includes(e.kind)) continue;
         // An event that overtakes an unconfirmed reply must not be attributed
         // to that reply. Process the event itself (especially permissions).
         const queuedAt = Number(f.slice(0, 13));
@@ -597,7 +659,7 @@ class Workspace {
         // Persist and evaluate every hook. Consecutive tool completions need
         // only the latest UI snapshot. Permission and lifecycle events are immediate.
         const defer = e.kind === 'PostToolUse' && !e.ticket && !e.limited && !this.flight.armed;
-        this.record(e.kind, e, defer, ordered && !blocked);
+        if (!this.record(e.kind, e, defer, ordered && !blocked)) return this.pauseInbox(null, false);
         if (blocked) continue;
         const initial = e.kind === 'UserPromptSubmit' && !!this.flight.grant?.initial;
         const relay = (output) => {
@@ -634,22 +696,41 @@ class Workspace {
         };
         if (!this.flight.deferRelay(e, relay)) relay(this.flight.observe(e));
       }
-    } catch {
-      this.flight.cancel('Hooks 처리 오류');
-      this.problem = 'Hooks 기록 폴더를 확인하세요.';
-      this.update();
+      if (incomplete) return this.pauseInbox(null, false);
+      if (this.inboxHold && items.length <= Inbox.batch) {
+        if (this.problem === this.inboxHold.note) this.problem = this.inboxHold.prior;
+        this.inboxHold = null;
+        this.observerMuted = false;
+        if (this.phase === 'checking') this.phase = 'ready';
+        this.update();
+      }
+    } catch (err) {
+      this.pauseInbox(pending, receiving && Inbox.conflict(err));
     } finally {
       if (this.pendingState) this.update();
     }
   }
+  checkInboxOnClose() {
+    if (!this.inbox || this.inboxHold?.stopped) return;
+    try {
+      if (!Inbox.list(this.inbox, this.inboxHold?.file).length) return;
+    } catch {
+      // A failed final scan cannot establish that the queue was empty.
+    }
+    this.pauseInbox(null, false);
+  }
   cleanup() {
     clearInterval(this.interval);
-    if (this.dir)
-      try {
-        fs.rmSync(this.dir, { force: true, recursive: true });
-      } catch {}
+    this.inboxHold = null;
+    const { dir, runStamp } = this;
     this.dir = null;
+    this.runStamp = null;
     this.inbox = null;
+    if (dir)
+      return Inbox.retire(dir, runStamp).then((removed) => {
+        if (!removed && !this.disposed)
+          this.send('fault', '종료한 세션의 임시 기록 폴더를 정리하지 못했습니다.');
+      });
   }
   privateGrant(automatic = false) {
     if (!this.routing) return;
@@ -714,6 +795,7 @@ class Workspace {
     try {
       if (this.cap.hooks && observer) {
         this.dir = fs.mkdtempSync(path.join(this.base, 'run-'));
+        this.runStamp = Inbox.identity(this.dir);
         this.inbox = path.join(this.dir, 'inbox');
         fs.mkdirSync(this.inbox);
         settings = path.join(this.dir, 'observer.json');
@@ -744,6 +826,7 @@ class Workspace {
         this.closing = true;
         this.generation++;
         this.drain();
+        this.checkInboxOnClose();
         this.cleanup();
         this.pty = null;
         this.coreAuthority = null;
@@ -759,7 +842,9 @@ class Workspace {
           this.problem = this.flight.note;
         }
         if (exitCode !== 0 && !this.stopped && !parked)
-          this.problem = 'Claude Code가 종료되었습니다. 종료 코드 ' + exitCode;
+          this.problem = [this.problem, 'Claude Code가 종료되었습니다. 종료 코드 ' + exitCode]
+            .filter(Boolean)
+            .join(' ');
         this.experience.clear();
         this.director.cancel('핵심 세션 종료', 'pilot');
         this.record(this.stopped ? 'Closed' : 'Exited');
@@ -834,7 +919,10 @@ class Workspace {
       const session = this.journal.data.session;
       this.drain();
       check(
-        !this.closing && this.phase !== 'ending' && this.journal.data.session === session,
+        !this.observerMuted &&
+          !this.closing &&
+          this.phase !== 'ending' &&
+          this.journal.data.session === session,
         '세션이 바뀌었습니다. 자동 검토할 대상을 다시 확인하세요.'
       );
       check(O.budget(this.journal.data).left, '프로젝트의 자동 호출 한도를 확인하세요.');
@@ -968,6 +1056,7 @@ class Workspace {
     return id;
   }
   dispose() {
+    this.checkInboxOnClose();
     this.disposed = true;
     this.unwatchCodex?.();
     this.releaseProfile?.();

@@ -1470,12 +1470,8 @@ async function handle(slot, key, arg) {
     }
     case 'reveal':
       return reader.reveal(arg);
-    case 'note': {
-      const msg = text(arg, 800);
-      check(msg);
-      ws.record('Note', { message: msg });
-      break;
-    }
+    case 'note':
+      return ws.saveNote(arg);
     case 'goal':
       ws.setGoal(text(arg, 300));
       break;

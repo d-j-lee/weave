@@ -47,12 +47,33 @@ function remove(file) {
     if (err.code !== 'ENOENT') throw err;
   }
 }
-function stage(file, bytes) {
-  const tmp = file + '.tmp';
-  // The main process holds the singleton lock. Recents also serializes the
-  // async cipher operations. Uncommitted temporary files are never read.
-  if (regular(tmp)) remove(tmp);
-  fs.writeFileSync(tmp, bytes, { flag: 'wx', mode: 0o600, flush: true });
+function stage(...entries) {
+  const handles = [];
+  let failure;
+  try {
+    // Submit all writes before waiting for storage. Each file still needs
+    // its own successful sync and close before the first rename on Windows.
+    for (const [file, bytes] of entries) {
+      const tmp = file + '.tmp';
+      // The singleton lock and Recents' cipher queue serialize writers.
+      if (regular(tmp)) remove(tmp);
+      const fd = fs.openSync(tmp, 'wx', 0o600);
+      handles.push(fd);
+      fs.writeFileSync(fd, bytes);
+    }
+    for (const fd of handles) fs.fsyncSync(fd);
+  } catch (err) {
+    failure = err;
+  } finally {
+    for (const fd of handles) {
+      try {
+        fs.closeSync(fd);
+      } catch (err) {
+        failure ??= err;
+      }
+    }
+  }
+  if (failure) throw failure;
 }
 class RecordPair {
   constructor(file, max) {
@@ -140,13 +161,11 @@ class RecordPair {
       // Repair an incomplete previous mirror before replacing the only good
       // primary. A recovered primary is replaced only by a real user write.
       if (this.repair && exists) {
-        stage(mirror, this.repair);
+        stage([mirror, this.repair]);
         fs.renameSync(mirror + '.tmp', mirror);
         this.repair = null;
       }
-      stage(file, bytes);
-      stage(head, stamp);
-      stage(mirror, bytes);
+      stage([file, bytes], [head, stamp], [mirror, bytes]);
       // Before the head rename an interrupted update can still read the old
       // mirror. After it, only the new primary or its identical copy qualifies.
       fs.renameSync(file + '.tmp', file);
@@ -167,10 +186,10 @@ class RecordPair {
         this.uncertain = true;
         if (this.previous) {
           if (committed && !this.legacy) {
-            stage(head, this.stamp);
+            stage([head, this.stamp]);
             fs.renameSync(head + '.tmp', head);
           }
-          stage(file, this.previous);
+          stage([file, this.previous]);
           fs.renameSync(file + '.tmp', file);
         } else remove(file);
         if (committed && (!this.previous || this.legacy)) remove(head);

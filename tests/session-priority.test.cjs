@@ -48,6 +48,9 @@ test('live timed approvals rank by the earliest expiry, then stable untimed requ
   assert.deepEqual(data, before);
   for (const i of [0, 4, 5, 6]) assert(!Object.hasOwn(data[i], 'permissionUntil'));
   assert.equal(data[2].permissionUntil, due);
+  assert.match(data[2].detail, /권한 검토/);
+  assert.equal(queue(data)[0].detail, data[2].detail);
+  assert.match(data[0].detail, /터미널/);
   assert.doesNotMatch(JSON.stringify(data), /PRIVATE/);
 });
 

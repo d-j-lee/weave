@@ -201,6 +201,7 @@ class Flight {
             progress: !g.started || !!g.progress,
             reduced: !!g.reduced,
             finish: !!g.finish,
+            ...(g.owner?.handbackCue ? { returning: true } : {}),
           }
         : null,
     };
@@ -868,7 +869,9 @@ class Flight {
       return this.cancel('복귀 확인 범위가 달라졌습니다. 직접 확인하세요.', 'signal');
     if (['PostToolUse', 'PostToolUseFailure'].includes(e.kind)) {
       g.steps++;
-      g.lastTool = require('./hook.cjs').TOOLS.includes(e.tool) ? e.tool : '기타';
+      const known = require('./hook.cjs').TOOLS.includes(e.tool);
+      g.lastTool = known ? e.tool : '기타';
+      if (g.owner) g.unidentifiedTool = !known;
       g.progress = true;
       if (e.kind === 'PostToolUseFailure') {
         g.failures++;
@@ -915,6 +918,10 @@ class Flight {
       w.director.finishTurn(e);
       if (this.grant !== g) return;
     }
+    // A project may reclaim control at this boundary, including after an
+    // attached operator turn. Do not park, reserve a fallback or spend a call.
+    if (matching && g.owner?.handbackCue)
+      return this.cancel('지정한 조건으로 인계 · ' + g.owner.handbackCue, 'eligibility');
     if (g.finish)
       return this.cancel('마지막 승인 단계를 마쳤습니다. 결과를 확인하세요.', 'exhausted');
     if (!matching || e.halt)

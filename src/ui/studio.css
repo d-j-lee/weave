@@ -1896,6 +1896,22 @@ header #modes button:hover {
   border-left: 3px solid var(--brand);
   overflow-wrap: anywhere;
 }
+.recapNow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+#dialog .recapNow button {
+  font-size: 13px;
+  padding: 4px 9px;
+  white-space: normal;
+  color: var(--brand-strong);
+}
+.recapNext > small {
+  display: block;
+}
 .recapNext p {
   font-size: 14px;
 }
@@ -2036,15 +2052,54 @@ header #modes button:hover {
   flex: none;
 }
 #queueSummary select {
-  max-width: min(260px, 100%);
+  min-width: 0;
+  max-width: min(210px, 100%);
+  flex: 1 1 150px;
   text-overflow: ellipsis;
   font-size: 13px;
 }
 #queueCount {
+  display: flex;
+  gap: 3px;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+}
+#dialog #queueCount button {
+  border: 1px solid transparent;
+  background: transparent;
+  border-radius: 6px;
+  color: var(--sub);
+  font-size: 12.5px;
+  line-height: 1.5;
+  padding: 6px 7px;
+  flex: auto;
+  font-variant-numeric: tabular-nums;
+}
+#dialog #queueCount button:hover {
+  background: var(--surface);
+  border-color: var(--rule-color);
+}
+#dialog #queueCount [aria-pressed='true'] {
+  background: var(--brand-surface);
+  font-weight: 650;
+  color: var(--brand-strong);
+}
+#dialog #queueOutside {
+  color: var(--danger);
   font-size: 13px;
-  color: var(--ink);
-  font-weight: 600;
-  white-space: pre;
+  padding: 0;
+  height: auto;
+  border: 0;
+}
+#inboxRows .issueNo {
+  display: block;
+  font-size: 12px;
+  line-height: 22px;
+  flex: none;
+}
+#inboxRows .issueText .deadline {
+  color: var(--danger);
+  white-space: nowrap;
 }
 #queueNote,
 #dialog .shareScopeNote {
@@ -2208,6 +2263,10 @@ header #modes button:hover {
   #dialog #inboxRows .issue {
     gap: 7px;
     padding: 10px 4px;
+  }
+  #dialog #queueCount button {
+    padding-inline: 3px;
+    font-size: 12px;
   }
   #dialog #queueProject {
     width: 100%;

@@ -282,6 +282,8 @@ class Workspace {
           waiting: !!this.director.grant?.waiting,
           until: this.director.grant?.until || 0,
           left: this.director.grant?.left || 0,
+          handback: this.director.grant?.handback,
+          handbackCue: !!this.director.grant?.handbackCue,
         },
       },
       this.batch.run,

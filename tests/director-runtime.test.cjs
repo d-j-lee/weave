@@ -10,6 +10,8 @@ const { Workspace } = require('../src/core/workspace.cjs');
 const { Routing } = require('../src/core/routing.cjs');
 const { suspend } = require('../src/core/projects.cjs');
 const { Director } = require('../src/core/director-runtime.cjs');
+const Mission = require('../src/core/mission.js');
+const Runway = require('../src/core/runway.js');
 
 const direction = '인덱스를 한 단위씩 확인한다.\n테스트 결과를 남긴다.';
 const goal = '검색 응답 시간 측정';
@@ -686,11 +688,11 @@ async function outcomeFixture(t) {
     w.director = new Director(w, { advise: w.director.advise });
   };
   let round = 0;
-  const begin = async (limit = 4) => {
+  const begin = async (limit = 4, handback) => {
     assert.equal(w.director.active, false);
     w.pty?.exit({ exitCode: 0 });
     x.sample();
-    const state = await cmd('arm', { limit });
+    const state = await cmd('arm', { limit, handback });
     assert.ok(w.pty, state.note);
     post('SessionStart');
     const prompt = await hookReply(w, 'UserPromptSubmit', { prompt: w.pty.args.at(-1) }, ++round);
@@ -701,6 +703,186 @@ async function outcomeFixture(t) {
   const stop = (chain = false) => hook(w, 'Stop', { stop_hook_active: chain });
   const follow = () => hookReply(w, 'Stop', { stop_hook_active: false }, round || 1);
   return Object.assign(x, { plan, charges, begin, stop, follow, reopen });
+}
+
+test('handback · only the approved project grant gets a validated boundary', async (t) => {
+  const { w, cmd, charges, sample, save } = await outcomeFixture(t);
+  sample();
+  const unexpected = () => assert.fail('Invalid requests must not reach consent');
+  for (const handback of [null, '', ['edit'], 'constructor', 'anything'])
+    await assert.rejects(cmd('arm', { limit: 4, handback }, unexpected), /인계 조건/);
+  for (const op of ['start', 'brief', 'connect'])
+    await assert.rejects(cmd(op, { handback: 'edit' }, unexpected), /인계 조건/);
+  await save({ level: 2 });
+  await assert.rejects(cmd('arm', { limit: 4, handback: 'edit' }, unexpected), /인계 조건/);
+  await save();
+  await cmd('arm', { limit: 4, handback: 'edit' }, () => false);
+  assert.equal(charges(), 0);
+  const req = { op: 'arm', revision: w.director.revision, limit: 4, handback: 'edit' };
+  const approved = await w.director.command(req, async (_, detail) => {
+    assert.match(detail, /편집 도구 또는 오류/);
+    assert.match(detail, /셸/);
+    req.handback = 'standard';
+    return true;
+  });
+  assert.equal(approved.handback, 'edit');
+  assert.equal(w.director.grant.handback, 'edit');
+  assert.ok(approved.history.some((r) => r.actor === 'user' && /편집 도구/.test(r.reason)));
+  assert.equal((await cmd('stop')).handback, undefined);
+  assert.equal(charges(), 2);
+});
+
+test('handback · first matching follow-up yields before a debit even with learning off', async (t) => {
+  const { w, begin, post, stop, follow, charges, plan, reopen } = await outcomeFixture(t);
+  w.experience.command({ op: 'mode', mode: 'off', revision: w.journal.data.learning.revision });
+  await begin(5, 'edit');
+  post('PostToolUse', { tool: 'Read' });
+  assert.equal((await follow()).decision, 'block');
+  for (const tool of ['Edit', 'Write', 'NotebookEdit', 'MultiEdit']) post('PostToolUse', { tool });
+  const cue = w.director.snapshot();
+  assert.equal(cue.handbackCue, '편집 도구 사용 4회');
+  assert.equal(cue.decision.action, 'hold');
+  assert.equal(cue.decision.auto, false);
+  assert.ok(cue.armed && w.flight.armed);
+  const receipt = w.entry('pilot', 0);
+  assert.ok(receipt.pilot.returning);
+  assert.equal(receipt.pilot.left, 2);
+  assert.equal(receipt.reserved, 0);
+  assert.equal(charges(), 3);
+  assert.equal(await stop(true), '');
+  assert.ok(!w.director.active && !w.flight.armed && w.pty);
+  assert.equal(w.phase, 'ready');
+  assert.equal(w.flight.wakeAt, 0);
+  assert.equal(charges(), 3);
+  assert.deepEqual(plan().samples, []);
+  const last = w.director.history[0];
+  assert.match(last.reason, /편집 도구 사용 4회/);
+  assert.match(last.reason, /자동 후속 1회 차감/);
+  assert.equal(last.trace.action, 'hold');
+  assert.ok(last.evidence.some((s) => /3\/5회 차감/.test(s)));
+  assert.deepEqual(last.trace.grant, { used: 3, limit: 5 });
+  reopen();
+  assert.ok(w.director.needsReview && !w.director.active);
+  assert.match(w.director.note, /편집 도구 사용 4회/);
+  assert.deepEqual(Mission.handback(w.director.snapshot()), { used: 3, limit: 5 });
+  assert.equal(w.director.snapshot().handback, undefined);
+  await begin();
+  assert.equal(w.director.snapshot().handback, 'standard');
+  post('PostToolUse', { tool: 'Edit' });
+  assert.equal((await follow()).decision, 'block');
+});
+
+test('handback · another Stop without a fresh prompt cannot acknowledge the receipt', async (t) => {
+  const { w, begin, post, stop, reopen, charges } = await outcomeFixture(t);
+  await begin(5, 'edit');
+  post('PostToolUse', { tool: 'Edit' });
+  assert.equal(await stop(), '');
+  const pending = () => {
+    const revision = w.director.revision;
+    post('Stop');
+    assert.equal(w.director.revision, revision);
+    assert.ok(w.entry('pilot', 0).signals.includes('director'));
+    assert.deepEqual(Mission.handback(w.director.snapshot()), { used: 2, limit: 5 });
+    assert.equal(charges(), 2);
+  };
+  pending();
+  reopen();
+  pending();
+  const revision = w.director.revision;
+  post('UserPromptSubmit');
+  post('PostToolUse', { tool: 'Read' });
+  post('Stop');
+  assert.equal(w.director.revision, revision + 1);
+  assert.equal(Mission.handback(w.director.snapshot()), undefined);
+  assert.equal(charges(), 2);
+});
+
+test('handback · an error boundary permits an edit, then blocks the automatic failure probe', async (t) => {
+  const { w, begin, post, stop, follow, charges, plan } = await outcomeFixture(t);
+  await begin(5, 'failure');
+  post('PostToolUse', { tool: 'Edit' });
+  assert.equal((await follow()).decision, 'block');
+  post('PostToolUseFailure', { tool: 'Bash' });
+  post('PostToolUse', { tool: 'Read' });
+  assert.equal(w.director.snapshot().handbackCue, '도구 오류 1회');
+  assert.equal(await stop(true), '');
+  assert.equal(w.director.active, false);
+  assert.match(w.director.note, /도구 오류 1회/);
+  assert.equal(plan().samples[0].errors, 1);
+  assert.equal(charges(), 3);
+});
+
+test('handback · an attached user turn counts only events after attachment', async (t) => {
+  const { w, cmd, post, stop, follow, charges, sample } = await outcomeFixture(t);
+  await cmd('connect');
+  post('SessionStart');
+  sample();
+  post('UserPromptSubmit');
+  post('PostToolUse', { tool: 'Edit' });
+  await cmd('arm', { limit: 4, handback: 'edit' });
+  assert.equal(charges(), 0);
+  assert.equal(w.director.snapshot().handbackCue, '');
+  await hook(w, 'PostToolUse', { tool_name: 'Read' });
+  assert.equal((await follow()).decision, 'block');
+  await hook(w, 'PostToolUseFailure', { tool_name: 'Write' });
+  assert.equal(await stop(true), '');
+  assert.equal(w.director.active, false);
+  assert.equal(charges(), 1);
+  assert.match(w.director.note, /도구 오류 1회/);
+  assert.doesNotMatch(w.director.note, /편집 도구 사용/);
+});
+
+for (const level of [3, 4]) {
+  test(
+    'handback · attached failure preserves receipt and zero follow-ups at level ' + level,
+    async (t) => {
+      const { w, cmd, post, save, sample, stop, charges } = await outcomeFixture(t);
+      await save({ level });
+      await cmd('connect');
+      post('SessionStart');
+      sample();
+      post('UserPromptSubmit');
+      await cmd('arm', { limit: 4, handback: 'failure' });
+      await hook(w, 'PostToolUseFailure', { tool_name: 'Write' });
+      w.drain();
+      const before = w.snapshot();
+      assert.equal(Mission.summary(before).title, '턴 뒤 인계');
+      const f = before.flight;
+      const flags = { ...f.intent, remaining: f.remaining, fallback: '추가 확인' };
+      assert.equal(Runway.horizon(f.view, flags).total, 0);
+      assert.equal(Runway.decision(f.view, f.config, flags).kind, 'hold');
+      assert.equal(await stop(), '');
+      const after = w.snapshot();
+      assert.equal(after.director.decision.action, level === 3 ? 'ask' : 'investigate');
+      assert.deepEqual(Mission.handback(after.director), { used: 0, limit: 4 });
+      assert.equal(Mission.summary(after).title, '결과 확인');
+      assert.match(after.director.note, /자동 후속 0회 차감/);
+      assert.equal(Mission.summary({ ...after, pendingPermission: true }).title, '권한 확인');
+      assert.equal(charges(), 0);
+    }
+  );
+}
+
+for (const event of [
+  { tool_name: 'Other' },
+  { tool_name: 'Agent' },
+  { tool_name: 'Edit', agent_id: 'a' },
+]) {
+  test(
+    'handback · ambiguous results yield without a learning sample · ' + event.tool_name,
+    async (t) => {
+      const { w, begin, post, stop, charges, plan } = await outcomeFixture(t);
+      await begin(5, 'edit');
+      post('PostToolUse', { tool: 'Read' });
+      await hook(w, 'PostToolUse', event);
+      assert.equal(await stop(), '');
+      assert.equal(w.director.active, false);
+      assert.match(w.director.note, /관측 범위 불명확/);
+      assert.doesNotMatch(w.director.note, /편집 도구 사용/);
+      assert.equal(charges(), 2);
+      assert.deepEqual(plan().samples, []);
+    }
+  );
 }
 
 test('learning · only delivered turns count, including the last paid follow-up', async (t) => {
@@ -940,6 +1122,20 @@ test('learning · model markers and ambiguous work cannot establish a result', a
   assert.equal(await hook(w, 'Stop'), '');
   assert.deepEqual(plan().samples, []);
   assert.equal(charges(), 6);
+});
+
+test('handback · a standard grant excludes unknown results only from the affected learning sample', async (t) => {
+  const { begin, w, post, follow, stop, plan } = await outcomeFixture(t);
+  await begin(3);
+  await hook(w, 'PostToolUse', { tool_name: 'Other' });
+  assert.equal((await follow()).decision, 'block');
+  assert.deepEqual(plan().samples, []);
+  post('PostToolUse', { tool: 'Read' });
+  assert.equal(await stop(true), '');
+  assert.deepEqual(
+    plan().samples.map((x) => x.slot),
+    ['follow']
+  );
 });
 
 test('learning mode change invalidates pending approval even when the dialog later confirms', async (t) => {

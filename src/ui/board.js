@@ -85,6 +85,7 @@ async function boardOpenProject() {
     if (ticket !== boardTicket) return;
     const change = run?.id !== latestRun?.id || run?.round !== latestRun?.round;
     latestRun = boardRun = run;
+    workUI.syncRecap();
     if (!$('monitor').hidden) monitor.refresh();
     verification.update();
     if (change) {

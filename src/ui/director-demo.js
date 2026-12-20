@@ -203,6 +203,7 @@
                 handled: g.handled,
                 progress: !g.started || g.progress,
                 finish: !!g.finish,
+                ...(g.owner?.handbackCue ? { returning: true } : {}),
               }
             : null,
         };
@@ -378,7 +379,9 @@
               handled: g.handled,
             }
           );
-          if (g.finish) flight.cancel('마지막 승인 단계를 마쳤습니다. 결과를 확인하세요.');
+          if (g.owner.handbackCue && g.chain === e.chain)
+            flight.cancel('지정한 조건으로 인계 · ' + g.owner.handbackCue);
+          else if (g.finish) flight.cancel('마지막 승인 단계를 마쳤습니다. 결과를 확인하세요.');
           else if (e.halt) flight.cancel('완료 또는 판단 요청 신호 · 근거를 확인하세요.');
           else if (!['normal', 'short'].includes(choice.kind)) flight.cancel(choice.text);
           else {
@@ -487,9 +490,16 @@
       },
       scenario(value) {
         check(
-          ['normal', 'cold', 'limited', 'approval', 'failure', 'stalled', 'interrupted'].includes(
-            value
-          ) &&
+          [
+            'normal',
+            'cold',
+            'limited',
+            'approval',
+            'editing',
+            'failure',
+            'stalled',
+            'interrupted',
+          ].includes(value) &&
             !turns.running &&
             !director.busy &&
             (!director.armed || director.grant.waiting),

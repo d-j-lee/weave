@@ -15,6 +15,15 @@
 
 [PR 검사](../.github/workflows/windows.yml)는 Windows에서 실행·설치·복원과 ZIP 인수 페이지를, Linux에서 [오프라인 브라우저 시나리오](../tools/browser-check.py)를 실행한다. 두 작업이 모두 성공해야 **Weave PR quality**가 통과한다. 실행 결과는 해당 커밋의 Checks에서 확인한다. [검토 절차](../CONTRIBUTING.md#review-and-merge)와 저장소의 병합 제한 설정, 현장 인수는 별개다.
 
+### 다섯 프로젝트의 부하와 실패 진단
+
+[Windows 부하 검사](https://github.com/d-j-lee/weave/actions/runs/50661566488/job/156325317620)에서 150초 제한에 걸린 뒤 전환 중 `Object has been destroyed`가 기록됐다. 당시 화면이 먼저 사라졌는지는 알 수 없다. `npm run test:load`의 [진단 기록](../tools/load-evidence.cjs)에서 다음 순서로 확인한다.
+
+1. `LOAD`의 첫 `failure`에서 라운드·블록·전환 번호(0부터 시작), 동작과 경과 시간, 창·화면별 파괴 여부와 모의 PTY 입력 횟수를 본다. `running` 중 검사 대상 화면이 사라지거나 렌더러가 종료되면 처음 관측한 사건이 `lostFrame`에 남는다. 마지막 600ms 대기 중에 발생해도 검사는 실패한다.
+2. 종료 요청 이후(`teardown`)에 거절된 요청은 `secondary-error`로 남는다. 외부 프로세스의 180초 제한은 `child-failure`의 `timeout`으로 구분한다. `ROUND`·`RESULT`·`failure`의 `completed`는 완료한 기록 저장·전환·조회 각각의 표본 수와 누적 시간(ms)이다.
+
+Linux 헤드리스 Electron 45.7.0에서 부하 검사를 통과했다. [회귀 검사](../tests/load-evidence.test.cjs)와 별도 사본의 시간 초과·화면 파괴·렌더러 중단 실험으로 최초 실패와 종료 중 오류가 구분되는지 확인했다. Windows에서 시간 초과가 발생한 원인은 미확인이다.
+
 [다섯 프로젝트 검사](../tools/load-test.cjs)는 전환 대상 창과 목록의 프로젝트 ID, 최신 이벤트 시각을 대조한다. 모의 터미널 24만 줄의 내용과 순서, 프로젝트별 최근 300건과 디스크 사본을 확인한다. 120회 조회 중 전환 직후 40회와 나머지 80회를 구분한다. 전환 시작부터 다음 조회까지 40쌍을 각각 재며 서로 다른 단계의 p95를 더하지 않는다. 백분위는 오름차순 표본의 최근접 순위(표본 수와 비율의 곱을 올림)로 계산한다.
 
 ### 긴 터미널 출력 다시 읽기

@@ -102,6 +102,8 @@ flowchart TD
 
 **Alt+7**은 입력란과 터미널 밖에서 전체 주요 상태를 연다. **확인할 일 → 현재 프로젝트**에는 화면 속 터미널 단서를 포함한 자세한 근거가 남는다. **전체 주요 상태**에서는 폴더마다 여러 문제를 함께 볼 수 있다. 두 범위의 건수는 다를 수 있다.
 
+**도입 판단 기록** · 같은 빌드의 `Weave-Acceptance.html`을 로컬 브라우저에서 열고 **ZIP 대조**로 안쪽 Windows ZIP을 선택한다. 실제 설치·승인·복귀 등 10가지 확인 결과와 도입 범위는 사용자가 기록한다. **기록 저장**은 평문 JSON을 내려받는다. 다른 빌드의 기록이나 이전에 대조한 결과는 자동으로 적용되지 않는다.
+
 **Windows 빌드 받기** · GitHub에 로그인하고 [main의 Windows 검증](https://github.com/d-j-lee/weave/actions/workflows/windows.yml?query=branch%3Amain)에서 원하는 커밋의 성공한 실행 기록을 연다. 하단 **Artifacts**에서 **Weave-unsigned-windows-x64**를 내려받는다. 보관 기간은 7일이며 배포자 서명은 없다. 바깥 ZIP을 풀고 `SHA256SUMS.txt`와 안쪽 ZIP의 `Get-FileHash` 결과를 대조한다. 안쪽 ZIP도 모두 풀고 `Weave\Weave.exe`를 실행한다. 실행 파일 없이 살펴보려면 함께 든 `Weave-Preview.html`을 연다.
 
 ![수정안을 적용하기 전 검토 의견과 변경 줄의 대조](docs/media/review.png)

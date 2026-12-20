@@ -133,6 +133,8 @@ The preview estimates follow-up turns from the current readings. It holds back u
 2. Open a trusted folder and check the project scope and account. Start the session yourself. **Ctrl+K** switches projects, **Ctrl+Shift+P** works inside the terminal, and **Alt+6** opens the in-app guide.
 3. For delegated work, select the files and review the assignment. In team mode Claude coordinates one or two Codex implementation sessions, two independent reviews and the final assessment. Applying a change requires a separate confirmation.
 
+**Keep the acceptance decision with the operator.** Open the Korean **Weave-Acceptance.html** from the same build in a local browser and choose the inner Windows ZIP. The page checks the archive digest offline. Record evidence for ten scenarios and export a plain JSON file to resume your review later. This never changes application permissions or authenticates the publisher.
+
 **Windows build** · From a [successful main run](https://github.com/d-j-lee/weave/actions/workflows/windows.yml?query=branch%3Amain), download **Weave-unsigned-windows-x64**. GitHub sign-in is required and artifacts expire after seven days. Extract the outer ZIP, compare the inner ZIP with `SHA256SUMS.txt`, then extract it and run `Weave\Weave.exe`. The build is unsigned. Follow your organization's software policy.
 
 **Build from a trusted checkout**

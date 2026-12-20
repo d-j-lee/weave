@@ -34,7 +34,9 @@ jobs:
           $archive = Join-Path $PWD 'dist/Weave-Windows-x64.zip'
           [IO.Compression.ZipFile]::CreateFromDirectory((Join-Path $PWD 'dist/Weave'), $archive, [IO.Compression.CompressionLevel]::Optimal, $true)
           ./tools/check-window.ps1 -Archive $archive
-          $files = Get-FileHash -Algorithm SHA256 -LiteralPath @($archive, (Join-Path $PWD 'dist/Weave-Preview.html'))
+          node ./tools/acceptance.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'Acceptance sheet generation failed.' }
+          $files = Get-FileHash -Algorithm SHA256 -LiteralPath @($archive, (Join-Path $PWD 'dist/Weave-Preview.html'), (Join-Path $PWD 'dist/Weave-Acceptance.html'))
           $files | ForEach-Object { $_.Hash.ToLowerInvariant() + '  ' + [IO.Path]::GetFileName($_.Path) } | Set-Content ./dist/SHA256SUMS.txt -Encoding ascii
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -42,6 +44,7 @@ jobs:
           path: |
             dist/Weave-Windows-x64.zip
             dist/Weave-Preview.html
+            dist/Weave-Acceptance.html
             dist/SHA256SUMS.txt
           if-no-files-found: error
           compression-level: 0

@@ -14,8 +14,10 @@ try {
     $extract = Join-Path $root 'unpacked'
     [IO.Compression.ZipFile]::ExtractToDirectory((Resolve-Path -LiteralPath $Archive).Path, $extract)
     $test = Join-Path $PSScriptRoot 'installer/verify-installed.cjs'
-    $exe = & node.exe $test prepare $root
-    if ($LASTEXITCODE -ne 0 -or -not [IO.File]::Exists($exe)) { throw 'Setup verification failed.' }
+    $encoded = & node.exe $test prepare $root
+    if ($LASTEXITCODE -ne 0) { throw 'Setup verification failed.' }
+    $exe = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($encoded))
+    if (-not [IO.File]::Exists($exe)) { throw 'The verified installed executable is missing.' }
     Write-Output 'PASS isolated user installation, Start Menu shortcut, upgrade, rollback and package verification.'
     # Wait for the document title, not Electron's initial window caption.
     $page = Join-Path $extract 'Weave\resources\app\src\ui\index.html'

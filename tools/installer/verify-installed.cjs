@@ -44,7 +44,8 @@ async function exercise() {
       assert.equal(active.previous, earlier);
       assert.equal(active.exe, installed.exe);
       assert(fs.existsSync(own.link));
-      process.stdout.write(active.exe);
+      // Avoid relying on the runner's console code page for non-Latin paths.
+      process.stdout.write(Buffer.from(active.exe, 'utf8').toString('base64'));
     } else if (mode === 'busy') {
       assert.throws(() => run('uninstall'), /실행 중인 Weave/);
       assert(fs.existsSync(own.link));

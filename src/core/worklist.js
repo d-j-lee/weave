@@ -69,13 +69,13 @@
       else if (cap.constrained) stage = 'quota';
       else stage = 'waiting';
     }
+    const handback = d.armed && ['edit', 'failure'].includes(d.handback) && d.handback;
+    const returning = handback && !!d.handbackCue;
     return {
-      stage,
+      stage: returning ? 'returning' : stage,
       left: count(d.left, 10),
       until: timestamp(d.until),
-      ...(d.armed && ['edit', 'failure'].includes(d.handback)
-        ? { handback: d.handback, ...(d.handbackCue ? { returning: true } : {}) }
-        : {}),
+      ...(handback ? { handback, ...(returning ? { returning } : {}) } : {}),
     };
   }
   function guidance(id, codex) {
@@ -93,6 +93,7 @@
     input: '직접 요청 대기',
     confirming: '요청 출력 확인 중',
     running: '턴 진행',
+    returning: '이번 턴 뒤 인계',
   };
   const pilotLabel = (stage) => (Object.hasOwn(pilotLabels, stage) ? pilotLabels[stage] : '');
   // Navigation and status must point to the same actionable concern across the
@@ -125,7 +126,9 @@
         4,
         '개입 · ' + pilotLabel(f.pilot.stage),
         'director',
-        '프로젝트의 개입 상태와 남은 승인 횟수를 확인하세요.'
+        f.pilot.returning
+          ? '자동 후속 없음 · 이번 턴이 끝나면 출력과 변경 파일을 대조하세요.'
+          : '프로젝트의 개입 상태와 남은 승인 횟수를 확인하세요.'
       );
     const { review } = f;
     if (run?.archived || run?.applied) run = null;

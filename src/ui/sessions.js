@@ -74,7 +74,7 @@ const sessionUI = (() => {
       (p.returning ? '미사용 ' : '잔여 ') + p.left + '회',
       p.until && time(p.until) + '까지',
       p.handback &&
-        (p.returning ? '이번 턴 뒤 인계' : WeaveDirector.handbacks[p.handback] + ' 관측 시 턴 뒤 인계'),
+        (p.returning ? '자동 후속 없음' : WeaveDirector.handbacks[p.handback] + ' 관측 시 턴 뒤 인계'),
     ]
       .filter(Boolean)
       .join(' · ');

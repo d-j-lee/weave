@@ -117,7 +117,7 @@ function compare(before, after) {
   return { rows, counts, passed };
 }
 
-async function runCopy(node, files, entry, signal, timeout = 20000) {
+async function runCopy(node, files, entry, signal, timeout = 20000, gate) {
   check(node && path.isAbsolute(node), 'Node.js 24가 필요합니다.');
   check(
     isTest(entry) &&
@@ -176,6 +176,7 @@ async function runCopy(node, files, entry, signal, timeout = 20000) {
         USERNAME: '',
       });
     }
+    if (gate) gate.authorize(await gate.unchanged());
     signal.throwIfAborted();
     return await new Promise((resolve, reject) => {
       const start = Date.now();

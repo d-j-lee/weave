@@ -121,3 +121,66 @@
   .asEntry { flex-wrap: wrap; }
   .asEntry label { width: 100%; }
 }
+
+.asVoice {
+  margin-top: 12px;
+  padding: 0 14px;
+  border-radius: 9px;
+  border: 1px solid var(--keyline);
+  background: var(--panel-bg);
+  font-size: 13px;
+}
+.asVoice[open] { padding-bottom: 14px; }
+.asVoice summary {
+  color: var(--brand);
+  cursor: pointer;
+  padding-block: 11px;
+  font-size: 14px;
+  font-weight: 650;
+}
+.asVoice summary span { color: var(--sub); margin-left: 12px; font-size: 12px; }
+.asVoice .asLine { justify-content: space-between; color: var(--ink); }
+.asVoice :is(.asFields, .asScopes) {
+  display: grid;
+  gap: 10px;
+}
+.asVoice .asFields { grid-template-columns: minmax(0, 2.3fr) repeat(2, minmax(0, 1fr)); }
+.asVoice .asFields label { font-weight: 600; }
+.asVoice .asFields select { margin-top: 5px; font-weight: 400; }
+.asVoice .asScopes {
+  margin-block: 12px 8px;
+  grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
+}
+.asVoice .asScopes > * {
+  border: 1px solid var(--rule-color);
+  border-radius: 7px;
+  background: var(--surface);
+  padding: 10px;
+}
+.asVoice .asScopes label {
+  cursor: pointer;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 9px;
+  align-content: start;
+}
+.asVoice .asScopes label:has(:checked) {
+  border-color: var(--brand);
+  background: color-mix(in srgb, var(--brand) 6%, var(--surface));
+}
+.asVoice .asScopes label:has(:disabled) { opacity: .65; cursor: default; }
+.asVoice .asScopes input { margin: 2px 0; }
+.asVoice .asScopes span { display: block; color: var(--sub); grid-column: 2; font-size: 12px; }
+.asVoice small { display: block; margin-block: 7px; font-size: 12px; }
+#assistantPanel .asVoice :is(.asGuide, .asWaiting, .asResult) {
+  margin-top: 10px;
+  font-weight: 550;
+}
+#assistantPanel .asWaiting { color: var(--ochre); }
+#assistantPanel .asResult { color: var(--brand); }
+#assistantPanel .asResult:is([data-status=held], [data-status=failed]) { color: var(--danger); }
+@media (max-width: 610px) {
+  .asVoice .asFields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .asVoice .asFields label:first-child { grid-column: 1 / -1; }
+  .asVoice summary span { display: block; margin: 4px 0 0 14px; }
+}

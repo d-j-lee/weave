@@ -46,6 +46,241 @@ const assistantUI = (() => {
     return op === 'export' ? view : { view };
   }
 
+  // Device membership and execution receipts can change without a new review draft.
+  // Keep operator input and focus intact across those updates.
+  function voicePanel(request, devices) {
+    const box = node('details', 'asVoice');
+    const summary = node('summary', '', '음성 사전 위임');
+    const badge = node('span');
+    summary.append(badge);
+    function reveal(panel) {
+      panel.open = true;
+      panel.querySelector('summary').focus();
+      panel.scrollIntoView({ block: 'nearest' });
+    }
+    const link = button('기기 연결', () => reveal(devices));
+    const manage = button('음성 사전 위임', () => reveal(box));
+    show(manage, false);
+    show(box, false);
+    const empty = node('div', 'asLine');
+    empty.append(node('p', '', '기기 한 대를 연결한 뒤 허용할 작업과 기한을 정하세요.'), link);
+    const setup = node('div');
+    const fields = node('div', 'asFields');
+    function select(label, options) {
+      const field = node('label', '', label);
+      const input = node('select');
+      for (const [value, name] of options) input.add(new Option(name, value));
+      field.append(input);
+      fields.append(field);
+      return input;
+    }
+    const device = select('연결 기기', []);
+    const minutes = select(
+      '위임 기한',
+      [15, 30, 60].map((n) => [n, n + '분'])
+    );
+    const limit = select(
+      '테스트 한도',
+      [1, 3, 5].map((n) => [n, n + '회'])
+    );
+    const aiAvailable =
+      state.provider === 'claude' &&
+      info.platform === 'win32' &&
+      info.arch === 'x64' &&
+      info.hooks &&
+      info.batch;
+    const actions = node('div', 'asScopes');
+    const scope = (id, title, description) => {
+      const row = node('label');
+      const check = node('input');
+      check.type = 'checkbox';
+      check.value = id;
+      row.append(check, node('b', '', title), node('span', '', description));
+      actions.append(row);
+      return check;
+    };
+    const tests = scope(
+      'verify',
+      '테스트 재실행',
+      '최근 검증한 파일의 내용이 같을 때만 사본에서 다시 실행합니다.'
+    );
+    const ai = scope(
+      'brief',
+      'AI 브리핑 · 1회',
+      'Claude 제한 모드로 프로젝트의 다음 행동을 검토합니다.'
+    );
+    const start = scope(
+      'start',
+      '한 번 시작 · 1회',
+      'Claude가 기존 목표와 권한 안에서 파일을 바꾸거나 명령을 실행할 수 있습니다.'
+    );
+    const selected = () =>
+      [tests, ai, start].filter((c) => c.checked && !c.disabled).map((c) => c.value);
+    const confirm = button(
+      '위임 내용 확인',
+      () =>
+        request('delegate', {
+          device: device.value,
+          actions: selected(),
+          minutes: Number(minutes.value),
+          limit: tests.checked ? Number(limit.value) : 1,
+        }),
+      'primary'
+    );
+    function resetScope() {
+      for (const choice of [tests, ai, start]) choice.checked = false;
+      limit.selectedIndex = minutes.selectedIndex = 0;
+    }
+    function update() {
+      minutes.disabled = !device.value;
+      tests.disabled = !device.value;
+      start.disabled = ai.disabled = !device.value || !aiAvailable;
+      limit.disabled = !tests.checked;
+      confirm.disabled = !device.value || !selected().length;
+    }
+    device.onchange = resetScope;
+    setup.onchange = update;
+    setup.append(
+      fields,
+      node(
+        'small',
+        '',
+        '기기에 표시된 ID를 대조하세요. 잠금 상태에서 주변 사람의 말로도 실행될 수 있습니다. 위임은 연결 종료 시 함께 끝납니다.'
+      ),
+      actions,
+      node(
+        'small',
+        '',
+        state.provider !== 'claude'
+          ? 'Codex 프로젝트에서는 테스트 재실행만 위임할 수 있습니다.'
+          : !aiAvailable
+            ? 'AI 작업에는 Windows x64용 Claude Code와 Hooks, 제한 모드가 필요합니다.'
+            : 'AI 작업에는 최근 10분 이내에 확인한 사용량이 필요합니다. AI 브리핑 후에는 판단이 바뀌므로 ‘한 번 시작’을 다시 위임하세요. 선택한 작업 중 하나라도 준비되지 않으면 위임을 만들지 않습니다.'
+      ),
+      confirm
+    );
+
+    const live = node('div', 'asVoiceLive');
+    const status = node('b');
+    const revoke = button('위임 철회', () => request('revoke'), 'red');
+    const top = node('div', 'asLine');
+    top.append(status, revoke);
+    const remaining = node('div', 'asScopes');
+    const pending = node('p', 'asWaiting');
+    const result = node('p', 'asResult');
+    result.setAttribute('role', 'status');
+    live.append(
+      top,
+      remaining,
+      pending,
+      result,
+      node(
+        'small',
+        '',
+        '근거가 바뀌면 다른 작업도 잠길 수 있습니다. 철회하면 새 실행이 차단됩니다. 이미 접수한 작업은 계속될 수 있습니다.'
+      )
+    );
+    const flow =
+      '연결 기기에서 “위임 목록” → 작업 선택 → 조건을 듣고 “실행 확정” → “결과 알려줘”. “확정”만 말하면 실행되지 않습니다.';
+    const guide = node('p', 'asGuide');
+    box.append(summary, empty, setup, live, guide);
+    let lastDevices, lastVoice;
+    const clients = {
+      assist: 'Home Assistant',
+      android: 'Android 브라우저',
+      chatgpt: 'ChatGPT / Codex MCP',
+    };
+    const states = { running: '진행 중', succeeded: '완료', failed: '실패', held: '보류' };
+    function render({ devices: items = [], delegate }) {
+      show(box);
+      const list = JSON.stringify(items);
+      if (lastDevices !== list) {
+        lastDevices = list;
+        const previous = device.value;
+        device.replaceChildren(
+          new Option('ID를 확인하고 선택', ''),
+          ...items.map(
+            (d) => new Option(clients[d.client] + ' · ' + d.id + ' · ' + time(d.until) + '까지', d.id)
+          )
+        );
+        if (items.some((d) => d.id === previous)) device.value = previous;
+        else resetScope();
+        update();
+      }
+      const voice = delegate?.voice;
+      show(manage, !!items.length);
+      show(live, !!voice);
+      show(empty, !voice && !items.length);
+      show(setup, !voice && !!items.length);
+      show(guide, !!voice || !!items.length);
+      if (!voice) {
+        putText(guide, flow);
+        if (lastVoice) {
+          device.value = '';
+          resetScope();
+          update();
+        }
+        lastVoice = null;
+        putText(badge, items.length ? '꺼짐 · 기기와 작업 선택' : '꺼짐 · 기기 연결 필요');
+        return;
+      }
+      const { job, pending: choice, until } = voice;
+      const expired = until <= Date.now();
+      const waiting = choice && !expired && choice.until > Date.now();
+      const running = job?.status === 'running';
+      const active = !expired && voice.actions.some((a) => a.left > 0);
+      putText(
+        guide,
+        active || running ? flow : '다시 위임하려면 기존 위임을 철회한 뒤 기기와 작업을 선택하세요.'
+      );
+      const label = running
+        ? '진행 중'
+        : waiting
+          ? '합의 대기'
+          : expired
+            ? '기한 만료'
+            : active
+              ? '허용 중'
+              : '새 실행 불가';
+      putText(
+        badge,
+        delegate.device + ' · ' + label + (job && !running ? ' · 최근 ' + states[job.status] : '')
+      );
+      putText(status, '기기 ' + delegate.device + ' · ' + time(until) + '까지');
+      show(pending, !!waiting);
+      if (waiting)
+        putText(
+          pending,
+          choice.title +
+            ' · 기기에서 “실행 확정” 대기 · ' +
+            Math.ceil((choice.until - Date.now()) / 1000) +
+            '초 남음'
+        );
+      const key = JSON.stringify([voice, expired]);
+      if (key === lastVoice) return;
+      lastVoice = key;
+      remaining.replaceChildren(
+        ...voice.actions.map((a) => {
+          const item = node('div');
+          item.append(
+            node('b', '', a.title + ' · ' + (a.left && !expired ? a.left + '회 남음' : '사용 불가')),
+            node('span', '', a.detail)
+          );
+          return item;
+        })
+      );
+      show(result, !!job);
+      if (job) {
+        result.dataset.status = job.status;
+        putText(
+          result,
+          time(job.updatedAt) + ' · ' + job.title + ' · ' + states[job.status] + ' — ' + job.summary
+        );
+      }
+    }
+    return { box, render, manage };
+  }
+
   function open() {
     if (!state) return;
     const box = node('div');
@@ -95,6 +330,7 @@ const assistantUI = (() => {
     const strip = node('div', 'asStrip');
     const transfer = node('details', 'asTransfer');
     const devices = node('details', 'asDevices');
+    const voice = example ? null : voicePanel(request, devices);
     const prompt = node('textarea');
     const answer = node('input');
     const code = node('output');
@@ -116,6 +352,7 @@ const assistantUI = (() => {
     function render(data, action) {
       const v = data.view;
       if (!v) return;
+      voice?.render(data);
       if (shared && shared !== v.revision) {
         shared = null;
         prompt.value = '';
@@ -150,7 +387,7 @@ const assistantUI = (() => {
           '권한 검토 ' + Math.max(0, Math.ceil((v.deadline - Date.now()) / 1000)) + '초 남음'
         );
       show(deadline, !!v.deadline);
-      if (action && action !== 'view') putText(feedback, v.spoken);
+      if (action === 'say' || action === 'import') putText(feedback, v.spoken);
       if (view?.revision === v.revision) return;
       if (!action && view) putText(feedback, '상태가 바뀌었습니다. 현재 근거와 선택을 확인하세요.');
       view = v;
@@ -206,11 +443,7 @@ const assistantUI = (() => {
         );
       } else
         decision.append(
-          node(
-            'small',
-            '',
-            '근거가 바뀌면 선택이 해제됩니다. 실행과 권한 승인은 PC에서 직접 결정하세요.'
-          )
+          node('small', '', '여기서 확정한 선택은 검토용입니다. 근거가 바뀌면 선택이 해제됩니다.')
         );
     }
 
@@ -242,6 +475,7 @@ const assistantUI = (() => {
       } catch (err) {
         if (!alive()) return;
         fail(err.message);
+        if (!poll) error.scrollIntoView({ block: 'nearest' });
         if (!view) {
           results.replaceChildren(
             node('p', '', '개인 업무로 분류하고 사용하는 계정의 로그인을 확인한 뒤 다시 열어 주세요.'),
@@ -278,7 +512,7 @@ const assistantUI = (() => {
       })
     );
     transfer.append(
-      node('summary', '', 'ChatGPT Voice와 의논'),
+      node('summary', '', 'ChatGPT Voice와 의논 · 검토용'),
       node(
         'p',
         '',
@@ -316,6 +550,7 @@ const assistantUI = (() => {
         ),
         button('연결 코드 발급', () => request('pair')),
         unpair,
+        voice.manage,
         code
       );
     }
@@ -325,7 +560,7 @@ const assistantUI = (() => {
     progress.setAttribute('aria-label', '완료 기준 확인 수');
     strip.append(count, progress);
     card.append(strip, facts, advice);
-    match.append(node('h3', '', '다음 판단'), choices, decision);
+    match.append(node('h3', '', '다음 판단 · 검토용'), choices, decision);
     const grid = node('div', 'asGrid');
     grid.append(card, match);
     input.id = 'assistantQuestion';
@@ -348,7 +583,9 @@ const assistantUI = (() => {
     show(error, false);
     const links = node('div', 'asLinks');
     links.append(transfer, devices);
-    results.append(heading, grid, entry, controls, feedback, links);
+    results.append(heading);
+    if (voice) results.append(voice.box);
+    results.append(grid, entry, controls, feedback, links);
     box.append(error, results);
     modal(
       '위브 비서',

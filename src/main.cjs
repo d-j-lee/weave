@@ -127,7 +127,7 @@ const slots = new Map();
 const attentionCue = require('./core/attention-cue.cjs').createAttentionCue();
 const assistant = require('./core/assistant-host.cjs').assistantHost({
   notify(ws, pending) {
-    const slot = projects().find(s => s.ws === ws);
+    const slot = projects().find((s) => s.ws === ws);
     if (slot) send(slot, 'assistantNotice', pending);
   },
 });
@@ -906,7 +906,19 @@ async function handle(slot, key, arg) {
   switch (key) {
     case 'assistant':
       check(!opening && isFront(), '현재 프로젝트에서 다시 확인하세요.');
-      return assistant.handle(ws, arg, ask, isFront);
+      if (arg?.op === 'delegate') {
+        if (Array.isArray(arg.actions) && arg.actions.some((key) => key !== 'verify'))
+          check(
+            ws.provider === 'claude' &&
+              process.platform === 'win32' &&
+              process.arch === 'x64' &&
+              info.hooks &&
+              info.batch,
+            'AI 브리핑과 한 번 시작에는 Windows용 Claude Code와 Hooks, 제한 모드가 필요합니다.'
+          );
+        ws.drain();
+      }
+      return assistant.handle(ws, arg, ask, () => !opening && isFront());
     case 'routeProbe': {
       check(arg === undefined);
       try {

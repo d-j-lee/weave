@@ -11,6 +11,10 @@ function message(id, text = '') {
 }
 
 const storageKey = 'weave.assistant.android';
+const receiptKey = storageKey + '.previousJob';
+const unknownReceipt =
+  '이번 실행 요청의 접수를 확인하지 못했어요. 다시 실행하기 전에 남은 횟수와 진행 상태를 확인하세요.';
+let previousJobId = null;
 const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
 const synth = window.speechSynthesis;
 let token = '';
@@ -27,8 +31,24 @@ let speechGeneration = 0;
 let micConsent = false;
 let readConsent = false;
 let pendingConsent;
+let reviewed;
+let conversation;
+let audioTimeout;
+const canRead = !!(synth && window.SpeechSynthesisUtterance);
+
+// Preserve only the preceding opaque ID across a reload. Empty means no prior job, null no uncertainty.
+function rememberPreviousJob(id) {
+  previousJobId = id;
+  try {
+    if (id === null) sessionStorage.removeItem(receiptKey);
+    else sessionStorage.setItem(receiptKey, id);
+  } catch {
+    // As with the connection, use memory if tab storage is unavailable.
+  }
+}
 
 function store(value) {
+  rememberPreviousJob(null);
   token = value;
   try {
     if (token) sessionStorage.setItem(storageKey, token);
@@ -61,6 +81,7 @@ async function post(method, data) {
 
 function exit(messageText) {
   stopSpeech();
+  reviewed = null;
   store('');
   view = null;
   lastNotice = null;
@@ -72,6 +93,8 @@ function exit(messageText) {
   for (const id of ['message', 'answer', 'prompt', 'code']) byId(id).value = '';
   byId('choices').replaceChildren();
   byId('evidence').replaceChildren();
+  byId('allowed').replaceChildren();
+  for (const id of ['device', 'access', 'readback', 'jobTitle', 'jobSummary']) setText(id, '');
   for (const id of ['summary', 'headline', 'selection', 'impact', 'advice', 'phase']) setText(id, '');
   for (const id of ['reply', 'notice', 'deadline']) message(id);
   byId('desk').hidden = byId('dock').hidden = byId('logout').hidden = true;
@@ -82,7 +105,81 @@ function exit(messageText) {
   byId('code').focus();
 }
 
+function renderVoice(next) {
+  byId('deviceLine').hidden = !next.device;
+  setText('device', next.device || '');
+  const grant = next.voice;
+  byId('grant').hidden = !grant;
+  if (!grant) return setText('access', '브리핑 · 검토');
+
+  const { actions, pending, job } = grant;
+  if (JSON.stringify(view?.voice?.actions) !== JSON.stringify(actions)) {
+    byId('allowed').replaceChildren(
+      ...actions.map(({ title, detail, left }, index) => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        const limit = document.createElement('b');
+        const info = document.createElement('small');
+        limit.textContent = left ? ' · 남은 ' + left + '회' : ' · 사용 불가';
+        info.textContent = detail;
+        button.append(index + 1 + '. ' + title, limit, info);
+        button.onclick = () =>
+          say(title, () => byId('pending').scrollIntoView({ block: 'nearest' }));
+        return button;
+      })
+    );
+  }
+  actions.forEach(({ id }, i) => {
+    byId('allowed').children[i].setAttribute('aria-pressed', String(pending?.id === id));
+  });
+  byId('pending').hidden = !pending;
+  if (pending) setText('readback', pending.title + ' · 확정하면 지금 1회 실행해요.');
+  byId('job').hidden = !job && previousJobId === null;
+  if (previousJobId !== null) {
+    setText('jobTitle', '이번 실행 요청');
+    setText('jobStatus', '접수 미확인');
+    byId('jobStatus').dataset.status = 'held';
+    setText('jobSummary', unknownReceipt);
+    byId('repeat').hidden = true;
+  } else if (job) {
+    const status = { running: '진행 중', succeeded: '완료', failed: '실패', held: '보류' };
+    setText('jobStatus', status[job.status]);
+    byId('jobStatus').dataset.status = job.status;
+    setText('jobTitle', (pending ? '지난 실행 · ' : '') + job.title);
+    setText('jobSummary', job.summary);
+    byId('repeat').hidden = !canRead || job.status === 'running';
+    setText('repeat', pending ? '지난 결과 듣기' : '결과 듣기');
+  }
+}
+
+function grantDeadline() {
+  if (!view?.voice) return;
+  const { until, actions, pending, job } = view.voice;
+  const now = Date.now();
+  const valid = now < until && actions.some((entry) => entry.left);
+  const ready = valid && job?.status !== 'running' && byId('connection').classList.contains('live');
+  const time = new Date(until).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' });
+  setText('access', valid ? '사전 위임 기기' : '브리핑 · 검토');
+  setText('remaining', valid ? time + '까지' : '위임 사용 불가');
+  let hint = '“위임 목록”으로 시작하세요. 실행 전에는 다른 동작을 골라 정정할 수 있어요.';
+  if (!valid) hint = '기한이나 횟수가 끝났거나 위임 조건이 바뀌었어요.';
+  if (job?.status === 'running') hint = '대화를 종료해도 PC가 이미 접수한 작업은 계속돼요.';
+  setText('grantHint', hint);
+  actions.forEach(({ left }, i) => {
+    byId('allowed').children[i].disabled = !ready || !left;
+  });
+  if (!pending) return;
+  const seconds = Math.ceil((Math.min(until, pending.until) - now) / 1000);
+  const readHere = reviewed === view.revision;
+  byId('run').disabled = !ready || seconds <= 0 || !readHere;
+  let prompt = '실행하려면 위에서 동작을 다시 선택하세요.';
+  if (seconds > 0 && conversation?.readback === view.revision) prompt = '실행 조건을 읽고 있어요.';
+  if (seconds > 0 && readHere) prompt = '“실행 확정” 또는 “실행 취소” · ' + seconds + '초 남음';
+  setText('expires', prompt);
+}
+
 function deadline() {
+  grantDeadline();
   if (!view?.deadline) return message('deadline');
   const seconds = Math.ceil((view.deadline - Date.now()) / 1000);
   message(
@@ -103,7 +200,7 @@ function makeChoice({ title, detail }, i) {
   info.textContent = detail;
   button.append(number, name, info);
   button.addEventListener('click', () =>
-    say(i + 1 + '번', () => {
+    review(i + 1 + '번', () => {
       byId('draft').scrollIntoView({ block: 'nearest' });
     })
   );
@@ -163,6 +260,12 @@ function render(next) {
     lastNotice = next.notice.id;
   } else if (!next.notice) message('notice');
 
+  if (previousJobId !== null) {
+    const job = next.voice?.job;
+    if (!next.voice || (job && job.id !== previousJobId)) rememberPreviousJob(null);
+    else if (job && next.spoken.includes(job.summary)) next.spoken = unknownReceipt;
+  }
+  renderVoice(next);
   view = next;
   deadline();
   if (changed) {
@@ -173,15 +276,22 @@ function render(next) {
 }
 
 function checkError(err) {
+  reviewed = null;
+  stopSpeech();
   if (err.status === 401 || err.status === 403) {
     exit('연결을 다시 확인해야 해요. PC에서 새 코드를 받으세요.');
     return;
+  }
+  if (previousJobId !== null && view) {
+    renderVoice(view);
+    lastReply = unknownReceipt;
+    message('reply', unknownReceipt);
   }
   const id = byId('chat').open ? 'feedback' : 'error';
   if (!err.status || err.status >= 500) {
     setText('connection', '연결 확인 필요');
     byId('connection').classList.remove('live');
-    stopSpeech();
+    grantDeadline();
     if (byId('chat').open) for (const id of ['share', 'copy', 'import']) byId(id).disabled = true;
   }
   message(
@@ -199,6 +309,7 @@ async function refresh(manual = false) {
     .then((next) => {
       const wasOffline = !byId('connection').classList.contains('live');
       render(next);
+      reportResult();
       if (wasOffline) {
         message('error');
         if (byId('chat').open) stalePrompt();
@@ -211,7 +322,7 @@ async function refresh(manual = false) {
   return refreshing;
 }
 
-async function action(route, body, onResult) {
+async function action(route, body, onResult, execution = false) {
   if (busy) {
     if (view) byId('watch').value = view.watch;
     message(
@@ -220,14 +331,18 @@ async function action(route, body, onResult) {
     );
     return;
   }
+  const generation = speechGeneration;
   busy = true;
   document.body.setAttribute('aria-busy', 'true');
   let stale = false;
+  const alreadyUncertain = previousJobId !== null;
   try {
     if (refreshing) await refreshing;
     if (route !== 'pair' && !token) return;
+    if (route === 'say' && (document.hidden || generation !== speechGeneration)) return;
     message('error');
     if (route === 'import') message('feedback');
+    if (execution) rememberPreviousJob(view.voice?.job?.id || '');
     onResult(await post(route, body));
   } catch (err) {
     if (route === 'logout') {
@@ -235,6 +350,8 @@ async function action(route, body, onResult) {
       return;
     }
     if (view) byId('watch').value = view.watch;
+    if (execution && !alreadyUncertain && [400, 401, 403, 409, 429].includes(err.status))
+      rememberPreviousJob(null);
     stale = err.status === 409;
     checkError(err);
   } finally {
@@ -248,12 +365,38 @@ async function action(route, body, onResult) {
 }
 
 function command(text, revision, onReply) {
-  return action('say', { text, revision }, (next) => {
+  // A resumed tab may display a pending selection, but cannot inherit its confirmation.
+  const generation = speechGeneration;
+  const line = text.normalize('NFKC').replace(/\s/g, '').replace(/^위브(?:야|비서)?[,!]?/, '');
+  const confirm = /^실행확정[.!]*$/.test(line);
+  if (confirm && (!view.voice?.pending || reviewed !== revision || byId('run').disabled)) {
+    const hint = '실행하려면 먼저 위임받은 동작을 다시 선택하세요.';
+    message('reply', hint);
+    if (conversation) speak(hint, listen);
+    return;
+  }
+  // An unacknowledged command may already have changed the revision. Ask only for current state.
+  const lookup = previousJobId !== null && line.includes('결과');
+  const receive = (next) => {
+    if (lookup) {
+      const job = next.voice?.job;
+      next.spoken = job && job.id !== previousJobId ? job.summary : unknownReceipt;
+      next.listen = false;
+    }
+    if (!lookup && next.voice?.pending && next.revision !== revision && generation === speechGeneration) {
+      if (conversation) conversation.readback = next.revision;
+      else reviewed = next.revision;
+    }
     render(next);
     lastReply = next.spoken;
     message('reply', next.spoken);
     onReply?.(next);
-  });
+  };
+  return lookup ? action('view', {}, receive) : action('say', { text, revision }, receive, confirm);
+}
+
+function review(text, onReply) {
+  say((view.voice ? '검토 ' : '') + text, onReply);
 }
 
 function say(text, onReply) {
@@ -287,8 +430,11 @@ byId('refresh').onclick = () => {
 };
 byId('delta').onclick = () => say('아까 이후로 뭐가 바뀌었어');
 byId('later').onclick = () => say('30분 뒤에 알려줘');
-byId('confirm').onclick = () => say('확정');
-byId('cancel').onclick = () => say('취소');
+byId('confirm').onclick = () => review('확정');
+byId('cancel').onclick = () => review('취소');
+byId('withdraw').onclick = () => say('실행 취소');
+byId('run').onclick = () =>
+  say('실행 확정', () => byId('job').scrollIntoView({ block: 'nearest' }));
 byId('watch').onchange = (event) => say(event.target.selectedOptions[0].textContent);
 byId('message').oninput = (event) => {
   if (!event.target.value) draftRevision = null;
@@ -369,112 +515,224 @@ byId('returnChoice').onsubmit = (event) => {
   });
 };
 
-// Stop pending playback, late recognition events and follow-up listening together.
-function stopSpeech() {
-  speechGeneration++;
-  if (recognizer) {
-    const old = recognizer;
-    recognizer = null;
-    old.abort();
-    message('reply');
+// Only one visible, user-started conversation owns the microphone and result playback.
+function audioState(label) {
+  byId('voiceSession').hidden = !label;
+  setText('audioState', label || '');
+}
+
+async function keepAwake(session) {
+  const hint = () => {
+    if (session === conversation) message('voiceHelp', '대화가 끝날 때까지 화면을 켜 두세요.');
+  };
+  try {
+    const lock = await navigator.wakeLock.request('screen');
+    if (session !== conversation) return lock.release();
+    session.lock = lock;
+    lock.onrelease = hint;
+  } catch {
+    hint();
   }
+}
+
+function releaseMic() {
+  const old = recognizer;
+  recognizer = null;
+  old?.abort();
+  byId('mic').setAttribute('aria-label', '음성으로 묻기');
+  byId('mic').setAttribute('aria-pressed', 'false');
+}
+
+function stopSpeech(error) {
+  speechGeneration++;
+  clearTimeout(audioTimeout);
+  if (conversation) {
+    conversation.lock?.release();
+    conversation = null;
+    message('voiceHelp');
+  }
+  releaseMic();
   if (utterance) {
     utterance = null;
     synth.cancel();
   }
   byId('read').querySelector('span').textContent = '듣기';
-  byId('mic').setAttribute('aria-label', '음성으로 묻기');
-  byId('mic').setAttribute('aria-pressed', 'false');
-}
-
-function speak(text, followUp = false) {
-  if (!synth || document.hidden) return;
-  const item = new SpeechSynthesisUtterance(text);
-  utterance = item;
-  item.lang = 'ko-KR';
-  byId('read').querySelector('span').textContent = '멈춤';
-  item.onend = () => {
-    if (utterance !== item) return;
-    stopSpeech();
-    if (followUp && !document.hidden) listen(false);
-  };
-  item.onerror = () => {
-    if (utterance !== item) return;
-    stopSpeech();
-    message('error', '읽어 주지 못했어요. 기기의 한국어 음성 설정을 확인하세요.');
-  };
-  synth.speak(item);
-}
-
-function listen(mayContinue) {
-  const capture = new Speech();
-  recognizer = capture;
-  const revision = view.revision;
-  capture.lang = 'ko-KR';
-  capture.continuous = false;
-  capture.interimResults = false;
-  byId('mic').setAttribute('aria-pressed', 'true');
-  byId('mic').setAttribute('aria-label', '듣기 중지');
-  message('reply', '듣고 있어요. 중지하려면 마이크를 다시 누르세요.');
-  capture.onresult = (event) => {
-    if (recognizer !== capture) return;
-    if (document.hidden) return stopSpeech();
-    const text = event.results[event.resultIndex][0].transcript.trim();
-    stopSpeech();
-    if (!text || text.length > 300) {
-      message('error', '한 문장으로 다시 말씀해 주세요.');
-      return;
-    }
-    const current = speechGeneration;
-    command(text, revision, (next) => {
-      if (current === speechGeneration) speak(next.spoken, mayContinue && next.listen);
-    });
-  };
-  capture.onend = capture.onerror = () => {
-    if (recognizer !== capture) return;
-    stopSpeech();
-    message('error', '소리를 받지 못했어요. 마이크 권한을 확인하거나 글로 입력하세요.');
-  };
-  try {
-    capture.start();
-  } catch {
-    capture.onerror();
+  audioState();
+  if (error) {
+    reviewed = null;
+    grantDeadline();
+    message('error', error);
   }
 }
 
-function voice(mic) {
-  if (mic ? recognizer : utterance) return stopSpeech();
-  if (document.hidden || !view) return;
-  if (busy) return;
+function speak(text, after) {
+  if (!text || !canRead || document.hidden) return stopSpeech();
+  const failed = () => stopSpeech('읽어 주지 못했어요. 기기의 한국어 음성 설정을 확인하세요.');
+  try {
+    const item = new SpeechSynthesisUtterance(text);
+    utterance = item;
+    item.lang = 'ko-KR';
+    byId('read').querySelector('span').textContent = '멈춤';
+    audioState('읽고 있어요');
+    item.onend = () => {
+      if (utterance !== item) return;
+      clearTimeout(audioTimeout);
+      utterance = null;
+      byId('read').querySelector('span').textContent = '듣기';
+      if (!after || document.hidden) return stopSpeech();
+      after();
+    };
+    item.onerror = () => {
+      if (utterance === item) failed();
+    };
+    audioTimeout = setTimeout(failed, 45000);
+    synth.speak(item);
+  } catch {
+    failed();
+  }
+}
+
+function reportResult() {
+  if (!conversation?.job) return;
+  const job = view.voice?.job;
+  if (document.hidden || job?.id !== conversation.job || Date.now() >= conversation.until)
+    return stopSpeech('결과 대기를 마쳤어요. 최신 실행 결과를 확인하세요.');
+  if (job.status === 'running') return;
+  clearTimeout(audioTimeout);
+  conversation.job = null;
+  lastReply = job.summary;
+  message('reply', job.summary);
+  speak(job.summary);
+}
+
+function respond(next, previousJob) {
+  const job = next.voice?.job;
+  if (conversation.readback === next.revision) {
+    speak(next.spoken, () => {
+      reviewed = conversation.readback;
+      conversation.readback = null;
+      grantDeadline();
+      if (next.listen) listen();
+      else stopSpeech();
+    });
+  } else if (job && job.id !== previousJob) {
+    if (job.status !== 'running') return speak(job.summary);
+    speak(next.spoken, () => {
+      conversation.job = job.id;
+      conversation.until = Date.now() + 600000;
+      audioState('결과 대기 중 · 마이크 꺼짐');
+      audioTimeout = setTimeout(() => stopSpeech('대기 시간이 지났어요. 실행 결과를 확인하세요.'), 600000);
+      refresh();
+    });
+  } else {
+    speak(next.spoken, next.listen ? listen : null);
+  }
+}
+
+function listen() {
+  if (!conversation || document.hidden) return stopSpeech();
+  const remaining = conversation.until - Date.now();
+  if (remaining <= 0 || conversation.turns >= 8)
+    return stopSpeech('대화 시간이 끝났어요. 계속하려면 마이크를 누르세요.');
+  conversation.turns++;
+  const failed = () =>
+    stopSpeech('소리를 받지 못했어요. 마이크 권한을 확인하거나 글로 입력하세요.');
+  try {
+    const capture = new Speech();
+    recognizer = capture;
+    const revision = view.revision;
+    const previousJob = view.voice?.job?.id;
+    const generation = speechGeneration;
+    capture.lang = 'ko-KR';
+    capture.continuous = false;
+    capture.interimResults = false;
+    byId('mic').setAttribute('aria-pressed', 'true');
+    byId('mic').setAttribute('aria-label', '듣기 중지');
+    audioState('듣고 있어요 · ' + conversation.turns + ' / 8');
+    capture.onresult = (event) => {
+      if (recognizer !== capture) return;
+      if (document.hidden || Date.now() >= conversation.until) return endConversation();
+      const results = Array.from(event.results);
+      if (results.some((part) => !part.isFinal)) return;
+      clearTimeout(audioTimeout);
+      releaseMic();
+      const text = results.map((part) => part[0].transcript).join(' ').trim();
+      if (!text || text.length > 300) return stopSpeech('한 문장으로 다시 말씀해 주세요.');
+      if (/^(?:대화|듣기)\s*(?:종료|그만|끝)[.!]*$/.test(text)) return endConversation();
+      audioState('답변을 기다리고 있어요');
+      command(text, revision, (next) => {
+        if (generation === speechGeneration) respond(next, previousJob);
+      });
+    };
+    capture.onend = capture.onerror = () => {
+      if (recognizer === capture) failed();
+    };
+    audioTimeout = setTimeout(failed, Math.min(remaining, 20000));
+    capture.start();
+  } catch {
+    failed();
+  }
+}
+
+function voice(mode) {
+  const mic = mode === 'mic';
+  if (mic ? conversation : utterance) return endConversation();
+  if (document.hidden || !view || busy) return;
   stopSpeech();
   message('error');
   if (mic ? !micConsent : !readConsent) {
-    pendingConsent = mic;
-    byId('micNote').hidden = !mic;
+    pendingConsent = mode;
+    byId('micNote').hidden = byId('grantNote').hidden = !mic;
     byId('consent').showModal();
     return;
   }
-  if (mic) listen(true);
-  else speak(lastReply || view.spoken);
+  if (mic) {
+    reviewed = null;
+    grantDeadline();
+    conversation = { turns: 0, until: Date.now() + 120000 };
+    keepAwake(conversation);
+    listen();
+  } else if (mode === 'repeat') {
+    const summary = view.voice?.job?.summary;
+    if (!summary || previousJobId !== null) return speak(unknownReceipt);
+    speak((view.voice.pending ? '지난 실행 결과예요. ' : '') + summary);
+  } else speak(lastReply || (previousJobId !== null ? unknownReceipt : view.spoken));
 }
-byId('read').hidden = !synth;
-byId('mic').hidden = !Speech;
-byId('mic').onclick = () => voice(true);
-byId('read').onclick = () => voice(false);
+byId('read').hidden = !canRead;
+byId('mic').hidden = !Speech || !canRead;
+if (byId('mic').hidden)
+  message('voiceHelp', '이 브라우저에서는 음성 대화를 지원하지 않아요. 글이나 버튼으로 선택하세요.');
+byId('mic').onclick = () => voice('mic');
+byId('read').onclick = () => voice('read');
+byId('repeat').onclick = () => voice('repeat');
+byId('end').onclick = endConversation;
 byId('decline').onclick = () => byId('consent').close();
 byId('allow').onclick = () => {
   byId('consent').close();
   readConsent = true;
-  if (pendingConsent) micConsent = true;
+  if (pendingConsent === 'mic') micConsent = true;
   voice(pendingConsent);
 };
 
+function endConversation() {
+  reviewed = null;
+  stopSpeech();
+  grantDeadline();
+}
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) stopSpeech();
+  if (document.hidden) endConversation();
   else refresh();
 });
-window.addEventListener('pagehide', stopSpeech);
-setInterval(() => refresh(), 8000);
+window.addEventListener('pagehide', endConversation);
+window.addEventListener('offline', () => {
+  if (token) checkError(new Error());
+});
+window.addEventListener('online', () => refresh());
+// Shorten the normal 8-second refresh only while a submitted action is running.
+let tick = 0;
+setInterval(() => {
+  if (++tick % 4 === 0 || view?.voice?.job?.status === 'running') refresh();
+}, 2000);
 setInterval(deadline, 1000);
 if (!window.isSecureContext) {
   byId('connect').disabled = true;
@@ -482,6 +740,7 @@ if (!window.isSecureContext) {
 } else {
   try {
     token = sessionStorage.getItem(storageKey) || '';
+    if (token) previousJobId = sessionStorage.getItem(receiptKey);
   } catch {
     /* No tab storage. */
   }

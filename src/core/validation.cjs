@@ -1,5 +1,5 @@
 'use strict';
-const { randomUUID } = require('node:crypto');
+const { createHash, randomUUID } = require('node:crypto');
 const { promisify } = require('node:util');
 const { execFile } = require('node:child_process');
 const { check } = require('./policy.cjs');
@@ -28,7 +28,12 @@ function candidate(base, r) {
       f.hash === r.files[i]?.hash && f.index === r.files[i].index,
       '검토 시점과 파일이 다릅니다.'
     );
-    return { ...f, content: output[i].content, hash: r.expected[i] };
+    const content = output[i].content;
+    const hash = createHash('sha256')
+      .update(f.crlf ? content.replace(/\n/g, '\r\n') : content)
+      .digest('hex');
+    check(hash === r.expected[i], '검토한 변경안과 실행 대상이 다릅니다.');
+    return { ...f, content, hash };
   });
   return { files, revision: fingerprint(base, files) };
 }
@@ -71,7 +76,7 @@ class Validation {
     this.ws.update();
     return true;
   }
-  async execute(input, approve, front = () => true) {
+  async execute(input, approve, front = () => true, authorized) {
     const w = this.ws;
     check(!w.disposed && !w.batch.active && !this.busy, '다른 검증이나 위임이 진행 중입니다.');
     const { entry, names, runId } = input || {};
@@ -106,6 +111,7 @@ class Validation {
       );
     };
     let item,
+      drifted = false,
       started = false;
     try {
       await runtime(w.bin.node);
@@ -134,7 +140,15 @@ class Validation {
       const unchanged = async () => {
         const fresh = await w.batch.snapshot(names);
         guard();
-        return fresh.revision === base.revision;
+        if (fresh.revision !== base.revision) return false;
+        if (!authorized || !r) return true;
+        // A changed or no longer applicable edit invalidates both legs and
+        // the final comparison, even when the original files are unchanged.
+        try {
+          return candidate(fresh, r).revision === trial.revision;
+        } catch {
+          return false;
+        }
       };
       guard();
       check(front(), '현재 프로젝트에서 다시 요청하세요.');
@@ -169,12 +183,23 @@ class Validation {
         w.batch.engine.emit();
       }
       this.notify(r ? '원본 실행' : '현재 코드 실행');
-      const first = await this.runner(w.bin.node, base.files, entry, signal);
+      // Copying the approved bytes is asynchronous. A remote grant can expire
+      // or be revoked during setup, including between two comparison runs.
+      const gate = authorized && {
+        unchanged,
+        authorize(same) {
+          guard();
+          drifted = !same;
+          if (authorized(item.id) !== true || drifted) controller.abort();
+        },
+      };
+      const run = (files) => this.runner(w.bin.node, files, entry, signal, undefined, gate);
+      const first = await run(base.files);
       guard();
       if (r) {
         item = { ...item, before: first.meta };
         this.notify('변경안 실행');
-        const second = await this.runner(w.bin.node, trial.files, entry, signal);
+        const second = await run(trial.files);
         guard();
         const result = compare(first, second);
         this.panel.rows = result.rows;
@@ -197,7 +222,7 @@ class Validation {
       else this.match = item.target === item.revision ? 'target' : 'original';
     } catch (e) {
       if (!started) throw e;
-      item = { ...item, status: signal.aborted ? 'cancelled' : 'error' };
+      item = { ...item, status: drifted ? 'stale' : signal.aborted ? 'cancelled' : 'error' };
       this.panel.detail = signal.aborted
         ? '검증 중단'
         : String(e.detail || e.message).slice(0, 1800);

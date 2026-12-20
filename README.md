@@ -21,7 +21,7 @@ Open **함께 열기** when at least two recent projects are available. Pick up 
 
 ## Review a decision from your phone
 
-Open **비서** in a personal project to see one priority, its evidence and choices. The [Korean setup guide](docs/ASSISTANT.ko.md) covers the Android screen, Home Assistant wake words, ChatGPT Voice handoff and optional local MCP tools. The phone and PC share a review draft. Only the PC can submit work or grant permissions. Device access is off by default.
+Open **비서** in a personal project for an evidence-based briefing. Pairing allows review only. Under **음성 사전 위임**, preauthorize one device to rerun an unchanged test, request one Claude assessment or start one Claude turn. The Korean [Android and ChatGPT guide](docs/ASSISTANT.ko.md) covers wake words, spoken confirmation, result delivery, and local MCP. Voice cannot approve new permissions. Anyone near a listening phone could speak the confirmation.
 
 ## Find the decision that needs you
 

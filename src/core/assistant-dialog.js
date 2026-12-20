@@ -170,7 +170,7 @@
       handoff = null;
     }
 
-    function dispatch(op, body, facts, client = 'desktop') {
+    function dispatch(op, body, facts, client = 'desktop', followUp) {
       if (!['desktop', 'assist', 'android', 'chatgpt'].includes(client)) invalid();
       if (!['view', 'say', 'export', 'import'].includes(op)) invalid();
       if (!body || typeof body !== 'object' || Array.isArray(body)) invalid();
@@ -260,28 +260,26 @@
         return choose(Number(match[2]) - 1);
       }
 
+      const question = followUp ?? ' 근거와 선택지 중 무엇을 들을까요?';
       const { name, index } = intent(body.text, s.choices);
       switch (name) {
         case 'delta': {
           const text = delta(lastBrief, s);
           lastBrief = snapshot(s);
-          return reply(text + ' 근거와 선택지 중 무엇을 들을까요?', true);
+          return reply(text + question, true);
         }
         case 'short':
           lastBrief = snapshot(s);
           return reply(speak(s.headline));
         case 'brief':
           lastBrief = snapshot(s);
-          return reply(brief + ' 근거와 선택지 중 무엇을 들을까요?', true);
+          return reply(brief + question, true);
         case 'why':
-          return reply(
-            speak(s.headline) + ' ' + speak(s.advice) + ' 근거와 선택지 중 무엇을 들을까요?',
-            true
-          );
+          return reply(speak(s.headline) + ' ' + speak(s.advice) + question, true);
         case 'evidence':
           return reply(
             [...s.evidence, s.advice].map(speak).join(' ') +
-              ' 다음은 선택지 또는 그만이라고 말씀해 주세요.',
+              (followUp ?? ' 다음은 선택지 또는 그만이라고 말씀해 주세요.'),
             true
           );
         case 'list':
@@ -353,11 +351,20 @@
             }[name]
           );
         default:
+          if (
+            /^(?:위브(?:야|비서)?[,!]?)?(?:실행확정|위임목록|테스트재실행|AI브리핑|한번시작|실행결과|결과알려줘)[.!?]*$/i.test(
+              body.text.normalize('NFKC').replace(/\s/g, '')
+            )
+          )
+            return reply(
+              '이 연결에 설정된 실행 위임이 없어요. 브리핑과 검토용 선택지는 들을 수 있어요.',
+              true
+            );
           return reply('브리핑, 근거, 선택지 또는 선택 번호를 말씀해 주세요.', true);
       }
     }
     return { dispatch };
   }
 
-  return { create };
+  return { create, intent };
 });

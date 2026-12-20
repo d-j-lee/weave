@@ -3,20 +3,31 @@
     "step": {
       "user": {
         "title": "Pair Weave Assist",
-        "description": "Use your own private HTTPS address and a fresh code for the personal project open on your PC. Korean requests from Home Assistant administrators go to this PC.",
-        "data": {"url": "Weave Assist HTTPS address", "code": "One-time code"}
+        "description": "Enter the private HTTPS origin and one-time code for your own PC. For delegated actions, select the Android phone registered by your HA administrator account. Spoken results may be audible even while locked or muted. Only enable them in private.",
+        "data": {
+          "url": "Weave Assist HTTPS address",
+          "code": "One-time code",
+          "phone": "Android phone for delegated actions (optional)",
+          "announce": "Read delayed results aloud on this phone (Companion TTS)"
+        }
       },
       "reauth_confirm": {
         "title": "Reconnect Weave Assist",
         "description": "Check the project on your PC and generate a fresh code.",
-        "data": {"code": "New one-time code"}
+        "data": {
+          "code": "New one-time code"
+        }
       }
     },
     "error": {
       "invalid_url": "Enter an HTTPS origin without a path or credentials.",
       "invalid_auth": "The code is invalid. Generate another code on your PC.",
-      "cannot_connect": "Check your private network, HTTPS address and PC connection."
+      "cannot_connect": "Check your private network, HTTPS address and PC connection.",
+      "invalid_phone": "Select an Android Companion device registered to an active HA administrator. If registration changed, remove and add this integration again.",
+      "missing_notify": "Enable Companion notifications and check that the selected phone has a unique notify.mobile_app name."
     },
-    "abort": {"already_configured": "Only one personal project can be connected at a time."}
+    "abort": {
+      "already_configured": "Only one personal project can be connected at a time."
+    }
   }
 }

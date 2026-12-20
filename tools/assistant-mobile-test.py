@@ -42,8 +42,8 @@ server.start().then(port => {
 
 
 @contextmanager
-def local_assistant():
-    proc = subprocess.Popen(["node", "-e", SERVER], cwd=ROOT, stdin=subprocess.PIPE,
+def local_assistant(*args):
+    proc = subprocess.Popen(["node", *(args or ("-e", SERVER))], cwd=ROOT, stdin=subprocess.PIPE,
                             stdout=subprocess.PIPE, text=True, encoding="utf-8")
 
     def control(cmd):
@@ -94,12 +94,22 @@ with local_assistant() as (url, control), sync_playwright() as pw:
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.route("**/*", intercept)
     page.add_init_script("""
+      window.spoken = [];
+      window.hear = (...words) => window.testMic.onresult({
+        resultIndex: 0, results: words.map(transcript => Object.assign([{transcript}], {isFinal:true}))
+      });
       window.SpeechRecognition = class {
         start() { window.testMic = this; }
         abort() { window.aborted = true; }
       };
-      Object.defineProperty(window, 'speechSynthesis', {value:{
-        speak(item) { window.testSpoken = item; }, cancel() { window.stopped = true; }
+      Object.defineProperty(navigator, 'wakeLock', {value:{
+        request: async () => {
+          window.awake = true;
+          return { release: async () => { window.awake = false; } };
+        }
+      }});
+      Object.defineProperty(window, 'speechSynthesis', {value:sessionStorage.noAudio ? undefined : {
+        speak(item) { window.testSpoken = item; window.spoken.push(item.text); }, cancel() { window.stopped = true; }
       }});
       Object.defineProperty(navigator,'share',{value:async msg=>{window.shared=msg}});
       Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{window.copied=text}}});
@@ -143,14 +153,14 @@ with local_assistant() as (url, control), sync_playwright() as pw:
     assert not js("!!window.testMic")
     tap("#mic")
     tap("#allow")
-    js("window.testMic.onresult({resultIndex:0,results:[[{transcript:'왜'}]]})")
+    js("window.hear('왜')")
     expect(loc("#read")).to_have_text("멈춤")
     js("window.testSpoken.onend()")
     expect(loc("#mic")).to_have_attribute("aria-pressed", "true")
     tap("#mic")
     assert js("window.aborted")
     # A late result from the cancelled follow-up cannot change the selection.
-    js("window.testMic.onresult({resultIndex:0,results:[[{transcript:'1번'}]]})")
+    js("window.hear('1번')")
     tap("#later")
     expect(loc("#watch")).to_have_value("quiet")
     expect(loc("#draft")).to_be_hidden()
@@ -215,5 +225,205 @@ with local_assistant() as (url, control), sync_playwright() as pw:
     expect(loc("#error")).to_be_visible()
     expect(loc("#pair")).to_be_visible()
     assert js("sessionStorage.length") == 0 and not errors, errors
-    browser.close()
     print("Phone UI: pairing, layout, drafting, voice, ChatGPT handoff, stale revision and exit passed (fixtures)")
+
+    with local_assistant("tools/assistant-fixture.cjs") as (url, control):
+        def hear(text):
+            expect(loc("#mic")).to_have_attribute("aria-pressed", "true")
+            js("text => window.hear(text)", text)
+
+        def answer(text):
+            expect(loc("#read")).to_have_text("멈춤")
+            assert text in js("window.testSpoken.text"), js("window.testSpoken.text")
+            js("window.testSpoken.onend()")
+
+        page.goto(url)
+        pair()
+        expect(loc("#device")).to_have_text(re.compile("[A-F0-9]{6}"))
+        expect(loc("#grant")).to_be_hidden()
+        assert control("delegate") == "ok"
+        tap("#refresh")
+        expect(loc("#allowed")).to_contain_text("남은 3회")
+        tap("#allowed button")
+        expect(loc("#run")).to_be_enabled()
+        for width in (320, 760, 390):
+            fit(width)
+        loc("#grant").evaluate("el => el.scrollIntoView({block:'center'})")
+        shot("mobile-grant")
+        tap("#withdraw")
+        expect(loc("#pending")).to_be_hidden()
+        assert control("status") == "0"
+
+        # Review-only controls clear the pending delegation without consuming an action.
+        tap("#allowed button")
+        expect(loc("#run")).to_be_enabled()
+        tap(".choice:first-child")
+        expect(loc("#pending")).to_be_hidden()
+        tap("#confirm")
+        expect(loc("#draftState")).to_have_text("PC 검토 대기 중")
+        tap("#cancel")
+        expect(loc("#draft")).to_be_hidden()
+
+        # After one opt-in and microphone gesture there are no taps through the final report.
+        tap("#mic")
+        expect(loc("#grantNote")).to_be_visible()
+        tap("#allow")
+        hear("브리핑")
+        answer("위임")
+        hear("위임 목록")
+        answer("테스트 재실행")
+        hear("첫 번째")
+        expect(loc("#pending")).to_be_visible()
+        expect(loc("#run")).to_be_disabled()
+        answer("남은 3회")
+        expect(loc("#run")).to_be_enabled()
+        hear("아니 두 번째")
+        answer("허용된 범위")
+        expect(loc("#pending")).to_be_hidden()
+        hear("테스트 재실행")
+        answer("남은 3회")
+        hear("확정")
+        answer("실행 확정")
+        assert control("status") == "0"
+        hear("실행 확정")
+        answer("접수")
+        expect(loc("#jobStatus")).to_have_text("완료")
+        result = "테스트 3개 중 3개 통과했어요."
+        expect(loc("#jobSummary")).to_have_text(result)
+        assert js("window.awake")
+        answer(result)
+        assert not js("window.awake")
+        expect(loc("#voiceSession")).to_be_hidden()
+        expect(loc("#mic")).to_have_attribute("aria-pressed", "false")
+        assert control("status") == "1"
+        tap("#refresh")
+        expect(loc("#allowed")).to_contain_text("남은 2회")
+        assert js("window.spoken").count(result) == 1
+        loc("#grant").evaluate("el => el.scrollIntoView({block:'center'})")
+        shot("mobile-result")
+        tap("#repeat")
+        answer(result)
+
+        # Losing the confirmation before delivery cannot turn the previous success into this result.
+        tap("#mic")
+        hear("테스트 재실행")
+        answer("남은 2회")
+        expect(loc("#jobTitle")).to_contain_text("지난 실행")
+        page.route("**/api/say", lambda route: route.abort(), times=1)
+        hear("실행 확정")
+        expect(loc("#voiceSession")).to_be_hidden()
+        assert control("status") == "1"
+        expect(loc("#jobStatus")).to_have_text("접수 미확인")
+        expect(loc("#repeat")).to_be_hidden()
+        tap("#refresh")
+        expect(loc("#connection")).to_have_text("PC 연결됨")
+        tap("#mic")
+        hear("결과 알려줘")
+        answer("접수를 확인하지 못했어요")
+        expect(loc("#jobStatus")).to_have_text("접수 미확인")
+        expect(loc("#repeat")).to_be_hidden()
+        expect(loc("#jobSummary")).not_to_contain_text(result)
+        assert control("status") == "1" and js("window.spoken").count(result) == 2
+
+        page.reload()
+        expect(loc("#jobStatus")).to_have_text("접수 미확인")
+        loc("#job").evaluate("el => el.scrollIntoView({block:'center'})")
+        shot("mobile-unconfirmed")
+        tap("#read")
+        tap("#allow")
+        answer("접수를 확인하지 못했어요")
+
+        # Do not inherit the last readback after leaving the screen or switching recognition sessions.
+        tap("#mic")
+        tap("#allow")
+        hear("테스트 다시 돌려줘")
+        answer("남은 2회")
+        js("window.dispatchEvent(new Event('pagehide'))")
+        expect(loc("#run")).to_be_disabled()
+        before = requests.count("api/say")
+        js("window.hear('실행 확정')")
+        tap("#mic")
+        hear("실행 확정")
+        answer("다시 선택")
+        assert requests.count("api/say") == before and control("status") == "1"
+        hear("테스트 재실행")
+        answer("남은 2회")
+
+        # A stale confirmation has no effect and is not automatically replayed.
+        assert control("change") == "ok"
+        before = requests.count("api/say")
+        hear("실행 확정")
+        expect(loc("#voiceSession")).to_be_hidden()
+        expect(loc("#pending")).to_be_hidden()
+        assert requests.count("api/say") == before + 1 and control("status") == "1"
+
+        # A failed readback or expired listening window cannot arm a voice confirmation.
+        tap("#mic")
+        hear("테스트 재실행")
+        expect(loc("#read")).to_have_text("멈춤")
+        js("window.testSpoken.onerror(); window.testSpoken.onend()")
+        expect(loc("#run")).to_be_disabled()
+        expect(loc("#voiceSession")).to_be_hidden()
+        tap("#mic")
+        hear("테스트 재실행")
+        answer("남은 2회")
+        js("window.clock = Date.now; Date.now = () => window.clock() + 121000")
+        before = requests.count("api/say")
+        hear("실행 확정")
+        expect(loc("#voiceSession")).to_be_hidden()
+        js("Date.now = window.clock")
+        assert requests.count("api/say") == before and control("status") == "1"
+
+        # Stopping the conversation leaves the submitted work intact without reading it later.
+        assert control("slow") == "ok"
+        tap("#mic")
+        hear("테스트 재실행")
+        answer("남은 2회")
+        hear("실행 확정")
+        answer("접수")
+        expect(loc("#jobStatus")).to_have_text("진행 중")
+        expect(loc("#allowed button")).to_be_disabled()
+        tap("#end")
+        assert control("status") == "2" and control("finish") == "ok"
+        tap("#refresh")
+        expect(loc("#jobStatus")).to_have_text("완료")
+        assert result not in js("window.spoken") and js("sessionStorage.length") == 1
+
+        # The PC received the third confirmation but the phone lost the response. Only poll on recovery.
+        assert control("slow") == "ok"
+        tap("#mic")
+        hear("테스트 재실행")
+        answer("남은 1회")
+
+        def lose_ack(route):
+            route.fetch()
+            route.abort()
+
+        page.route("**/api/say", lose_ack, times=1)
+        hear("실행 확정")
+        expect(loc("#voiceSession")).to_be_hidden()
+        assert not js("window.awake")
+        expect(loc("#jobStatus")).to_have_text("접수 미확인")
+        before = requests.count("api/say")
+        tap("#mic")
+        hear("결과 알려줘")
+        answer("접수")
+        expect(loc("#allowed button")).to_contain_text("사용 불가")
+        expect(loc("#jobStatus")).to_have_text("진행 중")
+        assert control("finish") == "ok"
+        expect(loc("#jobStatus")).to_have_text("완료")
+        answer(result)
+        assert requests.count("api/say") == before and js("sessionStorage.length") == 1
+        assert control("status") == "3" and js("window.spoken").count(result) == 1
+
+        js("sessionStorage.noAudio = '1'")
+        page.reload()
+        expect(loc("#jobStatus")).to_have_text("완료")
+        expect(loc("#mic")).to_be_hidden()
+        expect(loc("#voiceHelp")).to_be_visible()
+        assert control("revoke") == "ok"
+        tap("#refresh")
+        expect(loc("#grant")).to_be_hidden()
+        assert not errors, errors
+        print("Phone delegation: consent, hands-free approval, one report, stale state and stop passed (fixture)")
+    browser.close()

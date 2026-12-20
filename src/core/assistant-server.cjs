@@ -77,7 +77,9 @@ const fields = {
 };
 
 function validate(op, body) {
-  const keys = fields[op];
+  const turn = op === 'say' && body && Object.hasOwn(body, 'turn');
+  if (turn && (typeof body.turn !== 'string' || !/^[a-f0-9]{32}$/.test(body.turn))) reject();
+  const keys = turn ? [...fields.say, 'turn'] : fields[op];
   if (
     !body ||
     typeof body !== 'object' ||
@@ -116,7 +118,16 @@ function scalars(data, names) {
   return result;
 }
 
-function view(v) {
+function voice(v) {
+  if (!v) return null;
+  return {
+    ...scalars(v, ['until']),
+    actions: v.actions.map((item) => scalars(item, ['id', 'title', 'detail', 'left'])),
+    pending: v.pending ? scalars(v.pending, ['id', 'title', 'until']) : null,
+    job: v.job ? scalars(v.job, ['id', 'title', 'status', 'summary', 'updatedAt']) : null,
+  };
+}
+function view(v, device) {
   const choice = ['id', 'title', 'detail'];
   return {
     ...scalars(v, [
@@ -132,6 +143,8 @@ function view(v) {
       'watch',
       'deadline',
     ]),
+    device: device.id,
+    voice: voice(v.voice),
     progress: scalars(v.progress, ['done', 'total']),
     evidence: v.evidence.filter((line) => typeof line === 'string'),
     choices: v.choices.map((item) => scalars(item, choice)),
@@ -144,6 +157,10 @@ function createAssistantServer({ dispatch, port }) {
   if (typeof dispatch !== 'function' || !Number.isInteger(port) || port < 0 || port > 65535)
     throw new TypeError('비서 연결 설정을 확인하세요.');
   const tokens = new Map();
+  const devices = () => {
+    expire();
+    return Array.from(tokens.values(), (session) => session.device);
+  };
   let pending, starting;
   let closed = false;
   let last = Date.now();
@@ -191,12 +208,19 @@ function createAssistantServer({ dispatch, port }) {
         reject(401);
       }
       pending = null;
-      const initial = view(dispatch('view', {}, body.client));
+      // Only the host sees the capability object. The short ID is a display label, never a credential.
+      let id;
+      do {
+        id = randomBytes(3).toString('hex').toUpperCase();
+      } while (devices().some((device) => device.id === id));
+      const device = Object.freeze({ id, client: body.client, until: now + 8 * 3600000 });
+      const initial = view(dispatch('view', {}, body.client, device), device);
       if (closed) reject(403);
       const token = randomBytes(32).toString('base64url');
       tokens.set(token, {
         client: body.client,
-        until: now + 8 * 3600000,
+        device,
+        until: device.until,
         window: now,
         requests: 0,
       });
@@ -214,9 +238,10 @@ function createAssistantServer({ dispatch, port }) {
       session.requests = 0;
     }
     if (++session.requests > 120) reject(429);
-    const result = dispatch(op, body, session.client);
+    if (body.turn && session.client !== 'assist') reject();
+    const result = dispatch(op, body, session.client, session.device);
     if (closed) reject(403);
-    return op === 'export' ? scalars(result, ['prompt']) : view(result);
+    return op === 'export' ? scalars(result, ['prompt']) : view(result, session.device);
   }
 
   async function handle(req, res) {
@@ -291,7 +316,7 @@ function createAssistantServer({ dispatch, port }) {
     return tokens.size;
   }
 
-  return { start, close, pair, count };
+  return { start, close, pair, count, devices };
 }
 
 module.exports = { createAssistantServer };

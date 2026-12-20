@@ -12,6 +12,7 @@ const integrations = [
     'conversation.py',
     'config_flow.py',
     'manifest.json',
+    'mobile.py',
     'translations/en.json',
     'translations/ko.json',
   ].map((name) => 'integrations/home-assistant/custom_components/weave_assist/' + name),
@@ -22,7 +23,10 @@ function packagedGuides(read) {
     'START-HERE.md': read('docs/WINDOWS.md'),
     'ASSISTANT.ko.md': read('docs/ASSISTANT.ko.md').replaceAll('(../integrations/', '(integrations/'),
     'integrations/home-assistant/README.md': read('integrations/home-assistant/README.md'),
-    'integrations/codex/README.ko.md': read('integrations/codex/README.ko.md'),
+    'integrations/codex/README.ko.md': read('integrations/codex/README.ko.md').replaceAll(
+      '(../../docs/ASSISTANT.ko.md)',
+      '(../../ASSISTANT.ko.md)'
+    ),
     'INSTALL.ko.md': read('docs/INSTALL.ko.md'),
     'THIRD-PARTY.md': read('THIRD-PARTY.md'),
     'SECURITY.md': read('SECURITY.md')

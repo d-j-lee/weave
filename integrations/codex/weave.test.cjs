@@ -4,7 +4,8 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
 const { Readable, PassThrough } = require('node:stream');
-const { spawnSync } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
+const { createInterface } = require('node:readline');
 const { once } = require('node:events');
 const { session, run } = require('./weave.cjs');
 const { createAssistantServer } = require('../../src/core/assistant-server.cjs');
@@ -73,8 +74,21 @@ test('real stdio MCP handshake, negotiation, invalid input and discovery make no
   assert.equal(out[1].result.protocolVersion, '2025-06-18');
   assert.deepEqual(
     out[2].result.tools.map((v) => v.name),
-    ['weave_connect', 'weave_status', 'weave_review', 'weave_disconnect']
+    [
+      'weave_connect',
+      'weave_status',
+      'weave_review',
+      'weave_voice_select',
+      'weave_voice_cancel',
+      'weave_voice_run',
+      'weave_voice_result',
+      'weave_disconnect',
+    ]
   );
+  const runTool = out[2].result.tools.find((v) => v.name === 'weave_voice_run');
+  assert.equal(runTool.annotations.readOnlyHint, false);
+  assert.equal(runTool.annotations.destructiveHint, true);
+  assert.deepEqual(runTool.inputSchema.required, ['snapshot', 'title', 'confirmation']);
   assert.deepEqual(out[3].result, {});
   assert.equal(out[4].error.code, -32601);
   assert.equal(out[5].result.isError, true);
@@ -92,6 +106,11 @@ test('one local project across MCP and desktop, only draft, correction and PC re
   assert.doesNotMatch(JSON.stringify(start), /PRIVATE_GOAL|token|revision/);
   assert.ok(!JSON.stringify(start).includes(code));
   const current = read(await invoke('weave_status'));
+  assert.equal(current.voice, null);
+  assert.equal(
+    (await invoke('weave_voice_select', { snapshot: current.snapshot, number: 1 })).result.isError,
+    true
+  );
   const choose = (v, action) => invoke('weave_review', { snapshot: v.snapshot, action });
   assert.equal((await choose(start, 'first')).result.isError, true);
   assert.equal((await choose(current, 'stage')).result.isError, true);
@@ -192,4 +211,235 @@ test('only an explicit local prompt can pair. No redirects, provider errors or u
   assert.equal(bad.result.isError, true);
   assert.doesNotMatch(JSON.stringify(bad), /HOST_PRIVATE|private|0000012345/);
   assert.deepEqual(received, ['/api/pair']);
+});
+
+// Use the same PC host, dialog, consent and loopback transport as Assist and Android.
+// The only approval input in this test comes from the fixture's PC controls.
+async function voiceHost(t, now) {
+  const child = spawn(process.execPath, [require.resolve('../../tools/assistant-fixture.cjs')]);
+  const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+  t.after(() => {
+    child.stdin.end();
+    child.kill();
+  });
+  const send = async (line) => {
+    if (line) child.stdin.write(line + '\n');
+    const response = await lines.next();
+    assert.equal(response.done, false, 'fixture exited');
+    return response.value;
+  };
+  const port = Number(await send());
+  const connect = async () => {
+    const invoke = await client({ port, now, prompt: () => send('pair') });
+    const initial = read(await invoke('weave_connect'));
+    assert.match(initial.device, /^[A-F0-9]{6}$/);
+    assert.equal(initial.voice, null);
+    return invoke;
+  };
+  const other = await connect(),
+    invoke = await connect();
+  assert.equal(await send('delegate'), 'ok');
+  return { send, invoke, other };
+}
+
+const select = (invoke, view, number = 1) =>
+  invoke('weave_voice_select', { snapshot: view.snapshot, number });
+const confirm = (invoke, view, extra = {}) =>
+  invoke('weave_voice_run', {
+    snapshot: view.snapshot,
+    title: '테스트 재실행',
+    confirmation: '실행 확정',
+    ...extra,
+  });
+
+test('only the PC-selected MCP connection can read back and run once, with spoken result', async (t) => {
+  const { send, invoke, other } = await voiceHost(t);
+  const untouched = read(await other('weave_status'));
+  assert.equal(untouched.voice, null);
+  assert.equal((await select(other, untouched)).result.isError, true);
+  const initial = read(await invoke('weave_status'));
+  assert.equal(initial.voice.actions[0].left, 3);
+  assert.equal((await confirm(invoke, initial)).result.isError, true);
+  assert.equal((await select(invoke, initial, 2)).result.isError, true);
+  const choice = read(await select(invoke, initial));
+  assert.equal(choice.voice.pending.title, '테스트 재실행');
+  assert.match(choice.spoken, /1번.*테스트 재실행.*실행 확정/);
+  assert.equal(await send('status'), '0');
+  const done = read(await confirm(invoke, choice));
+  assert.equal(done.voice.job.status, 'succeeded');
+  assert.equal(done.voice.actions[0].left, 2);
+  assert.equal(done.spoken, '테스트 3개 중 3개 통과했어요.');
+  assert.equal((await confirm(invoke, choice)).result.isError, true);
+  assert.equal((await confirm(invoke, done)).result.isError, true);
+  assert.equal(read(await invoke('weave_voice_result')).spoken, done.spoken);
+  assert.equal((await other('weave_voice_result')).result.content[0].text.includes(done.spoken), false);
+  assert.equal(await send('status'), '1');
+});
+
+test('review, cancellation, malformed responses, changed facts, expiration and revocation never execute', async (t) => {
+  let at = Date.now();
+  const { send, invoke } = await voiceHost(t, () => at);
+  const get = async () => read(await invoke('weave_status'));
+  const choose = async () => read(await select(invoke, await get()));
+  const review = async (view, action) =>
+    read(await invoke('weave_review', { snapshot: view.snapshot, action }));
+  const draft = await review(await get(), 'first');
+  assert.equal(draft.voice.pending, null);
+  assert.equal((await review(draft, 'stage')).draft.forPcReview, true);
+  const pending = await choose();
+  const cancelled = read(await invoke('weave_voice_cancel', { snapshot: pending.snapshot }));
+  assert.equal(cancelled.voice.pending, null);
+  assert.equal(cancelled.draft.forPcReview, true);
+  assert.equal((await confirm(invoke, pending)).result.isError, true);
+  for (const invalid of [
+    { confirmation: '확정' },
+    { confirmation: '실행 확정?' },
+    { command: 'never' },
+    { title: '임의 명령' },
+  ]) {
+    const offered = await choose();
+    assert.equal((await confirm(invoke, offered, invalid)).error.code, -32602);
+    assert.equal((await confirm(invoke, offered)).result.isError, true);
+  }
+  assert.equal((await confirm(invoke, await choose(), { title: '한 번 시작' })).result.isError, true);
+  const interrupted = await choose();
+  await invoke('weave_connect');
+  assert.equal((await confirm(invoke, interrupted)).result.isError, true);
+  const expired = await choose();
+  at += 90001;
+  assert.equal((await confirm(invoke, expired)).result.isError, true);
+  at = Date.now();
+  const changed = await choose();
+  await send('change');
+  assert.equal((await confirm(invoke, changed)).result.isError, true);
+  const revoked = await choose();
+  await send('revoke');
+  assert.equal((await confirm(invoke, revoked)).result.isError, true);
+  assert.equal(await send('status'), '0');
+});
+
+test('number corrections bind the new action, not the old read-back, and failed jobs are spoken', async (t) => {
+  const { create: createVoice } = require('../../src/core/assistant-voice.js');
+  const base = create();
+  const facts = project({ phase: 'idle', provider: 'codex' });
+  const executed = [];
+  const voice = createVoice({
+    plans: ['brief', 'start', 'verify'].map((action) => ({
+      action,
+      limit: 1,
+      scope: {
+        valid: () => true,
+        run: async () => {
+          executed.push(action);
+          return { ok: false, summary: '시험 조건이 달라 중지했어요.' };
+        },
+      },
+    })),
+    until: Date.now() + 60000,
+    authorized: () => true,
+  });
+  const server = createAssistantServer({
+    port: 0,
+    dispatch(op, body, caller) {
+      return voice.dispatch(
+        op,
+        body,
+        base.dispatch('view', {}, facts, caller),
+        (input) => base.dispatch(op, input, facts, caller),
+        caller
+      );
+    },
+  });
+  const port = await server.start();
+  t.after(() => server.close());
+  const invoke = await client({ port, prompt: () => server.pair().code });
+  const initial = read(await invoke('weave_connect'));
+  const brief = read(await select(invoke, initial));
+  assert.equal(brief.voice.pending.title, 'AI 브리핑');
+  const start = read(await select(invoke, brief, 2));
+  assert.equal(start.voice.pending.title, '한 번 시작');
+  assert.match(start.spoken, /2번/);
+  assert.equal((await confirm(invoke, brief, { title: 'AI 브리핑' })).result.isError, true);
+  const corrected = read(await select(invoke, start, 3));
+  assert.equal(corrected.voice.pending.title, '테스트 재실행');
+  assert.equal(executed.length, 0);
+  const done = read(await confirm(invoke, corrected));
+  assert.equal(done.voice.job.status, 'failed');
+  assert.equal(done.spoken, '시험 조건이 달라 중지했어요.');
+  assert.deepEqual(executed, ['verify']);
+  assert.equal((await select(invoke, done, 3)).result.isError, true);
+});
+
+test('a read invalidates the last run snapshot, and missing results do not authorize retries', async (t) => {
+  const { send, invoke } = await voiceHost(t);
+  const initial = read(await invoke('weave_status'));
+  const pending = read(await select(invoke, initial));
+  const refresh = read(await invoke('weave_status'));
+  assert.equal((await confirm(invoke, pending)).result.isError, true);
+  assert.equal((await confirm(invoke, refresh)).result.isError, true);
+  const last = read(await select(invoke, refresh));
+  await send('slow');
+  const running = confirm(invoke, last);
+  for (let i = 0; i < 100; i++) {
+    if ((await send('status')) === '1') break;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.equal(await send('status'), '1');
+  await send('revoke');
+  await send('finish');
+  assert.equal((await running).result.isError, true);
+  assert.equal((await confirm(invoke, last)).result.isError, true);
+  assert.match(read(await invoke('weave_voice_result')).spoken, /접수됐지만 결과를 확인할 수 없어요/);
+  assert.equal(await send('status'), '1');
+});
+
+test('a lost request never reports the previous success, and a lost reply recovers only the new job', async (t) => {
+  const { send, invoke } = await voiceHost(t);
+  const choose = async () => read(await select(invoke, read(await invoke('weave_status'))));
+  const first = read(await confirm(invoke, await choose()));
+  assert.equal(first.voice.job.status, 'succeeded');
+  assert.equal(await send('status'), '1');
+
+  const second = await choose();
+  const request = http.request;
+  const drop = t.mock.method(
+    http,
+    'request',
+    () => {
+      throw Error('offline');
+    },
+    { times: 1 }
+  );
+  assert.equal((await confirm(invoke, second)).result.isError, true);
+  assert.equal(drop.mock.calls[0].arguments[0].path, '/api/say');
+  for (const name of ['weave_voice_result', 'weave_status', 'weave_voice_result']) {
+    const check = read(await invoke(name));
+    assert.match(check.spoken, /이번 요청.*접수.*이전/);
+    assert.doesNotMatch(JSON.stringify(check), /3개 중 3개 통과/);
+    assert.equal(check.voice.job, null);
+  }
+  assert.equal(await send('status'), '1');
+
+  // A fresh, independently confirmed choice reaches the host. Only its reply is lost.
+  const next = await choose();
+  await send('slow');
+  t.mock.method(
+    http,
+    'request',
+    (options, receive) =>
+      request(options, (res) => {
+        receive(res);
+        res.destroy(Error('lost reply'));
+      }),
+    { times: 1 }
+  );
+  assert.equal((await confirm(invoke, next)).result.isError, true);
+  const active = read(await invoke('weave_voice_result'));
+  assert.equal(active.voice.job.status, 'running');
+  assert.doesNotMatch(active.spoken, /이전|통과/);
+  await send('finish');
+  const recovered = read(await invoke('weave_voice_result'));
+  assert.equal(recovered.voice.job.status, 'succeeded');
+  assert.equal(recovered.spoken, first.spoken);
+  assert.equal(await send('status'), '2');
 });

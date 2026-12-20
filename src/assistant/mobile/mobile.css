@@ -230,3 +230,31 @@ dialog::backdrop { background: rgb(4 18 34 / .64); }
   .bar { gap: 4px; }
   #time { display: none; }
 }
+#deviceLine {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-block: 0 14px;
+  font-size: .85rem;
+  color: var(--muted);
+}
+#device { letter-spacing: .05em; }
+#access { color: var(--accent); font-weight: 650; }
+#grant { border-color: var(--accent); margin-bottom: 12px; }
+#grantHint { margin-top: 4px; }
+#remaining, #audioState { color: var(--accent); font-size: .9rem; }
+#allowed { display: grid; gap: 8px; margin-top: 12px; }
+#allowed button { display: block; color: var(--ink); text-align: left; }
+#allowed small { margin-top: 5px; font-weight: 400; }
+#allowed button[aria-pressed="true"] { background: var(--tint); border-color: var(--accent); }
+#allowed b { color: var(--accent); font-size: .9rem; }
+#pending, #job { border-top: 1px solid var(--rule); margin-top: 12px; padding-top: 12px; }
+#expires { color: var(--amber); font-size: .9rem; }
+#jobStatus { font-size: .86rem; font-weight: 650; color: var(--accent); }
+#jobStatus[data-status="failed"] { color: var(--risk); }
+#jobStatus[data-status="held"] { color: var(--amber); }
+#jobSummary { margin: 6px 0 0; }
+#voiceHelp { margin: 0 0 8px; }
+#voiceSession { margin-top: -8px; }
+#end { color: var(--risk); }

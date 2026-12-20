@@ -45,6 +45,10 @@
             새로고침
           </button>
         </div>
+        <div id="deviceLine" hidden>
+          <span>PC에서 확인할 기기 ID <b id="device"></b></span>
+          <span id="access"></span>
+        </div>
         <p id="notice" role="status" hidden></p>
         <div class="grid">
           <section class="panel" id="brief" aria-labelledby="headline">
@@ -70,26 +74,52 @@
             </details>
             <p id="advice"></p>
           </section>
-          <section class="next">
-            <div class="row">
-              <h3>다음 판단</h3>
-              <button type="button" id="gpt" class="flat" aria-haspopup="dialog">
-                ChatGPT로 상의
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 18L18 6M7 6h11v11"/></svg>
-              </button>
-            </div>
-            <div id="choices"></div>
-            <div id="draft" class="panel" hidden>
-              <strong class="label" id="draftState"></strong>
-              <h4 id="selection"></h4>
-              <p id="impact"></p>
-              <div class="actions">
-                <button type="button" id="cancel">선택 취소</button>
-                <button type="button" class="primary" id="confirm">PC 검토 요청</button>
+          <div class="decisions">
+            <section id="grant" class="panel" aria-labelledby="grantTitle" hidden>
+              <div class="row">
+                <h3 id="grantTitle">사전 위임</h3>
+                <b id="remaining"></b>
               </div>
-            </div>
-            <small>선택은 초안으로 공유되고 근거가 바뀌면 해제돼요. 실행과 권한 승인은 PC에서 직접 결정하세요.</small>
-          </section>
+              <small id="grantHint"></small>
+              <div id="allowed"></div>
+              <div id="pending" hidden>
+                <strong id="readback"></strong>
+                <p id="expires"></p>
+                <div class="actions">
+                  <button type="button" id="withdraw">선택 철회</button>
+                  <button type="button" class="primary" id="run">실행 확정</button>
+                </div>
+              </div>
+              <div id="job" role="status" hidden>
+                <div class="row">
+                  <strong id="jobTitle"></strong>
+                  <span id="jobStatus"></span>
+                </div>
+                <p id="jobSummary"></p>
+                <button type="button" id="repeat" class="flat">결과 듣기</button>
+              </div>
+            </section>
+            <section class="next">
+              <div class="row">
+                <h3>검토할 선택지</h3>
+                <button type="button" id="gpt" class="flat" aria-haspopup="dialog">
+                  ChatGPT로 상의
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 18L18 6M7 6h11v11"/></svg>
+                </button>
+              </div>
+              <div id="choices"></div>
+              <div id="draft" class="panel" hidden>
+                <strong class="label" id="draftState"></strong>
+                <h4 id="selection"></h4>
+                <p id="impact"></p>
+                <div class="actions">
+                  <button type="button" id="cancel">선택 취소</button>
+                  <button type="button" class="primary" id="confirm">PC 검토 요청</button>
+                </div>
+              </div>
+              <small>검토용 초안은 PC에 전달돼요. 근거가 바뀌면 해제되며 실제 동작을 실행하지 않아요.</small>
+            </section>
+          </div>
         </div>
         <div class="row watches">
           <label for="watch">변화 알림</label>
@@ -105,6 +135,11 @@
     </main>
     <footer id="dock" hidden>
       <div class="composer">
+        <div id="voiceSession" class="row" hidden>
+          <b id="audioState"></b>
+          <button type="button" id="end" class="flat">대화 종료</button>
+        </div>
+        <small id="voiceHelp" hidden></small>
         <p id="reply" role="status" hidden></p>
         <form id="ask" autocomplete="off">
           <button type="button" class="primary" id="mic" aria-label="음성으로 묻기" aria-pressed="false">
@@ -122,7 +157,8 @@
     <dialog id="consent" aria-labelledby="consentTitle">
       <h2 id="consentTitle">음성 사용 전 확인</h2>
       <p>브라우저나 기기의 음성 서비스가 소리와 낭독할 문장을 외부로 보낼 수 있어요. 민감한 정보는 말하지 마세요.</p>
-      <p id="micNote">마이크를 켜면 인식된 한 문장을 위브에 바로 보내고 기기에서 지원하는 경우 답을 읽어요. 후속 질문이 있으면 한 번 더 들어요. 화면을 떠나면 음성을 멈춰요.</p>
+      <p id="micNote">인식한 문장을 위브에 보내고 답을 읽어요. 질문이 이어지면 최대 2분 동안 8번까지 들어요. 대화와 결과 대기 중에는 화면을 켜 두도록 요청해요. 화면을 떠나면 음성이 멈춰요.</p>
+      <p id="grantNote">위임받은 동작을 고른 뒤 “실행 확정”이라고 말하면 PC에서 즉시 실행돼요. 주변 목소리도 인식할 수 있어요. 결과는 화면을 유지하면 최대 10분간 기다려 한 번 읽어요.</p>
       <div class="actions">
         <button type="button" id="decline">취소</button>
         <button type="button" id="allow" class="primary">이 탭에서 사용</button>
@@ -141,7 +177,7 @@
         <button type="button" id="copy">복사</button>
         <button type="button" id="share" class="primary">공유 앱 선택</button>
       </div>
-      <p>ChatGPT에서 음성으로 상의하세요. 결정하면 10분 안에 WEAVE- 코드 한 줄만 붙여 넣으세요. 안건이 바뀌면 새 브리핑이 필요해요.</p>
+      <p>ChatGPT에서 상의한 뒤 10분 안에 WEAVE- 코드 한 줄을 붙여 넣으세요. 코드는 검토용 초안만 만들어요. 안건이 바뀌면 새 브리핑이 필요해요.</p>
       <form id="returnChoice" autocomplete="off">
         <label for="answer">ChatGPT가 돌려준 선택</label>
         <textarea id="answer" maxlength="300" rows="2" required spellcheck="false" placeholder="WEAVE-…"></textarea>

@@ -268,9 +268,12 @@ async function start(t) {
 
 async function deliver(t) {
   const x = await start(t);
-  const reply = x.submit();
-  await t.waitFor(() => assert.ok(fs.existsSync(reply)));
-  assert.ok(fs.statSync(reply).size > 0);
+  const prompt = x.ws.pty.args.at(-1);
+  assert.ok(!prompt.includes(goal) && !prompt.includes(direction));
+  const first = JSON.parse(await hook(x.ws, 'UserPromptSubmit', { prompt }));
+  assert.ok(first.hookSpecificOutput.additionalContext.includes(direction));
+  // A mailbox reply alone does not prove that the hook wrote the instruction.
+  await t.waitFor(() => assert.ok(x.ws.director.grant?.monitor?.delivered), { timeout: 5000 });
   assert.equal(x.receipt, undefined);
   return x;
 }
@@ -289,11 +292,7 @@ test(
   'a launched PTY is not a completion, only a verified final Stop ends the turn',
   { timeout: 15000 },
   async (t) => {
-    const x = await start(t);
-    const prompt = x.ws.pty.args.at(-1);
-    assert.ok(!prompt.includes(goal) && !prompt.includes(direction));
-    const first = JSON.parse(await hook(x.ws, 'UserPromptSubmit', { prompt }));
-    assert.ok(first.hookSpecificOutput.additionalContext.includes(direction));
+    const x = await deliver(t);
     x.post('PostToolUse', { tool: 'Edit' });
     x.post('PostToolUse', { tool: 'Read' });
     assert.equal(x.receipt, undefined);
@@ -351,7 +350,7 @@ for (const [kind, fields, expected] of [
   ['Stop', { chain: true }, /종료를 확인하지 못/],
   ['Stop', { halt: true }, /완료 또는 판단 요청/],
 ]) {
-  test('no false success for ' + kind + ' ' + JSON.stringify(fields), { timeout: 5000 }, async (t) => {
+  test('no false success for ' + kind + ' ' + JSON.stringify(fields), { timeout: 15000 }, async (t) => {
     const x = await deliver(t);
     x.post(kind, fields);
     const receipt = await x.result;
@@ -363,7 +362,7 @@ for (const [kind, fields, expected] of [
   });
 }
 
-test('a failed tool is included in the validated turn receipt', { timeout: 5000 }, async (t) => {
+test('a failed tool is included in the validated turn receipt', { timeout: 15000 }, async (t) => {
   const x = await deliver(t);
   x.post('PostToolUseFailure', { tool: 'Bash' });
   x.post('Stop');

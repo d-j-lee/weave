@@ -145,8 +145,7 @@ jobs:
           # Abort on an existing tag or an API error. Never repoint a tag.
           tags=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$TAG" --jq 'length')
           test "$tags" = 0
-          gh release create "$TAG" --target "$GITHUB_SHA" --draft --prerelease \
+          gh release create "$TAG" --target "$GITHUB_SHA" --latest=false --prerelease \
             --title "Weave $version · Windows x64" \
             --notes "서명 없는 Windows x64 배포 후보입니다. Weave-Preview.html로 오프라인 체험을 먼저 열 수 있습니다. 설치 전 Weave-Acceptance.html에서 ZIP을 대조하고 현장 점검을 진행하세요. 실계정과 회사 단말 정책은 별도 확인이 필요합니다. [빌드 및 검증]($GITHUB_SERVER_URL/$GH_REPO/actions/runs/$GITHUB_RUN_ID)" \
             "${files[@]}" SHA256SUMS.txt
-          gh release edit "$TAG" --draft=false --prerelease --latest=false

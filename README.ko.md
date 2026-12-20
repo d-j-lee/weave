@@ -4,7 +4,7 @@
 
 [![Windows 검증](https://github.com/d-j-lee/weave/actions/workflows/windows.yml/badge.svg?branch=main)](https://github.com/d-j-lee/weave/actions/workflows/windows.yml?query=branch%3Amain)
 
-**Windows 네이티브 Claude Code · Codex 작업 환경 · 1.0.0-rc.2 · 2026-12-20**
+**Windows 네이티브 Claude Code · Codex 작업 환경 · 1.0.0-rc.2 · 2026-12-21**
 
 **작업실**에서 Claude Code 또는 Codex와 대화하면서 요청별 진행 상황을 읽고, **위임 검토**에서 여러 에이전트가 만든 변경안을 비교하고 적용 여부를 결정한다. 각 프로젝트는 별도의 터미널과 브라우저, 할 일과 검토 상태를 유지한다.
 
@@ -313,7 +313,7 @@ npm run verify:win
 Compress-Archive -Path .\dist\Weave -DestinationPath .\Weave-local-x64.zip
 ```
 
-미리보기는 dist/Weave-Preview.html이다. pack:win은 Windows용 Electron 런타임이 준비된 환경에서 실행한다. verify:win은 패키지의 모듈 경로를 대조하고 복사된 코드로 세 가지 자체 진단을 실행한다. GitHub Actions의 Windows 워크플로는 ZIP을 한글 경로에 풀고 새 프로필로 Weave.exe의 창 제목과 정상 종료를 검사한다. 해당 빌드와 미리보기, SHA-256 목록을 7일 보관하도록 구성했다. 공개 릴리스를 생성하지 않는다.
+미리보기는 dist/Weave-Preview.html이다. pack:win은 Windows용 Electron 런타임이 준비된 환경에서 실행한다. verify:win은 패키지의 모듈 경로를 대조하고 복사된 코드로 세 가지 자체 진단을 실행한다. GitHub Actions의 Windows 워크플로는 ZIP을 한글 경로에 풀고 새 프로필로 Weave.exe의 창 제목과 정상 종료를 검사한다. 해당 빌드와 미리보기, SHA-256 목록을 7일 보관하도록 구성했다. main에서 워크플로를 수동 실행하며 package.json과 같은 RC 태그를 입력하면, 두 검증 잡을 통과한 같은 실행의 파일 네 개로 GitHub 사전 릴리스를 만든다. 이미 있는 태그는 다시 가리키지 않는다.
 
 Python Playwright와 Chromium을 준비했다면 `python tools/handbook-test.py`로 안내 도표, 가상 한도와 협업 계산, 키보드 이동, 터미널 복귀 및 반응형 배치를 확인할 수 있다.
 

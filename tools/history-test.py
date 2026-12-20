@@ -27,6 +27,16 @@ with sync_playwright() as pw:
       revealEvent(45);
       sync({...owner,seq:345,read:110,events:Array.from({length:300},(_,i)=>event(i+46))});
       const expired = !row(45) && document.querySelectorAll('#timeline [data-seq]').length===12;
+      const range = seq => sync({...owner,seq,read:80,
+        events:Array.from({length:300},(_,i)=>event(seq-299+i))});
+      range(300);
+      revealEvent(90);
+      const anchor = row(90);
+      $('olderLog').focus();
+      $('olderLog').click();
+      anchor.focus();
+      range(350);
+      const refocused = anchor===document.activeElement && anchor===row(90);
       apply(298, 110);
       const collapsed = expired && !row(175);
       revealEvent(175);
@@ -85,17 +95,18 @@ with sync_playwright() as pw:
       sync({...state,routing:{...state.routing,epoch:'new-test-account'}});
       const isolated = !sameSeq.isConnected && row(323)!==sameSeq && !row(175);
       sync({...owner,seq:1,read:0,events:[event(1)]});
-      return {samples,keptLink,switched,isolated,retained,focused,drift,returnDrift,exact,marked,replaced,draft,
+      return {samples,refocused,keptLink,switched,isolated,retained,focused,drift,returnDrift,exact,marked,replaced,draft,
         reset:!row(175) && !!row(1) && !target.isConnected};
     }""")
     values = result.pop("samples")
     print(f"Expanded journal, {len(values)} arrivals after warmup, median {statistics.median(values):.2f} ms")
     assert result["keptLink"] and result["retained"] == 22 and result["focused"] and result["drift"] < 3, result
+    assert result["refocused"], result
     assert result["switched"], result
     assert result["isolated"] and result["exact"] and result["marked"] and result["replaced"] and result["reset"], result
     assert result["draft"] == "전송 전 한글 초안" and not errors and requests == [url], (errors, requests)
     print("Return drift", result["returnDrift"], "px")
-    dimensions = page.evaluate("""() => {
+    dimensions = page.evaluate("""async () => {
       const reports = [];
       const original = api.size;
       api.size = size => reports.push([presented, size.cols, size.rows]);
@@ -106,12 +117,13 @@ with sync_playwright() as pw:
       $('console').style.width='360px';
       resize();
       setPresented(true);
-      resize();
+      await new Promise(requestAnimationFrame);
+      const delivered = reports.length;
       resize();
       api.size=original;
-      return {reports, expected:[[true,term.cols,term.rows]]};
+      return {reports,delivered,expected:[[true,term.cols,term.rows]]};
     }""")
-    assert dimensions["reports"] == dimensions["expected"], dimensions
+    assert dimensions["delivered"] == 1 and dimensions["reports"] == dimensions["expected"], dimensions
     print("PASS terminal dimensions delivered once after returning to a resized project")
     assert result["returnDrift"] < 3, result
     print("PASS focus, position, read boundary, replacement, reset and draft in a rolling 300-row journal")

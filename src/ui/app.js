@@ -582,6 +582,7 @@ function summary() {
 // permission deadlines and terminal writes continue to arrive in order.
 let presented = true,
   logDirty = false,
+  resumeAfterFit = false,
   restoreOnReturn = null;
 function setPresented(next) {
   if (presented === next) return;
@@ -591,23 +592,28 @@ function setPresented(next) {
     restoreOnReturn = anchorPage();
     // A resize racing with detachment can be ignored by the host.
     sentSize = '';
+    resumeAfterFit = false;
     return;
   }
   const restore = restoreOnReturn;
   restoreOnReturn = null;
   if (!state) return;
   if (logDirty) log();
-  monitor.resumeView();
+  resumeAfterFit = true;
   restore?.();
   requestFit();
 }
 let logLimit = 12,
-  logStart = null;
+  logStart = null,
+  logTarget = null;
 // Keep the requested event in view even when focus moves to the project
 // menu. Once it leaves the journal, use the manually selected page size.
 function logWindow() {
-  if (logStart === null) return logLimit;
-  const i = state.events.findIndex((event) => event.seq === logStart);
+  if (logStart === null && logTarget === null) return logLimit;
+  const focused = rowDetails.get(document.activeElement)?.seq;
+  const i = state.events.findIndex(
+    (event) => event.seq === logStart || event.seq === logTarget || event.seq === focused
+  );
   return i < 0 ? logLimit : Math.max(logLimit, state.events.length - i);
 }
 const journalDate = new Intl.DateTimeFormat('ko-KR');
@@ -667,7 +673,7 @@ function log() {
 function revealEvent(seq) {
   const index = state.events.findIndex((e) => e.seq === seq);
   if (index === -1) return tell('보관 범위를 벗어났습니다. 최신 복귀 요약을 확인하세요.');
-  logStart = seq;
+  logTarget = seq;
   switchTab('log');
   const row = $('timeline').querySelector('[data-seq="' + seq + '"]');
   if (!row) return;
@@ -1165,7 +1171,7 @@ function updateHistory(s, last) {
     last.routing?.epoch !== s.routing?.epoch
   ) {
     logLimit = 12;
-    logStart = null;
+    logStart = logTarget = null;
     restoreOnReturn = null;
     $('timeline').replaceChildren();
   }
@@ -1349,6 +1355,12 @@ function resize() {
       : '';
     if (key && key !== sentSize) api.size({ cols: term.cols, rows: term.rows });
     sentSize = key;
+  }
+  // Capture the returned terminal at its attached dimensions. Fitting can
+  // reflow the whole buffer and schedule a second, otherwise redundant read.
+  if (resumeAfterFit) {
+    resumeAfterFit = false;
+    monitor.resumeView();
   }
   if (tab === 'web' && !workspace.hidden && !main.hidden && !$('dialog').open) api.bounds(bounds());
 }

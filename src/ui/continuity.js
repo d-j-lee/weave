@@ -31,6 +31,7 @@ const continuityUI = (() => {
   const peerHold = (view) => view.rows.some((r) => r.held);
   const holdHint =
     '협업 보호분이 남아 있으면 자동 복귀를 예약하지 않습니다. 협업 후 한도를 확인하세요.';
+  const cooldownHold = (f) => (f.status === 'cooldown' && peerHold(f.view) ? holdHint : '');
   const count = (h) =>
     h.total
       ? [h.normal && '일반 ' + h.normal + '회', h.short && '짧은 검증 1회'].filter(Boolean).join(' + ')
@@ -55,7 +56,7 @@ const continuityUI = (() => {
   }
   function mini(f) {
     if (f.confirming) return f.note;
-    if (f.status === 'cooldown' && peerHold(f.view)) return '협업 보호분 확인 중';
+    if (cooldownHold(f)) return '협업 보호분 확인 중';
     if (paused(f)) return f.status === 'waking' ? '새 사용률 확인 중' : '복귀 예정 · ' + when(f.wakeAt);
     if (!f.armed && ['hold', 'saved', 'error'].includes(f.status)) return f.note;
     const opts = options(f, f.config);
@@ -137,7 +138,7 @@ const continuityUI = (() => {
     );
     const facts = row('horizonDetails');
     let why = stopText[h.stop];
-    if (f.status === 'cooldown' && peerHold(view)) why = holdHint;
+    if (cooldownHold(f)) why = holdHint;
     else if (stage)
       why =
         f.status === 'waking'
@@ -352,5 +353,5 @@ const continuityUI = (() => {
     );
     if (focused) buttons[selected].focus({ preventScroll: true });
   }
-  return { mini, forecast, history, exampleHistory, wakeHint };
+  return { mini, forecast, history, exampleHistory, wakeHint, cooldownHold };
 })();

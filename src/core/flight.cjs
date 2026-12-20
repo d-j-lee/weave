@@ -727,6 +727,8 @@ class Flight {
     if (g.initial && !['SessionStart', 'UserPromptSubmit'].includes(e.kind))
       return this.cancel('시작 확인 전에 다른 작업이 감지됐습니다.', 'activity');
     if (e.kind === 'UserPromptSubmit') {
+      if (e.directorNonce && !g.initial)
+        return this.cancel('이전 위임의 시작 요청입니다. 새 요청을 직접 확인하세요.', 'signal');
       if (this.status === 'waking') {
         if (!this.valid(e) || g.probe) return this.cancel('자동 복귀 대상이 달라졌습니다.', 'session');
         g.probe = true;

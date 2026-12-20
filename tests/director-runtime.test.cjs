@@ -1323,3 +1323,31 @@ for (const faults of [1, 4]) {
     );
   });
 }
+
+for (const next of ['none', 'session', 'project']) {
+  test('relay · late bootstrap cannot start a different grant · ' + next, async (t) => {
+    const { w, cmd, sample, post, charges, plan } = await outcomeFixture(t);
+    sample();
+    await cmd('arm', { limit: 4 });
+    post('SessionStart');
+    const prompt = w.pty.args.at(-1);
+    w.director.cancel('직접 중단');
+    if (next === 'session') w.flight.arm({ ...w.flight.config, direction: '새 작업 방향' }, () => true);
+    if (next === 'project') {
+      sample();
+      await cmd('arm', { limit: 4 });
+      assert.ok(w.director.grant.attached);
+    }
+    const before = charges();
+    const response = await hook(w, 'UserPromptSubmit', { prompt });
+    w.drain();
+    assert.equal(response.length, 0);
+    assert.ok(!w.flight.armed && !w.experience.turn);
+    post('PostToolUse', { tool: 'Read' });
+    assert.equal((await hook(w, 'Stop')).length, 0);
+    w.drain();
+    assert.equal(charges(), before);
+    assert.deepEqual(w.journal.data.learning.rows.flow, []);
+    assert.deepEqual(plan().samples, []);
+  });
+}

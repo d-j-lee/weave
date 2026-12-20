@@ -120,13 +120,20 @@ async function record(dir, stream, mode) {
       (e.kind === 'PostToolUse' && fs.existsSync(path.join(dir, 'reserve.low'))));
   if (mode && typeof raw.session_id === 'string' && /^[0-9a-f-]{36}$/i.test(raw.session_id))
     e.session = raw.session_id;
+  // A cancelled bootstrap can arrive after relay.active was withdrawn or
+  // replaced. It is never a direct request from the user.
+  if (
+    mode === 'observe' &&
+    !e.nested &&
+    e.kind === 'UserPromptSubmit' &&
+    typeof raw.prompt === 'string'
+  ) {
+    const id = raw.prompt.slice(-36);
+    if (/^[0-9a-f-]{36}$/.test(id) && raw.prompt === directorPrompt(id)) e.directorNonce = id;
+  }
   if (chat) {
     e.ticket = randomUUID();
     e.at = now;
-    if (e.kind === 'UserPromptSubmit' && typeof raw.prompt === 'string') {
-      const id = raw.prompt.slice(-36);
-      if (/^[0-9a-f-]{36}$/.test(id) && raw.prompt === directorPrompt(id)) e.directorNonce = id;
-    }
     if (e.kind === 'Stop') {
       // Missing is a first Stop. Never coerce a malformed chain marker to one.
       const active = raw.stop_hook_active;

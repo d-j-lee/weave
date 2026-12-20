@@ -727,9 +727,11 @@ test('temporary collaboration holds cannot park a live terminal, including durin
       x.fire('PostToolUse', { tool: 'Read' });
       x.fire('Stop', { chain: true });
       assert.equal(x.fl.status, 'cooldown');
+      assert.equal(x.desk.entry('one', 0).pulse.wakeAt, x.fl.wakeAt);
     }
     const hold = holdDelegation({ claude, codex }, { claude: 1, codex: 3 }, 15, at);
     assert.equal(x.fl.view().rows[0].held, 4);
+    assert.equal(x.desk.entry('one', 0).pulse.wakeAt, undefined);
     if (!after) x.fire('Stop');
     x.advance(8100);
     assert(!x.fl.armed);

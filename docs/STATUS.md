@@ -21,6 +21,12 @@
 
 [PR 검사](../.github/workflows/windows.yml)는 Windows에서 실행·설치·복원과 ZIP 인수 페이지를, Linux에서 [오프라인 브라우저 시나리오](../tools/browser-check.py)를 실행한다. 두 작업이 모두 성공해야 **Weave PR quality**가 통과한다. 실행 결과는 해당 커밋의 Checks에서 확인한다. [검토 절차](../CONTRIBUTING.md#review-and-merge)와 저장소의 병합 제한 설정, 현장 인수는 별개다.
 
+### Windows 파일 경합 검사
+
+[훅 전달 검사](../tests/director-runtime.test.cjs)는 자식 프로세스에서 일시적 파일 접근 오류를 주입한다. 한 번이면 재시도 뒤 파일 수거와 출력을 확인하고, 네 번이면 네 번 모두 주입됐고 수거와 출력이 없었는지 확인한다. 실패 시 경과 시간, 주입·수거 횟수, 운영체제 오류 분류와 호스트 상태로 원인을 좁힌다. 표준 출력의 내용은 로그에 넣지 않는다.
+
+[Windows에서 한 번의 오류 후 기대한 출력이 없던 실행](https://github.com/d-j-lee/weave/actions/runs/50675723518/job/156369701126)은 단계별 시각 기록이 없어 원인을 확정할 수 없다. 합성 오류 시험은 실제 단말의 디스크 경합 빈도를 측정하지 않는다.
+
 ### 다섯 프로젝트의 부하와 실패 진단
 
 [Windows 부하 검사](https://github.com/d-j-lee/weave/actions/runs/50661566488/job/156325317620)에서 150초 제한에 걸린 뒤 전환 중 `Object has been destroyed`가 기록됐다. 당시 화면이 먼저 사라졌는지는 알 수 없다. `npm run test:load`의 [진단 기록](../tools/load-evidence.cjs)에서 다음 순서로 확인한다.

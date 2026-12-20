@@ -1,5 +1,16 @@
 # 1.0.0-rc.1 · 2026-12-20 검증과 인계
 
+## 개인 프로젝트 음성·화면 비서
+
+[설치·위임·실기 점검](ASSISTANT.ko.md) · [연결과 대화](../tests/assistant-voice.test.cjs) · [검증기](../tests/assistant-validation.test.cjs) · [지휘기](../tests/assistant-director.test.cjs) · [Android 화면](../tools/assistant-mobile-test.py) · [Assist](../integrations/home-assistant/tests/test_assist.py) · [MCP](../integrations/codex/weave.test.cjs)
+
+- Linux x64, Node 24.22.3에서 실제 루프백 HTTP와 위브 검증기를 연결했다. 실습 파일 사본에서 ‘위임 목록 → 1번 → 실행 확정 → 결과 알려줘’로 5건 중 3건 통과·2건 실패를 확인했다. 별도 변경안 대조에서는 원본 3/5와 변경안 5/5를 구분했다. 프로젝트·계정 전환, 같은 이름의 기기, 동시 확정, 기한 초과, 철회와 중간 파일 변경을 검사한다.
+- Linux 헤드리스 Electron에서 PC 사전 위임과 철회, 실제 Node 재실행 전후의 추가 검증 0회·1회를 확인했다. 폰과 네이티브 확인 응답은 대역이다. Claude는 실제 지휘기·전달 경로와 모의 계정·터미널·CLI로 요청과 종료, 권한 요청 시 보류를 구분했다. 편집·실패 건수는 주 세션의 관측치다.
+- Chromium의 모의 음성 API와 실제 위브 서버로 선택·정정·복창부터 결과 낭독까지 시험했다. 최초 동의와 마이크 시작 뒤 7회 발화에서 추가 화면 조작 없이 모의 작업 1회·결과 자동 낭독 1회를 확인했다. Windows용 로컬 MCP는 실제 stdio·HTTP에 모의 코드 입력과 실행기를 연결했다.
+- Python 3.14, Home Assistant Core 2026.12.3에서 실제 대화 엔티티와 위브 서버로 짧은 작업의 결과 응답, 긴 작업의 지정 폰 낭독 요청, 대화·사용자·기기 변경과 응답 유실을 검사한다. 개인 HTTPS 주소는 테스트용 루프백으로 연결하고 모바일 기기 등록·알림·실행기는 대체했다.
+- 같은 Home Assistant 환경에서 대화 문장부터 실제 위브 호스트·검증기·Node 자식 프로세스까지 연결한 실습은 즉시 성공(5/5), 즉시 실패(3/5), 3초 지연 실패(3/5)를 각각 확인했다. 한 사례마다 사전 위임 뒤 PC 추가 확인 0회, 실제 검사 1회였다. 결과 재조회 2회 뒤에도 검사 기록은 늘지 않았다. 지연 사례에서는 지정한 폰의 모의 수신처에 TTS 요청이 1회 도착했다. 음성 입출력, 기기 등록과 계정 판정은 대역이다.
+- Android 실기기의 잠금 호출·한국어 인식·결과 재생, 사설 HTTPS, 실구독 Claude·ChatGPT와 모바일 Voice의 도구 지원은 별도 확인 대상이다.
+
 ## 변경 검토
 
 [PR 검사](../.github/workflows/windows.yml)는 Windows에서 실행·설치·복원과 ZIP 인수 페이지를, Linux에서 [오프라인 브라우저 시나리오](../tools/browser-check.py)를 실행한다. 두 작업이 모두 성공해야 **Weave PR quality**가 통과한다. 실행 결과는 해당 커밋의 Checks에서 확인한다. [검토 절차](../CONTRIBUTING.md#review-and-merge)와 저장소의 병합 제한 설정, 현장 인수는 별개다.

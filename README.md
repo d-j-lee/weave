@@ -19,6 +19,10 @@ Extract the unsigned Windows x64 ZIP to a clean folder. Launch **Weave.exe** the
 
 Open **함께 열기** when at least two recent projects are available. Pick up to five in order and confirm their paths. No agent starts automatically. If a view crashes, Weave attempts to restore its host and revokes its automatic reservations. Terminal output lost with the view is not replayed. The private handoff can prepare a status-only restart prompt for your review.
 
+## Review a decision from your phone
+
+Open **비서** in a personal project for an evidence-based briefing. Pairing allows review only. Under **음성 사전 위임**, preauthorize one device to rerun an unchanged test, request one Claude assessment or start one Claude turn. The Korean [Android and ChatGPT guide](docs/ASSISTANT.ko.md) covers wake words, spoken confirmation, result delivery, and local MCP. Voice cannot approve new permissions. Anyone near a listening phone could speak the confirmation.
+
 ## Find the decision that needs you
 
 1. Read the line under the goal. Open it for completed, current and remaining work. Select **작업 흐름** to search by turn and jump to the original output. A failure cue helps you find evidence. Only a recorded check can establish the result.

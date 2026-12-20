@@ -276,5 +276,5 @@ const evidenceUI = (() => {
     return b;
   }
   on('missionEvidence', () => open());
-  return { entry, sync };
+  return { entry, sync, open };
 })();

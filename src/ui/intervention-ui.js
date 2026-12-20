@@ -2,7 +2,7 @@
 // The host selects observations and decides when a recommendation may apply.
 // Keep the observation id in the callback, never in markup or a filtered index.
 const interventionUI = (() => {
-  const { ratings } = WeaveIntervention;
+  const { ratings, outcomes } = WeaveIntervention;
   const styles = { advance: '일반 진행', inspect: '확인 요청', single: '한 단계만' };
   const modes = { auto: '자동 적용', observe: '관찰만', off: '학습 중지' };
   const policies = {
@@ -21,9 +21,21 @@ const interventionUI = (() => {
     const label = handback ? '직접 결정' : policies[p.policy];
     box.dataset.policy = p.policy;
     putText(box.querySelector('span'), handback ? '개입 3단계에서는 직접 확인' : p.summary);
-    const summary = p.count ? '위임 ' + p.count + '건 중 도구 실패 ' + p.adverse + '건 · ' : '';
-    putText(box.querySelector('small'), summary + p.reason);
+    const counts = [
+      p.count && '위임 ' + p.count + '건',
+      p.rework && '다시 손봄 ' + p.rework,
+      p.accepted && '그대로 사용 ' + p.accepted,
+      p.count > p.rework + p.accepted && '미기록 ' + (p.count - p.rework - p.accepted),
+      p.adverse && '도구 실패 ' + p.adverse,
+    ].filter(Boolean);
+    putText(box.querySelector('small'), [counts.join(' · '), p.reason].filter(Boolean).join('\n'));
     return label;
+  }
+
+  // Letters join rows only within the visible list. Never display the host's grant identifier.
+  function grantLabel(samples, s) {
+    const groups = [...new Set(samples.map((x) => x.grant))];
+    return '위임 ' + String.fromCharCode(65 + groups.indexOf(s.grant));
   }
 
   function observation(s, index, d, when, act) {
@@ -31,7 +43,7 @@ const interventionUI = (() => {
     item.dataset.index = index;
     const included = d.adaptation[s.slot].ids.includes(s.id);
     const slot = s.slot === 'first' ? '첫 요청' : '후속 요청';
-    const title = index + 1 + '. ' + slot + ' · ' + when.format(s.at);
+    const title = grantLabel(d.adaptation.samples, s) + ' · ' + slot + ' · ' + when.format(s.at);
     const head = node('div', 'directorRow');
     head.append(node('b', '', title), node('small', '', included ? '판단 근거' : '참고용'));
     if (d.history[s.position]?.effect?.id === s.id) {
@@ -48,7 +60,24 @@ const interventionUI = (() => {
       if (rating !== 'none') rate.setAttribute('aria-pressed', String(s.rating === rating));
       actions.append(rate);
     }
-    item.append(head, node('span', '', outcome(s)), actions);
+    const feedback = node('details', 'adaptPreference');
+    feedback.append(
+      node('summary', '', s.rating === 'none' ? '개입 평가' : ratings[s.rating]),
+      actions
+    );
+    const use = node('div', 'adaptUse');
+    use.setAttribute('role', 'group');
+    use.setAttribute('aria-label', title + ' 작업 결과');
+    for (const [value, label] of Object.entries(outcomes)) {
+      const choice = button(label, () => act('outcome', s.id, value));
+      choice.dataset.outcome = value;
+      if (value !== 'none') choice.setAttribute('aria-pressed', String(s.outcome === value));
+      else choice.hidden = s.outcome === 'none';
+      use.append(choice);
+    }
+    const debit = s.used ? ' · 위임 누적 차감 ' + s.used + '회' : '';
+    item.append(head, node('span', '', outcome(s) + debit), use, feedback);
+    if (s.readOnly) item.append(node('small', '', '보관 한도에 도달해 읽기만 할 수 있습니다.'));
     return item;
   }
 
@@ -58,7 +87,7 @@ const interventionUI = (() => {
     if (!a.enabled) return '결과를 관찰하되 추천은 적용하지 않습니다.';
     if (!applying) return '현재 설정에서는 자동 요청에 반영하지 않습니다.';
     if (!a.samples.length) return '위임과 권한, 호출 상한은 바뀌지 않습니다.';
-    return '도구가 성공해도 완료 여부와 개입 효과는 따로 확인하세요. 평가는 선택 즉시 저장됩니다.';
+    return '두 위임에서 수정이 필요했다면 다음 요청을 줄입니다. 결과와 개입 평가는 선택 즉시 따로 저장됩니다.';
   }
 
   function scope(a, adjusted) {
@@ -68,15 +97,70 @@ const interventionUI = (() => {
         ? '현재 목록에 남은 관측은 없습니다. 이번 위임에는 승인 당시의 제한이 유지됩니다.'
         : '같은 목표와 방향으로 자동 요청한 턴이 끝나면 도구 사용과 실패를 대조합니다.';
     return (
-      '저장한 목표와 방향 · 최근 30일 중 ' +
+      '같은 목표와 방향 · 최근 30일의 ' +
       a.samples.length +
-      '턴을 최신순으로 표시합니다. 첫 요청과 후속 요청은 각각 최근 위임 4건까지, 위임당 한 건으로 집계합니다.'
+      '턴 · 최신순. 첫 요청과 후속은 각각 최근 위임 4건까지 한 표씩 셉니다.'
     );
+  }
+
+  const quota = { normal: '일반', short: '짧게', wait: '대기', limited: '제한', unknown: '미확인' };
+  const kinds = { ...styles, wait: '지시 없이 대기', advice: '자문 뒤 종료' };
+  function compare(rows, when, samples) {
+    const groups = new Map();
+    for (const r of rows) {
+      const title = [
+        r.slot === 'first' ? '첫 요청' : '후속 요청',
+        '개입 ' + r.level + '단계',
+        '한도 ' + quota[r.quota],
+      ].join(' · ');
+      // Two unknown budgets do not constitute a match.
+      const key = r.quota === 'unknown' ? r.position : title;
+      if (!groups.has(key)) {
+        const block = node('section');
+        block.append(node('b', '', title));
+        groups.set(key, block);
+      }
+      const block = groups.get(key);
+      const checks = [];
+      for (const status of ['verified', 'blocked']) {
+        const count = r.changes.filter((x) => x === status).length;
+        if (count) checks.push('기준 ' + WeaveCriteria.labels[status] + ' ' + count + '건');
+      }
+      if (r.check) checks.push('새 검증 ' + WeaveChecks.labels[r.check]);
+      const line = node('div', 'adaptWindow');
+      const sample = samples.find((x) => x.id === r.sampleId);
+      const group = sample ? grantLabel(samples, sample) : '';
+      const result = r.outcome === 'none' ? '결과 미기록' : outcomes[r.outcome];
+      line.append(
+        node('span', '', [group, kinds[r.kind], result].filter(Boolean).join(' · ')),
+        node(
+          'span',
+          '',
+          r.linked ? checks.join(' · ') || '새 검증·기준 판정 미확인' : '관찰 중단 · 대조 제외'
+        ),
+        node('small', '', when.format(r.at) + ' · 누적 차감 ' + r.used + '회')
+      );
+      block.append(line);
+    }
+    $('adaptWindows').replaceChildren(...groups.values());
   }
 
   function init(when, select) {
     const box = $('directorAdaptation');
     const list = $('adaptSamples');
+    const comparison = $('adaptCompare');
+    let current, previous;
+    function refreshWindows() {
+      if (!current || !box.open || box.hidden) return;
+      const rows = WeaveDecisionPath.outcomes(state, current);
+      const stamp = JSON.stringify(rows);
+      if (stamp === previous) return;
+      previous = stamp;
+      show(comparison, !!rows.length);
+      put('adaptCount', rows.length + '건');
+      compare(rows, when, current.adaptation.samples);
+    }
+    box.ontoggle = refreshWindows;
     let ids = [],
       stamp;
     function refresh(d, applying) {
@@ -88,9 +172,15 @@ const interventionUI = (() => {
       const oldRow = selected.closest('#adaptSamples > li');
       const focusedId = oldRow && ids[oldRow.dataset.index];
       const { revision } = d;
-      const act = (op, id, rating) => {
+      const act = (op, id, value) => {
         if (box.isConnected && !box.hidden && box.open && stamp === version)
-          select({ op, revision, id, rating, paused: !a.paused });
+          select({
+            op,
+            revision,
+            id,
+            ...(op === 'outcome' ? { outcome: value } : { rating: value }),
+            paused: !a.paused,
+          });
       };
       const off = a.mode === 'off';
       // An active grant can retain a stricter limit after its last supporting
@@ -115,7 +205,16 @@ const interventionUI = (() => {
       show(pause, a.mode === 'auto');
       $('adaptPause').replaceWith(pause);
       on('adaptSettings', () => act('settings'));
-      list.replaceChildren(...a.samples.map((s, i) => observation(s, i, d, when, act)));
+      const expanded = new Set(
+        [...list.querySelectorAll('details[open]')].map((el) => ids[el.closest('li').dataset.index])
+      );
+      list.replaceChildren(
+        ...a.samples.map((s, i) => {
+          const row = observation(s, i, d, when, act);
+          if (expanded.has(s.id)) row.querySelector('details').open = true;
+          return row;
+        })
+      );
       show(list, a.samples.length > 0);
       ids = a.samples.map((s) => s.id);
       // A fresh revision invalidates old handlers. Restore keyboard focus only
@@ -123,8 +222,15 @@ const interventionUI = (() => {
       if (selected.id === 'adaptPause' && !pause.hidden) pause.focus({ preventScroll: true });
       if (oldRow) {
         const row = list.children[a.samples.findIndex((s) => s.id === focusedId)];
+        const key = selected.dataset;
         const target = row?.querySelector(
-          selected.dataset.rating ? '[data-rating="' + selected.dataset.rating + '"]' : '[data-source]'
+          key.rating
+            ? '[data-rating="' + key.rating + '"]'
+            : key.outcome
+              ? '[data-outcome="' + (key.outcome === 'none' ? 'accepted' : key.outcome) + '"]'
+              : selected.matches('summary')
+                ? 'summary'
+                : '[data-source]'
         );
         (target || box.querySelector('summary')).focus({ preventScroll: true });
       }
@@ -135,12 +241,15 @@ const interventionUI = (() => {
       show(box, !!a && state.provider === 'claude' && (d.enabled || d.armed || a.samples.length > 0));
       if (box.hidden) return;
       const applying = a.enabled && d.enabled && d.level >= 3 && !watch;
+      current = d;
+      refreshWindows();
       refresh(d, applying);
       put('adaptNotice', reason || notice(d, applying));
       for (const el of box.querySelectorAll('button:not([data-source])')) {
         const row = el.closest('li');
         const clear = row && el.dataset.rating === 'none';
-        const unrated = clear && a.samples[row.dataset.index].rating === 'none';
+        const sample = row && a.samples[row.dataset.index];
+        const unrated = sample?.readOnly || (clear && sample.rating === 'none');
         // Native disabling moves focus away even for a local round trip.
         if ((pending || unrated) && el === document.activeElement)
           el.setAttribute('aria-disabled', 'true');

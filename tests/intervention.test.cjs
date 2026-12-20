@@ -26,6 +26,7 @@ function turn(id, changes = {}) {
   return { actor: 'pilot', goal, at: effect.at, effect };
 }
 const rate = (id, value) => ({ actor: 'user', goal, at: now, rating: { id, value } });
+const report = (id, value) => ({ actor: 'user', goal, at: now, followup: { id, value } });
 const decision = {
   action: 'continue',
   auto: true,
@@ -44,16 +45,18 @@ test('only attributable tool observations enter the projection, with no raw or p
   assert.deepEqual(p.samples, [
     {
       id: 1,
+      grant: 1,
       at: now,
       slot: 'follow',
       style: 'advance',
       tools: 2,
       errors: 0,
       rating: 'intensity',
+      outcome: 'none',
       position: 3,
     },
   ]);
-  assert.doesNotMatch(JSON.stringify(p), /private|prompt|grant|account|session/);
+  assert.doesNotMatch(JSON.stringify(p), /private|prompt|account|session|authority/);
   assert.equal(p.follow.policy, 'single');
   assert.equal(p.first.policy, 'baseline');
   assert.equal(profile([{ ...vote, actor: 'pilot' }, observed]).follow.policy, 'baseline');
@@ -76,10 +79,17 @@ test('receipt identity, counters, provenance and assessment vocabulary fail clos
     { errors: -1 },
     { errors: 3 },
     { errors: '0' },
+    { used: 0 },
+    { used: 11 },
+    { used: 1.2 },
+    { used: '2' },
+    { used: null },
   ])
     assert.equal(I.effect(turn(1, patch).effect), null, JSON.stringify(patch));
   for (const value of ['__proto__', 'constructor', 'toString', '', null, ['helpful']])
     assert.equal(I.validRating(value), false);
+  for (const value of ['__proto__', 'constructor', 'helpful', '', null, ['rework']])
+    assert.equal(I.validOutcome(value), false);
   for (const row of [
     { ...turn(1), at: now - 1 },
     { ...turn(1), trace: { goalEpoch: 2 } },
@@ -91,8 +101,54 @@ test('receipt identity, counters, provenance and assessment vocabulary fail clos
     { ...turn(1), cut: true },
     { ...turn(1), adjustment: 'advance' },
     rate(0, 'direction'),
+    report(0, 'rework'),
+    report(1, 'timing'),
+    { ...report(1, 'accepted'), actor: 'pilot' },
+    { ...report(1, 'accepted'), cut: true },
+    { ...report(1, 'rework'), rating: { id: 1, value: 'timing' } },
   ])
     assert.equal(I.extension(row), null, JSON.stringify(row));
+});
+
+test('comparison points bind to the new debit while preceding tool evidence keeps its own count', () => {
+  const row = turn(1, { used: 2 });
+  const trace = { goalEpoch: 3, grant: { used: 3, limit: 5 } };
+  const point = { kind: 'send', span: 42, grant: 1, slot: 'follow', era: 7, used: 3 };
+  const both = { ...row, trace, point: { ...point, output: 'private' } };
+  assert.deepEqual(I.extension(both), { effect: row.effect, point });
+  const p = profile([both]);
+  assert.equal(p.samples[0].used, 2);
+  assert.doesNotMatch(JSON.stringify(p), /private|point/);
+  const only = { ...both, effect: undefined };
+  assert.deepEqual(profile([only]).samples, []);
+  const reset = { ...only, point: { ...point, era: 6 } };
+  assert.deepEqual(profile([reset, turn(2)]).samples, []);
+  for (const invalid of [
+    { ...only, actor: 'user' },
+    { ...only, trace: undefined },
+    { ...only, trace: { grant: { used: 3, limit: 2 } } },
+    { ...only, trace: { grant: { used: 3, limit: 11 } } },
+    { ...only, trace: { grant: { used: 2, limit: 5 } } },
+    { ...both, effect: { ...row.effect, used: 3 } },
+    { ...both, effect: { ...row.effect, grant: 4 } },
+    { ...both, effect: { ...row.effect, era: 4 } },
+    { ...both, point: { ...point, slot: 'first' } },
+    { ...both, point: { ...point, kind: 'advice' } },
+    ...[
+      { kind: 'wait' },
+      { kind: 'start' },
+      { grant: -1 },
+      { slot: 'manual' },
+      { era: 2.3 },
+      { used: '3' },
+    ].map((patch) => ({ ...only, point: { ...point, ...patch } })),
+  ])
+    assert.equal(I.extension(invalid), null, JSON.stringify(invalid));
+  const uncharged = { ...only, trace: { grant: { used: 0, limit: 2 } } };
+  for (const kind of ['send', 'advice', 'wait']) {
+    const x = { ...point, kind, used: 0 };
+    assert.deepEqual(I.extension({ ...uncharged, point: x }), kind === 'wait' ? { point: x } : null);
+  }
 });
 
 test('the 30-day cutoff and the 12-sample and 80-decision windows use receipt time and log order', () => {
@@ -233,6 +289,80 @@ test('a new rating replaces only its own turn, including when withdrawn', () => 
   const accepted = [rate(2, 'helpful'), ...revised];
   assert.equal(profile(accepted).follow.policy, 'single');
   assert.equal(profile([rate(3, 'none'), ...accepted]).follow.policy, 'baseline');
+});
+
+test('reported use and preference can be changed independently for an available turn', () => {
+  const one = [report(1, 'rework'), rate(1, 'timing'), turn(1, { used: 10 })];
+  const revised = [report(1, 'accepted'), ...one];
+  assert.equal(profile(revised).samples[0].outcome, 'accepted');
+  assert.equal(profile(revised).follow.policy, 'hold');
+  const cleared = profile([report(1, 'none'), ...revised]);
+  assert.equal(cleared.samples[0].outcome, 'none');
+  assert.equal(cleared.samples[0].rating, 'timing');
+  assert.equal(cleared.follow.rework, 0);
+  assert.equal(cleared.follow.accepted, 0);
+  const rated = profile([rate(1, 'helpful'), ...one]);
+  assert.equal(rated.samples[0].outcome, 'rework');
+  assert.equal(rated.samples[0].used, 10);
+  assert.equal(rated.follow.policy, 'baseline');
+  assert.equal(profile([turn(1), report(1, 'accepted')]).samples[0].outcome, 'none');
+  assert.equal(profile([...one, turn(1)]).samples.length, 0);
+  assert.equal(profile([report(1, 'accepted'), turn(1, { era: 6 })]).samples.length, 0);
+  assert.equal(profile([{ ...report(1, 'accepted'), at: now + 1 }, ...one]).follow.rework, 1);
+  assert.equal(profile([report(1, 'rework'), turn(1, { at: now - 30 * 86400000 })]).samples.length, 0);
+});
+
+test('rework is one vote per grant and slot, using the strongest reported restriction', () => {
+  const one = [
+    report(5, 'accepted'),
+    report(4, 'rework'),
+    report(3, 'rework'),
+    report(2, 'rework'),
+    turn(5, { grant: 1, errors: 2 }),
+    turn(4, { grant: 1 }),
+    turn(3, { grant: 1, style: 'inspect' }),
+    turn(2, { grant: 1, slot: 'first', style: 'inspect' }),
+  ];
+  const p = profile(one);
+  assert.equal(p.follow.rework, 1);
+  assert.equal(p.follow.accepted, 0);
+  assert.equal(p.follow.adverse, 1);
+  assert.equal(p.follow.policy, 'baseline');
+  assert.equal(p.first.rework, 1);
+  const again = [report(6, 'rework'), turn(6), ...one];
+  assert.equal(profile(again).follow.policy, 'inspect');
+  assert.deepEqual(profile(again).follow.ids, [6, 3]);
+  const stop = [report(7, 'rework'), turn(7, { style: 'inspect' }), ...again];
+  assert.equal(profile(stop).follow.policy, 'hold');
+  assert.deepEqual(profile(stop).follow.ids, [7, 3]);
+  assert.equal(profile(stop).first.policy, 'baseline');
+  assert.equal(profile([turn(9), turn(8), ...stop]).follow.policy, 'inspect');
+  assert.equal(profile([turn(10), turn(9), turn(8), ...stop]).follow.policy, 'baseline');
+});
+
+test('only two recent explicit acceptances clear rework, preserving adverse tools and feedback', () => {
+  const two = [report(2, 'rework'), report(1, 'rework'), turn(2), turn(1)];
+  assert.equal(profile(two).follow.policy, 'single');
+  const clean = [turn(4), turn(3), ...two];
+  assert.equal(profile(clean).follow.policy, 'single');
+  assert.equal(profile([rate(4, 'helpful'), report(3, 'accepted'), ...clean]).follow.policy, 'single');
+  const uses = [report(4, 'accepted'), report(3, 'accepted')];
+  const applied = profile([...uses, ...clean]);
+  assert.equal(applied.follow.policy, 'baseline');
+  assert.deepEqual(applied.follow.ids, [4, 3]);
+  assert.equal(applied.follow.accepted, 2);
+  assert.equal(applied.follow.rework, 2);
+  assert.equal(profile([rate(1, 'timing'), ...uses, ...clean]).follow.policy, 'hold');
+  assert.equal(profile([rate(2, 'direction'), ...uses, ...clean]).follow.policy, 'inspect');
+  const errors = [turn(4, { errors: 2 }), turn(3, { errors: 2 }), ...two];
+  assert.equal(profile([...uses, ...errors]).follow.policy, 'inspect');
+  const narrow = profile([report(3, 'rework'), turn(3, { style: 'single' }), ...two]);
+  assert.equal(narrow.follow.policy, 'inspect');
+  assert.equal(I.apply(decision, narrow, 'follow', 3).action, 'ask');
+  assert.equal(I.apply(decision, narrow, 'follow', 4).action, 'investigate');
+  const retained = I.constrain(applied, narrow);
+  assert.equal(retained.follow.policy, 'inspect');
+  assert.deepEqual(retained.follow.ids, []);
 });
 
 test('pause and observe keep the assessment visible but cannot apply it', () => {

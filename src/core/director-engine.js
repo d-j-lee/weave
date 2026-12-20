@@ -96,6 +96,7 @@
         this.revision = randomInt(1, 2 ** 40);
         // Revisions can only be compared within this live, account-bound director.
         this.stream = this.revision;
+        this.endComparison();
         try {
           const saved = this.store.load();
           if (!saved && this.store.legacy)
@@ -242,6 +243,29 @@
         g.left--;
         if (d.trace?.grant) d.trace.grant.used = g.limit - g.left;
       }
+      // Project criteria are shared. A switch, reopen or opt-out breaks
+      // comparisons with live state even when past feedback is still valid.
+      endComparison() {
+        this.comparison = randomInt(1, 2 ** 46);
+      }
+      canObserve() {
+        const j = this.w.journal;
+        return !j.learningReason && ['auto', 'observe'].includes(j.data.learning?.mode);
+      }
+      // The debit describes this decision, independently of the preceding
+      // turn whose tool results might be saved on the same row.
+      markPoint(g, d, kind, slot) {
+        const used = g.limit - g.left;
+        if (!d.trace?.grant || (kind === 'wait' && used) || !this.canObserve()) return;
+        d.point = {
+          kind,
+          span: this.comparison,
+          grant: g.group,
+          slot,
+          era: this.w.journal.data.learning.era ?? 0,
+          used,
+        };
+      }
       snapshot(s = this.facts()) {
         const persistent = this.store.available;
         const g = this.grant;
@@ -286,6 +310,7 @@
           left: g?.left || 0,
           decision: this.evaluate(s),
           adaptation: this.adaptation(s),
+          comparison: this.comparison,
           history: this.history,
           note: s.resumeBlocked || this.note,
           persistent,
@@ -328,8 +353,10 @@
           // A restart notice has no observation of the interrupted decision.
           ...(d.trace ? { trace: d.trace } : {}),
           ...(d.effect ? { effect: d.effect } : {}),
+          ...(d.point ? { point: d.point } : {}),
           ...(d.adjustment ? { adjustment: d.adjustment } : {}),
           ...(d.rating ? { rating: d.rating } : {}),
+          ...(d.followup ? { followup: d.followup } : {}),
           ...(d.override === undefined ? {} : { override: d.override }),
           ...(d.cut ? { cut: true } : {}),
         };
@@ -363,6 +390,7 @@
               : {}),
           });
         } catch {
+          this.endComparison();
           this.clear();
           this.note = storage;
           this.needsReview = true;
@@ -520,8 +548,8 @@
           '사용자의 승인 범위에서만 적용합니다. 한도와 개별 권한을 매번 다시 확인합니다.',
         ].join('\n');
       }
-      // One explicit assessment per delivered turn. Keep the old receipt
-      // intact, append a correction, and never treat feedback as consent.
+      // Preference and reported use are independent. A correction to one
+      // cannot retract the other, acknowledge a handback or grant permission.
       feedback(s, req) {
         const p = this.adaptation(s);
         check(
@@ -530,16 +558,26 @@
             !s.flight?.armed &&
             !s.pendingPermission &&
             s.phase !== 'approval' &&
+            !s.learningReason &&
+            this.canObserve() &&
             p.mode !== 'off',
           stale
         );
         const d = this.decision(s, 'policy');
         let choice, reason;
-        if (req.op === 'rate') {
+        if (req.op === 'rate' || req.op === 'outcome') {
           const sample = p.samples.find((x) => x.id === req.id);
-          check(sample && I.validRating(req.rating) && sample.rating !== req.rating, stale);
-          d.rating = { id: sample.id, value: req.rating };
-          choice = '개입 평가 · ' + I.ratings[req.rating];
+          check(!sample?.readOnly, '기록 보관 한도에 도달한 결과는 읽기만 할 수 있습니다.');
+          const use = req.op === 'outcome';
+          const labels = use ? I.outcomes : I.ratings;
+          const value = use ? req.outcome : req.rating;
+          const previous = use ? sample?.outcome : sample?.rating;
+          check(
+            sample && (use ? I.validOutcome(value) : I.validRating(value)) && previous !== value,
+            stale
+          );
+          d[use ? 'followup' : 'rating'] = { id: sample.id, value };
+          choice = (use ? '개입 결과 · ' : '개입 평가 · ') + labels[value];
           reason =
             (sample.slot === 'first' ? '첫 자동 요청' : '자동 후속') +
             ' · 도구 ' +
@@ -547,9 +585,9 @@
             '회 중 오류 ' +
             sample.errors +
             '회 · ' +
-            (sample.rating === 'none' ? '평가 전' : I.ratings[sample.rating]) +
+            (previous === 'none' ? (use ? '결과 미기록' : '평가 전') : labels[previous]) +
             ' → ' +
-            I.ratings[req.rating];
+            labels[value];
         } else {
           check(p.mode === 'auto' && req.paused === !p.paused, stale);
           d.override = req.paused;
@@ -629,7 +667,7 @@
         let d = this.decision(s);
         let approval;
         try {
-          if (op === 'rate' || op === 'pauseLearning') this.feedback(s, req);
+          if (op === 'rate' || op === 'outcome' || op === 'pauseLearning') this.feedback(s, req);
           else if (op === 'save') this.save(req);
           else if (op === 'reflect') {
             check(!this.active && !this.pendingApproval && req.seq === s.seq, stale);
@@ -871,10 +909,7 @@
           const ready = s.flight.view;
           const cap = capacity(s, { armed: true, until: g.until }, this.now);
           const canCheck =
-            ready.level === 'normal' &&
-            !ready.unverified &&
-            cap.left &&
-            w.flight.willFit('coach');
+            ready.level === 'normal' && !ready.unverified && cap.left && w.flight.willFit('coach');
           if (s.problem || s.phase === 'approval' || s.phase === 'failed' || s.phase === 'ending')
             return this.cancel(this.evaluate(s).reason, 'pilot');
           if (
@@ -895,12 +930,9 @@
             if (!g.waiting) {
               changed = true;
               g.waiting = true;
-              this.record(
-                'pilot',
-                '상황 관찰',
-                this.evaluate(s).reason,
-                '추가 호출 없이 변경을 기다립니다.'
-              );
+              const d = this.decision(s);
+              this.markPoint(g, d, 'wait', s.active ? 'follow' : 'first');
+              this.record('pilot', '상황 관찰', d.reason, '추가 호출 없이 변경을 기다립니다.', d);
             }
             return;
           }
@@ -931,12 +963,18 @@
                 check(valid() && g.left > 0, stale);
                 g.left--;
                 g.stage = 'advising';
+                // A paid briefing ends a no-call interval at dispatch, even
+                // if it never returns or its final receipt cannot be saved.
+                const debit = this.decision(this.facts());
+                if (once) this.endComparison();
+                else this.markPoint(g, debit, 'dispatch', s.active ? 'follow' : 'first');
                 check(
                   this.record(
                     'pilot',
                     'Claude 자문',
                     '승인된 요약 범위에서 다음 행동을 확인합니다.',
-                    '브리핑 1회 사용'
+                    '브리핑 1회 사용',
+                    debit
                   ),
                   storage
                 );
@@ -957,6 +995,7 @@
               result.consensus ||
               result.impact === 'high';
             g.stage = 'waiting';
+            if (final && g.op === 'arm') this.markPoint(g, d, 'advice', s.active ? 'follow' : 'first');
             check(this.record('pilot', d.label, d.reason, d.next, d, { final }), storage);
             if (final) {
               if (g.monitor)
@@ -1032,6 +1071,7 @@
               onDispatch: () => {
                 check(this.grant === g && this.job === job && g.left > 0, stale);
                 this.debit(g, d);
+                this.markPoint(g, d, 'send', 'first');
                 g.attached = true;
                 g.stage = 'starting';
                 check(
@@ -1114,7 +1154,7 @@
           !flight?.directed ||
           flight.owner !== g ||
           flight.id !== g.session ||
-          !['auto', 'observe'].includes(data.learning?.mode) ||
+          !this.canObserve() ||
           this.w.problem ||
           [
             'SubagentStart',
@@ -1140,6 +1180,7 @@
             v: 1,
             id: this.revision,
             grant: g.group,
+            used: g.limit - g.left,
             at: this.now,
             goalEpoch: g.goalEpoch ?? 0,
             era: data.learning.era ?? 0,
@@ -1188,7 +1229,7 @@
           (x.slot === 'follow') !== e.chain ||
           now < x.at ||
           now - x.at > hour ||
-          !['auto', 'observe'].includes(data.learning?.mode) ||
+          !this.canObserve() ||
           (data.learning.era ?? 0) !== x.era
         )
           return;
@@ -1235,6 +1276,7 @@
         d.effect = g.completed;
         g.completed = null;
         this.debit(g, d);
+        this.markPoint(g, d, 'send', 'follow');
         g.followups = (g.followups || 0) + 1;
         g.stage = 'turn';
         return this.record(

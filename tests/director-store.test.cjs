@@ -231,14 +231,16 @@ test('traces share the private history cap, preserve legacy rows and bind to the
     quota: 'short',
     grant: { used: 2, limit: 3 },
   };
-  const newest = { ...entry, at: 1, goal: '작업', trace };
-  const prior = { ...newest, at: 100, trace: { ...trace, revision: 99001 } };
+  const point = { kind: 'send', span: 42, grant: 16, slot: 'follow', era: 2, used: 2 };
+  const newest = { ...entry, at: 1, goal: '작업', trace, point };
+  const prior = { ...entry, goal: '작업', at: 100, trace: { ...trace, revision: 99001 } };
   const history = [newest, prior, ...Array(79).fill(entry)];
   store.save({
     ...record,
     history: [
       {
         ...newest,
+        point: { ...point, session: 'private', authority: 'private' },
         trace: {
           ...trace,
           account: 'private',
@@ -259,6 +261,8 @@ test('traces share the private history cap, preserve legacy rows and bind to the
     { level: 1 },
     { history: [{ ...newest, trace: null }] },
     { history: [{ ...newest, trace: { ...trace, waiting: 2 } }] },
+    { history: [{ ...newest, point: { ...point, used: 3 } }] },
+    { history: [{ ...newest, point: { ...point, kind: 'estimate' } }] },
     { history: [{ ...entry, trace }] },
   ]) {
     assert.throws(() => store.save({ ...record, history, ...bad }));
@@ -302,8 +306,9 @@ test('intervention policy is recomputed from private owner-bound receipts withou
   const setting = { ...entry, actor: 'user', goal: observation.goal };
   const history = [
     { ...setting, override: true },
+    { ...setting, followup: { id: effect.id, value: 'rework' } },
     assessment,
-    observation,
+    { ...observation, effect: { ...effect, used: 3 } },
     { ...setting, at: 90, override: false },
     { ...setting, at: 89, cut: true },
     { ...observation, at: 88, effect: { ...effect, id: 8, at: 87 } },
@@ -318,6 +323,7 @@ test('intervention policy is recomputed from private owner-bound receipts withou
       ...row,
       ...(row.effect && { effect: { ...row.effect, prompt: 'private', session: 'private' } }),
       ...(row.rating && { rating: { ...row.rating, notes: 'private' } }),
+      ...(row.followup && { followup: { ...row.followup, notes: 'private' } }),
     })),
   });
   const bytes = fs.readFileSync(store.file);
@@ -341,6 +347,9 @@ test('intervention policy is recomputed from private owner-bound receipts withou
   const p = I.profile(restored.history, state, restored.paused, 101);
   assert.equal(p.enabled, false);
   assert.equal(p.follow.policy, 'hold');
+  assert.equal(p.follow.rework, 1);
+  assert.equal(p.samples[0].outcome, 'rework');
+  assert.equal(p.samples[0].used, 3);
   assert.deepEqual(
     p.samples.map((x) => x.id),
     [effect.id]
@@ -371,6 +380,11 @@ test('invalid intervention receipts, operators and pause flags cannot be saved o
       { ...observation, actor: 'user' },
       { ...observation, at: effect.at - 1 },
       { ...observation, effect: { ...effect, errors: effect.tools + 1 } },
+      { ...observation, effect: { ...effect, used: 0 } },
+      { ...observation, effect: { ...effect, used: 11 } },
+      { ...observation, followup: { id: effect.id, value: 'accepted' } },
+      { ...entry, actor: 'user', followup: { id: effect.id, value: 'timing' } },
+      { ...assessment, followup: { id: effect.id, value: 'accepted' } },
       { ...observation, adjustment: 'start' },
       { ...assessment, actor: 'pilot' },
       { ...assessment, rating: { id: effect.id, value: 'constructor' } },

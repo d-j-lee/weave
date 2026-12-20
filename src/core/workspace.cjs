@@ -177,6 +177,7 @@ class Workspace {
     }
   }
   learningFailed(reason) {
+    this.director.endComparison();
     this.experience.clear();
     this.director.cancel(reason, 'pilot');
     this.flight.cancel(reason);
@@ -195,6 +196,7 @@ class Workspace {
     this.experience?.clear();
     if (this.auto?.armed) this.auto.set(false);
     if (this.coach.arm || this.coach.busy) this.coach.clear(reason);
+    this.director.endComparison();
     // The previous owner is no longer verified. Leave its checkpoint intact
     // and withdraw the live approval, including a still-open consent dialog.
     if (this.director.active || this.director.pendingApproval) this.director.clear();

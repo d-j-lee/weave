@@ -83,8 +83,7 @@ const directorUI = (() => {
   }
   // A saved level is a preference. Only the host snapshot can describe a live grant.
   function authority(d) {
-    if (!d.armed)
-      return '프로젝트 위임 꺼짐 · ' + (state.flight?.armed ? '세션 위임 중' : status(d));
+    if (!d.armed) return '프로젝트 위임 꺼짐 · ' + (state.flight?.armed ? '세션 위임 중' : status(d));
     return [
       d.limit === 1 ? '1회 승인' : '현재 위임 · ' + WeaveDirector.levels[d.level],
       d.handback && d.handback !== 'standard' && '인계 조건 · ' + WeaveDirector.handbacks[d.handback],
@@ -177,7 +176,7 @@ const directorUI = (() => {
       kind,
       query,
       source?.id,
-      samples.map(({ id, position, rating }) => [id, position, rating]),
+      samples.map(({ id, position, rating, outcome }) => [id, position, rating, outcome]),
     ]);
     if (stamp === historyStamp) return refreshComparisons();
     historyStamp = stamp;
@@ -231,7 +230,11 @@ const directorUI = (() => {
         const sample = samples.find((s) => s.position === position && s.id === row.effect.id);
         const value = sample?.rating;
         const label = value === 'none' ? '평가 전' : WeaveIntervention.ratings[value];
-        putText(detail.querySelector('.adaptVerdict'), label || '현재 집계 대상 아님');
+        const result = sample?.outcome !== 'none' && WeaveIntervention.outcomes[sample?.outcome];
+        putText(
+          detail.querySelector('.adaptVerdict'),
+          [label, result].filter(Boolean).join(' · ') || '현재 집계 대상 아님'
+        );
       }
       if (box.children[i] !== detail) box.insertBefore(detail, box.children[i] || null);
     });
@@ -240,6 +243,7 @@ const directorUI = (() => {
   }
 
   function interventionLock(d) {
+    if (state.learningReason) return state.learningReason;
     if (state.phase === 'approval' || state.pendingPermission) return '권한 요청을 먼저 확인하세요.';
     if (d.busy || d.armed || state.flight?.armed) return '위임과 판단이 끝나면 변경할 수 있습니다.';
     if (dirty || changed(original)) return '목표와 작업 방향을 저장하거나 편집을 취소하세요.';
@@ -250,7 +254,7 @@ const directorUI = (() => {
     return '';
   }
 
-  function selectIntervention({ op, revision, id, rating, paused }) {
+  function selectIntervention({ op, revision, id, rating, outcome, paused }) {
     if (
       !editing() ||
       owner !== api ||
@@ -278,6 +282,8 @@ const directorUI = (() => {
     if (op === 'settings') return learningUI.open();
     if (op === 'pauseLearning' && a.mode === 'auto' && paused === !a.paused)
       return command(op, { paused });
+    if (op === 'outcome' && sample && a.mode !== 'off' && outcome !== sample.outcome)
+      return command(op, { id, outcome });
     if (op === 'rate' && sample && a.mode !== 'off' && rating !== sample.rating)
       return command(op, { id, rating });
   }

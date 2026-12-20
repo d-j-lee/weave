@@ -460,6 +460,7 @@
         director.expire();
       },
       stop(reason) {
+        if (!director.canObserve()) director.endComparison();
         director.cancel(reason);
       },
       changed(reason, options) {

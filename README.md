@@ -1,7 +1,7 @@
 # Weave
 
 [![Windows verification](https://github.com/d-j-lee/weave/actions/workflows/windows.yml/badge.svg?branch=main)](https://github.com/d-j-lee/weave/actions/workflows/windows.yml?query=branch%3Amain)
-**Windows x64 · 1.0.0-rc.3 · 2026-12-21** · [한국어 안내](README.ko.md) · [Windows builds and offline demo](https://github.com/d-j-lee/weave/releases) · [Contribute](CONTRIBUTING.md)
+**Windows x64 · 1.0.0-rc.4 · 2026-12-21** · [한국어 안내](README.ko.md) · [Windows builds and offline demo](https://github.com/d-j-lee/weave/releases) · [Contribute](CONTRIBUTING.md)
 
 **A Windows workspace for Claude Code and Codex.** Run two sessions side by side, follow a failed test back to its output, and review a proposed patch before it reaches your working tree.
 
@@ -50,6 +50,12 @@ Reload the page to start over. Choose **한도 대기** before approving, then s
 **On Windows**, level 4 is the default preference. Execution requires a separate approval for up to 60 minutes and 1–10 calls, including assessments and automated session turns. The matching Claude account, recent usage readings, project budget and local encryption must be available. Weave can open or resume a protected session. An existing idle terminal waits for your next request. The host checks fresh evidence at each turn boundary. Permission prompts stay with you. The project director never forwards private work to personal Codex. The separate session controls still support both providers.
 
 The project must remain open in Weave. Closing it cancels the grant. The saved policy and up to 80 decisions are encrypted locally. The accepted goal is part of the ordinary local project journal. Approved Claude sessions can change files and run commands under their current permissions. Natural-language conditions are guidance and cannot guarantee isolation. See the [Windows guide](docs/WINDOWS.md) for the data sent, cold-start behavior and limits.
+
+### Teach the next grant from the actual result
+
+In **오토파일럿 → 개입 조정**, choose **그대로 사용** if you used the result as delivered or **다시 손봄** if you had to rework it. You can correct the result independently of your feedback on timing or direction. Two separate grants requiring rework in the same slot narrow the next automatic request. Several turns of one grant count once. Approval and quota limits still apply.
+
+Open **판단 이후 대조** to compare waits, advice that ended without a session request and confirmed turns. It shows the cumulative calls spent at each decision, subsequent verification and changes to acceptance criteria. These observations cannot establish what would have happened with another choice. In **Alt+7**, a failure opens the actual event and a review signal opens the current revision.
 
 ## What happens when two projects need the last reviews?
 

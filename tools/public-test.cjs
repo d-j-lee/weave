@@ -135,6 +135,16 @@ function preview() {
   console.log('PASS isolated offline preview with ' + i + ' matching scripts and styles');
 }
 
+// The operator's checklist is an input to the offline Windows sheet.
+// Validate its shape before packaging. CI pairs the real ZIP separately.
+function acceptance() {
+  const { build } = require('./acceptance.cjs');
+  const html = build(Buffer.from('fixture'), JSON.parse(read('package.json')).version);
+  assert(html.includes('미분류') && html.includes('한글 입력'));
+  console.log('PASS offline acceptance template with fixture bytes');
+}
+
 versions();
 documentation();
+acceptance();
 preview();

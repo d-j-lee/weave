@@ -694,10 +694,14 @@ test('sparse limit signal cancels immediately, cross-account notification closes
 
 // A routed desktop workspace can lose its direct-Codex authorization while an
 // account request or a human decision is outstanding. Exercise the RPC boundary.
-function route(x, scope = 'personal') {
-  const routing = (x.w.routing ??= new Routing({ cwd: x.w.cwd, base: x.w.base, cipher }));
-  routing.reset({ ...routing.settings, scope });
-  if (!x.w.active) x.w.bindProvider();
+async function route(x, scope = 'personal') {
+  const { w } = x;
+  w.routing = await new Routing({ cwd: w.cwd, base: w.base, cipher }).load();
+  changeScope(x, scope);
+}
+function changeScope({ w }, scope) {
+  w.routing.reset({ ...w.routing.settings, scope });
+  if (!w.active) w.bindProvider();
 }
 function permission(x, id) {
   const item = { type: 'commandExecution', id: 'command', command: 'npm test', cwd: x.w.cwd };
@@ -727,7 +731,7 @@ test('unsupported personal identity cannot be sent to thread/start or overridden
     (x) => (x.limits.rateLimits.planType = 'business'),
   ]) {
     const x = setup(t);
-    route(x);
+    await route(x);
     x.w.codexConfirm = () => assert.fail('no cost override for invalid identity');
     change(x);
     await assert.rejects(x.start(), /계정/);
@@ -741,8 +745,8 @@ test('a personal project can open only the original pinned user and workspace', 
     b = setup(t);
   b.w.meters.codex = a.w.meters.codex;
   b.w.bindProvider();
-  route(a);
-  route(b);
+  await route(a);
+  await route(b);
   await a.start();
   const owner = a.w.meters.codex.owner;
   b.limits.accountId = 'different';
@@ -752,40 +756,147 @@ test('a personal project can open only the original pinned user and workspace', 
   assert(!JSON.stringify(b.w.snapshot()).includes(owner));
 });
 test('account-only query remains local to the provider with direct mode blocked', async (t) => {
-  const x = setup(t);
-  route(x, 'work');
-  await x.w.refreshAccount();
-  assert.equal(x.w.account.state, 'connected');
-  assert.throws(x.start, /개인 프로젝트/);
-  x.w.journal.set({ session: x.thread.thread.id });
-  assert.throws(() => x.w.start({ resume: true }), /개인 프로젝트/);
-  assert.equal(x.children.length, 1);
-  assert(!JSON.stringify(x.calls).includes(x.w.cwd));
+  for (const scope of ['work', 'unset']) {
+    const x = setup(t);
+    await route(x, scope);
+    await x.w.refreshAccount();
+    assert.equal(x.w.account.state, 'connected');
+    assert.throws(x.start, /개인 프로젝트/);
+    x.w.journal.set({ session: x.thread.thread.id });
+    assert.throws(() => x.w.start({ resume: true }), /개인 프로젝트/);
+    assert.equal(x.children.length, 1);
+    assert(!JSON.stringify(x.calls).includes(x.w.cwd));
+  }
 });
 test('switch to protected project during handshake or submit stops at the account read', async (t) => {
   const x = setup(t);
-  route(x);
+  await route(x);
   const pending = x.start();
-  route(x, 'work');
+  changeScope(x, 'work');
   await assert.rejects(pending, /개인 프로젝트/);
   assert(!x.calls.some((m) => m.method?.startsWith('thread/')));
-  route(x);
+  changeScope(x, 'personal');
   await x.start();
   const request = x.w.pty.submit('private');
-  route(x, 'work');
+  changeScope(x, 'work');
   await assert.rejects(request, /개인 프로젝트/);
   assert.equal(x.prompts().length, 0);
   assert(!x.logs.includes('private'));
 });
+function denyProject(x) {
+  x.w.routing.assertDirectProject = () => {
+    throw Error('프로젝트 확인 필요');
+  };
+}
+test('direct project verification covers opening, resuming and accepting a thread', async (t) => {
+  for (const stage of ['launch', 'start', 'resume', 'reply']) {
+    const x = setup(t);
+    await route(x);
+    if (stage === 'launch') {
+      denyProject(x);
+      await assert.rejects(async () => x.start(), /프로젝트 확인/);
+      assert.equal(x.children.length, 0);
+      continue;
+    }
+    if (stage === 'resume') {
+      await x.start();
+      x.w.kill();
+      x.calls.length = 0;
+    }
+    const before = x.w.journal.data.session;
+    const pending = x.w.start({ resume: stage === 'resume' });
+    if (stage === 'reply') await until(() => x.calls.some((m) => m.method === 'thread/start'));
+    denyProject(x);
+    await assert.rejects(pending, /프로젝트 확인/);
+    const threads = x.calls.filter((m) => m.method?.startsWith('thread/'));
+    assert.equal(threads.length, stage === 'reply' ? 1 : 0);
+    assert.equal(x.w.journal.data.session, before);
+    assert(!x.w.pty);
+  }
+});
+test('manual and automatic turns require a valid project after the usage read', async (t) => {
+  for (const automatic of [false, true]) {
+    const x = setup(t);
+    await route(x);
+    await x.start();
+    if (automatic) {
+      x.arm();
+      await x.w.pty.submit('first');
+    }
+    x.calls.length = 0;
+    const pending = automatic ? x.done() : x.w.pty.submit('second');
+    denyProject(x);
+    if (automatic) await pending;
+    else await assert.rejects(pending, /프로젝트 확인/);
+    assert.deepEqual(
+      x.calls.map((m) => m.method),
+      ['account/read', 'account/rateLimits/read']
+    );
+    assert.equal(x.w.journal.data.policy.charges.length, 0);
+    assert.equal(x.w.flight.meter.spent, 0);
+    assert(!x.w.flight.armed);
+    assert(!x.logs.includes('second'));
+  }
+});
+test('stream and timer updates use no folder checks, a late expiry keeps the debit', async (t) => {
+  const x = setup(t);
+  await route(x);
+  await x.start();
+  x.arm();
+  await x.w.pty.submit('first');
+  const { routing, flight } = x.w;
+  const verify = routing.assertDirectProject.bind(routing);
+  const boundary = t.mock.method(routing, 'assertDirectProject', () => {
+    verify();
+    if (flight.meter.spent) x.now = flight.grant.until;
+  });
+  x.push('item/agentMessage/delta', { itemId: 'one', delta: '진행 중' });
+  flight.tick();
+  x.w.snapshot();
+  assert.equal(boundary.mock.callCount(), 0);
+  await x.done();
+  assert.equal(x.w.journal.data.policy.charges.length, 1);
+  assert.equal(flight.meter.spent, 1);
+  assert.equal(x.prompts().length, 1);
+  assert(!flight.armed);
+});
+test('project verification brackets a one-use approval and counts against its deadline', async (t) => {
+  for (const stage of ['review', 'reply', 'expired']) {
+    const x = setup(t);
+    await route(x);
+    await x.start();
+    await x.w.pty.submit('run');
+    x.w.isForeground = () => false;
+    permission(x, 956);
+    const ticket = x.w.snapshot().pendingPermissionId;
+    x.w.isForeground = () => true;
+    x.w.codexConfirm = () => {
+      assert.notEqual(stage, 'review');
+      return true;
+    };
+    if (stage === 'review') denyProject(x);
+    assert.equal(x.w.pty.reviewPending(ticket), stage !== 'review');
+    if (stage === 'reply') denyProject(x);
+    if (stage === 'expired')
+      x.w.routing.assertDirectProject = () => {
+        x.now += 120000;
+      };
+    await until(() => !x.w.snapshot().pendingPermission);
+    assert.deepEqual(
+      x.calls.filter((m) => m.id === 956).map((m) => m.result.decision),
+      ['decline']
+    );
+  }
+});
 test('permission to spend cannot override a changed account, project or hard hold', async (t) => {
   for (const change of ['owner', 'route', 'limit', 'none']) {
     const x = setup(t);
-    route(x);
+    await route(x);
     await x.start();
     x.limits.ordinaryUsageAllowed = null;
     x.w.codexConfirm = () => {
       if (change === 'owner') x.account.userId = 'other';
-      if (change === 'route') route(x, 'work');
+      if (change === 'route') changeScope(x, 'work');
       if (change === 'limit') x.limits.ordinaryUsageAllowed = false;
       return true;
     };
@@ -798,7 +909,7 @@ test('permission to spend cannot override a changed account, project or hard hol
 test('recheck account and project after native permission, with one-use and expiry preserved', async (t) => {
   for (const change of ['owner', 'route', 'expired', 'withdrawn', 'none']) {
     const x = setup(t);
-    route(x);
+    await route(x);
     await x.start();
     await x.w.pty.submit('run');
     x.w.isForeground = () => false;
@@ -811,7 +922,7 @@ test('recheck account and project after native permission, with one-use and expi
     };
     assert(x.w.pty.reviewPending(ticket));
     assert(!x.w.pty.reviewPending(ticket));
-    if (change === 'route') route(x, 'work');
+    if (change === 'route') changeScope(x, 'work');
     if (change === 'expired') x.now += 120000;
     if (change === 'withdrawn') x.push('serverRequest/resolved', { requestId: 907 });
     await until(() => !x.w.snapshot().pendingPermission);
@@ -825,7 +936,7 @@ test('recheck account and project after native permission, with one-use and expi
 });
 test('same-owner routing notification cannot silently change to a business plan', async (t) => {
   const x = setup(t);
-  route(x);
+  await route(x);
   await x.start();
   const note = { reason: 'workspaceRoutingReady', authMode: 'chatgpt' };
   x.push('account/updated', { ...note, planType: 'plus' });
@@ -837,7 +948,7 @@ test('same-owner routing notification cannot silently change to a business plan'
 test('routing discovery during the initial account read must agree with its result', async (t) => {
   for (const planType of ['plus', 'business']) {
     const x = setup(t);
-    route(x);
+    await route(x);
     const open = x.start();
     await until(() => x.calls.some((c) => c.method === 'account/read'));
     x.push('account/updated', { reason: 'workspaceRoutingReady', authMode: 'chatgpt', planType });
@@ -854,7 +965,7 @@ test('routing discovery during the initial account read must agree with its resu
 });
 test('a protected project does not wake or debit an old direct Codex reservation', async (t) => {
   const x = await parked(t);
-  route(x, 'work');
+  await route(x, 'work');
   x.w.flight.tick();
   assert.equal(x.children.length, 1);
   assert.equal(x.prompts().length, 1);
@@ -863,11 +974,11 @@ test('a protected project does not wake or debit an old direct Codex reservation
 });
 test('automatic follow-up stops before debit after the project becomes protected', async (t) => {
   const x = setup(t);
-  route(x);
+  await route(x);
   await x.start();
   x.arm();
   await x.w.pty.submit('first');
-  route(x, 'work');
+  changeScope(x, 'work');
   await x.done();
   assert.equal(x.prompts().length, 1);
   assert.equal(x.w.journal.data.policy.charges.length, 0);
@@ -886,7 +997,7 @@ test('a fresh Codex process verifies the original personal owner before sending 
     'thread',
   ]) {
     const x = setup(t);
-    route(x);
+    await route(x);
     await x.start();
     const file = x.w.journal.file + '.codex.session.enc';
     const id = x.w.journal.data.session;
@@ -907,7 +1018,7 @@ test('a fresh Codex process verifies the original personal owner before sending 
 
     const reopened = x.reopen();
     t.after(() => reopened.dispose());
-    route({ w: reopened });
+    await route({ w: reopened });
     if (change === 'thread') reopened.journal.set({ session: randomUUID() });
     x.calls.length = 0;
     const resume = reopened.start({ resume: true });
@@ -931,7 +1042,7 @@ test('a fresh Codex process verifies the original personal owner before sending 
 
 test('no keyring keeps resume available in memory only, and project erasure removes sidecars', async (t) => {
   const x = setup(t);
-  route(x);
+  await route(x);
   x.w.seal = null;
   await x.start();
   const file = x.w.journal.file + '.codex.session.enc';
@@ -969,7 +1080,7 @@ test('a Codex response cannot settle another project debit made after its quota 
 
 test('account-id change on a same-plan usage notification revokes the session immediately', async (t) => {
   const x = setup(t);
-  route(x);
+  await route(x);
   await x.start();
   x.arm();
   x.push('account/rateLimits/updated', { ...x.limits, accountId: 'changed-private-account' });
@@ -982,7 +1093,7 @@ test('account-id change on a same-plan usage notification revokes the session im
 test('approvals reject changed bodies, additional permissions, reused ids and missing quota proof', async (t) => {
   for (const change of ['body', 'additional', 'replay', 'missing', 'decisions']) {
     const x = setup(t);
-    route(x);
+    await route(x);
     await x.start();
     await x.w.pty.submit('one');
     x.w.isForeground = () => false;
@@ -1063,14 +1174,14 @@ test('an acknowledged interrupt without turn completion cannot leave a busy sess
 
 test('a subscription check reveals the original thread after restart, then a failed identity pair hides it', async (t) => {
   const x = setup(t);
-  route(x);
+  await route(x);
   await x.start();
   const id = x.w.journal.data.session;
   x.w.kill();
   x.w.dispose();
   const reopened = x.reopen();
   t.after(() => reopened.dispose());
-  route({ w: reopened });
+  await route({ w: reopened });
   assert.equal(reopened.snapshot().session, null);
   assert.match(reopened.snapshot().resumeBlocked, /구독 확인/);
   x.calls.length = 0;
@@ -1087,7 +1198,7 @@ test('a subscription check reveals the original thread after restart, then a fai
 
 test('a conflicting usage identity in the first read prevents even the initial thread request', async (t) => {
   const x = setup(t);
-  route(x);
+  await route(x);
   const pending = x.start();
   await until(() => x.calls.some((q) => q.method === 'account/rateLimits/read'));
   x.push('account/rateLimits/updated', { ...x.limits, accountId: 'different' });

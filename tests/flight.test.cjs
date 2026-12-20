@@ -270,6 +270,7 @@ async function managed(t, scope = 'work') {
   x.route.reset(Object.freeze({ scope, domain: 'corp.example', profile: '' }));
   await x.route.refresh();
   x.desk.routing = x.route;
+  if (scope === 'unset') return x;
   x.desk.coreAuthority = x.route.pinClaude();
   require('../src/core/claude-owner.cjs').remember(x.desk, x.id);
   x.park = () => {

@@ -45,7 +45,8 @@ function issue(w, refresh = false) {
   return reason;
 }
 function checkResume(w, id) {
-  if (w.routing?.broken || (w.routing && !required(w) && fs.existsSync(file(w)))) throw Error(unknown);
+  if (w.routing && (w.routing.broken || w.routing.settings.scope === 'unset' ||
+    (!required(w) && fs.existsSync(file(w))))) throw Error(unknown);
   store.checkResume(w, id);
 }
 function remember(w, id) {

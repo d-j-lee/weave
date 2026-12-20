@@ -117,7 +117,13 @@ async function run(win) {
     ids.push(id);
     assert.equal(hosts[i].cwd, dir);
     const h = hosts[i];
-    h.start({ observer: false, cols: 100, rows: 24 }, undefined, h.routing.pinClaude());
+    // Use a classified fixture for the simulated terminal. No CLI or profile is read.
+    const actor = Object.freeze({ kind: 'personal', reason: 'gmail' });
+    h.routing.probe = async () => actor;
+    h.routing.same = (a, b) => a === actor && b === actor;
+    h.routing.reset({ scope: 'personal', domain: '', profile: '' });
+    await h.routing.refresh();
+    await h.startChecked({ observer: false, cols: 100, rows: 24 }, () => true);
     await until(() => runJs(i, 'state.active'));
     await runJs(
       i,

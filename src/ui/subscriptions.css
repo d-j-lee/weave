@@ -142,6 +142,7 @@
 #prompt:focus-within {
   outline: 1px solid #8c9bf4;
 }
+#launch:has(#setupRouting:not([hidden])) :is(.row:has(#ps), .protectHint),
 .codex-mode #term #launch .row:has(#ps),
 .codex-mode .protectHint,
 .codex-mode .auto :is(.row:has(#arm), #armHint, #armCount) {

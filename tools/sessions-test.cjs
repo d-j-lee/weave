@@ -83,6 +83,11 @@ function simulate(host) {
       host.pty = null;
     },
   };
+  const actor = Object.freeze({ kind: 'personal', reason: 'gmail' });
+  host.routing.reset(Object.freeze({ scope: 'personal', profile: '', domain: '' }));
+  host.routing.actor = actor;
+  host.routing.same = (a, b) => a === actor && b === actor;
+  host.coreAuthority = host.routing.pinClaude();
   host.pty = pty;
   host.seen = true;
   host.phase = 'ready';

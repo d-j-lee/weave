@@ -436,6 +436,25 @@ test('a classified Claude terminal requires the approved principal and the same 
   assert.equal(desk.meters.claude.spent, 0);
 });
 
+test('terminal input stops when the original Claude grant expires and stays off after recheck', async (t) => {
+  const { desk, proc, login, route } = await companyDesk(t);
+  await desk.startChecked(dims, () => true);
+  desk.input('기존 입력');
+  assert.equal(proc.written, '기존 입력');
+  assert.equal(desk.snapshot().inputBlocked, false);
+  login.actor = Object.freeze({ ...login.actor });
+  await route.refresh();
+  assert.equal(route.privateClaude, true);
+  assert.equal(desk.snapshot().inputBlocked, true);
+  desk.input('추가 입력\r');
+  await route.refresh();
+  desk.input('\r');
+  assert.equal(proc.written, '기존 입력');
+  desk.kill();
+  assert.equal(desk.pty, null);
+  assert.equal(desk.snapshot().inputBlocked, false);
+});
+
 for (const action of ['coach', 'review']) {
   test(
     'a login change while a company terminal is open prevents a new ' + action + ' dispatch',
@@ -514,16 +533,22 @@ test('one Claude profile keeps separate observed capacity for each login, even w
   assert.equal(desk.meters.claude.view(15).level, 'unknown');
 });
 
-test('unclassified Claude session allows manual input but no automatic helpers or coach', async (t) => {
-  const { desk, route, proc } = await companyDesk(t);
+test('unclassified projects keep local work available with no model sessions or debits', async (t) => {
+  const { desk, route, proc, children } = await companyDesk(t);
   route.reset({ ...route.settings, scope: 'unset' });
-  await desk.startChecked(dims, () => true);
-  desk.input('manual');
-  assert.equal(proc.written, 'manual');
-  desk.seen = true;
-  assert.throws(() => desk.arm(true), /계정/);
-  await assert.rejects(desk.review('review', 'internal', true), /계정/);
-  desk.coach.override = { ...desk.coach.current, mode: 'prepare' };
-  assert.throws(() => desk.coach.reserve(1, () => true), /계정/);
-  assert(!desk.auto.armed && !desk.coach.arm);
+  await route.refresh();
+  desk.setGoal('로컬 테스트');
+  desk.record('Note', { message: '한글 메모' });
+  await assert.rejects(desk.startChecked(dims, () => true), /계정/);
+  await assert.rejects(desk.review('review', '검토'), /계정/);
+  await assert.rejects(desk.review('review', '검토', true), /계정/);
+  await assert.rejects(desk.coach.run('검토', () => true), /계정/);
+  assert.throws(() => desk.arm(true), /Hooks/);
+  assert.throws(() => desk.coach.reserve(1, () => true), /Hooks/);
+  const state = desk.snapshot();
+  assert.equal(state.goal, '로컬 테스트');
+  assert.equal(state.events.at(-1).message, '한글 메모');
+  assert.equal(state.policy.charges.length, 0);
+  assert(!desk.auto.armed && !desk.coach.arm && !desk.pty && !proc.exe);
+  assert.equal(children.length, 0);
 });

@@ -22,7 +22,7 @@ function protectedRecord(ws) {
   const route = ws.routing;
   if (!route || typeof route.same !== 'function') return false;
   if (ws.provider === 'codex') return require('./codex-owner.cjs').required(ws);
-  // A manual unclassified workspace is never authorized to run an unattended session.
+  // Unclassified workspaces can save local intent but cannot start a model.
   return ws.provider === 'claude' && route.settings.scope !== 'unset';
 }
 function binding(ws, previous = profileBinding(ws)) {

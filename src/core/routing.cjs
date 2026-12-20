@@ -2,6 +2,7 @@
 // A routing decision belongs to one host workspace. Only the preview ticket
 // crosses IPC. The live identity and the authority to dispatch never do.
 const fs = require('node:fs/promises');
+const { realpathSync, statSync } = require('node:fs');
 const paths = require('node:path');
 const { createHash, randomUUID } = require('node:crypto');
 const identity = require('./identity.cjs');
@@ -22,12 +23,14 @@ function options({ scope, domain, profile }) {
   check(profile === '' || local(profile), '로컬 Claude 설정 폴더를 선택하세요.');
   return Object.freeze({ scope, domain: identity.normalizeDomain(domain), profile });
 }
+function folderKey(real, info) {
+  check(info.isDirectory() && local(real), '프로젝트 경로를 확인하세요.');
+  return key(JSON.stringify([lower(real), String(info.dev), String(info.ino)]));
+}
 async function bindFolder(cwd, exact = false) {
   const real = await fs.realpath(cwd);
   if (exact) check(!paths.relative(real, cwd));
-  const info = await fs.stat(real, { bigint: true });
-  check(info.isDirectory() && local(real), '프로젝트 경로를 확인하세요.');
-  return key(JSON.stringify([lower(real), String(info.dev), String(info.ino)]));
+  return folderKey(real, await fs.stat(real, { bigint: true }));
 }
 async function crypt(cipher, input) {
   check(await cipher?.isAsyncEncryptionAvailable?.(), 'Windows 로컬 암호화를 사용할 수 없습니다.');
@@ -71,11 +74,11 @@ class Routing {
       if (e.code !== 'ENOENT') throw Error('계정 설정 파일을 확인하세요.');
     });
     if (source) {
+      const setting = source.settings;
       check(
-        !stat && !source.busy && !source.broken,
+        !stat && (await source.bound(setting)) && !source.busy && !source.broken,
         '원본 설정이 바뀌었습니다. 작업 폴더를 다시 확인하세요.'
       );
-      const setting = source.settings;
       if (setting.scope !== 'unset' || setting.profile || setting.domain) await this.save(setting);
     } else if (stat) {
       try {
@@ -172,28 +175,36 @@ class Routing {
       '개인 프로젝트에서만 Codex 직접 대화를 열 수 있습니다. 회사 업무는 Claude 지휘 아래 공유 가능한 작업만 따로 지정하세요.'
     );
   }
+  // Keep the last check and the Codex dispatch in the same main-process turn.
+  // A Claude profile is independent of the project that owns this classification.
+  assertDirectProject() {
+    this.assertDirect();
+    try {
+      const real = realpathSync.native(this.cwd);
+      if (this.folder === folderKey(real, statSync(real, { bigint: true }))) return;
+    } catch {}
+    throw Error('프로젝트 폴더를 확인할 수 없습니다. 폴더를 다시 열고 업무 범위를 확인하세요.');
+  }
   get privateClaude() {
     const { scope } = this.settings;
     return (
       !this.broken &&
-      (scope === 'unset' ||
-        (scope === 'personal' && this.actor.kind === 'personal') ||
+      ((scope === 'personal' && this.actor.kind === 'personal') ||
         (scope === 'work' && this.actor.kind === 'company'))
     );
   }
-  // A private grant is local to one route and settings generation. Existing
-  // unclassified folders allow manual Claude usage, never unattended recovery.
+  // Opening a folder permits local work. Every Claude grant binds a verified login.
   pinClaude() {
     check(!this.broken && !this.busy, '계정 설정을 먼저 확인하세요.');
     const { scope } = this.settings;
+    check(scope !== 'unset', '계정과 업무 범위에서 개인 또는 회사 업무를 선택하고 계정을 확인하세요.');
     check(
       this.privateClaude,
       scope === 'work'
         ? '회사 내부 업무에는 확인된 회사 Claude 계정이 필요합니다. 개인 계정에서는 공유를 검토한 별도 작업만 위임하세요.'
         : '개인 업무에 사용할 Claude 개인 계정을 확인하세요.'
     );
-    const pin = scope === 'unset' ? null : this.actor;
-    const grant = Object.freeze({ unit: 'private', scope, pin, epoch: this.epoch });
+    const grant = Object.freeze({ unit: 'private', scope, pin: this.actor, epoch: this.epoch });
     this.grants.add(grant);
     this.assert(grant);
     return grant;
@@ -331,10 +342,7 @@ class Routing {
         this.settings.scope === grant.scope,
       changed
     );
-    if (grant.unit === 'private') {
-      check(this.privateClaude, changed);
-      if (grant.scope === 'unset') return;
-    }
+    if (grant.unit === 'private') check(this.privateClaude, changed);
     this.known();
     check(this.same(grant.pin, this.actor), changed);
   }
@@ -342,10 +350,9 @@ class Routing {
     this.assert(grant);
     // Parallel builders may probe concurrently. A single mismatch invalidates
     // the entire run, even if a different probe later sees the old account.
-    const account = grant.pin ? await this.readActor(this.settings) : null;
-    const matches = grant.pin ? this.same(grant.pin, account) : await this.bound(this.settings);
-    if (!matches && grant.epoch === this.epoch) {
-      this.actor = unknown(!account || account.reason === 'profile' ? 'profile' : 'unchecked');
+    const account = await this.readActor(this.settings);
+    if (!this.same(grant.pin, account) && grant.epoch === this.epoch) {
+      this.actor = unknown(account.reason === 'profile' ? 'profile' : 'unchecked');
       this.pending = null;
       this.epoch++;
       this.serial++;

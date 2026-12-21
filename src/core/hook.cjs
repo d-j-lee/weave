@@ -52,7 +52,7 @@ function minimize(input) {
 // Only its single-use id may enter the mailbox. Do not retain prompt text.
 function directorPrompt(id) {
   return (
-    'Weave 시작 확인입니다. 이 요청의 추가 지시에 목표와 작업 방향이 모두 있으면 그 범위에서 한 단위만 진행하세요. ' +
+    'Weave 시작 확인입니다. 이 요청과 함께 전달된 Weave 컨텍스트에 목표와 작업 방향이 모두 있으면 그 범위에서 한 단위만 진행하세요. ' +
     '없으면 도구 호출이나 변경 없이 WEAVE_HOLD만 답하세요. 확인 번호 ' +
     id
   );

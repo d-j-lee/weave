@@ -21,7 +21,7 @@ const accountHold = '로그인 계정과 업무 범위를 다시 확인하세요
 const wakePrompt =
   'Weave 재개 확인입니다. 도구를 호출하거나 파일을 변경하지 말고, 직전의 미완료 단계와 다음 확인 항목만 두 줄로 답하세요.';
 const directive =
-  '한 번에 한 단위만 수행하세요. 목표를 달성하면 WEAVE_DONE, 사람의 판단이 필요하거나 더 진행할 수 없으면 WEAVE_HOLD를 표시하세요. 권한 승인을 대신하거나 임의로 범위를 넓히지 마세요.';
+  '한 번에 한 단위(검증할 수 있는 변경 하나와 그 확인)만 수행하세요. 목표를 달성하면 WEAVE_DONE, 사람의 판단이나 권한 승인이 필요하거나 더 진행할 수 없으면 WEAVE_HOLD를 응답 마지막 줄에 단독으로 쓰세요. 권한 승인을 대신하거나 임의로 범위를 넓히지 마세요.';
 const investigate =
   '이번 요청은 확인 전용입니다. 변경이나 추가 위임 없이 가장 중요한 사실 한 가지만 확인하고 근거와 함께 사용자에게 인계하세요.';
 function reply(dir, file, e, output) {
@@ -615,6 +615,13 @@ class Flight {
     };
   }
   arm(input, confirm, directed = false) {
+    const request = this.prepareArm(input, directed);
+    if (confirm(request.plan, request.view, request.goal) !== true) return false;
+    return this.commitArm(request);
+  }
+  // Measure a plan without leaving it active. A caller with an asynchronous
+  // question shows request.plan between prepareArm and commitArm.
+  prepareArm(input, directed = false) {
     const w = this.ws,
       d = w.journal.data,
       { config, guide } = directed ? directorOptions(input) : { config: R.options(input) };
@@ -644,6 +651,8 @@ class Flight {
       check(authority.unit === 'private', accountHold);
       require('./claude-owner.cjs').checkResume(w, d.session);
     }
+    // Other work keeps running while the question is open. Restore the active
+    // configuration before returning so nothing observes an unapproved plan.
     const saved = this.config;
     this.config = config;
     try {
@@ -652,33 +661,56 @@ class Flight {
       const view = this.view();
       check(['short', 'normal'].includes(view.level), view.why);
       const { pty, generation, phase, provider } = w;
-      const { session, goal } = d;
-      const opened = this.clock();
-      if (confirm(guide || config, view, goal) !== true) {
-        this.config = saved;
-        return false;
-      }
-      check(
-        w.journal.data === d &&
-          d.goal === goal &&
-          d.session === session &&
-          w.pty === pty &&
-          w.provider === provider &&
-          w.generation === generation &&
-          w.phase === phase &&
-          w.seen &&
-          this.enabled &&
-          !this.armed &&
-          !w.disposed &&
-          !w.closing &&
-          !w.coach.arm &&
-          !w.auto.armed &&
-          this.clock() >= opened &&
-          (provider !== 'codex' || !pty.busy) &&
-          (!requiresPin || w.coreAuthority === authority),
-        '세션이 바뀌었습니다.'
-      );
-      // A modal may remain open through sleep or a window reset. Never activate
+      return {
+        input,
+        directed,
+        config,
+        guide,
+        plan: guide || config,
+        view,
+        goal: d.goal,
+        session: d.session,
+        data: d,
+        pty,
+        generation,
+        phase,
+        provider,
+        authority,
+        requiresPin,
+        opened: this.clock(),
+      };
+    } finally {
+      this.config = saved;
+    }
+  }
+  commitArm(request) {
+    const w = this.ws,
+      { input, directed, config, guide, data: d, goal, session } = request,
+      { pty, generation, phase, provider, authority, requiresPin, opened } = request;
+    check(
+      w.journal.data === d &&
+        d.goal === goal &&
+        d.session === session &&
+        w.pty === pty &&
+        w.provider === provider &&
+        w.generation === generation &&
+        w.phase === phase &&
+        w.seen &&
+        this.enabled &&
+        !this.armed &&
+        !w.disposed &&
+        !w.closing &&
+        !w.coach.arm &&
+        !w.auto.armed &&
+        this.clock() >= opened &&
+        (provider !== 'codex' || !pty.busy) &&
+        (!requiresPin || w.coreAuthority === authority),
+      '세션이 바뀌었습니다.'
+    );
+    const saved = this.config;
+    this.config = config;
+    try {
+      // A question may remain open through sleep or a window reset. Never activate
       // a plan on the strength of the pre-dialog measurement alone.
       const current = this.view();
       check(['short', 'normal'].includes(current.level), current.why);

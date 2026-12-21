@@ -16,7 +16,7 @@
 
 [설치·업데이트·되돌리기](docs/INSTALL.ko.md) · [현장 인수 점검표](docs/ACCEPTANCE.ko.md) · [계정과 데이터 경계](docs/WINDOWS.md#profiles)
 
-1. [배포 목록](https://github.com/d-j-lee/weave/releases)에서 같은 버전의 `Weave-Windows-x64.zip`, `Weave-Acceptance.html`, `SHA256SUMS.txt`를 받는다. 인수 화면에서 ZIP을 대조한 뒤 새 폴더에 푼다. 배포자 서명은 없다. 설치 없이 **Weave.exe**를 실행하거나 **Weave-Setup.cmd → 2**로 사용자 시작 메뉴에 설치한다. 설치 도구에는 Node.js 24 x64와 PowerShell이 필요하다.
+1. [배포 목록](https://github.com/d-j-lee/weave/releases)에서 같은 버전의 `Weave-Windows-x64.zip`, `Weave-Acceptance.html`, `SHA256SUMS.txt`를 받는다. 인수 화면에서 ZIP을 대조한 뒤 새 폴더에 푼다. 배포자 서명은 없다. 설치 없이 **Weave.exe**를 실행하거나 **Weave-Setup.cmd → 2**로 사용자 시작 메뉴에 설치한다. 설치 도구에는 Node.js 24.x x64(25 이상은 아직 지원하지 않음)와 PowerShell이 필요하다.
 2. **환경 및 기록 → 자체 진단**에서 배포 파일과 ConPTY, 테스트 비교와 복원을 확인한다. 업무용 폴더는 계정과 전송 범위를 정한 뒤 사용한다.
 3. 두 폴더 이상을 최근 목록에 저장했다면 첫 화면의 **함께 열기**에서 최대 다섯 개를 순서대로 고른다. 경로를 확인하면 첫 번째가 작업실에 열린다. 실행과 위임은 따로 승인한다.
 4. **작업 인계문 → 개인 인계문 → 재개 요청문 · 상태만**으로 다음 턴을 준비한다. 원하면 목표와 제목을 추가하고 최신 검증과 대조한다. 개인 메모와 원문은 자동으로 첨부하지 않는다.
@@ -80,7 +80,7 @@
 | 개인 업무 | 개인 ChatGPT만 | 개인 Gmail Claude |
 | 회사 업무 | 차단 | 확인된 Claude로 별도 승인한 공유 단위만 |
 
-Gmail·Googlemail은 개인으로, 그 외에는 등록한 회사 도메인과 정확히 일치할 때만 회사로 인식한다. Claude 계정이 미확인이면 협업을 시작할 수 없다. Codex는 직접 대화와 협업 모두 ChatGPT 계정 유형과 개인 요금제를 확인한다. 실제 비용 부담자까지 판별할 수는 없다. [Windows에서 두 계정 분리하기](docs/WINDOWS.md#profiles) · [Claude Code 공식 안내](https://code.claude.com/docs/en/authentication#log-in-with-multiple-accounts)
+개인 요금제의 Gmail·Googlemail은 개인으로, 그 외에는 등록한 회사 도메인과 정확히 일치할 때만 회사로 인식한다. 팀·엔터프라이즈 요금제의 Gmail은 미확인으로 둔다. Claude 계정이 미확인이면 협업을 시작할 수 없다. Codex는 직접 대화와 협업 모두 ChatGPT 계정 유형과 개인 요금제를 확인한다. 실제 비용 부담자까지 판별할 수는 없다. [Windows에서 두 계정 분리하기](docs/WINDOWS.md#profiles) · [Claude Code 공식 안내](https://code.claude.com/docs/en/authentication#log-in-with-multiple-accounts)
 
 ![회사 업무에서 개인 Codex에 제공할 공개 지시와 파일을 확인하는 전송 범위 미리보기](docs/media/clearance.png)
 
@@ -256,7 +256,7 @@ HTML 예시에서 **오프라인 상황 실험**을 바꾸며 5시간 또는 7�
 
 **1분 체험**은 오프라인 예시의 결제 중복 승인 사례로 시작한다. 빨간 검증 행을 열고 **Git 변경 · authorize.spec.ts**를 누른다. 실패한 동시 요청 사례와 현재 테스트가 다루는 범위를 대조한다. Alt + 5로 돌아와 **수정 턴 재생**을 누른다. **이전 근거**와 **최근 근거**에서 기대 1회, 실제 4회가 어떻게 달라졌는지 비교한다. **완료 기준**에서 단일 프로세스와 여러 서버의 검증 범위를 구분한다. 막힌 항목을 눌러 확인한 범위를 기록한다. Alt + 4로 **인계문 작성**을 열어 무엇을 더 확인해야 하는지 적는다. 예시에서는 외부 호출이나 파일 변경이 없다.
 
-- 상단 세션 상태나 Alt + 1로 터미널에 바로 입력한다. 아래 경계선을 끌어 높이를 조절한다. Alt + F로 현재 구간을 확대하고 다시 누르면 돌아간다.
+- 상단 세션 상태나 Alt + 1로 터미널에 바로 입력한다. 아래 경계선을 끌어 높이를 조절한다. 터미널 밖에서 Alt + F를 누르면 현재 구간을 확대하고 다시 누르면 돌아간다. 터미널 안의 Alt + F는 CLI로 가므로, 입력 중에는 Ctrl + Shift + P의 **현재 구간 확대와 복귀**를 쓴다.
 - 작업 경과의 아래쪽 화살표로 긴 경과를 페이지 전체에 펼친다. 반복 조회는 묶고 각 행에서 원문을 확인한다. 최근 출력은 보조 한 줄로 따라온다.
 - 막힘·재확인이 있거나 등록한 기준을 모두 확인했을 때는 예약 AI 브리핑과 자동 초안 준비를 보류한다. 개별 요청과 별도 승인한 편집 후 검토는 독립적이다. 테스트 실행은 직접 요청한다. 통과한 결과도 완료 기준과 연결하고 확인한 범위를 기록해야 한다.
 - 로컬 요약과 인계문 작성에는 모델 호출이 없다. 터미널에 보이는 파일명과 결과 문구는 확인을 위한 단서다. 적용과 동작 검증은 각각 별도로 확인한다.
@@ -323,7 +323,7 @@ npm run verify:win
 Compress-Archive -Path .\dist\Weave -DestinationPath .\Weave-local-x64.zip
 ```
 
-미리보기는 dist/Weave-Preview.html이다. pack:win은 Windows용 Electron 런타임이 준비된 환경에서 실행한다. verify:win은 패키지의 모듈 경로를 대조하고 복사된 코드로 세 가지 자체 진단을 실행한다. GitHub Actions의 Windows 워크플로는 ZIP을 한글 경로에 풀고 새 프로필로 Weave.exe의 창 제목과 정상 종료를 검사한다. 해당 빌드와 미리보기, SHA-256 목록을 7일 보관하도록 구성했다. 공개 릴리스를 생성하지 않는다.
+미리보기는 dist/Weave-Preview.html이다. pack:win은 Windows용 Electron 런타임이 준비된 환경에서 실행한다. verify:win은 패키지의 모듈 경로를 대조하고 복사된 코드로 세 가지 자체 진단을 실행한다. GitHub Actions의 Windows 워크플로는 ZIP을 한글 경로에 풀고 새 프로필로 Weave.exe의 창 제목과 정상 종료를 검사한다. 해당 빌드와 미리보기, SHA-256 목록을 7일 보관하도록 구성했다. main에서 워크플로를 수동 실행하며 package.json과 같은 RC 태그를 입력하면, 두 검증 잡을 통과한 같은 실행의 파일 네 개로 GitHub 사전 릴리스를 만든다. 이미 있는 태그는 다시 가리키지 않는다.
 
 Python Playwright와 Chromium을 준비했다면 `python tools/handbook-test.py`로 안내 도표, 가상 한도와 협업 계산, 키보드 이동, 터미널 복귀 및 반응형 배치를 확인할 수 있다.
 

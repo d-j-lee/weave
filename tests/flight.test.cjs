@@ -1056,3 +1056,21 @@ test('a suspended checkpoint write never replies to an expired request or stop t
     assert.equal(x.desk.journal.data.policy.charges.length, Number(kind === 'Stop'));
   }
 });
+test('a prepared plan stays inactive while its question is open and commits only an unchanged session', (t) => {
+  const { fl, desk } = setup(t);
+  const active = fl.config;
+  // The synchronous form cannot take an asynchronous answer. It declines.
+  assert.equal(
+    fl.arm({ ...plan }, async () => true),
+    false
+  );
+  const request = fl.prepareArm({ ...plan });
+  assert.equal(fl.config, active);
+  assert(!fl.armed);
+  desk.journal.set({ goal: '다른 목표' });
+  assert.throws(() => fl.commitArm(request), /세션이 바뀌었습니다/);
+  assert.equal(fl.config, active);
+  assert(!fl.armed);
+  assert(fl.commitArm(fl.prepareArm({ ...plan })));
+  assert(fl.armed);
+});

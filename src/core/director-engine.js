@@ -185,7 +185,14 @@
           advice,
           now: this.now,
         });
-        if (d.proposedGoal === s.goal || this.dismissed === d.proposedGoal) d.proposedGoal = '';
+        // Spacing or full-width ASCII differences in an echoed goal are not a proposal.
+        const plain = (v) =>
+          String(v || '')
+            .replace(/[\uFF01-\uFF5E]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
+            .replace(/\s+/g, ' ')
+            .trim();
+        if (plain(d.proposedGoal) === plain(s.goal) || this.dismissed === d.proposedGoal)
+          d.proposedGoal = '';
         if (this.interruption && !this.armed && !d.consensus) {
           const point = reviewPoint(this.interruption);
           return { ...d, ...point, evidence: [...point.evidence, ...d.evidence] };
@@ -769,7 +776,7 @@
             const consent = this.consent(op, limit, ask, bounds, handback);
             const confirmed = typeof consent?.then === 'function' ? await consent : consent;
             check(current(), stale);
-            if (!confirmed) {
+            if (confirmed !== true) {
               // A cancellation needs no stable work key. The dialog may have
               // outlived the state presented when it opened.
               d = this.decision(this.facts());

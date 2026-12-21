@@ -198,3 +198,12 @@ test('nested reads preserve a handoff, but a proposal changing and reverting bet
   const answer = prompt.match(/WEAVE-[A-F0-9]{16}-1/)[0];
   await assert.rejects(call({ op: 'import', revision, answer }), { status: 409 });
 });
+
+test('a deferred refusal or a non-boolean answer opens no listener; a deferred approval issues a code', async (t) => {
+  const { ws, call } = fixture(t);
+  assert.equal(await call({ op: 'pair' }, ws, async () => false), null);
+  assert.equal(await call({ op: 'pair' }, ws, () => 'yes'), null);
+  assert.equal((await call({ op: 'view' })).enabled, false);
+  const { pairing } = await call({ op: 'pair' }, ws, async () => true);
+  assert.match(pairing.code, /\S/);
+});

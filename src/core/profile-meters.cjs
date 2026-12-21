@@ -24,7 +24,7 @@ class ProfileMeters {
       // another project's login. A signed-out profile is shared evidence.
       if (
         account.kind !== 'unknown' ||
-        ['signedOut', 'credentials', 'unmatched'].includes(account.reason)
+        ['signedOut', 'credentials', 'unmatched', 'organization'].includes(account.reason)
       ) {
         const id = route.meterKey();
         for (const peer of this.#open) {

@@ -2,7 +2,7 @@
 const path = require('node:path');
 const fs = require('node:fs/promises');
 const exec = require('node:util').promisify(require('node:child_process').execFile);
-const { check } = require('./policy.cjs');
+const { check, gitOverrides } = require('./policy.cjs');
 const seed = {
   goal: '같은 키로 동시에 요청해도 charge가 한 번만 호출되도록 수정',
   rules:
@@ -11,12 +11,8 @@ const seed = {
 };
 async function createPilot(parent, git) {
   check(git, 'Git이 필요합니다.');
-  check(
-    !Object.keys(process.env).some((k) =>
-      /^GIT_(DIR|WORK_TREE|INDEX_FILE|COMMON_DIR|OBJECT_DIRECTORY|CONFIG|ALTERNATE_OBJECT_DIRECTORIES)/i.test(
-        k
-      )
-    ),
+  gitOverrides(
+    /^GIT_(DIR|WORK_TREE|INDEX_FILE|COMMON_DIR|OBJECT_DIRECTORY|CONFIG|ALTERNATE_OBJECT_DIRECTORIES)/i,
     'Git 경로 재정의를 해제하세요.'
   );
   const cwd = await fs.mkdtemp(path.join(parent, 'Weave-Lab-'));

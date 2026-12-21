@@ -9,7 +9,7 @@ const { setTimeout: pause } = require('node:timers/promises');
 const { Workspace } = require('../src/core/workspace.cjs');
 const { createPilot, seed, reference } = require('../src/core/pilot.cjs');
 const { runCopy, decode, isTest, compare } = require('../src/core/test-runner.cjs');
-const { binaries } = require('../src/core/policy.cjs');
+const { binaries, gitOverrides } = require('../src/core/policy.cjs');
 const O = require('../src/core/oversight.js');
 const H = require('../src/core/handoff.js');
 const W = require('../src/core/worklist.js');
@@ -63,6 +63,28 @@ async function run(w, r = null) {
 const JS = (body) => [{ name: 'check.test.cjs', content: body }];
 const script = (code, controller = new AbortController(), timeout = 5000) =>
   runCopy(bin.node, JS(code), 'check.test.cjs', controller.signal, timeout);
+test('a Git override names the variables to unset but never their values', async (t) => {
+  const keys = ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR'];
+  const saved = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
+  t.after(() => {
+    for (const k of keys) saved[k] === undefined ? delete process.env[k] : (process.env[k] = saved[k]);
+  });
+  for (const k of keys) process.env[k] = 'C:\\private-' + k;
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'Weave 검증 '));
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  await assert.rejects(createPilot(base, bin.git), (e) => {
+    assert.match(e.message, /^Git 경로 재정의를 해제하세요\. \(GIT_/);
+    assert.match(e.message, / 외 \d+개\)$/);
+    assert(!e.message.includes('private-'));
+    return true;
+  });
+  assert.throws(
+    () => gitOverrides(/^GIT_DIR$/, '확인'),
+    (e) => e.message === '확인 (GIT_DIR)'
+  );
+  delete process.env.GIT_DIR;
+  assert.doesNotThrow(() => gitOverrides(/^GIT_DIR$/, '확인'));
+});
 test('Node copy runner rejects empty, skipped-only, forged and malformed success signals', async () => {
   assert(!isTest('../x.test.cjs'));
   assert(!isTest('secret.test.cjs'));
@@ -223,12 +245,16 @@ test('real pilot comparison, immutable gate, explicit criterion binding, recover
   assert.equal(again.snapshot().testPanel.rows.length, 0);
   assert.equal(again.snapshot().recovery.names[0], 'once.cjs');
   assert.equal(await again.recovery.restore(() => false), false);
+  // A deferred refusal or a non-boolean answer leaves the recovery point and files untouched.
+  assert.equal(await again.recovery.restore(async () => false), false);
+  assert.equal(await again.recovery.restore(() => 'yes'), false);
+  assert.equal(again.snapshot().recovery.names[0], 'once.cjs');
   const current = fs.readFileSync(file);
   fs.appendFileSync(file, '\n// later user change');
   await assert.rejects(again.recovery.restore(yes), /바뀌/);
   assert(fs.readFileSync(file, 'utf8').includes('later user change'));
   fs.writeFileSync(file, current);
-  assert(await again.recovery.restore(yes));
+  assert(await again.recovery.restore(async () => true));
   assert.equal(again.snapshot().criteria[0].status, 'stale');
   assert.equal(again.snapshot().recovery, null);
   assert.equal(again.snapshot().checks[0].status, 'stale');
@@ -366,4 +392,15 @@ test('storage failures never leave a passed check in memory after a file changes
   assert.equal(w.snapshot().checks[0].status, 'stale');
   assert.match(w.snapshot().problem, /저장/);
   await assert.rejects(w.validation.proof(x.id));
+});
+test('a deferred refusal or a non-boolean approval never spawns the runner', async (t) => {
+  const { w } = await setup(t);
+  let invoked = false;
+  w.validation.runner = () => {
+    invoked = true;
+  };
+  assert.equal(await w.validation.execute(request, async () => false), false);
+  assert.equal(await w.validation.execute(request, () => 1), false);
+  assert(!invoked);
+  assert.equal(w.snapshot().checks.length, 0);
 });

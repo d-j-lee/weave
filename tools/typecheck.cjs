@@ -4,27 +4,79 @@
 // Claude Code hooks, the installer and tools), the workspace renderer (the scripts
 // src/ui/index.html loads into one global scope), the phone assistant page and the
 // offline acceptance sheet.
-// The baseline records how many diagnostics of each code, and how many comments that
-// switch the checker off, every file has today. npm test fails when a count changes:
-// new code cannot add type errors, and fixed ones cannot return.
+// The baseline records how many diagnostics of each code every file has today, with the
+// comments that switch the checker off and the JSDoc `any` types. npm test fails when a
+// count changes: new code cannot add type errors, and fixed ones cannot return.
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
+const { isDeepStrictEqual } = require('node:util');
+const { createHash } = require('node:crypto');
 const ts = require('typescript');
 
 const root = path.resolve(__dirname, '..');
 const baselineFile = path.join(__dirname, 'typecheck-baseline.json');
+// Counts are only comparable under the same compiler and the same checker definition.
+const checker = createHash('sha256')
+  .update(fs.readFileSync(__filename, 'utf8').replace(/\r\n/g, '\n'))
+  .digest('hex')
+  .slice(0, 16);
 const relative = (file) => path.relative(root, path.resolve(file)).split(path.sep).join('/');
 const vendor = (rel) => rel.split('/').includes('node_modules');
 const owned = (rel) => !rel.startsWith('../') && !vendor(rel);
 // A diagnostic in a dependency, or one without a file, gets a key of its own so that it
 // can never match the baseline.
 const keyOf = (d) => (d.file === '(options)' || owned(d.file) ? d.file : '(outside) ' + d.file);
-const suppression =
-  /\/\/\s*@ts-(nocheck|ignore|expect-error)\b|\/\*(?:(?!\*\/)[^])*?@ts-(nocheck|ignore|expect-error)\b/g;
+
+// Every comment of a file, read token by token from the syntax tree so that strings and
+// regular expressions that look like comments do not count. A comment on the same line
+// trails the token before it; one on a new line leads the token after it.
+function comments(source) {
+  const found = new Map(),
+    text = source.text;
+  const add = (ranges) => {
+    for (const { pos, end } of ranges || []) found.set(pos, text.slice(pos, end));
+  };
+  (function visit(/** @type {import('typescript').Node} */ node) {
+    const children = node
+      .getChildren(source)
+      .filter(
+        (child) => child.kind < ts.SyntaxKind.FirstJSDocNode || child.kind > ts.SyntaxKind.LastJSDocNode
+      );
+    if (!children.length) {
+      add(ts.getLeadingCommentRanges(text, node.pos));
+      add(ts.getTrailingCommentRanges(text, node.end));
+    }
+    for (const child of children) visit(child);
+  })(source);
+  return [...found].sort(([a], [b]) => a - b);
+}
+
+// Comments that switch the checker off, in the forms TypeScript honours, and JSDoc types
+// that switch it off for one value.
+function loosened(source) {
+  const found = [];
+  for (const [pos, text] of comments(source)) {
+    const directive =
+      /^\/\/\/?\s*@ts-(nocheck|ignore|expect-error)\b/.exec(text) ||
+      /^\/\*[/*]*\s*@ts-(ignore|expect-error)\b/.exec(text);
+    if (directive)
+      found.push({ pos, code: 'ts-' + directive[1], message: 'Comment that turns off type checking' });
+    if (text.startsWith('/**'))
+      for (const m of text.matchAll(/\{\s*(?:any|\*|\?)\s*\}/g))
+        found.push({
+          pos: pos + m.index,
+          code: 'jsdoc-any',
+          message: 'JSDoc type that turns off type checking',
+        });
+  }
+  return found;
+}
 
 function walk(dir, keep) {
-  return fs.readdirSync(path.join(root, dir), { withFileTypes: true }).flatMap((entry) => {
+  const entries = fs.readdirSync(path.join(root, dir), { withFileTypes: true });
+  entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  return entries.flatMap((entry) => {
     const rel = dir + '/' + entry.name;
     if (entry.isDirectory()) return entry.name === 'node_modules' ? [] : walk(rel, keep);
     return keep(entry.name) ? [path.join(root, rel)] : [];
@@ -92,39 +144,76 @@ function bridge() {
   ];
 }
 
+// Assignments to `root.Weave…` and `window.…` in a script, read from the syntax tree.
+function assignments(file, text) {
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
+  const found = { root: new Set(), window: new Set() };
+  (function visit(/** @type {import('typescript').Node} */ node) {
+    if (
+      ts.isBinaryExpression(node) &&
+      node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+      ts.isPropertyAccessExpression(node.left) &&
+      ts.isIdentifier(node.left.expression)
+    ) {
+      const owner = node.left.expression.text,
+        name = node.left.name.text;
+      if (owner === 'root' && name.startsWith('Weave')) found.root.add(name);
+      if (owner === 'window') found.window.add(name);
+    }
+    ts.forEachChild(node, visit);
+  })(source);
+  return found;
+}
+
 // What the renderer's global scope holds that TypeScript cannot follow: the core modules
-// assign `root.Weave… =` at load, the preload exposes the bridge and the bundled
-// libraries define their own globals.
+// assign `root.Weave… =` at load, some scripts assign `window.…`, the preload exposes the
+// bridge and the bundled libraries define their own globals.
 function rendererGlobals(scripts) {
   const lines = [],
-    seen = new Map();
+    seen = new Map(),
+    windowed = new Set();
   for (const file of scripts) {
     const rel = relative(file);
     if (vendor(rel)) {
-      const vendor = Object.keys(vendors).find((name) => rel.includes('node_modules/' + name + '/'));
-      if (!vendor) throw Error('Declare the globals of ' + rel + ' in tools/typecheck.cjs');
-      lines.push(vendors[vendor]);
+      const library = Object.keys(vendors).find((name) => rel.includes('node_modules/' + name + '/'));
+      if (!library) throw Error('Declare the globals of ' + rel + ' in tools/typecheck.cjs');
+      lines.push(vendors[library]);
       continue;
     }
-    const text = fs.readFileSync(file, 'utf8');
+    const text = fs.readFileSync(file, 'utf8'),
+      found = assignments(file, text);
     // Only a file that also exports for Node has a type TypeScript can name.
     const type = /\bmodule\.exports\s*=/.test(text)
       ? 'typeof import(' + JSON.stringify(file.split(path.sep).join('/')) + ')'
       : 'any';
-    for (const [, global] of text.matchAll(/\broot\.(Weave\w+)\s*=(?!=)/g)) {
+    for (const global of found.root) {
       if (seen.has(global) && seen.get(global) !== rel)
         throw Error(global + ' is defined by both ' + seen.get(global) + ' and ' + rel);
       if (seen.has(global)) continue;
       seen.set(global, rel);
       lines.push('declare var ' + global + ': ' + type + ';');
     }
+    for (const name of found.window) windowed.add(name);
   }
+  if (windowed.size)
+    lines.push('interface Window { ' + [...windowed].map((n) => n + ': any;').join(' ') + ' }');
   return [...lines, ...bridge()].join('\n') + '\n';
 }
 
 const checked = { allowJs: true, checkJs: true, noEmit: true, skipLibCheck: true, target: 'es2024' };
-// Node 24 and Electron 45 also run the ES2025 Set methods, iterator helpers and Promise.try.
-const current = ['es2024', 'esnext.collection', 'esnext.iterator', 'esnext.promise'];
+// Newer built-ins that both Node 24 and Electron 45 run (checked with Node 24.24.0 and
+// Electron 45.7.0). Decorators and the other proposals are left out.
+const current = [
+  'es2024',
+  'esnext.array',
+  'esnext.collection',
+  'esnext.disposable',
+  'esnext.error',
+  'esnext.float16',
+  'esnext.iterator',
+  'esnext.promise',
+  'esnext.sharedmemory',
+];
 // Pages opened in a browser we do not ship: a phone, or the operator's browser.
 const page = { ...checked, lib: ['es2024', 'dom', 'dom.iterable'], types: [] };
 const programs = {
@@ -138,10 +227,15 @@ const programs = {
       typeRoots: ['node_modules/@types'],
       types: ['node'],
     },
-    roots: () =>
-      ['src', 'tools', 'integrations'].flatMap((dir) =>
+    // CommonJS files, and the shared modules' Node branch even where only tests load it.
+    roots: () => [
+      ...['src', 'tools', 'integrations'].flatMap((dir) =>
         walk(dir, (name) => name.endsWith('.cjs') && !name.endsWith('.test.cjs'))
       ),
+      ...walk('src', (name) => name.endsWith('.js')).filter((file) =>
+        /\bmodule\.exports\s*=/.test(fs.readFileSync(file, 'utf8'))
+      ),
+    ],
   },
   renderer: {
     // Module resolution only finds the bundled libraries' declarations. The scripts
@@ -236,19 +330,19 @@ function diagnose(name, roots = programs[name].roots()) {
       message: ts.flattenDiagnosticMessageText(d.messageText, ' '),
     });
   }
-  // Comments that switch the checker off count like diagnostics.
+  // Ways to switch the checker off count like diagnostics.
   for (const source of program.getSourceFiles()) {
     const file = relative(source.fileName);
     if (!responsible.has(file)) continue;
-    for (const m of source.text.matchAll(suppression)) {
-      const at = source.getLineAndCharacterOfPosition(m.index);
+    for (const { pos, code, message } of loosened(source)) {
+      const at = source.getLineAndCharacterOfPosition(pos);
       diagnostics.push({
         program: name,
         file,
         line: at.line + 1,
         column: at.character + 1,
-        code: 'ts-' + (m[1] || m[2]),
-        message: 'Comment that turns off type checking',
+        code,
+        message,
       });
     }
   }
@@ -267,7 +361,7 @@ function check() {
       diagnostics.push(d);
     }
   }
-  return { typescript: ts.version, programs: counts, diagnostics };
+  return { typescript: ts.version, checker, programs: counts, diagnostics };
 }
 
 function readBaseline(file = baselineFile) {
@@ -284,11 +378,16 @@ function sorted(value) {
 }
 
 function writeBaseline(result, file) {
-  const body = { typescript: result.typescript, programs: sorted(result.programs) };
+  const body = {
+    typescript: result.typescript,
+    checker: result.checker,
+    programs: sorted(result.programs),
+  };
   fs.writeFileSync(file, JSON.stringify(body, null, 2) + '\n');
 }
 
-// Groups whose count differs from the baseline, with the TypeScript version.
+// Groups whose count differs from the baseline, and whether the compiler and the checker
+// are the ones that recorded it.
 function compare(result, baseline) {
   const changes = [];
   for (const name of new Set([
@@ -308,7 +407,10 @@ function compare(result, baseline) {
       }
     }
   }
-  return { compiler: baseline.typescript === result.typescript, changes };
+  return {
+    compiler: baseline.typescript === result.typescript && baseline.checker === result.checker,
+    changes,
+  };
 }
 
 // Lines that differ from the last commit, to point at the likely new diagnostic.
@@ -336,7 +438,8 @@ function report(result, diff, lineChanges = changedLines) {
   const lines = [];
   if (!diff.compiler)
     lines.push(
-      'TypeScript ' + result.typescript + ' differs from the baseline. Review the counts and update it.'
+      'TypeScript or tools/typecheck.cjs changed since the baseline. Review the counts, then run' +
+        ' `npm run typecheck -- --update --accept-new` and say why in the pull request.'
     );
   const added = diff.changes.filter((c) => c.to > c.from),
     fixed = diff.changes.filter((c) => c.to < c.from);
@@ -355,7 +458,11 @@ function report(result, diff, lineChanges = changedLines) {
   if (added.length) {
     lines.push('Fix the new diagnostics above (+ marks lines changed since the last commit).');
     lines.push(
-      'Do not raise the baseline to accept them. For a moved file or a TypeScript upgrade, run' +
+      'If the code is right and TypeScript cannot see it, state the type with a JSDoc cast such as' +
+        ' `/** @type {HTMLDialogElement} */ (element)`. A cast to any counts as a new diagnostic.'
+    );
+    lines.push(
+      'Do not raise the baseline to accept them. For a moved file, run' +
         ' `npm run typecheck -- --update --accept-new` and say why in the pull request.'
     );
   }
@@ -380,7 +487,29 @@ function summary(result) {
     .join(' · ');
 }
 
-// `--update` records lower counts. A higher count is recorded only with `--accept-new`.
+// Higher counts that `--accept-new` may record: all of them after a TypeScript upgrade or
+// a change to this checker,
+// otherwise only a moved file, whose counts reappear unchanged under a name the baseline
+// did not have.
+function movable(result, baseline, diff) {
+  const added = diff.changes.filter((c) => c.to > c.from);
+  if (!diff.compiler) return added;
+  const moved = new Set();
+  for (const [name, now] of Object.entries(result.programs)) {
+    const before = (baseline.programs || {})[name] || {};
+    const gone = Object.keys(before).filter((file) => !now[file]);
+    for (const file of Object.keys(now).filter((f) => !before[f])) {
+      const same = gone.findIndex((old) => isDeepStrictEqual(before[old], now[file]));
+      if (same < 0) continue;
+      gone.splice(same, 1);
+      moved.add(name + '\0' + file);
+    }
+  }
+  return added.filter((c) => moved.has(c.program + '\0' + c.file));
+}
+
+// `--update` records lower counts. A higher count needs `--accept-new`, and only for a
+// moved file or a TypeScript upgrade.
 function main(
   args,
   { result = check(), file = baselineFile, log = console.log, warn = console.error } = {}
@@ -388,9 +517,12 @@ function main(
   if (args.includes('--list'))
     for (const d of result.diagnostics)
       log(d.program + ' ' + d.file + ':' + d.line + ':' + d.column + ' ' + d.code + ' ' + d.message);
-  const diff = compare(result, fs.existsSync(file) ? readBaseline(file) : { programs: {} });
+  const baseline = fs.existsSync(file) ? readBaseline(file) : { programs: {} };
+  const diff = compare(result, baseline);
   const added = diff.changes.filter((c) => c.to > c.from);
-  if (args.includes('--update') && (!added.length || args.includes('--accept-new'))) {
+  const allowed = args.includes('--accept-new') ? movable(result, baseline, diff) : [];
+  const refused = added.filter((c) => !allowed.includes(c));
+  if (args.includes('--update') && !refused.length) {
     writeBaseline(result, file);
     for (const c of added)
       log('Accepted ' + c.program + ' · ' + c.file + ' · ' + c.code + ' ' + c.from + ' → ' + c.to);
@@ -402,7 +534,11 @@ function main(
     return 0;
   }
   warn(report(result, diff));
-  if (args.includes('--update')) warn('The baseline was not changed.');
+  if (args.includes('--update')) {
+    if (args.includes('--accept-new'))
+      warn('--accept-new records only moved files and TypeScript upgrades. Fix the others first.');
+    warn('The baseline was not changed.');
+  }
   return 1;
 }
 

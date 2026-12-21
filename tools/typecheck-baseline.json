@@ -1,5 +1,6 @@
 {
   "typescript": "5.9.3",
+  "checker": "d12998308a80f3fa",
   "programs": {
     "acceptance": {
       "tools/acceptance-ui.js": {
@@ -67,6 +68,10 @@
       "src/core/flow.js": {
         "TS2339": 39
       },
+      "src/core/handoff.js": {
+        "TS2339": 2,
+        "TS2353": 1
+      },
       "src/core/lens.js": {
         "TS18047": 1,
         "TS2339": 6
@@ -92,6 +97,9 @@
         "TS2339": 2,
         "TS2345": 1,
         "TS2349": 1
+      },
+      "src/core/story.js": {
+        "TS2339": 2
       },
       "src/core/syntax.cjs": {
         "TS2339": 1
@@ -214,7 +222,7 @@
         "TS2551": 1
       },
       "src/ui/board.js": {
-        "TS2339": 14,
+        "TS2339": 13,
         "TS2551": 8
       },
       "src/ui/continuity.js": {
@@ -227,7 +235,7 @@
       },
       "src/ui/demo.js": {
         "TS2322": 1,
-        "TS2339": 45,
+        "TS2339": 44,
         "TS2353": 2,
         "TS2362": 1,
         "TS2363": 1
@@ -267,7 +275,7 @@
         "TS2339": 2
       },
       "src/ui/scenario.js": {
-        "TS2339": 10,
+        "TS2339": 8,
         "TS2345": 2,
         "TS2554": 2
       },
@@ -288,7 +296,7 @@
       },
       "src/ui/work.js": {
         "TS2322": 1,
-        "TS2339": 34,
+        "TS2339": 32,
         "TS2345": 4,
         "TS2551": 2
       },

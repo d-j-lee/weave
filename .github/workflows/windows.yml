@@ -11,29 +11,15 @@ on:
 permissions:
   contents: read
 jobs:
-  probe:
+  clock:
     runs-on: windows-2025
-    timeout-minutes: 20
+    timeout-minutes: 10
     steps:
-      - name: Install Windows-native Claude Code (no sign-in)
-        shell: pwsh
-        run: |
-          irm https://claude.ai/install.ps1 | iex
-          $exe = Join-Path $env:USERPROFILE '.local\bin\claude.exe'
-          if (!(Test-Path $exe)) { $exe = (Get-Command claude.exe -ErrorAction SilentlyContinue).Source }
-          "exe=$exe"; (Get-Item $exe).Length
-          "CLAUDE_EXE=$exe" >> $env:GITHUB_ENV
-      - name: Time auth status (signed out)
-        shell: pwsh
-        run: |
-          $t = @()
-          for ($i = 0; $i -lt 12; $i++) {
-            $dir = New-Item -ItemType Directory -Force (Join-Path $env:TEMP ("weave-status-" + $i))
-            $sw = [Diagnostics.Stopwatch]::StartNew()
-            $p = Start-Process -FilePath $env:CLAUDE_EXE -ArgumentList 'auth','status' -WorkingDirectory $dir -NoNewWindow -Wait -PassThru -RedirectStandardOutput (Join-Path $dir 'o.txt') -RedirectStandardError (Join-Path $dir 'e.txt')
-            $sw.Stop(); $t += $sw.Elapsed.TotalMilliseconds
-            "run $i exit $($p.ExitCode) ms $([math]::Round($sw.Elapsed.TotalMilliseconds))"
-          }
-          $s = $t | Sort-Object
-          "auth status ms: first $([math]::Round($t[0])) p50 $([math]::Round($s[6])) max $([math]::Round($s[-1]))"
-          Get-Content (Join-Path $env:TEMP 'weave-status-0\o.txt') -TotalCount 3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: lts/*
+      - run: node diag/clock.cjs
+      - run: node diag/clock.cjs

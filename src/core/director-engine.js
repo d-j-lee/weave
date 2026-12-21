@@ -776,7 +776,7 @@
             const consent = this.consent(op, limit, ask, bounds, handback);
             const confirmed = typeof consent?.then === 'function' ? await consent : consent;
             check(current(), stale);
-            if (!confirmed) {
+            if (confirmed !== true) {
               // A cancellation needs no stable work key. The dialog may have
               // outlived the state presented when it opened.
               d = this.decision(this.facts());

@@ -269,18 +269,18 @@ class CodexSession {
       );
       if (!u.allowed || (!waking && !f.armed && f.view().level !== 'normal')) {
         const warning = u.allowed ? f.view().why : '구독 사용 가능 여부를 확인하지 못했습니다.';
+        const refused = '구독 사용 가능 여부를 확인하세요.';
+        check(!waking && !f.armed, refused);
         check(
-          !waking &&
-            !f.armed &&
-            w.codexConfirm?.(
-              warning,
-              '계정 설정에 따라 추가 크레딧이 사용될 수 있습니다. 이 요청 한 건만 보낼까요?',
-              '한 번 전송'
-            ),
-          '구독 사용 가능 여부를 확인하세요.'
+          (await w.codexConfirm?.(
+            warning,
+            '계정 설정에 따라 추가 크레딧이 사용될 수 있습니다. 이 요청 한 건만 보낼까요?',
+            '한 번 전송'
+          )) === true,
+          refused
         );
-        // The modal may have held the event loop while the active workspace
-        // changed. Permission to cover the cost is scoped to this owner.
+        // The active workspace can change while the question is open.
+        // Permission to cover the cost is scoped to this owner.
         check(current() && !this.interrupted, '세션 전환 또는 중단으로 요청을 보내지 않았습니다.');
         this.assertDirect();
         const latest = await this.measure({ record: false });
@@ -495,15 +495,31 @@ class CodexSession {
       return false;
     }
     req.reviewing = true;
-    let allow = false;
-    try {
-      allow = w.codexConfirm?.('Codex에 이번 작업을 허용할까요?', detail, '한 번 허용') === true;
-    } finally {
-      // The native dialog may outlive the item, foreground slot, or deadline.
-      const approved = allow && valid();
+    // The question may outlive the item, foreground slot or deadline, and the
+    // permission timer keeps running while an asynchronous question is open.
+    const settle = (answer) => {
+      const approved = answer === true && valid();
       if (approved && w.routing) void this.confirmPermission(req, valid);
       else this.finishPermission(req, approved);
+    };
+    let answer;
+    try {
+      answer = w.codexConfirm?.(
+        'Codex에 이번 작업을 허용할까요?',
+        detail,
+        '한 번 허용',
+        () => this.permission === req && this.live && !w.closing
+      );
+    } catch (err) {
+      settle(false);
+      throw err;
     }
+    if (typeof answer?.then === 'function')
+      answer
+        .then(settle, () => settle(false))
+        // The one-use answer has already been sent or retired. Nothing to report.
+        .catch(() => {});
+    else settle(answer);
     return true;
   }
   async confirmPermission(req, valid) {

@@ -61,12 +61,12 @@ async function authorize(input, list, ask, current) {
   const detail = rows.map((r, i) => i + 1 + '. ' + r.cwd).join('\n');
   check(detail.length < 3600, '경로가 길어 한 화면에서 확인할 수 없습니다. 개별적으로 여세요.');
   if (
-    !ask(
+    (await ask(
       '선택한 프로젝트 ' + rows.length + '개의 코드와 설정을 신뢰하나요?',
       detail +
         '\n\n첫 프로젝트를 작업실에 표시합니다. 각 폴더의 Git 상태와 계정 설정을 확인할 수 있습니다. 에이전트 세션이나 자동 개입을 시작하지 않습니다.',
       '함께 열기'
-    )
+    )) !== true
   )
     return null;
   const after = select(input, await list());

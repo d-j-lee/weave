@@ -659,3 +659,21 @@ test('only the active project boundary and an observed bit may appear in peer st
   for (const value of [undefined, 'standard', 'PRIVATE value', 'constructor', ['edit']])
     assert.deepEqual(show(value), { stage: 'assessing', left: 2, until: director.until });
 });
+
+test('global guidance reaches only projects in the same work scope', (t) => {
+  const dir = tmp(t);
+  const slots = ['a', 'b', 'c'].map((name) => ({
+    ws: new Workspace({ base: dir, cwd: path.join(dir, name), bin: {}, cap: {}, send: () => {} }),
+  }));
+  const [a, b, c] = slots.map((s) => s.ws);
+  a.coach.scope = b.coach.scope = 'work';
+  c.coach.scope = 'personal';
+  const before = c.coach.current.direction;
+  a.coach.global = { ...a.coach.global, direction: '회사 기준 우선' };
+  c.coach.arm = { remaining: 2 };
+  inherit(slots, a);
+  assert.equal(b.coach.current.direction, '회사 기준 우선');
+  assert.equal(c.coach.current.direction, before);
+  assert.equal(c.coach.arm.remaining, 2);
+  for (const { ws } of slots) ws.dispose();
+});

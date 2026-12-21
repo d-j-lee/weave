@@ -287,9 +287,10 @@ const workUI = (() => {
           }
           return true;
         };
+        // As in the app, a global direction reaches only projects of the same scope.
         a.share = (policy) =>
           demos.forEach((o) => {
-            if (o !== a) o.inherit(policy);
+            if (o !== a && o.inspect().routing?.scope === a.inspect().routing?.scope) o.inherit(policy);
           });
         a.worklist = async () => ({
           self: a.id,

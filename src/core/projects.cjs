@@ -42,7 +42,8 @@ function locate(cwd, slots, paths = path) {
 }
 function inherit(slots, ws) {
   for (const { ws: other } of slots) {
-    if (other === ws) continue;
+    // Only projects in the same work scope share a global direction.
+    if (other === ws || other.coach.scope !== ws.coach.scope) continue;
     other.coach.global = ws.coach.global;
     if (!other.coach.override) {
       other.director?.changed('전역 방향 변경');

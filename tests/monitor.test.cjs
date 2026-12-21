@@ -180,12 +180,123 @@ test('optional global preferences are encrypted separately and session settings 
   assert.equal(c.current.mode, 'suggest');
   c.end();
   assert.equal(c.current.mode, 'prepare');
-  assert.deepEqual(store.read(), auto);
+  assert.deepEqual(store.read('personal'), auto);
   assert(!fs.readFileSync(file, 'utf8').includes('동시성'));
   assert.deepEqual(new Coach(w, store).global, auto);
-  assert.throws(() => preferences(file, { isEncryptionAvailable: () => false }).save(auto));
+  assert.throws(() => preferences(file, { isEncryptionAvailable: () => false }).save('personal', auto));
   c.configure({ scope: 'reset' });
   assert(!fs.existsSync(file));
+});
+test('a global direction stays within its work scope and a scope change drops the session direction', (t) => {
+  const { w } = setup(t),
+    file = path.join(w.journal.file + '-coach');
+  const cipher = {
+    isEncryptionAvailable: () => true,
+    encryptString: (v) => Buffer.from(Buffer.from(v).toString('base64')),
+    decryptString: (b) => Buffer.from(b.toString(), 'base64').toString(),
+  };
+  const store = preferences(file, cipher);
+  const work = { mode: 'prepare', trigger: 'risk', direction: '회사 내부 기준 우선' };
+  w.routing = { settings: { scope: 'work' } };
+  const company = new Coach(w, store);
+  company.configure({ scope: 'global', policy: work });
+  // A personal project never sees the company direction, and keeps its own.
+  const other = { ...w, routing: { settings: { scope: 'personal' } } };
+  const personal = new Coach(other, store);
+  assert.deepEqual(personal.global, L.defaults());
+  personal.configure({ scope: 'global', policy: auto });
+  assert.deepEqual(store.read('work'), work);
+  assert.deepEqual(store.read('personal'), auto);
+  assert.deepEqual(new Coach(w, store).global, work);
+  // Switching the project to personal loads the personal direction and drops
+  // the session direction typed for company work.
+  company.configure({ scope: 'session', policy: work });
+  w.routing.settings.scope = 'personal';
+  assert(company.rescope());
+  assert.equal(company.override, null);
+  assert.deepEqual(company.global, auto);
+  assert(!company.rescope());
+  // Resetting one scope keeps the other.
+  company.configure({ scope: 'reset' });
+  assert.deepEqual(store.read('personal'), L.defaults());
+  assert.deepEqual(store.read('work'), work);
+});
+test('a global direction saved before work scopes applies nowhere until saved again', (t) => {
+  const { w } = setup(t),
+    file = path.join(w.journal.file + '-coach');
+  const cipher = {
+    isEncryptionAvailable: () => true,
+    encryptString: (v) => Buffer.from(Buffer.from(v).toString('base64')),
+    decryptString: (b) => Buffer.from(b.toString(), 'base64').toString(),
+  };
+  fs.writeFileSync(file, cipher.encryptString(JSON.stringify(auto)));
+  const store = preferences(file, cipher);
+  for (const scope of ['personal', 'work']) {
+    w.routing = { settings: { scope } };
+    const c = new Coach(w, store);
+    assert.deepEqual(c.global, L.defaults());
+    assert.match(c.note, /업무 범위를 알 수 없어/);
+  }
+  new Coach(w, store).configure({ scope: 'global', policy: auto });
+  assert(!store.legacy());
+  assert.deepEqual(store.read('work'), auto);
+  assert.deepEqual(store.read('personal'), L.defaults());
+});
+test('a scope change through account settings reloads the direction of the new scope', async (t) => {
+  const { Workspace } = require('../src/core/workspace.cjs');
+  const { Routing } = require('../src/core/routing.cjs');
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'weave-scope-'));
+  t.after(() => fs.rmSync(base, { force: true, recursive: true }));
+  const cwd = path.join(base, 'project');
+  fs.mkdirSync(cwd);
+  const cipher = {
+    isEncryptionAvailable: () => true,
+    encryptString: (v) => Buffer.from(Buffer.from(v).toString('base64')),
+    decryptString: (b) => Buffer.from(b.toString(), 'base64').toString(),
+  };
+  const store = preferences(path.join(base, 'direction.wvr'), cipher);
+  const work = { mode: 'prepare', trigger: 'risk', direction: '회사 내부 기준 우선' };
+  store.save('work', work);
+  store.save('personal', auto);
+  const routing = new Routing({ base, cwd, cipher: {} });
+  routing.settings = Object.freeze({ scope: 'work', domain: 'corp.example', profile: '' });
+  const w = new Workspace({ base, cwd, bin: {}, cap: {}, send() {}, routing, coachStore: store });
+  t.after(() => w.dispose());
+  assert.deepEqual(w.coach.global, work);
+  w.coach.configure({ scope: 'session', policy: work });
+  routing.reset(Object.freeze({ scope: 'personal', domain: '', profile: '' }));
+  assert.equal(w.coach.scope, 'personal');
+  assert.equal(w.coach.override, null);
+  assert.deepEqual(w.coach.global, auto);
+});
+test('an unreadable direction file can still be replaced or cleared', (t) => {
+  const { w } = setup(t),
+    file = path.join(w.journal.file + '-coach');
+  const cipher = {
+    isEncryptionAvailable: () => true,
+    encryptString: (v) => Buffer.from(Buffer.from(v).toString('base64')),
+    decryptString: () => {
+      throw Error('key changed');
+    },
+  };
+  fs.writeFileSync(file, 'sealed with another key');
+  const store = preferences(file, cipher);
+  const c = new Coach(w, store);
+  assert.match(c.note, /복원 실패/);
+  c.configure({ scope: 'global', policy: auto });
+  c.configure({ scope: 'reset' });
+  assert(!fs.existsSync(file));
+  // One damaged scope keeps the others.
+  const plain = {
+    isEncryptionAvailable: () => true,
+    encryptString: (v) => Buffer.from(Buffer.from(v).toString('base64')),
+    decryptString: (b) => Buffer.from(b.toString(), 'base64').toString(),
+  };
+  fs.writeFileSync(
+    file,
+    plain.encryptString(JSON.stringify({ v: 2, personal: auto, work: { mode: 'invalid' } }))
+  );
+  assert.deepEqual(preferences(file, plain).read('personal'), auto);
 });
 test('a single opt-in request includes only the chosen excerpt, goal, settings and whitelisted hook fields', async (t) => {
   const { c, w, push, invocations } = setup(t);

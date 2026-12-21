@@ -49,6 +49,8 @@ class Workspace {
     this.childFactory = childFactory;
     this.journal = new Journal(path.join(base, 'history'), cwd, this);
     this.coach = new (require('./coach.cjs').Coach)(this, coachStore, coachInvoke);
+    // Every change of work scope passes through Routing.reset().
+    if (routing) routing.onReset = () => this.coach.rescope();
     this.auto = new ReviewWindow();
     this.helpers = new Map();
     this.batch = new (require('./batch.cjs').Batch)(this);

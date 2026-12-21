@@ -37,24 +37,71 @@ function report(d) {
   }
   return result;
 }
+// One encrypted file keeps a global direction per work scope. A direction saved
+// in a company project never applies to a personal project, or the reverse.
+const scopes = ['personal', 'work', 'unset'];
+// A project's work scope decides which global direction applies.
+const scopeOf = (ws) => ws.routing?.settings?.scope || 'personal';
 function preferences(file, cipher) {
+  function load() {
+    if (!fs.existsSync(file)) return {};
+    check(
+      cipher.isEncryptionAvailable() && fs.statSync(file).size < 16384,
+      '전역 설정을 해독할 수 없습니다.'
+    );
+    const data = JSON.parse(cipher.decryptString(fs.readFileSync(file)));
+    // A direction saved before scopes existed has no scope. Applying it anywhere
+    // could carry a company direction into a personal project.
+    if (data?.v !== 2) return { legacy: true };
+    const kept = {};
+    for (const s of scopes) {
+      try {
+        if (data[s]) kept[s] = policy(data[s]);
+      } catch {
+        // One damaged scope must not take the others with it.
+      }
+    }
+    return kept;
+  }
+  // Saving or resetting must stay possible when the file cannot be read, as before
+  // scopes existed: an unreadable direction is replaced, never a dead end.
+  function writable() {
+    try {
+      return load();
+    } catch {
+      return {};
+    }
+  }
+  function remove() {
+    for (const item of [file, file + '.tmp']) fs.rmSync(item, { force: true });
+  }
+  function write(data) {
+    const kept = Object.fromEntries(scopes.filter((s) => data[s]).map((s) => [s, policy(data[s])]));
+    if (!Object.keys(kept).length) return remove();
+    check(cipher.isEncryptionAvailable(), 'Windows 암호화를 사용할 수 없습니다.');
+    fs.writeFileSync(file + '.tmp', cipher.encryptString(JSON.stringify({ v: 2, ...kept })), {
+      mode: 0o600,
+    });
+    fs.renameSync(file + '.tmp', file);
+  }
   return {
-    read() {
-      if (!fs.existsSync(file)) return defaults();
-      check(
-        cipher.isEncryptionAvailable() && fs.statSync(file).size < 16384,
-        '전역 설정을 해독할 수 없습니다.'
-      );
-      return policy(JSON.parse(cipher.decryptString(fs.readFileSync(file))));
+    read(scope) {
+      check(scopes.includes(scope));
+      return load()[scope] || defaults();
     },
-    save(p) {
-      const q = policy(p);
-      check(cipher.isEncryptionAvailable(), 'Windows 암호화를 사용할 수 없습니다.');
-      fs.writeFileSync(file + '.tmp', cipher.encryptString(JSON.stringify(q)), { mode: 0o600 });
-      fs.renameSync(file + '.tmp', file);
+    legacy() {
+      return !!load().legacy;
     },
-    remove() {
-      for (const item of [file, file + '.tmp']) fs.rmSync(item, { force: true });
+    save(scope, p) {
+      check(scopes.includes(scope));
+      const data = writable();
+      // Saving in one scope retires an unscoped direction; it is never applied.
+      write({ ...(data.legacy ? {} : data), [scope]: policy(p) });
+    },
+    remove(scope) {
+      check(scopes.includes(scope));
+      const data = writable();
+      write(data.legacy ? {} : { ...data, [scope]: null });
     },
   };
 }
@@ -93,15 +140,34 @@ class Coach {
                 ws.childFactory(exe, params, { ...options, env: ws.routing.env() })
             : undefined
         ));
-    this.global = defaults();
     this.override = null;
     this.note = '';
     this.status = 'idle';
+    this.scope = scopeOf(ws);
+    this.restore();
+  }
+  restore() {
+    this.global = defaults();
     try {
-      if (store) this.global = store.read();
+      if (!this.store) return;
+      this.global = this.store.read(this.scope);
+      if (this.store.legacy())
+        this.note =
+          '이전 전역 방향은 업무 범위를 알 수 없어 적용하지 않았습니다. 개인과 회사 프로젝트에서 각각 다시 저장하세요.';
     } catch {
       this.note = '전역 설정 복원 실패 · 기본값을 사용합니다.';
     }
+  }
+  // Call after the project's work scope changes. A session direction typed for
+  // the old scope is dropped so it cannot reach the other account.
+  rescope() {
+    const scope = scopeOf(this.ws);
+    if (scope === this.scope) return false;
+    this.scope = scope;
+    this.override = null;
+    this.restore();
+    this.clear('업무 범위가 바뀌어 개입 방향을 다시 불러왔습니다.');
+    return true;
   }
   get current() {
     return this.override || this.global;
@@ -142,14 +208,14 @@ class Coach {
     check(['global', 'session', 'inherit', 'reset'].includes(scope));
     if (scope === 'inherit') this.override = null;
     else if (scope === 'reset') {
-      this.store?.remove();
+      this.store?.remove(this.scope);
       this.global = defaults();
       this.override = null;
     } else {
       const p = policy(input.policy);
       if (scope === 'global') {
         check(this.store, '전역 설정을 저장할 수 없습니다.');
-        this.store.save(p);
+        this.store.save(this.scope, p);
         this.global = p;
         this.override = null;
       } else this.override = p;

@@ -31,13 +31,14 @@ jobs:
       - name: Runner state
         shell: pwsh
         run: |
-          Get-MpComputerStatus | Format-List RealTimeProtectionEnabled,OnAccessProtectionEnabled
+          try { Get-MpComputerStatus -ErrorAction Stop | Format-List RealTimeProtectionEnabled,OnAccessProtectionEnabled } catch { "Defender status unavailable: $_" }
           if ('${{ matrix.tmp }}' -eq 'runner') {
             $t = Join-Path $env:RUNNER_TEMP 't'; New-Item -ItemType Directory -Force $t | Out-Null
             "TEMP=$t" >> $env:GITHUB_ENV; "TMP=$t" >> $env:GITHUB_ENV
           }
           "CPUs=$env:NUMBER_OF_PROCESSORS"
-          Get-Volume | Where-Object DriveLetter | Format-Table DriveLetter,FileSystemLabel,Size,SizeRemaining
+          try { Get-Volume -ErrorAction Stop | Where-Object DriveLetter | Format-Table DriveLetter,FileSystemLabel,Size,SizeRemaining } catch { "Volume list unavailable: $_" }
+          exit 0
       - name: fsync probe
         shell: bash
         run: |

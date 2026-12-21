@@ -1571,7 +1571,17 @@ app
         headers: { 'Content-Type': type + '; charset=utf-8', 'X-Content-Type-Options': 'nosniff' },
       });
     });
-    session.defaultSession.setPermissionRequestHandler((_wc, _p, cb) => cb(false));
+    // Copy buttons and Ctrl+Shift+C need sanitized clipboard writes from the bundled
+    // desk page only. Remote pages use their own partitions, which deny everything.
+    session.defaultSession.setPermissionRequestHandler((wc, permission, cb, details) =>
+      cb(
+        permission === 'clipboard-sanitized-write' &&
+          details?.requestingUrl === origin &&
+          details.isMainFrame !== false &&
+          !!slots.get(wc) &&
+          !slots.get(wc).closed
+      )
+    );
     session.defaultSession.setPermissionCheckHandler(() => false);
     info = {
       platform: process.platform,

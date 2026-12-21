@@ -5,7 +5,9 @@ const routingUI = (() => {
   const scopes = { unset: '미분류', personal: '개인 업무', work: '회사 업무' };
   const kinds = { personal: '개인 Gmail', company: '회사 도메인 일치', unknown: '계정 미확인' };
   const reasons = {
-    gmail: 'Gmail은 항상 개인 계정으로 분류합니다.',
+    gmail: '개인 요금제의 Gmail은 개인 계정으로 분류합니다.',
+    organization:
+      'Gmail 계정이 팀 또는 엔터프라이즈 요금제에 속해 있어 개인 계정으로 분류하지 않습니다. 개인 요금제로 로그인한 Claude 프로필을 선택하세요.',
     domain: '저장한 회사 도메인과 로그인 도메인이 일치합니다.',
     unmatched: '로그인 도메인이 회사 도메인과 일치하지 않습니다.',
     credentials: '구독 인증을 확인할 수 없습니다. Claude에 로그인한 전용 프로필을 선택하세요.',

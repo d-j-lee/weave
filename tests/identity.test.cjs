@@ -167,13 +167,20 @@ test('credential ambiguity and expired, invalid or unsupported subscriptions nev
     assert.equal(result.kind, 'unknown');
     assert(!same(result, result));
   }
-  for (const subscriptionType of ['max', 'pro', 'team', 'enterprise', 'ultra']) {
+  for (const subscriptionType of ['max', 'pro', 'ultra']) {
     output.status = {
       ...active,
       subscriptionType,
       loginExpiresAt: new Date(Date.now() + 3600000).toISOString(),
     };
     assert.equal((await probe(exe)).kind, 'personal');
+  }
+  // An organization plan is never personal, even with a Gmail address.
+  for (const subscriptionType of ['team', 'enterprise']) {
+    for (const email of ['owner@gmail.com', 'owner@GoogleMail.com']) {
+      output.status = { ...active, email, subscriptionType };
+      assert.deepEqual(await probe(exe), { kind: 'unknown', reason: 'organization' });
+    }
   }
 });
 

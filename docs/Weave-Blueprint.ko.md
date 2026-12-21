@@ -1031,4 +1031,4 @@ Claude Code 자체의 보존·전송 정책은 별도로 적용된다. Chromium�
 - [Electron 보안](https://www.electronjs.org/docs/latest/tutorial/security) · [WebContentsView](https://www.electronjs.org/docs/latest/api/web-contents-view) · [safeStorage](https://www.electronjs.org/docs/latest/api/safe-storage)
 - [Claude Code CLI](https://code.claude.com/docs/en/cli-reference) · [비대화형 실행](https://code.claude.com/docs/en/headless) · [Hooks](https://code.claude.com/docs/en/hooks)
 
-기존 기술 선택과 인터뷰에서 도출한 장기 요구는 소스의 docs/history/Weave-0.1.0.ko.md에 보관했다. 현재 검증 범위와 배포본 해시는 docs/STATUS.md에 있다.
+기존 기술 선택과 인터뷰에서 도출한 장기 요구는 소스의 docs/history/Weave-0.1.0.ko.md에 보관했다. 현재 검증 범위는 docs/STATUS.md에, 지난 판의 검증 기록과 최초 전달본 해시는 docs/history/STATUS-1.0.0-rc.1-and-earlier.ko.md에 있다.

@@ -11,49 +11,23 @@ on:
 permissions:
   contents: read
 jobs:
-  diag:
+  bench:
     runs-on: windows-2025
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        tmp: [os, runner]
-        shard: [1, 2]
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
-          cache: npm
-      - run: npm ci --ignore-scripts
-      - name: Runner state
-        shell: pwsh
-        run: |
-          try { Get-MpComputerStatus -ErrorAction Stop | Format-List RealTimeProtectionEnabled,OnAccessProtectionEnabled } catch { "Defender status unavailable: $_" }
-          if ('${{ matrix.tmp }}' -eq 'runner') {
-            $t = Join-Path $env:RUNNER_TEMP 't'; New-Item -ItemType Directory -Force $t | Out-Null
-            "TEMP=$t" >> $env:GITHUB_ENV; "TMP=$t" >> $env:GITHUB_ENV
-          }
-          "CPUs=$env:NUMBER_OF_PROCESSORS"
-          try { Get-Volume -ErrorAction Stop | Where-Object DriveLetter | Format-Table DriveLetter,FileSystemLabel,Size,SizeRemaining } catch { "Volume list unavailable: $_" }
-          exit 0
-      - name: fsync probe
+          node-version: lts/*
+      - name: fsync sequential vs parallel
         shell: bash
         run: |
-          node -e "const fs=require('fs'),os=require('os'),p=require('path');const d=fs.mkdtempSync(p.join(os.tmpdir(),'probe-'));const t=[];for(let i=0;i<60;i++){const f=p.join(d,'f'+i);const fd=fs.openSync(f,'w');fs.writeSync(fd,Buffer.alloc(4096,1));const s=performance.now();fs.fsyncSync(fd);t.push(performance.now()-s);fs.closeSync(fd)}t.sort((a,b)=>a-b);console.log('tmpdir',os.tmpdir(),'fsync ms p50',t[30].toFixed(1),'p90',t[54].toFixed(1),'max',t[59].toFixed(1))"
-      - name: npm test with mailbox trace
-        shell: bash
-        env:
-          HOOKTRACE_FILE: ${{ runner.temp }}/hooktrace.log
-        run: |
-          set +e
-          pre="$(pwd -W)/diag/trace.cjs"
-          for i in 1 2 3 4; do
-            NODE_OPTIONS="--require $pre" npm test > "dr-$i.log" 2>&1
-            echo "== run $i exit $?"
-            grep -E "^ℹ (pass|fail|duration)|^✖ " "dr-$i.log" | grep -v 'failing tests' | sort -u | head -20
-            grep -A6 -E "^  (AssertionError|Error)" "dr-$i.log" | head -60
+          c="$(cygpath -w "$TEMP")"; d="$RUNNER_TEMP"
+          for round in 1 2; do
+            for load in 0 3 6; do
+              node diag/fsync-bench.cjs "$c" "C:TEMP#$round" $load
+              node diag/fsync-bench.cjs "$d" "D:RUNNER#$round" $load
+            done
           done
-          node diag/summary.cjs "$HOOKTRACE_FILE"

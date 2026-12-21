@@ -49,6 +49,10 @@ Linux x64, Electron 45.7.0에서 [같은 부하](../tools/load-test.cjs)로 `593
 
 [저장 변경판의 Windows CI](https://github.com/d-j-lee/weave/actions/runs/50695412080/job/156431942251)에서 3,600회 저장 합계는 63.43초, p50/p95는 13.81/25.04ms였다. 별도 합성 메모 60건의 동기화는 15.15/72.83ms였다. 두 검사는 작업과 부하가 다르다. 아래 Linux 결과로 Windows의 성능 개선 폭을 추정하지 않는다.
 
+## 웹 탭의 대화상자와 이동
+
+[웹 탭](../tools/ui-test.cjs)의 원격 페이지는 `alert`·`confirm` 같은 네이티브 대화상자를 띄우지 못하고(`disableDialogs`), `beforeunload`로 이동을 붙잡지 못한다. Weave에서는 네이티브 확인창이 승인의 기준점이라 페이지가 같은 모양의 창을 띄우지 못하게 했다. Linux 헤드리스 Electron 45.7.0의 오프라인 HTTPS 대역에서 `alert`·`confirm`이 즉시 돌아오고 `beforeunload`를 건 페이지에서도 다음 주소로 이동했다. 변경 전에는 `alert`가 페이지를 붙잡았고, 이동 처리기를 뺀 변이에서는 주소가 그대로 남았다. Electron은 원래 `prompt()`를 지원하지 않는다. Windows 실기에서의 표시는 확인하지 않았다.
+
 ## 중단한 턴 뒤의 세션 상태
 
 Claude 세션에서 ESC로 턴을 끊으면 Stop이 오지 않는다. [세션](../tests/workspace.test.cjs)은 이제 Hook의 `Interrupt`를 받으면 입력 대기 상태로 돌아간다. Weave의 다른 부분(Codex 세션, 오토파일럿, 턴 요약)은 이미 `Interrupt`를 중단으로 끝난 턴으로 다뤘다. 전에는 작업 중이나 권한 대기에서 끊은 뒤에도 다음 입력 전까지 그 상태가 남아 자동 검토·초안 입력이 막히고 화면이 권한 대기를 잘못 보여 줄 수 있었다. 대역 Hook으로 작업 중과 권한 대기 두 경우를 확인했다. 실제 Claude Code가 ESC에 이 이벤트를 보내는지는 확인하지 않았다.

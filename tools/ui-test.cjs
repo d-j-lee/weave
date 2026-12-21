@@ -1280,6 +1280,25 @@ app.once('browser-window-created', (_, win) => {
         ),
         /^NotAllowedError: .*permission denied/i
       );
+      // A remote page cannot raise native dialogs over the desk, whose own native
+      // confirmations carry authority, and cannot hold the reader on its page.
+      assert.equal(
+        await Promise.race([
+          // Electron never implements prompt(); alert and confirm would open native dialogs.
+          wc.executeJavaScript("alert('x'); confirm('y') === false", true),
+          wait(3000).then(() => 'a dialog blocked the page'),
+        ]),
+        true
+      );
+      await wc.executeJavaScript(
+        "addEventListener('beforeunload', (e) => { e.preventDefault(); e.returnValue = ''; }); true",
+        true
+      );
+      const next = 'https://docs.weave.invalid/next';
+      await js('document.querySelector("#url").value=' + JSON.stringify(next));
+      await click('#go');
+      for (let n = 0; n < 75 && wc.getURL() !== next; n++) await wait(40);
+      assert.equal(wc.getURL(), next);
       assert.notEqual(win.webContents.session, wc.session);
       await click('#openHandbook');
       for (let n = 0; n < 50 && win.contentView.children.length; n++) await wait(30);

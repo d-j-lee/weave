@@ -107,20 +107,42 @@ jobs:
       - run: npm run test:public
       - run: python tools/browser-check.py preview
 
+  assistant:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The test starts the loopback Weave server with node. It needs no npm packages.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.14'
+          cache: pip
+          cache-dependency-path: integrations/home-assistant/tests/requirements.txt
+      # PyRIC, a pure Python dependency of Home Assistant Core, publishes no wheel.
+      - run: 'python -m pip install --only-binary=:all: --no-binary=pyric -r integrations/home-assistant/tests/requirements.txt'
+      - run: python -m unittest discover -s tests -v
+        working-directory: integrations/home-assistant
+
   quality:
     name: Weave PR quality
     if: always()
-    needs: [test, preview]
+    needs: [test, preview, assistant]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
-      - name: Require both jobs to pass
+      - name: Require all jobs to pass
         env:
           WINDOWS: ${{ needs.test.result }}
           PREVIEW: ${{ needs.preview.result }}
+          ASSISTANT: ${{ needs.assistant.result }}
         run: |
-          printf 'Windows %s, preview %s\n' "$WINDOWS" "$PREVIEW"
-          test "$WINDOWS" = success && test "$PREVIEW" = success
+          printf 'Windows %s, preview %s, assistant %s\n' "$WINDOWS" "$PREVIEW" "$ASSISTANT"
+          test "$WINDOWS" = success && test "$PREVIEW" = success && test "$ASSISTANT" = success
 
   candidate:
     name: Publish verified Windows candidate

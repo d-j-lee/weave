@@ -96,8 +96,10 @@ Assist가 음성을 인식한 뒤 텍스트와 상태 버전을 위브에 보낸
 
 ```sh
 python3.14 -m venv .venv
-.venv/bin/python -m pip install 'homeassistant==2026.12.3' 'gazetteer-matcher==1.1.0' 'hassil==3.13.1' 'home-assistant-intents==2026.12.1'
+.venv/bin/python -m pip install --only-binary=:all: --no-binary=pyric -r tests/requirements.txt
 .venv/bin/python -m unittest discover -s tests -v
 ```
+
+저장소 CI(Windows verification 워크플로)의 `assistant` 작업이 같은 명령을 Linux에서 실행하고, **Weave PR quality**가 그 통과를 요구한다. 고정 버전은 `tests/requirements.txt`에 있다. 순수 Python 의존성 PyRIC만 원본 패키지로 설치한다.
 
 통합 시험 `tests/test_assist.py`은 임시 Core에 통합을 설치하고 실제 Node 서버와 대화 모듈(`tests/host.cjs`), 위임 호스트(`../../tools/assistant-fixture.cjs`)를 호출한다. 프로젝트 사실·작업 실행기·폰 등록·알림 수신처는 모의 환경이며 테스트용 HTTPS 주소는 루프백 HTTP로 연결한다. 기기 호출, 마이크, 한국어 인식·합성, 실제 사설 HTTPS 및 알림 도착은 기기에서 별도로 확인해야 한다.

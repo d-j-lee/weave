@@ -52,17 +52,23 @@ function fixture(t) {
   const apply = (source, action = 'install') => change(host, source, action);
   return { base, host, profile, pack, apply, ...locations(host) };
 }
-test('setup names the detected runtime and keeps Node.js 24 as the supported line', () => {
+test('setup accepts Node.js 24 and every later release, the same rule as saved evidence', () => {
   const win = { platform: 'win32', arch: 'x64' };
-  assert.equal(runtimeIssue({ ...win, node: '24.22.3' }), null);
-  // nodejs.org offers 26 as its default LTS. Saved copy evidence still accepts 24 only.
-  assert.match(
-    runtimeIssue({ ...win, node: '26.15.1' }),
-    /^Node\.js 24\.x LTS가 필요합니다\. 현재 Node\.js 26\.15\.1입니다\. Node\.js 25 이상은 아직 지원하지 않습니다\./
-  );
+  const { nodeRelease } = require('../src/core/oversight.js');
+  // The current LTS that nodejs.org offers by default must install without a detour.
+  for (const node of ['24.0.0', '24.22.3', '26.15.1', '27.0.0', '30.1.2']) {
+    assert.equal(runtimeIssue({ ...win, node }), null, node);
+    assert.equal(nodeRelease(node), true, node);
+  }
+  for (const node of ['22.12.0', '23.11.1', 'v26.15.1', '26.15', '', undefined]) {
+    assert.equal(runtimeIssue({ ...win, node }) === null, false, String(node));
+    assert.equal(nodeRelease(node), false, String(node));
+  }
   const older = runtimeIssue({ ...win, node: '22.12.0' });
-  assert.match(older, /현재 Node\.js 22\.12\.0입니다\. PATH/);
-  assert.doesNotMatch(older, /25 이상/);
+  assert.match(
+    older,
+    /^Node\.js 24 이상이 필요합니다\. 현재 Node\.js 22\.12\.0입니다\. nodejs\.org의 최신 LTS/
+  );
   assert.match(
     runtimeIssue({ platform: 'win32', arch: 'arm64', node: '24.1.0' }),
     /Windows x64.*win32 arm64/

@@ -1,8 +1,9 @@
 // Build from structured facts only. Never redact, interpolate or serialize the private handoff.
 (function (root, build) {
-  if (typeof module === 'object') module.exports = build(require('./runway.js'));
-  else root.WeaveShare = build(root.WeaveRunway);
-})(globalThis, function (R) {
+  if (typeof module === 'object')
+    module.exports = build(require('./runway.js'), require('./oversight.js'));
+  else root.WeaveShare = build(root.WeaveRunway, root.WeaveChecks);
+})(globalThis, function (R, O) {
   'use strict';
   const count = (n, limit) => Number.isSafeInteger(n) && n >= 0 && n <= limit;
   const fraction = (m) => m.passed + '/' + m.total;
@@ -83,8 +84,7 @@
       m.total > 0 &&
       m.passed + m.failed + m.skipped === m.total &&
       m.code === (m.failed ? 1 : 0) &&
-      typeof m.node === 'string' &&
-      /^24\.\d+\.\d+$/.test(m.node)
+      O.nodeRelease(m.node)
     );
   }
   function verification(s, t, lastKnown = false) {

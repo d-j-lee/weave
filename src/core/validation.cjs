@@ -10,7 +10,7 @@ const { next } = require('./journal.cjs');
 const O = require('./oversight.js');
 
 async function runtime(node) {
-  check(node, 'Node.js 24를 설치하세요.');
+  check(node, 'Node.js를 설치하세요. 최신 LTS를 권장합니다.');
   const env = process.platform === 'win32' ? { SystemRoot: process.env.SystemRoot } : {};
   const result = await promisify(execFile)(node, ['--version'], {
     env,
@@ -19,8 +19,8 @@ async function runtime(node) {
   });
   const version = result.stdout.trim();
   check(
-    /^v24\.\d+\.\d+$/.test(version),
-    '복사본 검증은 Node.js 24.x가 필요합니다. 현재 ' + version.slice(0, 40) + '입니다.'
+    version.startsWith('v') && O.nodeRelease(version.slice(1)),
+    '복사본 검증은 Node.js 24 이상이 필요합니다. 현재 ' + version.slice(0, 40) + '입니다.'
   );
 }
 function candidate(base, r) {

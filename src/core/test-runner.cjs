@@ -43,7 +43,10 @@ function decode(text, mark, code, elapsed) {
     check(cases.length < maximum, '테스트가 500건을 초과합니다.');
     cases.push({ name: x.name, state: x.state, line: x.line, ms: x.ms, reason: x.reason });
   }
-  check(end && /^24\.\d+\.\d+$/.test(end.node), 'Node.js 24의 테스트 보고를 받지 못했습니다.');
+  check(
+    end && require('./oversight.js').nodeRelease(end.node),
+    'Node.js 24 이상의 테스트 보고를 받지 못했습니다.'
+  );
   const c = end.counts;
   const count = (key) => cases.filter((x) => x.state === key).length;
   check(
@@ -118,7 +121,7 @@ function compare(before, after) {
 }
 
 async function runCopy(node, files, entry, signal, timeout = 20000, gate) {
-  check(node && path.isAbsolute(node), 'Node.js 24가 필요합니다.');
+  check(node && path.isAbsolute(node), 'Node.js가 필요합니다.');
   check(
     isTest(entry) &&
       files.some((f) => f.name === entry) &&

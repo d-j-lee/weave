@@ -7,6 +7,7 @@ Read README.md, docs/STATUS.md and docs/Weave-Blueprint.ko.md before changing th
 - A helper must fail closed if its restricted CLI mode is absent. Do not enable autonomous writes as a side effect of a review feature.
 - Run npm test and npm run test:ui. On Windows also run npm run smoke:windows and the checks in docs/WINDOWS.md. Distinguish fixture, CLI and OS validation in reports.
 - Do not commit live credentials, project histories, machine paths, user code or local runtime bundles.
+- Treat toolchains as ordinary dependencies. Support the current stable releases people install, such as the Node.js LTS, in code, CI and docs. Fix or note a version mismatch instead of turning one environment's version into a gate. Decide build and release details by the product's intent and design, and bring to the owner only the choices that change its guarantees, costs or users' data.
 
 ## Pull requests
 

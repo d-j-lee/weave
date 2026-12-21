@@ -142,7 +142,7 @@ The preview estimates follow-up turns from the current readings. It holds back u
 
 ## Work with real projects
 
-1. Use Windows 11 x64, Git for Windows, Node.js 24 and a provider CLI you have signed in to. Use Windows-native Claude Code or Codex with ChatGPT sign-in. PowerShell 7 is optional.
+1. Use Windows 11 x64, Git for Windows, a current Node.js LTS (24 or later) and a provider CLI you have signed in to. Use Windows-native Claude Code or Codex with ChatGPT sign-in. PowerShell 7 is optional.
 2. Open a trusted folder and check the project scope and account. Start the session yourself. **Ctrl+K** switches projects, **Ctrl+Shift+P** works inside the terminal, and **Alt+6** opens the in-app guide.
 3. For delegated work, select the files and review the assignment. In team mode Claude coordinates one or two Codex implementation sessions, two independent reviews and the final assessment. Applying a change requires a separate confirmation.
 

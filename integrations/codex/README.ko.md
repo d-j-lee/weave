@@ -14,7 +14,7 @@
 
 ## PC에서 한 번 설정
 
-1. 위브 소스의 이 폴더에서 `node --version`으로 24.x를 확인한다. PowerShell에서 `(Get-Command node.exe).Source`와 `(Resolve-Path .\weave.cjs).Path`로 경로를 확인한다.
+1. 위브 소스의 이 폴더에서 `node --version`으로 24 이상인지 확인한다. PowerShell에서 `(Get-Command node.exe).Source`와 `(Resolve-Path .\weave.cjs).Path`로 경로를 확인한다.
 2. 이 두 경로로 아래 예시를 교체한다. 신뢰하는 개인 프로젝트의 로컬 `.codex/config.toml`에 이 항목을 추가한다. 기존 설정은 보존하고 설정 파일은 커밋하지 않는다. 계정 전체나 회사 프로젝트에 적용하지 않는다.
 
 ```toml

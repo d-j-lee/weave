@@ -270,7 +270,11 @@ with sync_playwright() as pw:
     assert p.locator('.output-block').count()==10
     click('#openTerm')
     assert p.locator('#lensStream').is_visible() and p.locator('#console').is_visible()
+    # Opening the terminal focuses its input on the next frame. Let that land first,
+    # or a late frame takes the key press meant for the grip.
+    p.wait_for_function("() => document.activeElement?.id === 'demoInput'")
     p.focus('#dockGrip')
+    assert p.evaluate('() => document.activeElement.id') == 'dockGrip'
     height=int(p.locator('#dockGrip').get_attribute('aria-valuenow'))
     p.keyboard.press('ArrowDown')
     assert int(p.locator('#dockGrip').get_attribute('aria-valuenow'))==height+5

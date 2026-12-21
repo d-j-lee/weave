@@ -111,7 +111,7 @@ async function fixture(git, node, cipher) {
 // Exercise the actual validator and, when present, the operating system's encryption.
 // The only workspace is a new, disposable installation of the bundled concurrency example.
 async function pilotProbe(git, node, cipher) {
-  check(git && node, 'Git과 Node.js 24가 필요합니다.');
+  check(git && node, 'Git과 Node.js가 필요합니다.');
   const { Workspace } = require('./workspace.cjs');
   const { createPilot, seed, reference } = require('./pilot.cjs');
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'Weave 복구 '));
@@ -203,7 +203,7 @@ async function selfTest(bin, cap, cipher) {
           ' · ' +
           (name === '터미널'
             ? 'Windows x64 ConPTY 실행 환경 확인'
-            : 'Git·Node.js 24·로컬 암호화·쓰기 권한 확인')
+            : 'Git·Node.js·로컬 암호화·쓰기 권한 확인')
       );
     }
   }

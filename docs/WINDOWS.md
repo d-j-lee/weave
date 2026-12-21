@@ -450,7 +450,7 @@ Windows에서 확인할 때는 민감하지 않은 임시 프로젝트로 다음
 | --- | --- |
 | [Codex CLI](https://developers.openai.com/codex/cli/) | Codex 세션에 필요. ChatGPT 로그인과 로컬 app-server 지원 확인 |
 | [Claude Code 네이티브 설치](https://code.claude.com/docs/en/setup) | Claude Code 세션에 필요. Windows용 claude.exe가 PATH 또는 사용자 홈의 .local/bin에 있어야 한다. 기존 로그인과 사용 한도를 따른다. |
-| [Node.js](https://nodejs.org/) | Hooks와 자체 진단에 필요. 복사본 검증에는 Node.js 24.x 필수(25 이상 미지원). node.exe를 PATH에서 찾는다. 없어도 기본 터미널을 열 수 있다. |
+| [Node.js](https://nodejs.org/) | Hooks, 자체 진단, 복사본 검증에 필요(최신 LTS 권장, 24 이상). node.exe를 PATH에서 찾는다. 없어도 기본 터미널을 열 수 있다. |
 | [Git for Windows](https://git-scm.com/download/win) | 위임과 변경 파일, 자체 진단에 필요. Bash 사용 여부는 Claude Code가 결정한다. |
 | [PowerShell 7](https://github.com/PowerShell/PowerShell) | 선택 사항. 기본값은 ConPTY에서 claude.exe 직접 실행이다. pwsh 실행을 선택해도 Claude의 내부 명령 도구가 고정되지는 않는다. |
 
@@ -485,7 +485,7 @@ Get-Command node.exe, git.exe, pwsh.exe -ErrorAction SilentlyContinue
 
 ## 작업 파일과 변경안 비교하기
 
-- 작업 페이지 가운데 **검증**을 누른다. **현재 코드 검증**에서 테스트 진입 파일과 필요한 파일을 고른다. Node.js 24 내장 테스트용 .test.js, .test.cjs, .spec.mjs 등을 지원한다. 파일은 Git 추적 대상 중 선택하며 최대 8개, 합계 96 KiB다. 외부 패키지 설치, npm 스크립트, 임의의 명령 입력은 지원하지 않는다. 경로 조건과 크기 제한은 위임 선택과 같다.
+- 작업 페이지 가운데 **검증**을 누른다. **현재 코드 검증**에서 테스트 진입 파일과 필요한 파일을 고른다. Node.js 내장 테스트용 .test.js, .test.cjs, .spec.mjs 등을 지원한다. 파일은 Git 추적 대상 중 선택하며 최대 8개, 합계 96 KiB다. 외부 패키지 설치, npm 스크립트, 임의의 명령 입력은 지원하지 않는다. 경로 조건과 크기 제한은 위임 선택과 같다.
 - 위임한 경우 **변경안 비교**로 검토한 파일 전부와 독립된 테스트를 선택한다. 같은 테스트 파일을 바꾼 변경안은 비교할 수 없다. 테스트 자체나 픽스처가 달라지지 않았는지 직접 점검한다. 비교 통과를 필수로 정할 수 있다. 비교를 시작한 변경안은 설정을 해제해도 통과할 때까지 적용을 보류한다. 중단한 경우 다시 비교한다.
 - 별도 임시 사본에 대해 사용자 확인 후 실행한다. 실행당 20초, 출력 1 MiB, 최대 500건이다. **중단**으로 취소할 수 있다. 파일 읽기 권한과 자식 프로세스를 제한해도 이 기능은 보안 격리 환경을 제공하지 않는다. 네트워크 사용 가능성이 있다. 저장소와 생성된 코드 모두 신뢰할 수 있을 때만 실행한다.
 - 이름과 등록 위치를 대조한다. 누락·추가·건너뜀·미완료는 모두 비교 통과를 막는다. 실제 파일, 브랜치, HEAD와 선택한 경로의 인덱스가 달라지면 동일한 근거로 적용할 수 없다. **결과 상세**에서 항목별 실패 원인을 확인한다. 세부 출력은 해당 실행 이후 다음 검사 또는 종료까지만 표시한다.

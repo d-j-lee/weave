@@ -106,7 +106,7 @@ async function prepare(ws) {
   check(valid() && bytes > 0, '최근 검증의 실행 조건을 다시 확인하세요.');
   const detail = [
     runId ? '원본과 변경안의 사본을 각각 한 번씩 비교 검증' : '작업 파일 사본을 한 번 검증',
-    'Node.js 24 · node --test --test-isolation=none -- ' + entry,
+    'Node.js 내장 테스트 · node --test --test-isolation=none -- ' + entry,
     ...names,
     bytes + ' bytes · ' + revision.slice(0, 12) + (runId ? ' → ' + target.slice(0, 12) : ''),
     '실행마다 20초, 출력 1 MiB 한도입니다. 결과 집계와 상대 경로, 해시를 이 PC에 저장합니다.',

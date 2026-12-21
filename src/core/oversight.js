@@ -20,6 +20,12 @@
   const count = (x) => Number.isInteger(x) && x >= 0 && x <= 500;
   const digest = (x) => typeof x === 'string' && /^[a-f0-9]{64}$/.test(x);
   const id = (x) => typeof x === 'string' && /^[a-zA-Z0-9-]{1,64}$/.test(x);
+  // Copy checks run on the Node.js the user installed: 24 or any later release.
+  // A record keeps the exact version; a comparison still needs one version on both sides.
+  const nodeRelease = (x) => {
+    const m = typeof x === 'string' && /^(\d{1,4})\.\d{1,6}\.\d{1,6}$/.exec(x);
+    return !!m && Number(m[1]) >= 24;
+  };
   function verify(ok) {
     if (!ok) throw Error('프로젝트 검증 기록과 자동 호출 한도를 확인하세요.');
   }
@@ -50,8 +56,7 @@
         count(m.failed) &&
         count(m.skipped) &&
         m.passed + m.failed + m.skipped === m.total &&
-        typeof m.node === 'string' &&
-        /^24\.\d+\.\d+$/.test(m.node) &&
+        nodeRelease(m.node) &&
         Number.isSafeInteger(m.elapsed) &&
         m.elapsed >= 0
     );
@@ -246,6 +251,7 @@
   return {
     labels,
     limits,
+    nodeRelease,
     initial,
     restore,
     supportsPass,

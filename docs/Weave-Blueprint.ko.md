@@ -1026,7 +1026,7 @@ Claude Code 자체의 보존·전송 정책은 별도로 적용된다. Chromium�
 
 ## 7. 구현 시 대조한 문서
 
-- [Node.js 테스트 이벤트](https://nodejs.org/docs/latest-v24.x/api/test.html) · [Node.js 권한 모델](https://nodejs.org/docs/latest-v24.x/api/permissions.html)
+- [Node.js 테스트 이벤트](https://nodejs.org/docs/latest/api/test.html) · [Node.js 권한 모델](https://nodejs.org/docs/latest/api/permissions.html)
 - [Microsoft ConPTY](https://learn.microsoft.com/en-us/windows/console/creating-a-pseudoconsole-session) · [node-pty](https://github.com/microsoft/node-pty) · [PowerShell](https://github.com/PowerShell/PowerShell)
 - [Electron 보안](https://www.electronjs.org/docs/latest/tutorial/security) · [WebContentsView](https://www.electronjs.org/docs/latest/api/web-contents-view) · [safeStorage](https://www.electronjs.org/docs/latest/api/safe-storage)
 - [Claude Code CLI](https://code.claude.com/docs/en/cli-reference) · [비대화형 실행](https://code.claude.com/docs/en/headless) · [Hooks](https://code.claude.com/docs/en/hooks)

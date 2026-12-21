@@ -167,18 +167,17 @@ function shortcutArgs(script, mode, link, ...args) {
     ...args,
   ];
 }
-// Copy checks and their saved evidence accept Node.js 24 results only. Name the
-// detected runtime, because nodejs.org offers a newer LTS by default.
+// The same rule as oversight.js nodeRelease: Node.js 24 or any later release.
+// Setup can load only built-in modules, so it keeps its own copy; a test holds them equal.
 function runtimeIssue({ platform, arch, node }) {
   if (platform !== 'win32' || arch !== 'x64')
     return 'Windows x64가 필요합니다. 현재 ' + platform + ' ' + arch + '입니다.';
-  if (/^24\./.test(node)) return null;
+  const m = typeof node === 'string' && /^(\d{1,4})\.\d{1,6}\.\d{1,6}$/.exec(node);
+  if (m && Number(m[1]) >= 24) return null;
   return (
-    'Node.js 24.x LTS가 필요합니다. 현재 Node.js ' +
+    'Node.js 24 이상이 필요합니다. 현재 Node.js ' +
     node +
-    '입니다. ' +
-    (Number.parseInt(node, 10) > 24 ? 'Node.js 25 이상은 아직 지원하지 않습니다. ' : '') +
-    'PATH에서 Node.js 24가 먼저 실행되게 한 뒤 다시 시도하세요.'
+    '입니다. nodejs.org의 최신 LTS를 설치한 뒤 다시 시도하세요.'
   );
 }
 function windows() {

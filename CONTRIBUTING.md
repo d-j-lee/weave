@@ -6,7 +6,7 @@ English and Korean reports are welcome. A small, repeatable example is often the
 
 ## Reproduce an issue in the preview
 
-Use Node.js 24 and Git. From a trusted checkout, run the following commands.
+Use a current Node.js LTS (24 or later) and Git. From a trusted checkout, run the following commands.
 
 ```powershell
 npm ci --ignore-scripts

@@ -238,7 +238,8 @@ test('untrusted enum values and missing inputs cannot introduce markup or throw'
 
 function standalone() {
   const sandbox = {};
-  for (const file of ['runway', 'share'])
+  // The same order as src/ui/index.html: share.js reads the shared runtime rule from oversight.js.
+  for (const file of ['oversight', 'runway', 'share'])
     vm.runInNewContext(fs.readFileSync(require.resolve('../src/core/' + file + '.js'), 'utf8'), sandbox);
   return sandbox.WeaveShare;
 }

@@ -53,6 +53,10 @@ Linux x64, Electron 45.7.0에서 [같은 부하](../tools/load-test.cjs)로 `593
 
 [웹 탭](../tools/ui-test.cjs)의 원격 페이지는 `alert`·`confirm` 같은 네이티브 대화상자를 띄우지 못하고(`disableDialogs`), `beforeunload`로 이동을 붙잡지 못한다. Weave에서는 네이티브 확인창이 승인의 기준점이라 페이지가 같은 모양의 창을 띄우지 못하게 했다. Linux 헤드리스 Electron 45.7.0의 오프라인 HTTPS 대역에서 `alert`·`confirm`이 즉시 돌아오고 `beforeunload`를 건 페이지에서도 다음 주소로 이동했다. 변경 전에는 `alert`가 페이지를 붙잡았고, 이동 처리기를 뺀 변이에서는 주소가 그대로 남았다. Electron은 원래 `prompt()`를 지원하지 않는다. Windows 실기에서의 표시는 확인하지 않았다.
 
+## 중단한 턴 뒤의 세션 상태
+
+Claude 세션에서 ESC로 턴을 끊으면 Stop이 오지 않는다. [세션](../tests/workspace.test.cjs)은 이제 Hook의 `Interrupt`를 받으면 입력 대기 상태로 돌아간다. Weave의 다른 부분(Codex 세션, 오토파일럿, 턴 요약)은 이미 `Interrupt`를 중단으로 끝난 턴으로 다뤘다. 전에는 작업 중이나 권한 대기에서 끊은 뒤에도 다음 입력 전까지 그 상태가 남아 자동 검토·초안 입력이 막히고 화면이 권한 대기를 잘못 보여 줄 수 있었다. 대역 Hook으로 작업 중과 권한 대기 두 경우를 확인했다. 실제 Claude Code가 ESC에 이 이벤트를 보내는지는 확인하지 않았다.
+
 ## 로컬 기록의 확인과 복구
 
 [기록 저장](../src/core/record-pair.cjs)은 본문·대조값·사본의 임시 파일을 모두 쓴 뒤 각각 동기화하고 모두 닫는다. 세 파일을 동시에 열 수 있어야 한다. 하나라도 실패하면 게시를 시작하지 않는다. 기존처럼 본문 → 대조값 → 사본 순서로 교체한다. 기록 형식, 개별 메모의 확정 시점과 차감 순서를 유지한다. [복구 검사](../tests/record-pair.test.cjs)는 준비 중인 세 파일 각각의 열기·쓰기·동기화·닫기 실패, 사본 복구와 되돌리기 중 재차 실패를 검사한다. 같은 파일에서 실행하는 합성 메모 60건의 `JOURNAL` 출력은 준비, 동기화, 닫기, 교체, 전체의 p50/p95를 ms로 분리한다. 준비에는 직렬화와 기존 기록 대조, 전체에는 정리도 포함한다.
@@ -71,6 +75,16 @@ Linux x64, Electron 45.7.0에서 [5개 프로젝트 부하](../tools/load-test.c
 - [세션 기록](../tests/workspace.test.cjs)은 파일 목록·열기·수거 중 일시적 경합에서 순서를 유지한다. 한 파일을 최대 네 번 시도하고, 반복 실패나 손상은 수신 중단으로 표시한다. 종료 시 한 번에 처리할 수 있는 100건을 넘거나 수신이 끊긴 경우 누락을 알리고 확인한 완료 기준을 다시 점검하게 한다. 재연결과 재승인은 별도다. Linux의 파일 오류 대역으로 실제 Windows 잠금 원인까지 판정하지 않는다.
 - [판단 기록](../tools/ui-test.cjs)은 저장하지 못한 초안과 한글 선택을 유지한다. Linux 헤드리스 Electron에서 저장 방해물을 제거하고 다시 저장한 뒤 기록 번호가 한 번 증가했다. 저장과 되돌리기가 연이어 실패해 결과가 불분명하면 프로젝트를 다시 열어 확인한다.
 - [읽은 위치](../tests/record-pair.test.cjs)를 다시 확인할 때는 같은 세대의 두 사본과 대조값이 모두 일치해야 쓰기를 생략한다. Linux Node 24.22.3의 합성 기록 300건에서 같은 위치를 240번 확인하는 동안 동기화 옵션을 켠 파일 쓰기가 720회에서 0회로 줄었다. 위치가 매번 달라지면 양쪽 모두 720회였다. 새 기록과 차감은 각 저장 시점에 동기화한다.
+
+## 복사, 협업 편집 상한, 설치와 터미널 단축키
+
+- [데스크톱 복사](../tools/ui-test.cjs)는 실제 권한 처리기를 거친다. 기본 세션은 열린 작업실 슬롯의 `weave://desk/` 메인 프레임에만 `clipboard-sanitized-write`를 허용하고 다른 권한은 계속 거부한다. Linux 헤드리스 Electron 45.7.0에서 작업실의 쓰기가 성공했고, 작업실의 클립보드 읽기·알림 권한과 원격 HTTPS 탭의 쓰기는 거부됐다. 변경 전에는 작업실의 쓰기도 `Write permission denied`로 실패했다. Windows CI 러너에서는 작업실이 쓴 `Weave 복사 확인 ✓`를 PowerShell `Get-Clipboard`가 그대로 읽었다. 같은 러너에서 Electron 메인 프로세스의 `clipboard.readText()`는 한글을 `?`로 돌려줬다. 제품은 이 읽기를 쓰지 않으므로 검사도 Windows에서는 OS 셸로 읽는다. Windows 패키지의 Ctrl+Shift+C는 확인하지 않았다.
+- [협업](../tests/team.test.cjs)은 합친 편집 1~15개 결정을 유지한다. 구현 세션은 배정마다 담당 파일 수에 비례한 몫(한 세션 15개, 파일 수가 같은 두 세션 8개·7개, 3:1이면 11개·4개)을 받는다. 합이 넘거나 모든 세션이 무변경이면 검토 전에 그 이유로 끝난다. 공유 단위의 개인 Codex에는 슬롯·파일과 이 숫자만 간다([전송 투영](../tests/unit-projection.test.cjs)). Codex는 대역이며 실제 Codex가 몫을 지키는 비율은 확인하지 않았다.
+- [설치 도구](../tests/installer.test.cjs)는 바로 가기 스크립트를 `-ExecutionPolicy Bypass`로 실행한다. 이 설정은 해당 PowerShell 프로세스에만 적용되고 그룹 정책을 넘지 않는다. Windows 11 기본값은 Restricted이고 Windows Server 러너는 RemoteSigned라 CI가 이 차이를 보지 못했다. [패키지 검사](../tools/check-window.ps1)는 이제 Restricted를 상속한 PowerShell로 설치·실행 중 보호·제거를 확인한다. 이 단계는 Windows CI에서만 실행되고, 러너에는 PowerShell 7이 있어 Windows PowerShell 5.1과 내려받은 파일 표시(MOTW)는 재현하지 않는다.
+- Node.js 24 고정은 유지한다. 저장한 복사본 검증 기록이 24.x 결과만 받기 때문이다. Linux에서 Node.js 26.15.1로 버전 검사만 풀어 본 실험에서 복사본 검증 테스트 25건 중 23건이 통과했고, 나머지 2건은 26의 결과가 담긴 기록을 다시 열지 못해 프로젝트 열기를 중단했다. 설치 도구와 복사본 검증은 감지한 버전을 알려 준다.
+- [터미널](../tools/preview-test.py) 안의 Alt+F는 CLI로 간다. Linux용 Claude Code 2.1.353의 도움말에 Alt+B·Alt+F 단어 이동 안내가 있다. 확대 토글은 터미널 밖의 Alt+F와, 입력 중에도 쓰는 명령 팔레트(Ctrl+Shift+P)의 **현재 구간 확대와 복귀**로 쓴다. Chromium 미리보기에서 터미널의 Alt+F가 `ESC f`를 내고 화면을 바꾸지 않았다. Windows Claude Code에서의 실제 동작은 확인하지 않았다.
+- [Git 경로 재정의 차단](../tests/validation.test.cjs)은 그대로이고 메시지에 해당 변수 이름을 최대 세 개 보여 준다. 값은 표시하지 않는다.
+- Linux x64, Node 24.22.3에서 `npm test` 1,019건, Electron 45.7.0 UI 하네스 39개 확인 지점과 Electron·Node 스크립트 8개, Chromium 미리보기 시나리오 23개가 통과했다. `GIT_CONFIG_*`가 설정된 환경에서는 실습·자체 진단 테스트 26건이 의도대로 차단된다.
 
 ## 개인 프로젝트 음성·화면 비서
 

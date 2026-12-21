@@ -1570,3 +1570,59 @@ test('a lower Codex reading in the same period recovers once a later full read c
   assert(!meter.unverified);
   assert.equal(meter.windows.five_hour.used, 45);
 });
+test('a deferred or non-boolean spend answer is awaited before dispatch', async (t) => {
+  for (const answer of [false, 'yes', true]) {
+    const x = setup(t);
+    await route(x);
+    await x.start();
+    x.limits.ordinaryUsageAllowed = null;
+    x.w.codexConfirm = async () => answer;
+    const sending = x.w.pty.submit('dispatch');
+    if (answer === true) await sending;
+    else await assert.rejects(sending, /구독/);
+    assert.deepEqual(x.prompts(), answer === true ? ['dispatch'] : []);
+  }
+});
+test('a deferred permission answer settles once, after the question, and only while the request is current', async (t) => {
+  for (const answer of ['refuse', 'other', 'expired', 'withdrawn', 'accept']) {
+    const x = setup(t);
+    await route(x);
+    await x.start();
+    await x.w.pty.submit('run');
+    x.w.isForeground = () => false;
+    permission(x, 911);
+    const ticket = x.w.snapshot().pendingPermissionId;
+    x.w.isForeground = () => true;
+    const reply = Promise.withResolvers();
+    let open;
+    x.w.codexConfirm = (title, detail, action, live) => {
+      open = live;
+      return reply.promise;
+    };
+    assert(x.w.pty.reviewPending(ticket));
+    assert(!x.w.pty.reviewPending(ticket));
+    await wait();
+    // Nothing is answered while the question is open.
+    assert.equal(x.w.snapshot().pendingPermissionId, ticket);
+    assert.deepEqual(
+      x.calls.filter((m) => m.id === 911),
+      []
+    );
+    assert(open());
+    if (answer === 'expired') x.now += 120000;
+    if (answer === 'withdrawn') {
+      x.push('serverRequest/resolved', { requestId: 911 });
+      await until(() => !x.w.snapshot().pendingPermission);
+      // A question for a withdrawn request can close itself.
+      assert(!open());
+    }
+    reply.resolve(answer === 'other' ? 'yes' : answer !== 'refuse');
+    await until(() => !x.w.snapshot().pendingPermission);
+    await wait();
+    assert.deepEqual(
+      x.calls.filter((m) => m.id === 911).map((m) => m.result.decision),
+      answer === 'withdrawn' ? [] : [answer === 'accept' ? 'accept' : 'decline']
+    );
+    assert(!open());
+  }
+});

@@ -1,11 +1,28 @@
 // Use the actual preload and packaged renderer. No Claude or network calls.
 'use strict';
-const { app, dialog, Menu } = require('electron');
+const { app, clipboard, dialog, Menu } = require('electron');
 const assert = require('node:assert/strict'),
   path = require('node:path'),
   fs = require('node:fs'),
-  os = require('node:os');
+  os = require('node:os'),
+  { execFile } = require('node:child_process');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'weave-ui-'));
+// The text another application would paste. Weave copies only through the renderer's async
+// clipboard, so on Windows read Unicode text with the OS shell instead of judging the copy with
+// Electron's main-process reader, which the product never uses.
+function pasted() {
+  if (process.platform !== 'win32') return clipboard.readText();
+  const script =
+    '[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); [Console]::Out.Write((Get-Clipboard -Raw))';
+  return new Promise((resolve, reject) =>
+    execFile(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-Command', script],
+      { encoding: 'utf8', windowsHide: true, timeout: 30000 },
+      (error, out) => (error ? reject(error) : resolve(out))
+    )
+  );
+}
 app.setPath('userData', dir);
 // Test-only observation of workspace lifetimes. No factory override in shipped code.
 const opened = new Map();
@@ -73,6 +90,35 @@ app.once('browser-window-created', (_, win) => {
       await until("!document.querySelector('#welcome').hidden");
       assert.equal(await js('typeof window.require'), 'undefined');
       assert.equal(await js('typeof window.desk.init'), 'function');
+      // Copy buttons and Ctrl+Shift+C use the async clipboard. Exercise the real
+      // permission handler instead of a page-level substitute.
+      // Restore the tester's plain-text clipboard afterwards through the same path.
+      const savedClipboard = await pasted();
+      const copy = (text) =>
+        js(
+          'navigator.clipboard.writeText(' +
+            JSON.stringify(text) +
+            ").then(()=>'copied',e=>e.name+': '+e.message)"
+        );
+      win.focus();
+      win.webContents.focus();
+      // The async clipboard requires a focused document.
+      await until('document.hasFocus()');
+      assert.equal(await copy('Weave 복사 확인 ✓'), 'copied');
+      const copied = await pasted();
+      assert.equal(
+        copied,
+        'Weave 복사 확인 ✓',
+        'Pasted text differs. Electron main-process reader: ' +
+          JSON.stringify(await clipboard.readText())
+      );
+      assert.equal(await copy(savedClipboard), 'copied');
+      // Only sanitized writes are granted. Reads and every other permission stay denied.
+      assert.equal(
+        await js("navigator.clipboard.readText().then(()=>'read',e=>e.name)"),
+        'NotAllowedError'
+      );
+      assert.equal(await js('Notification.requestPermission()'), 'denied');
       assert(
         await js(
           "!!document.querySelector('#monitor.no-project #term #welcome').offsetWidth && !!document.querySelector('#environment').offsetWidth"
@@ -257,8 +303,8 @@ app.once('browser-window-created', (_, win) => {
       // Also work from a source archive with no .git metadata and no project selected.
       const cwd = path.join(dir, 'UI 검증');
       fs.mkdirSync(cwd);
-      dialog.showOpenDialogSync = () => [cwd];
-      dialog.showMessageBoxSync = () => 1;
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [cwd] });
+      dialog.showMessageBox = async () => ({ response: 1, checkboxChecked: false });
       await click('#pilot');
       await until("document.querySelector('#dialog').innerText.includes('동시 요청 8개')");
       await click('#actions .primary');
@@ -525,8 +571,8 @@ app.once('browser-window-created', (_, win) => {
       await click('.asScopes input[value=verify]');
       await js("document.querySelector('.asFields label:last-child select').value='3'");
       const prompts = [];
-      const confirm = dialog.showMessageBoxSync;
-      dialog.showMessageBoxSync = (owner, details) => {
+      const confirm = dialog.showMessageBox;
+      dialog.showMessageBox = (owner, details) => {
         prompts.push(details);
         return confirm(owner, details);
       };
@@ -540,7 +586,7 @@ app.once('browser-window-created', (_, win) => {
       assert.equal(countChecks(), beforeVoice);
       sayFromPhone('실행 확정');
       await until("document.querySelector('.asResult').innerText.includes('5건 중 3건 통과')");
-      dialog.showMessageBoxSync = confirm;
+      dialog.showMessageBox = confirm;
       assert.equal(countChecks(), beforeVoice + 1);
       assert.equal(prompts.length, 1);
       assert(prompts[0].detail.includes('E0A443') && prompts[0].detail.includes('once.test.cjs'));
@@ -738,7 +784,7 @@ app.once('browser-window-created', (_, win) => {
       await click('#openBoard');
       console.log('PASS session preference via sandboxed preload');
       console.log('PASS fresh pilot repository, user guide and scoped delegation defaults');
-      dialog.showOpenDialogSync = () => [pilotPath];
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [pilotPath] });
       await click('#project');
       await until("document.querySelector('.jumpSearch')");
       await js(
@@ -752,11 +798,11 @@ app.once('browser-window-created', (_, win) => {
       await js("desk.task({op:'add',title:'비공개 작업',reason:'내 상황',waiting:false})");
       await js("desk.note('첫 폴더의 메모')");
       const firstId = (await js('desk.worklist()')).self;
-      dialog.showOpenDialogSync = () => [cwd];
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [cwd] });
       assert(await js('desk.open().then(()=>false,e=>e.message.includes("상위"))'));
       const second = path.join(cwd, '프로젝트 B');
       fs.mkdirSync(second);
-      dialog.showOpenDialogSync = () => [second];
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [second] });
       await js('desk.open()');
       assert.equal(win.contentView.children.length, 1);
       const child = win.contentView.children[0].webContents;
@@ -1081,14 +1127,51 @@ app.once('browser-window-created', (_, win) => {
       hostA.auto.set(true, 1);
       hostA.update();
       hostB.update();
-      dialog.showMessageBoxSync = () => 0;
+      dialog.showMessageBox = async () => ({ response: 0, checkboxChecked: false });
       assert.equal(await childJS('desk.pauseAll()'), false);
       assert(hostA.auto.armed && hostB.auto.armed);
-      dialog.showMessageBoxSync = () => 1;
+      dialog.showMessageBox = async () => ({ response: 1, checkboxChecked: false });
       assert.equal(await childJS('desk.pauseAll()'), true);
       assert(!hostA.auto.armed && !hostB.auto.armed);
       console.log(
         'PASS two simulated PTYs through real renderer IPC, background output, foreground-only input, aggregate reservation control'
+      );
+      // A native question does not hold the event loop. Only one is shown at a
+      // time, and one whose project leaves the foreground closes as cancelled.
+      hostB.auto.set(true, 3);
+      hostA.auto.set(true, 1);
+      const shown = [];
+      dialog.showMessageBox = (owner, options) =>
+        new Promise((resolve) => {
+          const answer = (response) => resolve({ response, checkboxChecked: false });
+          options.signal.addEventListener('abort', () => answer(options.cancelId));
+          shown.push({ options, answer });
+        });
+      const asked = async (n) => {
+        for (let i = 0; i < 200 && shown.length < n; i++) await wait(10);
+        assert.equal(shown.length, n);
+      };
+      const firstPause = childJS('desk.pauseAll()');
+      await asked(1);
+      assert.equal(await childJS('desk.init().then(()=>true)'), true);
+      const secondPause = childJS('desk.pauseAll()');
+      await wait(400);
+      assert.equal(shown.length, 1);
+      shown[0].answer(0);
+      assert.equal(await firstPause, false);
+      await asked(2);
+      assert(hostA.auto.armed && hostB.auto.armed);
+      await childJS("desk.switchWork({id:'" + firstId + "'})");
+      assert.equal(await Promise.race([secondPause, wait(3000).then(() => 'still open')]), false);
+      assert(shown[1].options.signal.aborted);
+      assert(hostA.auto.armed && hostB.auto.armed);
+      await js("desk.switchWork({id:'" + projects.self + "'})");
+      assert.equal(win.contentView.children[0].webContents, child);
+      dialog.showMessageBox = async () => ({ response: 1, checkboxChecked: false });
+      assert.equal(await childJS('desk.pauseAll()'), true);
+      assert(!hostA.auto.armed && !hostB.auto.armed);
+      console.log(
+        'PASS native questions keep IPC running, open one at a time and close when the project leaves'
       );
 
       await childJS("desk.note('두 번째 폴더')");
@@ -1146,9 +1229,17 @@ app.once('browser-window-created', (_, win) => {
       await js("desk.switchWork({id:'" + projects.self + "'})");
       assert.equal(win.contentView.children[0].webContents, child);
       assert.equal((await childJS('desk.init()')).state.tasks[0].title, '검토 요청');
-      dialog.showMessageBoxSync = () => 0;
+      dialog.showMessageBox = async () => ({ response: 0, checkboxChecked: false });
       assert.equal(await childJS('desk.closeWork()'), false);
-      dialog.showMessageBoxSync = () => 1;
+      // A patch that starts while the question is open stops the close.
+      dialog.showMessageBox = async () => {
+        hostB.batch.locked = true;
+        return { response: 1, checkboxChecked: false };
+      };
+      assert(await childJS("desk.closeWork().then(()=>false,e=>e.message.includes('패치'))"));
+      hostB.batch.locked = false;
+      assert(!hostB.disposed);
+      dialog.showMessageBox = async () => ({ response: 1, checkboxChecked: false });
       await closeAndObserve(child);
       await until("document.querySelectorAll('#workList button').length===1");
       assert.equal(win.contentView.children.length, 0);
@@ -1225,6 +1316,34 @@ app.once('browser-window-created', (_, win) => {
       assert.equal(await wc.executeJavaScript('document.title'), 'Local fixture');
       assert.equal(await wc.executeJavaScript('typeof window.desk'), 'undefined');
       assert.equal(await wc.executeJavaScript('typeof window.require'), 'undefined');
+      // The desk may write to the clipboard. A remote page keeps every permission denied.
+      wc.focus();
+      assert.match(
+        await wc.executeJavaScript(
+          "navigator.clipboard.writeText('remote').then(()=>'copied',e=>e.name+': '+e.message)",
+          true
+        ),
+        /^NotAllowedError: .*permission denied/i
+      );
+      // A remote page cannot raise native dialogs over the desk, whose own native
+      // confirmations carry authority, and cannot hold the reader on its page.
+      assert.equal(
+        await Promise.race([
+          // Electron never implements prompt(); alert and confirm would open native dialogs.
+          wc.executeJavaScript("alert('x'); confirm('y') === false", true),
+          wait(3000).then(() => 'a dialog blocked the page'),
+        ]),
+        true
+      );
+      await wc.executeJavaScript(
+        "addEventListener('beforeunload', (e) => { e.preventDefault(); e.returnValue = ''; }); true",
+        true
+      );
+      const next = 'https://docs.weave.invalid/next';
+      await js('document.querySelector("#url").value=' + JSON.stringify(next));
+      await click('#go');
+      for (let n = 0; n < 75 && wc.getURL() !== next; n++) await wait(40);
+      assert.equal(wc.getURL(), next);
       assert.notEqual(win.webContents.session, wc.session);
       await click('#openHandbook');
       for (let n = 0; n < 50 && win.contentView.children.length; n++) await wait(30);
@@ -1296,14 +1415,14 @@ app.once('browser-window-created', (_, win) => {
         'PASS integrated offline patch, comparison and recovery diagnostics through Electron'
       );
       await click('#close');
-      dialog.showOpenDialogSync = () => [second];
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [second] });
       await js('desk.open()');
       const remaining = win.contentView.children[0].webContents;
       await remaining.executeJavaScript("desk.switchWork({id:'" + firstId + "'})");
       await closeAndObserve(win.webContents, true);
       assert.equal(win.contentView.children[0].webContents, remaining);
       assert.equal((await remaining.executeJavaScript('desk.worklist()')).items.length, 1);
-      dialog.showOpenDialogSync = () => [pilotPath];
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [pilotPath] });
       await remaining.executeJavaScript('desk.open()');
       await until("document.querySelectorAll('#workList button').length===2");
       assert.equal((await js('desk.init()')).state.name, path.basename(pilotPath));
@@ -1316,7 +1435,7 @@ app.once('browser-window-created', (_, win) => {
       for (let i = 2; i < 5; i++) {
         const folder = path.join(cwd, '작업 ' + i);
         fs.mkdirSync(folder);
-        dialog.showOpenDialogSync = () => [folder];
+        dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] });
         await liveFrame.executeJavaScript('desk.open()');
         liveFrame = win.contentView.children[0].webContents;
         frames.push(liveFrame);

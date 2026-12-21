@@ -1,39 +1,28 @@
+# Diagnostic branch only (never merged): repeat director-runtime.test.cjs under
+# parallel load on the Windows runner and record why a directed grant ends.
 name: Windows verification
 on:
-  pull_request:
-  merge_group:
-  push:
-    branches: [main]
   workflow_dispatch:
     inputs:
       candidate:
-        description: 'Optional RC tag matching package.json. Blank runs verification only.'
+        description: 'Unused on the diagnostic branch.'
         required: false
         type: string
-concurrency:
-  group: weave-verification-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-env:
-  PYTHONUTF8: "1"
-  PYTHONIOENCODING: utf-8
 permissions:
   contents: read
 jobs:
-  test:
+  flake:
     runs-on: windows-2025
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # Windows runs the Node.js LTS that users install; the Linux preview job keeps the minimum, 24.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: lts/*
           cache: npm
       - run: npm ci --ignore-scripts
-      # Test projects sync their records. On the OS drive, parallel tests stretch one fsync
-      # past a second and the real-hook tests miss the host's reply deadline. D: is local.
       - name: Use the runner's local temp drive
         shell: pwsh
         run: |
@@ -41,121 +30,8 @@ jobs:
           New-Item -ItemType Directory -Force $t | Out-Null
           "TEMP=$t" >> $env:GITHUB_ENV
           "TMP=$t" >> $env:GITHUB_ENV
-      - run: npm run test:sessions
-        timeout-minutes: 3
-      - run: npm test
-      - run: npm run preview
-      - run: npm run test:public
-      - run: npm run test:startup
-      - run: npm run test:recent
-      - run: npm run test:resilience
-      - run: npm run test:presence
-      - run: npm run test:ui
-      - run: npm run test:load
-        timeout-minutes: 4
-      - run: npm run smoke:windows
-      - run: npm run pack:win
-      - run: npm run verify:win
-      - name: Check the unpacked Windows release in a fresh profile
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $archive = Join-Path $PWD 'dist/Weave-Windows-x64.zip'
-          [IO.Compression.ZipFile]::CreateFromDirectory((Join-Path $PWD 'dist/Weave'), $archive, [IO.Compression.CompressionLevel]::Optimal, $true)
-          ./tools/check-window.ps1 -Archive $archive
-          node ./tools/acceptance.cjs
-          if ($LASTEXITCODE -ne 0) { throw 'Acceptance sheet generation failed.' }
-          $files = Get-FileHash -Algorithm SHA256 -LiteralPath @($archive, (Join-Path $PWD 'dist/Weave-Preview.html'), (Join-Path $PWD 'dist/Weave-Acceptance.html'))
-          $files | ForEach-Object { $_.Hash.ToLowerInvariant() + '  ' + [IO.Path]::GetFileName($_.Path) } | Set-Content ./dist/SHA256SUMS.txt -Encoding ascii
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
-        with:
-          python-version: '3.13'
-      - run: 'python -m pip install --only-binary=:all: -r tools/browser-requirements.txt'
-      - run: python -m playwright install --only-shell chromium
-      - run: python tools/browser-check.py acceptance
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: Weave-unsigned-windows-x64
-          path: |
-            dist/Weave-Windows-x64.zip
-            dist/Weave-Preview.html
-            dist/Weave-Acceptance.html
-            dist/SHA256SUMS.txt
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 7
-
-  preview:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24
-          cache: npm
-      - run: npm ci --ignore-scripts
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
-        with:
-          python-version: '3.13'
-      - run: 'python -m pip install --only-binary=:all: -r tools/browser-requirements.txt'
-      - run: python -m playwright install --with-deps --only-shell chromium
-      - run: sudo apt-get install -y fonts-noto-cjk
-      - run: npm run preview
-      - run: npm run test:public
-      - run: python tools/browser-check.py preview
-
-  quality:
-    name: Weave PR quality
-    if: always()
-    needs: [test, preview]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 2
-    steps:
-      - name: Require both jobs to pass
-        env:
-          WINDOWS: ${{ needs.test.result }}
-          PREVIEW: ${{ needs.preview.result }}
-        run: |
-          printf 'Windows %s, preview %s\n' "$WINDOWS" "$PREVIEW"
-          test "$WINDOWS" = success && test "$PREVIEW" = success
-
-  candidate:
-    name: Publish verified Windows candidate
-    if: needs.quality.result == 'success' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.candidate != ''
-    needs: quality
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    concurrency: weave-release-candidate
-    permissions:
-      actions: read
-      contents: write
-    steps:
-      # Do not check out or execute project code in this write-enabled job.
-      - name: Verify the current main build and publish its four files
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          TAG: ${{ inputs.candidate }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+$ ]]
-          version=$(gh api "repos/$GH_REPO/contents/package.json?ref=$GITHUB_SHA" --jq .content | base64 -d | jq -er .version)
-          test "$TAG" = "v$version"
-          gh run download "$GITHUB_RUN_ID" --name Weave-unsigned-windows-x64 --dir candidate
-          cd candidate
-          files=(Weave-Windows-x64.zip Weave-Preview.html Weave-Acceptance.html)
-          for file in "${files[@]}"; do test -s "$file"; done
-          sha256sum "${files[@]}" > expected.txt
-          tr -d '\r' < SHA256SUMS.txt | cmp expected.txt -
-          test "$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
-          # Abort on an existing tag or an API error. Never repoint a tag.
-          tags=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$TAG" --jq 'length')
-          test "$tags" = 0
-          gh release create "$TAG" --target "$GITHUB_SHA" --latest=false --prerelease \
-            --title "Weave $version · Windows x64" \
-            --notes "서명 없는 Windows x64 배포 후보입니다. Weave-Preview.html로 오프라인 체험을 먼저 열 수 있습니다. 설치 전 Weave-Acceptance.html에서 ZIP을 대조하고 현장 점검을 진행하세요. 실계정과 회사 단말 정책은 별도 확인이 필요합니다. [빌드 및 검증]($GITHUB_SERVER_URL/$GH_REPO/actions/runs/$GITHUB_RUN_ID)" \
-            "${files[@]}" SHA256SUMS.txt
+      - run: node --version
+      - name: Whole file, 4 concurrent copies
+        run: node diag/loop.cjs 8 4
+      - name: Failing test only, 6 concurrent copies
+        run: node diag/loop.cjs 15 6 "reset during a directed turn"

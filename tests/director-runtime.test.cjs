@@ -83,6 +83,37 @@ async function setup(t) {
     },
   });
   clearInterval(w.pace);
+  // DIAG (never merged): record why a grant ends and what checkReceipt compared.
+  w.__trace = [];
+  const T0 = Date.now();
+  const rel = (v) => (Number.isSafeInteger(v) ? v - T0 : v);
+  const where = () => new Error().stack.split('\n').slice(2, 7).map((l) => l.trim().replace(/\(.*[\\/]/, '(')).join(' < ');
+  const F = w.flight;
+  for (const name of ['cancel', 'unconfirmed']) {
+    const orig = F[name].bind(F);
+    F[name] = (...a) => {
+      w.__trace.push({ t: rel(Date.now()), fn: name, note: typeof a[0] === 'string' ? a[0].slice(0, 80) : null, why: a[1] ?? null, at: where() });
+      return orig(...a);
+    };
+  }
+  const ck = F.checkReceipt.bind(F);
+  F.checkReceipt = (eventAt) => {
+    const g = F.grant, r = g?.receipt;
+    let sent = null;
+    try { if (r) sent = fs.existsSync(r.sent) ? fs.readFileSync(r.sent, 'utf8') : 'missing'; } catch (e) { sent = 'err ' + e.code; }
+    w.__trace.push({ t: rel(Date.now()), fn: 'checkReceipt', eventAt: rel(eventAt), confirmedAt: rel(g?.confirmedAt), opened: rel(r?.opened), end: rel(r?.end), collectBy: rel(r?.collectBy), now: rel(F.clock()), sent: typeof sent === 'string' && /^\d{13}$/.test(sent) ? rel(Number(sent)) : sent, permit: r ? fs.existsSync(r.permit) : null, answer: r ? fs.existsSync(r.answer) : null });
+    return ck(eventAt);
+  };
+  const ao = F.acceptObservation.bind(F);
+  F.acceptObservation = (e, queued) => {
+    w.__trace.push({ t: rel(Date.now()), fn: 'accept', kind: e.kind, observedAt: rel(e.observedAt), at: rel(e.at), queued: rel(queued), now: rel(F.clock()), since: rel(F.grant?.since) });
+    return ao(e, queued);
+  };
+  const pr = F.prepareReceipt.bind(F);
+  F.prepareReceipt = (...a) => {
+    w.__trace.push({ t: rel(Date.now()), fn: 'prepareReceipt', kind: a[0]?.kind, at: rel(a[0]?.at) });
+    return pr(...a);
+  };
   w.director.advise = async (ws, o) => {
     assert.ok(o.valid());
     assert.equal(o.direction, direction);
@@ -1388,7 +1419,8 @@ test('reset during a directed turn preserves the receipt and debits but bars a f
   post('SessionStart');
   await hook(w, 'UserPromptSubmit', { prompt: w.pty.args.at(-1) });
   post('PostToolUse', { tool: 'Read' });
-  assert.ok(w.director.active && w.flight.armed);
+  if (!(w.director.active && w.flight.armed))
+    assert.fail('DIAG ' + JSON.stringify({ active: w.director.active, armed: w.flight.armed, status: w.flight.status, note: w.flight.note, phase: w.phase, inbox: fs.readdirSync(w.inbox).map((n) => n.replace(/[0-9a-f-]{36}/, 'U')), trace: w.__trace }));
   const before = structuredClone(w.director.history);
   const { revision, era } = w.journal.data.learning;
   w.experience.command({ op: 'reset', revision });

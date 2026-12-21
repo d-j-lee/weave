@@ -17,6 +17,8 @@ const routingUI = (() => {
     invalid: 'Claude Code 로그인 정보를 확인할 수 없습니다.',
     signedOut: '해당 프로필로 Claude Code에 먼저 로그인하세요.',
     profile: '프로필을 확인할 수 없습니다. Claude 설정 폴더를 다시 지정하세요.',
+    nested:
+      '이 폴더 안에 업무 범위가 다른 프로젝트가 있어 모델 요청을 열지 않습니다. 안쪽 프로젝트를 밖으로 옮기거나 각 폴더를 따로 여세요.',
     unchecked: '현재 프로필로 로그인한 Claude 계정을 확인하세요.',
   };
   const scope = (r) => scopes[r?.scope] || scopes.unset;

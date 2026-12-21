@@ -6,6 +6,25 @@
 })(globalThis, () => {
   'use strict';
   const approvalWindow = 10 * 60000;
+  // One proposal holds at most 15 edits. Parallel builders split that budget in
+  // proportion to their assigned files (8 and 7 for equal groups), so the merged
+  // candidate stays within the same limit. Ties in the remainder go to slot 1.
+  const editLimit = 15;
+  function editShares(assignments) {
+    const total = assignments.reduce((n, a) => n + a.files.length, 0);
+    const exact = assignments.map((a) => (editLimit * a.files.length) / total);
+    const shares = exact.map(Math.floor);
+    const order = exact
+      .map((x, i) => [x - Math.floor(x), i])
+      .sort((p, q) => q[0] - p[0] || p[1] - q[1]);
+    for (let k = 0, rest = editLimit - shares.reduce((n, x) => n + x, 0); k < rest; k++)
+      shares[order[k % order.length][1]]++;
+    ensure(
+      shares.every((x) => x >= 1) && shares.reduce((n, x) => n + x, 0) === editLimit,
+      '구현 배정의 편집 상한을 나눌 수 없습니다.'
+    );
+    return shares;
+  }
   const roles = {
     plan: {
       name: '설계',
@@ -97,8 +116,8 @@
     if (role === 'plan') return { summary, steps: lines(data.steps), criteria: lines(data.criteria) };
     if (role === 'build') {
       ensure(
-        Array.isArray(data.edits) && data.edits.length && data.edits.length <= 15,
-        '유효한 편집 1~15개가 필요합니다.'
+        Array.isArray(data.edits) && data.edits.length && data.edits.length <= editLimit,
+        '유효한 편집 1~' + editLimit + '개가 필요합니다.'
       );
       return {
         summary,
@@ -242,7 +261,12 @@
           files.every((f) => assigned.includes(f.name)),
         '공유를 승인한 파일과 구현 배정이 다릅니다.'
       );
-      outbound.assignment = { slot, files: files.map((f) => f.name) };
+      const share = ctx.assignment.editLimit;
+      ensure(
+        Number.isInteger(share) && share >= 1 && share <= editLimit,
+        '구현 배정의 편집 상한이 올바르지 않습니다.'
+      );
+      outbound.assignment = { slot, files: files.map((f) => f.name), editLimit: share };
     } else {
       ensure(key === 'audit' || key === 'verify', '공유 대상이 아닌 역할입니다.');
       outbound.proposal = {
@@ -254,7 +278,9 @@
   const teamTasks = {
     plan: '당신은 협업 지휘자다. 선택한 모든 파일을 정확히 한 담당에 배정하라. 독립적으로 수정할 수 있으면 구현 세션 2개로 나누고, 아니면 1개로 묶는다. assignments 각 항목에는 해당 파일만 보는 구현자가 이해할 구체적인 작업, 인터페이스와 제약을 명시한다. audit와 verify에 두 독립 검토자가 각자 확인할 핵심 질문을 쓴다. 배정 지시는 항목당 350자 이내다.',
     build:
-      'Claude가 지정한 assignment와 전담 파일 안에서만 수정한다. 필요 없는 편집은 만들지 말고 변경할 내용이 없으면 빈 edits를 반환한다. 구현 결과와 남은 의존성을 요약한다.',
+      'Claude가 지정한 assignment와 전담 파일 안에서만 수정한다. 필요 없는 편집은 만들지 말고 변경할 내용이 없으면 빈 edits를 반환한다. 편집은 assignment.editLimit개 이하로 만든다. 모든 구현 세션의 편집을 합쳐 ' +
+      editLimit +
+      '개를 넘으면 변경안 전체가 거부된다. 구현 결과와 남은 의존성을 요약한다.',
     audit: '다른 검토와 독립적으로 수행한다. plan.audit의 질문에 대한 근거를 반드시 포함한다.',
     verify: '다른 검토와 독립적으로 수행한다. plan.verify의 반례와 통과 기준을 구체화한다.',
     decide:
@@ -263,7 +289,9 @@
   const sharedTasks = {
     plan: '당신은 협업 지휘자다. publicBrief와 선택한 파일만 Codex에 공개된다. 각 구현자가 공개 지시와 담당 파일만으로 수행할 수 있게 모든 파일을 중복 없이 1~2개 묶음으로 배정한다. assignments의 task와 audit, verify 질문은 사용자와 최종 판단을 위한 내부 기록이며 Codex에 전달되지 않는다. 각 지시는 350자 이내로 작성한다.',
     build:
-      '공개된 목표와 assignment의 담당 파일만으로 구현한다. 다른 파일이 필요하거나 변경이 불필요하면 빈 edits와 이유를 반환한다.',
+      '공개된 목표와 assignment의 담당 파일만으로 구현한다. 다른 파일이 필요하거나 변경이 불필요하면 빈 edits와 이유를 반환한다. 편집은 assignment.editLimit개 이하로 만든다. 모든 구현 세션의 편집을 합쳐 ' +
+      editLimit +
+      '개를 넘으면 변경안 전체가 거부된다.',
     audit: '공개된 목표를 기준으로 변경안의 정확성과 기존 동작 보존 여부를 독립 검토한다.',
     verify: '공개된 목표를 기준으로 변경안의 반례와 빠진 검증을 독립 검토한다.',
     decide:
@@ -648,6 +676,7 @@
               task: a.task,
             }));
             try {
+              const shares = editShares(plan.assignments);
               const parts = await Promise.all(
                 plan.assignments.map((a, i) => {
                   const own = files.filter((f) => a.files.includes(f.name));
@@ -664,9 +693,10 @@
                           }))
                       ).slice(0, 8000)
                     : null;
+                  const assignment = { ...a, editLimit: shares[i] };
                   return step(
                     'build',
-                    { ...builderCtx, assignment: a, files: own, previousAttempt },
+                    { ...builderCtx, assignment, files: own, previousAttempt },
                     node.sessions[i]
                   );
                 })
@@ -678,6 +708,22 @@
                 edits: part.edits.length,
               }));
               const edits = parts.flatMap((p) => p.edits);
+              ensure(
+                edits.length,
+                '모든 구현 세션이 변경 없음으로 답했습니다. 계획과 담당 파일을 확인하세요.'
+              );
+              ensure(
+                edits.length <= editLimit,
+                '구현 세션 ' +
+                  parts.length +
+                  '곳의 편집 합 ' +
+                  edits.length +
+                  '개가 합친 상한 ' +
+                  editLimit +
+                  '개를 넘었습니다. 배정별 상한은 ' +
+                  shares.join('·') +
+                  '개입니다.'
+              );
               proposal = validate(
                 'build',
                 {
@@ -805,6 +851,7 @@
     view,
     validate,
     validateTeam,
+    editShares,
     verdict,
     propose,
     prompt,

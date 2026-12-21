@@ -443,3 +443,40 @@ test('a lost request never reports the previous success, and a lost reply recove
   assert.equal(recovered.spoken, first.spoken);
   assert.equal(await send('status'), '2');
 });
+
+for (const status of [409, 429]) {
+  test('a run the PC refused with ' + status + ' is not reported as possibly accepted', async (t) => {
+    const { send, invoke } = await voiceHost(t);
+    const pending = read(await select(invoke, read(await invoke('weave_status'))));
+    // The PC answers the run request itself with a refusal, as for a stale
+    // revision or too many requests. Nothing was accepted.
+    t.mock.method(
+      http,
+      'request',
+      (options, receive) => {
+        const res = new PassThrough();
+        res.statusCode = status;
+        res.headers = { 'content-type': 'application/json; charset=utf-8' };
+        res.complete = true;
+        queueMicrotask(() => {
+          receive(res);
+          res.end('{"error":"refused"}');
+        });
+        return { on() {}, end() {} };
+      },
+      { times: 1 }
+    );
+    const refused = await confirm(invoke, pending);
+    assert.equal(refused.result.isError, true);
+    assert.match(
+      refused.result.content[0].text,
+      status === 409 ? /근거가 바뀌었습니다/ : /요청이 너무 많습니다/
+    );
+    for (const name of ['weave_voice_result', 'weave_status']) {
+      const check = read(await invoke(name));
+      assert.doesNotMatch(check.spoken || '', /접수 여부|접수됐지만/);
+      assert.equal(check.runNotice, undefined);
+    }
+    assert.equal(await send('status'), '0');
+  });
+}

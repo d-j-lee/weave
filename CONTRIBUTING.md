@@ -43,6 +43,7 @@ For product changes, add a regression test where practical. Run `npm test` and `
 | First launch or project restoration | `npm run test:startup` and `npm run test:recent` |
 | Preview behavior | Rebuild with `npm run preview`. Run `python tools/browser-check.py preview` or a focused scenario under `tools/` with Playwright and Chromium installed. |
 | Terminal input or focus | Check Korean IME composition, Enter and paste on Windows. Confirm that switching projects preserves the draft in the original terminal. |
+| Markdown links or headings | `npm run preview`, then `npm run test:public`. It checks file links, section anchors and the guides packaged into the ZIP. |
 
 Describe what passed, what failed and what you could not run. Distinguish simulated responses, native Windows behavior and authenticated CLI sessions. A live subscription is unnecessary for the automated checks. Record changed decisions and evidence in the relevant docs.
 

@@ -1699,6 +1699,10 @@ app
   .whenReady()
   .then(async () => {
     if (!primary) return;
+    // Before any session starts. A locked folder stays until the next start.
+    require('./core/hook-inbox.cjs')
+      .sweep(app.getPath('userData'))
+      .catch(() => {});
     recents = new Recents(app.getPath('userData'), safeStorage);
     // The allowlist is finite and contains only bundled, immutable assets.
     // Share in-flight reads across windows. Never cache project files or HTTPS pages.

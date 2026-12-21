@@ -33,9 +33,9 @@
     /-----begin (?:[a-z0-9-]+ )?private key-----/,
     /(?:^|[^a-z0-9])(?:api[._-]?key|access[._-]?key(?:[._-]?id)?|(?:access|api|auth|jwt|refresh|id|session)[._-]?token|(?:api|client)[._-]?secret|secret(?:[._-]?(?:access[._-]?)?key)?|private[._-]?key|(?:db[._-]?)?password|passwd|pwd|token|비밀번호|암호)["']?\s*[:=]\s*[^\s=]/,
     /(?:^|[^a-z0-9])(?:authorization|(?:set-)?cookie|x-api-key)["']?\s*[:=]\s*[^\s=]|\bbearer\s+[a-z0-9._~-]{4}/,
-    /\b(?:sk-(?:ant-|proj-)?[a-z0-9_-]{12}|gh[pousr]_[a-z0-9]{12}|github_pat_[a-z0-9_]{12}|xox[baprs]-[a-z0-9-]{12}|(?:akia|asia)[a-z0-9]{16}|aiza[a-z0-9_-]{32}|[rs]k_(?:live|test)_[a-z0-9]{12}|glpat-[a-z0-9_-]{20}|npm_[a-z0-9]{36})/,
-    // A webhook address is itself the credential that lets anyone post.
-    /\bhooks\.slack\.com\/(?:services|workflows|triggers)\/[a-z0-9]|\bdiscord(?:app)?\.com\/api\/webhooks\/\d/,
+    /\b(?:sk-(?:ant-|proj-)?[a-z0-9_-]{12}|gh[pousr]_[a-z0-9]{12}|github_pat_[a-z0-9_]{12}|xox[abeprs]-[a-z0-9-]{12}|xapp-\d-[a-z0-9]{10}|(?:akia|asia)[a-z0-9]{16}|aiza[a-z0-9_-]{32}|[rs]k_(?:live|test)_[a-z0-9]{12}|whsec_[a-z0-9+/]{24}|gl(?:pat|ptt|dt|rt|cbt)-[a-z0-9_-]{20}|npm_[a-z0-9]{36})/,
+    // A webhook address is itself the credential that lets anyone post. JSON may escape its slashes.
+    /\bhooks\.slack\.com\\?\/(?:services|workflows|triggers)\\?\/[a-z0-9]|\bdiscord(?:app)?\.com\\?\/api\\?\/(?:v\d{1,3}\\?\/)?webhooks\\?\/\d/,
     /\beyj[a-z0-9_-]{4,512}\.[a-z0-9_-]+\.[a-z0-9_-]+/,
     /\b(?:jdbc:|(?:postgres(?:ql)?|mysql|mariadb|mssql|sqlserver|oracle|mongodb(?:\+srv)?|rediss?|amqps?|sftp):\/\/)/,
     /\b[a-z][a-z0-9+.-]{0,16}:\/\/[^\s/@]+@|\b(?:server|data source)\s*=\s*[^;\r\n]{1,255};\s*(?:database|initial catalog|user id|uid)\s*=/,
@@ -62,9 +62,10 @@
   }
 
   const personalData = [
-    // A top-level domain starts with a letter, so a package spec such as name@4.17.21 is not
-    // an address. Labels cannot contain a dot, so each repeat ends at a fixed position.
-    /[\p{L}\p{N}._%+'-]@(?:[\p{L}\p{N}][\p{L}\p{N}-]{0,62}\.){1,8}\p{L}[\p{L}\p{N}-]/u,
+    // A version after the at-sign (name@4.17.21, name@4.1.100.final) is a package spec, and a
+    // domain needs a label that starts with a letter. Labels cannot contain a dot, so each
+    // repeat ends at a fixed position.
+    /[\p{L}\p{N}._%+'-]@(?!\d+\.\d)(?:[\p{L}\p{N}][\p{L}\p{N}-]{0,62}\.){1,8}\p{L}[\p{L}\p{N}-]/u,
     /주민[ _-]?등록[ _-]?번호|주민번호|개인[ _-]?정보|고객[ _-]?(?:명|정보|전화|번호|주소)|계좌[ _-]?번호|카드[ _-]?번호/,
     /(?<!\d)\d{6}[- ]\d{7}(?!\d)|(?<!\d)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])[1-8]\d{6}(?!\d)/,
     /(?<!\d)(?:0|\+82[ .-]?(?:\(0\))?)(?:1[016789]|2|[3-6][1-5]|70)[ .-]?\d{3,4}[ .-]?\d{4}(?!\d)/,

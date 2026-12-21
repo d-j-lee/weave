@@ -39,7 +39,10 @@ test('generic code without sensitive markers passes without rewriting instructio
     // Package specs carry a version, not a mail domain.
     {
       name: 'pnpm-lock.yaml',
-      content: '/lodash@4.17.21:\n  npm install lodash@4.17.21 pkg@1.10.0-rc.1 react@18.2.0',
+      content:
+        '/lodash@4.17.21:\n  npm install lodash@4.17.21 pkg@1.10.0-rc.1 react@18.2.0\n' +
+        'pkg:maven/io.netty/netty-all@4.1.100.Final bash@4.2.46-34.el7 ruff@0.6.0.dev0 ' +
+        'pkg@1.0.0-alpha.beta.1 icon@1.5x.png',
     },
     { name: 'guide.md', content: 'Slack hooks guide, npm_config_cache and sk_live_ placeholders' },
     { name: 'index.ts', content: '' },
@@ -92,6 +95,11 @@ test('block credential and connection material in either brief or any source', (
     'https://hooks.slack.com/services/' + 'T0000/B0000/' + 'x'.repeat(24),
     'https://hooks.slack.com/workflows/' + 'T0000/A0000/1/' + 'x'.repeat(24),
     'https://discord.com/api/webhooks/' + '1'.repeat(18) + '/' + 'x'.repeat(24),
+    'https://discordapp.com/api/v10/webhooks/' + '1'.repeat(18) + '/' + 'x'.repeat(24),
+    '"https:\\/\\/hooks.slack.com\\/triggers\\/' + 'T0000\\/1\\/' + 'x'.repeat(24) + '"',
+    'whsec_' + 'x1'.repeat(16),
+    'xapp-1-' + 'x'.repeat(12),
+    'gldt-' + 'x'.repeat(20),
     'sk_' + 'live_' + 'x'.repeat(24),
     'rk_' + 'test_' + 'x'.repeat(24),
     'glpat-' + 'x'.repeat(20),
@@ -106,6 +114,8 @@ test('personal details include Korean contact and identification formats', () =>
     'sample＠example.invalid',
     'user@163.example',
     'user@dept.2024.example',
+    '12345@qq.example',
+    'user@1und1.example',
     '010-0000-0000',
     '+82 10 0000 0000',
     '02 000 0000',

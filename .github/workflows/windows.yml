@@ -31,6 +31,15 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci --ignore-scripts
+      # Test projects sync their records. On the OS drive, parallel tests stretch one fsync
+      # past a second and the real-hook tests miss the 2.95 s reply window. D: is local.
+      - name: Use the runner's local temp drive
+        shell: pwsh
+        run: |
+          $t = Join-Path $env:RUNNER_TEMP 'tmp'
+          New-Item -ItemType Directory -Force $t | Out-Null
+          "TEMP=$t" >> $env:GITHUB_ENV
+          "TMP=$t" >> $env:GITHUB_ENV
       - run: npm run test:sessions
         timeout-minutes: 3
       - run: npm test

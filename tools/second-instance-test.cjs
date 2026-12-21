@@ -10,10 +10,12 @@ const os = require('node:os');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'Weave 두 번째 '));
 app.setPath('userData', dir);
 app.requestSingleInstanceLock = () => false;
-// The running instance owns this profile's run folders. A second launch keeps them.
-const live = path.join(dir, 'run-Ab12Cd', 'inbox');
-fs.mkdirSync(live, { recursive: true });
-fs.writeFileSync(path.join(live, 'observation.ready'), '');
+// The running instance owns this profile's run folders. A second launch must not
+// start a sweep: its removal runs in the background and can outlast the quit.
+require('../src/core/hook-inbox.cjs').sweep = () => {
+  fail('The second instance swept the profile of the running instance');
+  return Promise.resolve(0);
+};
 function fail(reason) {
   console.error(reason);
   app.exit(1);
@@ -23,10 +25,6 @@ app.on('browser-window-created', () => fail('The second instance opened a window
 app.on('web-contents-created', () => fail('The second instance created a page'));
 process.on('exit', () => {
   clearTimeout(timeout);
-  if (!fs.existsSync(path.join(live, 'observation.ready'))) {
-    console.error('The second instance removed a run folder of the running instance');
-    process.exitCode = 1;
-  }
   try {
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
   } catch {}

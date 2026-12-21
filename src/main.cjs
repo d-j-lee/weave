@@ -633,6 +633,7 @@ async function open(slot, pilot, saved, fork, group) {
 }
 const cost =
   'Claude Code가 프로젝트 파일을 읽고 모델에 전송할 수 있습니다. 조직 정책과 요금제가 적용됩니다. 요청별 CLI 예산 옵션은 USD 1, 실행 제한은 180초입니다. 시스템 전체 비용 한도는 아닙니다.';
+const scopeName = (scope) => ({ personal: '개인', work: '회사' })[scope] || '미분류';
 async function handle(slot, key, arg) {
   const { ws, reader } = slot;
   const epoch = slot.epoch;
@@ -982,6 +983,7 @@ async function handle(slot, key, arg) {
       try {
         const previous = route.settings;
         await route.save({ scope: arg.scope, domain, profile });
+        ws.coach.rescope();
         await profileMeters.refresh(ws, {
           reset: was !== route.meterKey() || previous.scope !== arg.scope || previous.domain !== domain,
         });
@@ -1097,8 +1099,12 @@ async function handle(slot, key, arg) {
         !ask(
           '전역 개입 설정을 변경할까요?',
           arg.scope === 'reset'
-            ? '저장한 전역 방향과 현재 세션 설정을 지웁니다. 전역 방향을 따르는 AI 예약도 해제됩니다.'
-            : '이 PC의 모든 프로젝트에 사용할 방향을 암호화해 저장합니다. 이 설정을 따르는 프로젝트의 AI 예약과 결과가 초기화됩니다. AI 호출은 별도로 승인합니다.',
+            ? '이 업무 범위(' +
+                scopeName(ws.coach.scope) +
+                ')에 저장한 전역 방향과 현재 세션 설정을 지웁니다. 전역 방향을 따르는 AI 예약도 해제됩니다.'
+            : '이 PC에서 업무 범위가 같은(' +
+                scopeName(ws.coach.scope) +
+                ') 프로젝트에 사용할 방향을 암호화해 저장합니다. 다른 범위의 프로젝트에는 적용하지 않습니다. 이 설정을 따르는 프로젝트의 AI 예약과 결과가 초기화됩니다. AI 호출은 별도로 승인합니다.',
           '확인'
         )
       )
@@ -1508,6 +1514,7 @@ async function handle(slot, key, arg) {
         ws.recovery.remove();
         ws.validation.reset();
         ws.coach.end();
+        ws.coach.rescope();
         ws.coach.since = 1;
         recall.remove(ws.archive);
         ws.batch.engine.current = null;

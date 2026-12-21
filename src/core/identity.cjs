@@ -230,7 +230,12 @@ async function probe(exe, domain = '', profile = '') {
   } catch {
     return unknown('unavailable');
   } finally {
-    if (cwd) await fs.rm(cwd, { force: true, recursive: true, maxRetries: 3 }).catch(() => {});
+    // Removal normally finishes at once. A Windows sharing delay retries in the
+    // background instead of holding the account result.
+    if (cwd)
+      await fs.rm(cwd, { force: true, recursive: true }).catch(() => {
+        fs.rm(cwd, { force: true, recursive: true, maxRetries: 3 }).catch(() => {});
+      });
   }
 }
 module.exports = { probe, same, contradicts, recordProof, normalizeDomain, workerEnv, restrictedEnv };

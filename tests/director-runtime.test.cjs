@@ -8,6 +8,7 @@ const { randomUUID } = require('node:crypto');
 const { spawn } = require('node:child_process');
 const { Workspace } = require('../src/core/workspace.cjs');
 const { Routing } = require('../src/core/routing.cjs');
+const { relayBudget, replyWindow } = require('../src/core/hook.cjs');
 const { suspend } = require('../src/core/projects.cjs');
 const { Director } = require('../src/core/director-runtime.cjs');
 const Mission = require('../src/core/mission.js');
@@ -651,7 +652,7 @@ for (const mode of ['failed write', 'expired hook']) {
     store.save = (data) => {
       if (++attempts === 1) {
         if (mode === 'failed write') throw Error('disk');
-        w.flight.clock = () => clock() + 2200;
+        w.flight.clock = () => clock() + relayBudget + 100;
       }
       persist(data);
     };
@@ -873,7 +874,7 @@ test('handback · a failed notification after a debit preserves the receipt', as
   assert.deepEqual(Mission.handback(w.director.snapshot()), { used: 3, limit: 4 });
 });
 
-for (const age of [2099, 2100]) {
+for (const age of [relayBudget - 1, relayBudget]) {
   test('handback · keep the charged count across the follow-up deadline at ' + age, async (t) => {
     const { w, begin, post, charges, reopen } = await outcomeFixture(t);
     await begin(3);
@@ -892,8 +893,8 @@ for (const age of [2099, 2100]) {
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(charges(), 3);
     assert.equal(w.flight.history.at(-1).left, 0);
-    assert.equal(fs.statSync(answer).size > 0, age < 2100);
-    if (age < 2100) {
+    assert.equal(fs.statSync(answer).size > 0, age < relayBudget);
+    if (age < relayBudget) {
       assert.deepEqual(w.director.history[0].trace.grant, { used: 3, limit: 3 });
       return;
     }
@@ -1582,7 +1583,8 @@ for (const first of [true, false]) {
     );
     // Removing a reply is not proof of decryption or a successful stdout write.
     fs.unlinkSync(answer);
-    advance(4000);
+    // Past the reply window and its two-poll collection allowance.
+    advance(replyWindow + 1050);
     w.flight.tick();
     assert.equal(w.phase, 'failed');
     assert.ok(w.pty && !w.flight.armed && !w.director.active);

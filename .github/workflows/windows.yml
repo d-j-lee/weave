@@ -33,7 +33,7 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts
       # Test projects sync their records. On the OS drive, parallel tests stretch one fsync
-      # past a second and the real-hook tests miss the 2.95 s reply window. D: is local.
+      # past a second and the real-hook tests miss the host's reply deadline. D: is local.
       - name: Use the runner's local temp drive
         shell: pwsh
         run: |

@@ -36,7 +36,7 @@ Keep provider identities, quotas and checkpoints separate. Keep remote pages iso
 
 ## Check a change
 
-For product changes, add a regression test where practical. Run `npm test` and `npm run test:ui`. On Windows x64, use Git for Windows and follow the [Windows checks](docs/WINDOWS.md), including `npm run smoke:windows`. The first desktop run may download Electron.
+For product changes, add a regression test where practical. Run `npm test` and `npm run test:ui`. `npm test` also [type-checks](tools/typecheck.cjs) the JavaScript in the scopes the runtimes load it into. Run `npm run typecheck` for the same check in a few seconds. It fails when a file gains a diagnostic or a comment that turns the checker off. Fix the code rather than raising the [baseline](tools/typecheck-baseline.json). When a count falls, record it with `npm run typecheck -- --update`. That command refuses a higher count. Add `--accept-new` only for a moved file or a TypeScript upgrade, and say why in the pull request. On Windows x64, use Git for Windows and follow the [Windows checks](docs/WINDOWS.md), including `npm run smoke:windows`. The first desktop run may download Electron.
 
 | Change | Additional check |
 | --- | --- |

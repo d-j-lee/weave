@@ -1,0 +1,301 @@
+{
+  "typescript": "5.9.3",
+  "programs": {
+    "acceptance": {
+      "tools/acceptance-ui.js": {
+        "TS2339": 18
+      }
+    },
+    "mobile": {
+      "src/assistant/mobile/mobile.js": {
+        "TS2339": 42,
+        "TS2551": 7
+      }
+    },
+    "node": {
+      "integrations/home-assistant/tests/host.cjs": {
+        "TS2345": 1
+      },
+      "src/core/adapt.js": {
+        "TS2339": 1
+      },
+      "src/core/assistant-dialog.js": {
+        "TS2339": 2
+      },
+      "src/core/assistant-director.cjs": {
+        "TS2339": 2
+      },
+      "src/core/assistant-host.cjs": {
+        "TS2554": 2
+      },
+      "src/core/assistant-server.cjs": {
+        "TS2339": 1
+      },
+      "src/core/assistant-validation.cjs": {
+        "TS18048": 1
+      },
+      "src/core/assistant-voice.js": {
+        "TS2339": 1
+      },
+      "src/core/batch.cjs": {
+        "TS2339": 13,
+        "TS2345": 1,
+        "TS2353": 2,
+        "TS2551": 1
+      },
+      "src/core/coach.cjs": {
+        "TS2339": 1
+      },
+      "src/core/codex-usage.cjs": {
+        "TS2339": 4
+      },
+      "src/core/codex.cjs": {
+        "TS2339": 28,
+        "TS2353": 1
+      },
+      "src/core/criteria.js": {
+        "TS2339": 2
+      },
+      "src/core/director.js": {
+        "TS2339": 1,
+        "TS2353": 3
+      },
+      "src/core/flight.cjs": {
+        "TS2339": 99,
+        "TS2345": 2
+      },
+      "src/core/flow.js": {
+        "TS2339": 39
+      },
+      "src/core/lens.js": {
+        "TS18047": 1,
+        "TS2339": 6
+      },
+      "src/core/meter.cjs": {
+        "TS2339": 2
+      },
+      "src/core/policy.cjs": {
+        "TS2339": 2
+      },
+      "src/core/record-pair.cjs": {
+        "TS2575": 1
+      },
+      "src/core/routing.cjs": {
+        "TS2339": 2,
+        "TS2367": 3,
+        "TS2551": 1
+      },
+      "src/core/runway.js": {
+        "TS2345": 2
+      },
+      "src/core/selftest.cjs": {
+        "TS2339": 2,
+        "TS2345": 1,
+        "TS2349": 1
+      },
+      "src/core/syntax.cjs": {
+        "TS2339": 1
+      },
+      "src/core/team.cjs": {
+        "TS2339": 28,
+        "TS2353": 1,
+        "TS2551": 1
+      },
+      "src/core/validation.cjs": {
+        "TS2339": 2
+      },
+      "src/core/worklist.js": {
+        "TS2339": 7
+      },
+      "src/core/workspace.cjs": {
+        "TS2339": 13,
+        "TS2551": 4
+      },
+      "src/main.cjs": {
+        "TS1345": 2,
+        "TS2339": 1,
+        "TS2345": 1,
+        "TS2367": 4,
+        "TS2556": 1
+      },
+      "tools/acceptance.cjs": {
+        "TS2345": 1
+      },
+      "tools/installer/Weave-Setup.cjs": {
+        "TS2339": 3,
+        "TS2769": 3
+      },
+      "tools/installer/verify-installed.cjs": {
+        "TS2345": 2
+      },
+      "tools/lens-performance.cjs": {
+        "TS2339": 4
+      },
+      "tools/load-test.cjs": {
+        "TS1108": 1,
+        "TS2322": 1,
+        "TS2769": 1
+      },
+      "tools/presence-test.cjs": {
+        "TS2339": 3,
+        "TS2416": 1,
+        "TS2419": 1
+      },
+      "tools/recent-test.cjs": {
+        "TS2322": 2,
+        "TS2769": 1
+      },
+      "tools/resilience-test.cjs": {
+        "TS2322": 1,
+        "TS2339": 1,
+        "TS2416": 1,
+        "TS2419": 1
+      },
+      "tools/sessions-test.cjs": {
+        "TS1108": 1,
+        "TS2322": 1,
+        "TS2416": 1,
+        "TS2419": 1,
+        "TS2769": 1
+      },
+      "tools/ui-test.cjs": {
+        "TS2322": 3,
+        "TS2339": 11,
+        "TS2740": 1,
+        "TS2769": 2
+      }
+    },
+    "renderer": {
+      "src/core/adapt.js": {
+        "TS2339": 1
+      },
+      "src/core/assistant-dialog.js": {
+        "TS2339": 2
+      },
+      "src/core/criteria.js": {
+        "TS2339": 2
+      },
+      "src/core/director.js": {
+        "TS2339": 1,
+        "TS2353": 3
+      },
+      "src/core/flow.js": {
+        "TS2339": 39
+      },
+      "src/core/handoff.js": {
+        "TS2339": 2,
+        "TS2353": 1
+      },
+      "src/core/lens.js": {
+        "TS18047": 1,
+        "TS2339": 6
+      },
+      "src/core/meter.cjs": {
+        "TS2339": 3
+      },
+      "src/core/runway.js": {
+        "TS2345": 2
+      },
+      "src/core/story.js": {
+        "TS2339": 2
+      },
+      "src/core/worklist.js": {
+        "TS2339": 7
+      },
+      "src/ui/app.js": {
+        "TS2322": 2,
+        "TS2339": 61,
+        "TS2345": 1,
+        "TS2349": 1,
+        "TS2551": 13
+      },
+      "src/ui/autopilot.js": {
+        "TS2339": 1,
+        "TS2551": 1
+      },
+      "src/ui/board.js": {
+        "TS2339": 14,
+        "TS2551": 8
+      },
+      "src/ui/continuity.js": {
+        "TS2345": 1,
+        "TS2362": 1
+      },
+      "src/ui/criteria-ui.js": {
+        "TS2339": 6,
+        "TS2551": 1
+      },
+      "src/ui/demo.js": {
+        "TS2322": 1,
+        "TS2339": 45,
+        "TS2353": 2,
+        "TS2362": 1,
+        "TS2363": 1
+      },
+      "src/ui/desk-ui.js": {
+        "TS2322": 1,
+        "TS2339": 9
+      },
+      "src/ui/director-ui.js": {
+        "TS2339": 61,
+        "TS2551": 3
+      },
+      "src/ui/evidence-ui.js": {
+        "TS2322": 1,
+        "TS2339": 9,
+        "TS2349": 1,
+        "TS2551": 1
+      },
+      "src/ui/handbook-ui.js": {
+        "TS2339": 20
+      },
+      "src/ui/intervention-ui.js": {
+        "TS2339": 12
+      },
+      "src/ui/learning.js": {
+        "TS2339": 1,
+        "TS2551": 1
+      },
+      "src/ui/mission-ui.js": {
+        "TS2339": 19
+      },
+      "src/ui/monitor.js": {
+        "TS2339": 25,
+        "TS2551": 10
+      },
+      "src/ui/routing.js": {
+        "TS2339": 2
+      },
+      "src/ui/scenario.js": {
+        "TS2339": 10,
+        "TS2345": 2,
+        "TS2554": 2
+      },
+      "src/ui/sessions.js": {
+        "TS2339": 6,
+        "TS2551": 2
+      },
+      "src/ui/subscriptions.js": {
+        "TS2339": 13,
+        "TS2551": 1
+      },
+      "src/ui/trace-ui.js": {
+        "TS2339": 5
+      },
+      "src/ui/verify.js": {
+        "TS2339": 5,
+        "TS2551": 1
+      },
+      "src/ui/work.js": {
+        "TS2322": 1,
+        "TS2339": 34,
+        "TS2345": 4,
+        "TS2551": 2
+      },
+      "src/ui/workspace.js": {
+        "TS2339": 1,
+        "TS2551": 1
+      }
+    }
+  }
+}

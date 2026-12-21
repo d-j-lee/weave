@@ -134,6 +134,8 @@ class Routing {
     this.settings = next;
     this.profileFolder = profileFolder;
     this.broken = false;
+    // The workspace reloads what depends on the work scope, e.g. its direction.
+    this.onReset?.();
   }
   async forget() {
     await fs.rm(this.file, { force: true });

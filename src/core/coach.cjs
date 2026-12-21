@@ -53,7 +53,24 @@ function preferences(file, cipher) {
     // A direction saved before scopes existed has no scope. Applying it anywhere
     // could carry a company direction into a personal project.
     if (data?.v !== 2) return { legacy: true };
-    return Object.fromEntries(scopes.filter((s) => data[s]).map((s) => [s, policy(data[s])]));
+    const kept = {};
+    for (const s of scopes) {
+      try {
+        if (data[s]) kept[s] = policy(data[s]);
+      } catch {
+        // One damaged scope must not take the others with it.
+      }
+    }
+    return kept;
+  }
+  // Saving or resetting must stay possible when the file cannot be read, as before
+  // scopes existed: an unreadable direction is replaced, never a dead end.
+  function writable() {
+    try {
+      return load();
+    } catch {
+      return {};
+    }
   }
   function remove() {
     for (const item of [file, file + '.tmp']) fs.rmSync(item, { force: true });
@@ -77,13 +94,13 @@ function preferences(file, cipher) {
     },
     save(scope, p) {
       check(scopes.includes(scope));
-      const data = load();
+      const data = writable();
       // Saving in one scope retires an unscoped direction; it is never applied.
       write({ ...(data.legacy ? {} : data), [scope]: policy(p) });
     },
     remove(scope) {
       check(scopes.includes(scope));
-      const data = load();
+      const data = writable();
       write(data.legacy ? {} : { ...data, [scope]: null });
     },
   };

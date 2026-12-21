@@ -983,7 +983,6 @@ async function handle(slot, key, arg) {
       try {
         const previous = route.settings;
         await route.save({ scope: arg.scope, domain, profile });
-        ws.coach.rescope();
         await profileMeters.refresh(ws, {
           reset: was !== route.meterKey() || previous.scope !== arg.scope || previous.domain !== domain,
         });
@@ -1514,7 +1513,6 @@ async function handle(slot, key, arg) {
         ws.recovery.remove();
         ws.validation.reset();
         ws.coach.end();
-        ws.coach.rescope();
         ws.coach.since = 1;
         recall.remove(ws.archive);
         ws.batch.engine.current = null;

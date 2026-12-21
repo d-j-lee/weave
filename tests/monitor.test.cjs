@@ -242,6 +242,62 @@ test('a global direction saved before work scopes applies nowhere until saved ag
   assert.deepEqual(store.read('work'), auto);
   assert.deepEqual(store.read('personal'), L.defaults());
 });
+test('a scope change through account settings reloads the direction of the new scope', async (t) => {
+  const { Workspace } = require('../src/core/workspace.cjs');
+  const { Routing } = require('../src/core/routing.cjs');
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'weave-scope-'));
+  t.after(() => fs.rmSync(base, { force: true, recursive: true }));
+  const cwd = path.join(base, 'project');
+  fs.mkdirSync(cwd);
+  const cipher = {
+    isEncryptionAvailable: () => true,
+    encryptString: (v) => Buffer.from(Buffer.from(v).toString('base64')),
+    decryptString: (b) => Buffer.from(b.toString(), 'base64').toString(),
+  };
+  const store = preferences(path.join(base, 'direction.wvr'), cipher);
+  const work = { mode: 'prepare', trigger: 'risk', direction: '회사 내부 기준 우선' };
+  store.save('work', work);
+  store.save('personal', auto);
+  const routing = new Routing({ base, cwd, cipher: {} });
+  routing.settings = Object.freeze({ scope: 'work', domain: 'corp.example', profile: '' });
+  const w = new Workspace({ base, cwd, bin: {}, cap: {}, send() {}, routing, coachStore: store });
+  t.after(() => w.dispose());
+  assert.deepEqual(w.coach.global, work);
+  w.coach.configure({ scope: 'session', policy: work });
+  routing.reset(Object.freeze({ scope: 'personal', domain: '', profile: '' }));
+  assert.equal(w.coach.scope, 'personal');
+  assert.equal(w.coach.override, null);
+  assert.deepEqual(w.coach.global, auto);
+});
+test('an unreadable direction file can still be replaced or cleared', (t) => {
+  const { w } = setup(t),
+    file = path.join(w.journal.file + '-coach');
+  const cipher = {
+    isEncryptionAvailable: () => true,
+    encryptString: (v) => Buffer.from(Buffer.from(v).toString('base64')),
+    decryptString: () => {
+      throw Error('key changed');
+    },
+  };
+  fs.writeFileSync(file, 'sealed with another key');
+  const store = preferences(file, cipher);
+  const c = new Coach(w, store);
+  assert.match(c.note, /복원 실패/);
+  c.configure({ scope: 'global', policy: auto });
+  c.configure({ scope: 'reset' });
+  assert(!fs.existsSync(file));
+  // One damaged scope keeps the others.
+  const plain = {
+    isEncryptionAvailable: () => true,
+    encryptString: (v) => Buffer.from(Buffer.from(v).toString('base64')),
+    decryptString: (b) => Buffer.from(b.toString(), 'base64').toString(),
+  };
+  fs.writeFileSync(
+    file,
+    plain.encryptString(JSON.stringify({ v: 2, personal: auto, work: { mode: 'invalid' } }))
+  );
+  assert.deepEqual(preferences(file, plain).read('personal'), auto);
+});
 test('a single opt-in request includes only the chosen excerpt, goal, settings and whitelisted hook fields', async (t) => {
   const { c, w, push, invocations } = setup(t);
   w.journal.set({ goal: '명시한 목표' });

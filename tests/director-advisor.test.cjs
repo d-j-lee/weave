@@ -374,7 +374,6 @@ test('strict local validation rejects extra actions, command drafts, controls an
     { action: 'approve' },
     { impact: 'urgent' },
     { consensus: 'false' },
-    { goal: ' ' },
     { done: '' },
     { current: 'x'.repeat(501) },
     { remaining: null },
@@ -396,6 +395,8 @@ test('strict local validation rejects extra actions, command drafts, controls an
     const data = { ...advice, action, next: '' };
     assert.deepEqual(validate(data), data);
   }
+  // An empty goal keeps the current one instead of echoing it.
+  for (const goal of ['', ' ']) assert.equal(validate({ ...advice, goal }).goal, '');
 });
 
 test('a deferred or non-boolean briefing answer is awaited and never reaches the advisor', async (t) => {

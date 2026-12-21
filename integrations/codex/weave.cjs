@@ -443,6 +443,9 @@ function session({ port = 43152, prompt = askWindows, now = Date.now } = {}) {
         token = receipt = null;
         return result('인증이 유효하지 않습니다. PC에서 새 코드로 다시 연결하세요.', true);
       }
+      // These are refused before the PC runs anything. Only a lost request or a
+      // run that was accepted leaves its outcome unknown.
+      if ([400, 409, 413, 429].includes(err) && !receipt?.accepted) receipt = null;
       if (err === 409)
         return result('근거가 바뀌었습니다. 최신 상태를 읽고 사용자에게 다시 물어보세요.', true);
       if (err === 429) return result('요청이 너무 많습니다. 잠시 뒤 상태를 확인하세요.', true);

@@ -845,6 +845,39 @@ app.once('browser-window-created', (_, win) => {
         (await childJS("desk.routeSave({scope:'personal',domain:'',profile:'keep'})")).kind,
         'personal'
       );
+      {
+        // An account save holds its own project, new projects and other saves. The
+        // rest of the app keeps working: another project can come forward meanwhile.
+        const save = hostB.routing.save;
+        const gate = Promise.withResolvers();
+        hostB.routing.save = async function (...args) {
+          await gate.promise;
+          return save.apply(this, args);
+        };
+        const pendingSave = childJS(
+          "desk.routeSave({scope:'personal',domain:'',profile:'keep'}).then(r=>r.scope,e=>'error:'+e.message)"
+        );
+        for (let n = 0; n < 100 && !hostB.routing.busy; n++) await wait(20);
+        assert(hostB.routing.busy);
+        assert.match(
+          await childJS("desk.closeWork().then(()=>'closed',e=>e.message)"),
+          /계정 설정을 처리하는 중/
+        );
+        assert.equal(
+          await childJS("desk.switchWork({id:'" + firstId + "'}).then(()=>true,e=>e.message)"),
+          true
+        );
+        assert.match(
+          await js("desk.open().then(()=>'opened',e=>e.message)"),
+          /계정 설정 저장이 끝난 뒤/
+        );
+        gate.resolve();
+        assert.equal(await pendingSave, 'personal');
+        assert(!hostB.routing.busy);
+        hostB.routing.save = save;
+        await js("desk.switchWork({id:'" + projects.self + "'})");
+        console.log('PASS an account save holds its project and new projects, not switching');
+      }
       const fake = (host) => {
         const writes = [];
         // These PTYs stand in for already authenticated personal sessions.

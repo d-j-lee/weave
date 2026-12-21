@@ -147,6 +147,44 @@ app.once('browser-window-created', (_, win) => {
     console.log(
       'PASS renderer process restart preserves both project hosts and task isolation, revokes pending automation'
     );
+    // The launcher crashes twice within a minute and the user leaves it closed.
+    // A project opened later gets its own view, and the launcher reloads cleanly
+    // only when every project is closed.
+    choice = 1;
+    await js('desk.closeWork()');
+    await until("typeof workUI==='object' && document.querySelector('#welcome')");
+    // The same window's renderer already crashed above, within a minute.
+    choice = 0;
+    const asked = prompts.length;
+    const gone = new Promise((resolve) => wc.once('render-process-gone', resolve));
+    wc.forcefullyCrashRenderer();
+    await gone;
+    for (let i = 0; i < 200 && prompts.length === asked; i++) await wait(25);
+    assert.equal(prompts.length, asked + 1);
+    assert.match(prompts.at(-1).message, /다시 불러오지 못했습니다/);
+    await wait(100);
+    const front = () => win.contentView.children[0]?.webContents;
+    assert.ok(front() && front() !== wc);
+    const at = (target) => (s) => target.executeJavaScript(s, true);
+    const peerJS = at(front());
+    const tools = (await peerJS('desk.recents()')).find((r) => r.name === '검증 도구');
+    choice = 1;
+    await peerJS('desk.openRecent(' + JSON.stringify({ id: tools.id }) + ')');
+    const opened = front();
+    assert.ok(opened && opened !== wc);
+    const fresh = await at(opened)('desk.init()');
+    assert.equal(fresh.incident, undefined);
+    assert.equal(fresh.state.name, '검증 도구');
+    // A closed view takes its pending reply with it.
+    await at(opened)('desk.closeWork()').catch(() => {});
+    await peerJS('desk.closeWork()').catch(() => {});
+    await until("typeof workUI==='object' && document.querySelector('#welcome')?.offsetWidth");
+    const launcher = await js('desk.init()');
+    assert.equal(launcher.incident, undefined);
+    assert.equal(launcher.state, null);
+    console.log(
+      'PASS a launcher left closed after repeated crashes is not reused and reloads on return'
+    );
     clearTimeout(timeout);
     win.close();
   }

@@ -194,7 +194,9 @@ function windows() {
   const shell = fs.existsSync(powershell)
     ? powershell
     : path.join(sys, 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-  const options = { windowsHide: true, timeout: 30000, maxBuffer: 1024 * 1024, encoding: 'utf8' };
+  // A cold PowerShell start plus the Add-Type compile took over 30 s once on a CI runner
+  // with real-time scanning off. A slower or scanned PC must not fail a sound install.
+  const options = { windowsHide: true, timeout: 120000, maxBuffer: 1024 * 1024, encoding: 'utf8' };
   const adapter = (mode, link, ...args) =>
     execFileSync(
       shell,

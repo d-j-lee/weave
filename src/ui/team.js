@@ -12,7 +12,8 @@ const teamUI = (() => {
       work,
       solo: routingUI.privateClaude(),
       publicOnly: work && r.kind === 'personal',
-      ready: (personal && r.kind === 'personal') || (work && known),
+      // The host refuses every model request in a folder holding another work scope.
+      ready: r.reason !== 'nested' && ((personal && r.kind === 'personal') || (work && known)),
       mismatch: personal && r.kind === 'company',
       stamp: JSON.stringify([r.scope, r.kind, r.domain, r.custom, r.privateClaude, r.epoch]),
       scope: work ? '회사 업무' : personal ? '개인 업무' : '업무 미분류',

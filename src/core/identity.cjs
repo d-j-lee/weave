@@ -19,6 +19,9 @@ const observations = new WeakMap();
 const recordKeys = new WeakMap();
 const personal = new Set(['gmail.com', 'googlemail.com']);
 const plans = new Set(['pro', 'max', 'ultra', 'team', 'enterprise']);
+// An organization plan is managed and billed by its organization, whatever the
+// sign-in address. A Gmail login on such a plan is not a personal account.
+const organizationPlans = new Set(['team', 'enterprise']);
 const unknown = (reason) => Object.freeze({ kind: 'unknown', reason });
 const maxBuffer = 32 * 1024;
 
@@ -119,7 +122,9 @@ function classify(raw, company, profile) {
     return unknown('invalid');
   const domain = site.toLowerCase();
   const result = personal.has(domain)
-    ? Object.freeze({ kind: 'personal', reason: 'gmail' })
+    ? organizationPlans.has(subscriptionType)
+      ? unknown('organization')
+      : Object.freeze({ kind: 'personal', reason: 'gmail' })
     : domain === company
       ? Object.freeze({ kind: 'company', reason: 'domain' })
       : unknown('unmatched');

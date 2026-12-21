@@ -336,6 +336,22 @@ test('parse errors preserve the local evidence and block write before any model 
   await assert.rejects(b.integrate(r.id, false, () => true));
   assert.equal(fs.readFileSync(target, 'utf8'), content);
 });
+test('a single builder that needs no change ends with its reason before any review', async (t) => {
+  const { make, content, target } = setup(t);
+  const calls = [];
+  const b = make(async (key) => {
+    calls.push(key);
+    return {
+      data: key === 'build' ? { summary: '이미 한 번만 호출합니다.', edits: [] } : data(key),
+    };
+  });
+  await b.launch(req, () => true);
+  const r = await waitFor(b);
+  assert.equal(r.status, 'failed');
+  assert.match(r.error, /^구현이 변경 없음으로 답했습니다\. 이미 한 번만 호출합니다\./);
+  assert.deepEqual(calls, ['plan', 'build']);
+  assert.equal(fs.readFileSync(target, 'utf8'), content);
+});
 test('a missing reverse result blocks review even if the inspector reports ok', async (t) => {
   const { make, target, content } = setup(t);
   const b = make();
@@ -639,3 +655,36 @@ for (const veto of [false, true]) {
     }
   );
 }
+test('a deferred answer is awaited: a late refusal or a non-boolean answer starts and applies nothing', async (t) => {
+  const { target, content, make } = setup(t);
+  const b = make();
+  const later = (answer) => () => delay(5).then(() => answer);
+  assert.equal(await b.launch(req, later(false)), false);
+  assert.equal(await b.launch(req, () => 'yes'), false);
+  assert(!b.active && !b.run);
+  assert(await b.launch(req, later(true)));
+  const r = await waitFor(b);
+  assert.equal(r.status, 'ready', r.error);
+  assert.equal(await b.integrate(r.id, false, later(false)), false);
+  assert.equal(await b.integrate(r.id, false, () => 1), false);
+  assert.equal(fs.readFileSync(target, 'utf8'), content);
+  assert(await b.integrate(r.id, false, later(true)));
+  assert.equal(fs.readFileSync(target, 'utf8'), content.replace(before, after));
+});
+test('a file changed while the question is open is not sent', async (t) => {
+  const { target, make } = setup(t);
+  const calls = [];
+  const b = make(async (key) => {
+    calls.push(key);
+    return { data: data(key), cost: 0.05 };
+  });
+  await assert.rejects(
+    b.launch(req, async () => {
+      fs.appendFileSync(target, '// edited during the question');
+      return true;
+    }),
+    /바뀌었습니다/
+  );
+  assert(!b.active && !b.run);
+  assert.deepEqual(calls, []);
+});

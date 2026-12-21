@@ -41,6 +41,10 @@ async function crypt(cipher, input) {
     : (await cipher.decryptStringAsync(input)).result;
 }
 
+// A session in a folder can read the folders inside it. No model request opens
+// in a folder that holds a classified folder of another work scope.
+const nestedHold =
+  '이 폴더 안에 업무 범위가 다른 프로젝트가 있습니다. 바깥 폴더의 세션은 그 프로젝트도 읽을 수 있어 모델 요청을 열지 않습니다. 안쪽 프로젝트를 이 폴더 밖으로 옮기거나 각 폴더를 따로 여세요.';
 class Routing {
   constructor({
     base,
@@ -66,6 +70,40 @@ class Routing {
     this.busy = false;
     this.pending = null;
     this.grants = new WeakSet();
+    // Classified folders of another work scope inside this folder.
+    this.nested = 0;
+  }
+  // Each classified folder's encrypted record also keeps its real path. Count
+  // the records of another scope inside this folder; each one must still be
+  // the same folder. A record that cannot be read is skipped, never rewritten.
+  async place() {
+    let nested = 0;
+    const { scope } = this.settings;
+    try {
+      if (scope === 'unset' || this.broken) return;
+      const real = await fs.realpath(this.cwd);
+      const dir = paths.dirname(this.file);
+      for (const name of await fs.readdir(dir).catch(() => [])) {
+        if (!/^[0-9a-f]{64}\.enc$/.test(name) || name === paths.basename(this.file)) continue;
+        try {
+          const file = paths.join(dir, name);
+          const stat = await fs.lstat(file);
+          if (!stat.isFile() || stat.size > 262144) continue;
+          const saved = JSON.parse(await crypt(this.cipher, await fs.readFile(file)));
+          if (saved.v !== 1 || saved.folder + '.enc' !== name || !local(saved.path)) continue;
+          if (!['personal', 'work'].includes(saved.scope) || saved.scope === scope) continue;
+          const rel = paths.relative(real, saved.path);
+          if (!rel || rel === '..' || rel.startsWith('..' + paths.sep) || paths.isAbsolute(rel))
+            continue;
+          const inner = await fs.realpath(saved.path);
+          if (folderKey(inner, await fs.stat(inner, { bigint: true })) === saved.folder) nested++;
+        } catch {}
+      }
+    } catch {
+      // A folder that cannot be resolved fails its own checks elsewhere.
+    } finally {
+      this.nested = nested;
+    }
   }
   async load(source) {
     this.folder = await bindFolder(this.cwd);
@@ -88,11 +126,15 @@ class Routing {
         const restored = options(saved);
         if (restored.profile) this.profileFolder = await bindFolder(restored.profile, true);
         this.settings = restored;
+        // A record saved before paths were kept lets outer folders find it once rewritten.
+        if (saved.path !== (await fs.realpath(this.cwd)) && restored.scope !== 'unset')
+          await this.record(restored).catch(() => {});
       } catch {
         // Do not silently reopen a configured work project with the default account.
         this.broken = true;
       }
     }
+    await this.place();
     return this;
   }
   async save(raw) {
@@ -109,7 +151,17 @@ class Routing {
         '프로젝트 밖에 있는 Claude 설정 폴더를 사용하세요.'
       );
     }
-    const bytes = JSON.stringify({ v: 1, folder: this.folder, ...setting });
+    try {
+      await this.record(setting);
+    } catch {
+      throw Error('계정 설정을 암호화해 저장할 수 없습니다. 기존 설정을 유지했습니다.');
+    }
+    this.reset(setting, profileFolder);
+    await this.place();
+  }
+  async record(setting) {
+    const path = await fs.realpath(this.cwd);
+    const bytes = JSON.stringify({ v: 1, folder: this.folder, path, ...setting });
     const tmp = this.file + '.' + randomUUID() + '.tmp';
     try {
       const encrypted = await crypt(this.cipher, bytes);
@@ -123,11 +175,10 @@ class Routing {
       await fs.mkdir(paths.dirname(this.file), { recursive: true, mode: 0o700 });
       await fs.writeFile(tmp, encrypted, { flag: 'wx', mode: 0o600, flush: true });
       await fs.rename(tmp, this.file);
-    } catch {
+    } catch (err) {
       await fs.rm(tmp, { force: true }).catch(() => {});
-      throw Error('계정 설정을 암호화해 저장할 수 없습니다. 기존 설정을 유지했습니다.');
+      throw err;
     }
-    this.reset(setting, profileFolder);
   }
   reset(next, profileFolder = next.profile === this.settings.profile ? this.profileFolder : undefined) {
     this.revokeClaude();
@@ -140,6 +191,7 @@ class Routing {
   async forget() {
     await fs.rm(this.file, { force: true });
     this.reset(options(initial()));
+    await this.place();
   }
   snapshot(locked = false) {
     const { scope, domain, profile } = this.settings;
@@ -150,7 +202,7 @@ class Routing {
       kind: this.actor.kind,
       epoch: this.epoch,
       privateClaude: this.privateClaude,
-      reason: this.broken ? 'profile' : this.actor.reason,
+      reason: this.broken ? 'profile' : this.nested ? 'nested' : this.actor.reason,
       locked: locked || this.busy,
     };
   }
@@ -173,6 +225,7 @@ class Routing {
       !this.busy && !this.broken && this.settings.scope === 'personal',
       '개인 프로젝트에서만 Codex 직접 대화를 열 수 있습니다. 회사 업무는 Claude 지휘 아래 공유 가능한 작업만 따로 지정하세요.'
     );
+    check(!this.nested, nestedHold);
   }
   // Keep the last check and the Codex dispatch in the same main-process turn.
   // A Claude profile is independent of the project that owns this classification.
@@ -188,6 +241,7 @@ class Routing {
     const { scope } = this.settings;
     return (
       !this.broken &&
+      !this.nested &&
       ((scope === 'personal' && this.actor.kind === 'personal') ||
         (scope === 'work' && this.actor.kind === 'company'))
     );
@@ -195,6 +249,7 @@ class Routing {
   // Opening a folder permits local work. Every Claude grant binds a verified login.
   pinClaude() {
     check(!this.broken && !this.busy, '계정 설정을 먼저 확인하세요.');
+    check(!this.nested, nestedHold);
     const { scope } = this.settings;
     check(scope !== 'unset', '계정과 업무 범위에서 개인 또는 회사 업무를 선택하고 계정을 확인하세요.');
     check(
@@ -283,6 +338,8 @@ class Routing {
       !this.busy && !this.broken && this.actor.kind !== 'unknown' && this.settings.scope !== 'unset',
       '구독 설정에서 프로젝트 범위와 Claude 로그인 계정을 먼저 확인하세요.'
     );
+    // Team runs, shared-unit previews and every grant check pass through here.
+    check(!this.nested, nestedHold);
   }
   async preview({ names, brief }, capture) {
     this.known();

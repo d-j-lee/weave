@@ -58,6 +58,11 @@ test('default autonomy cannot grant consent or silently create a goal', () => {
   assert.equal(draft.auto, false);
   assert.equal(draft.proposedGoal, policy.direction.split('\n')[0]);
   assert.equal(D.evaluate(missing, policy, { ...ctx, advice }).proposedGoal, advice.goal);
+  // Without a saved goal, an empty advised goal keeps the direction draft.
+  assert.equal(
+    D.evaluate(missing, policy, { ...ctx, advice: { ...advice, goal: '' } }).proposedGoal,
+    policy.direction.split('\n')[0]
+  );
   assert.equal(missing.goal, '');
   assert.equal(D.evaluate(idle, {}, ctx).action, 'hold');
   assert.equal(D.evaluate(idle, policy).auto, false);

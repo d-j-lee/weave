@@ -5,7 +5,7 @@ const os = require('node:os'),
   path = require('node:path');
 const executeFile = require('node:util').promisify(require('node:child_process').execFile);
 const { Batch, execute } = require('./batch.cjs');
-const { check } = require('./policy.cjs');
+const { check, gitOverrides } = require('./policy.cjs');
 const { consoleProbe } = require('./diagnostic.cjs');
 const { save, load } = require('./recall.cjs');
 const file = 'src/가격 계산.ts';
@@ -35,12 +35,8 @@ async function fixture(git, node, cipher) {
   check(git && node, 'Git과 Node.js가 모두 필요합니다.');
 
   // Prevent inherited Git location variables from pointing a self-test at the caller's repository.
-  check(
-    !Object.keys(process.env).some((k) =>
-      /^GIT_(DIR|WORK_TREE|INDEX_FILE|COMMON_DIR|OBJECT_DIRECTORY|CONFIG|ALTERNATE_OBJECT_DIRECTORIES)/i.test(
-        k
-      )
-    ),
+  gitOverrides(
+    /^GIT_(DIR|WORK_TREE|INDEX_FILE|COMMON_DIR|OBJECT_DIRECTORY|CONFIG|ALTERNATE_OBJECT_DIRECTORIES)/i,
     'Git 경로 재정의 환경에서는 실행하지 않습니다.'
   );
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'Weave 검증 '));

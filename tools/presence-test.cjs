@@ -53,8 +53,8 @@ process.on('uncaughtException', fail);
 process.on('unhandledRejection', fail);
 const timeout = setTimeout(() => fail(Error('Presence test timed out')), 60000);
 dialog.showErrorBox = (title, message) => fail(title + ' / ' + message);
-dialog.showOpenDialogSync = () => [projects[hosts.length]];
-dialog.showMessageBoxSync = () => 2;
+dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [projects[hosts.length]] });
+dialog.showMessageBox = async () => ({ response: 2, checkboxChecked: false });
 app.once('quit', () => {
   if (!done) process.exitCode = 1;
   try {
@@ -270,7 +270,7 @@ async function run(win) {
     'PASS internal and detached window returns, independent journals and decisions, redock with intact draft'
   );
 
-  dialog.showMessageBoxSync = () => 1;
+  dialog.showMessageBox = async () => ({ response: 1, checkboxChecked: false });
   assert.equal(await call(child, 'forget'), true);
   await until(child, "state.seq === 0 && $('returnInfo').hidden");
   blur();

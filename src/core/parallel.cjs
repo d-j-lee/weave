@@ -11,7 +11,7 @@ const { promisify } = require('node:util');
 // those names, which is useful for identity but not for detecting links.
 const walkLinks = promisify(require('node:fs').realpath);
 const exec = promisify(require('node:child_process').execFile);
-const { check } = require('./policy.cjs');
+const { check, gitOverrides } = require('./policy.cjs');
 const salt = randomBytes(32);
 const plans = new WeakMap();
 const oid = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
@@ -47,12 +47,8 @@ async function identity(dir) {
 
 async function run(exe, cwd, args, message, absent = false) {
   check(exe, 'Git 실행 파일이 필요합니다.');
-  check(
-    !Object.keys(process.env).some((key) =>
-      /^GIT_(DIR|WORK_TREE|INDEX_FILE|COMMON_DIR|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES)$/i.test(
-        key
-      )
-    ),
+  gitOverrides(
+    /^GIT_(DIR|WORK_TREE|INDEX_FILE|COMMON_DIR|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES)$/i,
     'Git 경로 재정의를 해제한 후 실행하세요.'
   );
   // Local operations only. Do not follow a partial clone to a remote.

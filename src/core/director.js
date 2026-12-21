@@ -63,7 +63,8 @@
         v.length > (key === 'goal' ? 300 : key === 'next' ? 600 : 500) ||
         !v.isWellFormed() ||
         controls.test(v) ||
-        (!v.trim() && !(key === 'next' && ['hold', 'complete'].includes(a.action)))
+        // An empty goal keeps the current one. next may be empty only when stopping.
+        (!v.trim() && key !== 'goal' && !(key === 'next' && ['hold', 'complete'].includes(a.action)))
       )
         return false;
     }
@@ -172,7 +173,8 @@
           : 'low';
     const data = brief(s, gap, signal, a, run);
     data.proposedGoal = a ? a.goal.trim() : '';
-    if (!a && !s.goal) {
+    // Without a saved goal, an empty advised goal still leaves the direction draft.
+    if (!data.proposedGoal && !s.goal) {
       const draft = direction
         .split('\n')
         .find((line) => line.trim() && !prohibition.test(line.trim().replace(/[.!?]+$/, '')));

@@ -523,7 +523,14 @@ function costs(memory, value) {
   return memory;
 }
 
-for (const trigger of ['refresh', 'dispatch', 'signedOut', 'credentials', 'unmatched']) {
+for (const trigger of [
+  'refresh',
+  'dispatch',
+  'signedOut',
+  'credentials',
+  'unmatched',
+  'organization',
+]) {
   test('Claude peer forecasts wait for a fresh profile check after ' + trigger, async (t) => {
     const { ProfileMeters } = require('../src/core/profile-meters.cjs');
     const pool = new ProfileMeters();

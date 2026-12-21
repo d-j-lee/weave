@@ -123,7 +123,7 @@ class Recovery {
       );
       check(test.forward && test.reverse, '복구 사본 검사 실패');
       await apply(git, w.cwd, patch);
-      if (!front() || !ask(names)) return false;
+      if (!front() || (await ask(names)) !== true) return false;
       await verify();
       await apply(git, w.cwd, patch, false, false);
       w.invalidateCriteria('patch');

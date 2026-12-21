@@ -17,7 +17,11 @@ async function runtime(node) {
     timeout: 4000,
     windowsHide: true,
   });
-  check(/^v24\.\d+\.\d+$/.test(result.stdout.trim()), '복사본 검증은 Node.js 24가 필요합니다.');
+  const version = result.stdout.trim();
+  check(
+    /^v24\.\d+\.\d+$/.test(version),
+    '복사본 검증은 Node.js 24.x가 필요합니다. 현재 ' + version.slice(0, 40) + '입니다.'
+  );
 }
 function candidate(base, r) {
   const output = propose(r.files, r.proposal.edits);
@@ -154,14 +158,14 @@ class Validation {
       guard();
       check(front(), '현재 프로젝트에서 다시 요청하세요.');
       if (
-        !approve({
+        (await approve({
           entry,
           names,
           bytes: base.bytes,
           revision: base.revision,
           target: trial.revision,
           runId: r?.id,
-        })
+        })) !== true
       )
         return false;
       check((await unchanged()) && front(), '승인 중 작업 범위가 달라졌습니다. 다시 확인하세요.');

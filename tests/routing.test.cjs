@@ -108,7 +108,14 @@ test('routing persists only encrypted folder-bound preferences and never restore
   for (const value of [x.cwd, x.office, 'corp.example', ticket, brief])
     assert(!data.includes(Buffer.from(value)));
   const plain = JSON.parse((await cipher.decryptStringAsync(data)).result);
-  assert.deepEqual(plain, { v: 1, folder: r.folder, ...x.work, domain: 'corp.example' });
+  // The record also keeps the folder's real path so outer folders can find it.
+  assert.deepEqual(plain, {
+    v: 1,
+    folder: r.folder,
+    path: x.cwd,
+    ...x.work,
+    domain: 'corp.example',
+  });
   assert.deepEqual(x.calls, [['fixture.exe', 'corp.example', x.office]]);
   assert.deepEqual(r.snapshot(), {
     scope: 'work',
@@ -685,4 +692,80 @@ test('personal assignments still block common sensitive markers with no company 
     r.authorize(personal, { ...snapshot, files: [{ ...file, content: 'access_token=sample' }] }),
     /인증/
   );
+});
+
+test('no model request opens in a folder that holds a classified folder of another work scope', async (t) => {
+  const x = await fixture(t);
+  const inner = path.join(x.cwd, '회사 저장소');
+  await fs.mkdir(inner);
+  x.actor = account('company');
+  const company = await x.ready(x.work, inner);
+  x.actor = account('personal');
+  const outer = await x.ready(x.mine, x.cwd);
+  const hold = /업무 범위가 다른 프로젝트/;
+  assert.equal(outer.nested, 1);
+  assert.equal(outer.snapshot().reason, 'nested');
+  assert.equal(outer.privateClaude, false);
+  assert.throws(() => outer.pinClaude(), hold);
+  assert.throws(() => outer.assertDirect(), hold);
+  // Team runs pass through the same gate.
+  await assert.rejects(outer.authorize(personal, snapshot), hold);
+  // The inner project is unaffected.
+  assert.equal(company.nested, 0);
+  // A company outer folder holding a personal inner folder refuses shared units too.
+  const work = path.join(x.tmp, '회사 상위');
+  const mine = path.join(work, '개인 폴더');
+  await fs.mkdir(mine, { recursive: true });
+  await x.ready(x.mine, mine);
+  x.actor = account('company');
+  const office = await x.ready(x.work, work);
+  assert.equal(office.nested, 1);
+  await assert.rejects(preview(office), hold);
+  x.actor = account('personal');
+  // The other order: an outer folder opened later still sees the inner one.
+  assert.equal((await x.open(x.cwd)).nested, 1);
+  // A folder of the same scope inside is allowed.
+  await company.save(x.mine);
+  assert.equal((await x.open(x.cwd)).nested, 0);
+  await company.save(x.work);
+  assert.equal((await x.open(x.cwd)).nested, 1);
+  // A moved or forgotten inner folder no longer holds the outer one.
+  await fs.rename(inner, inner + ' 이동');
+  assert.equal((await x.open(x.cwd)).nested, 0);
+  await fs.rename(inner + ' 이동', inner);
+  assert.equal((await x.open(x.cwd)).nested, 1);
+  await company.forget();
+  const free = await x.ready(x.mine, x.cwd);
+  assert.equal(free.nested, 0);
+  assert.equal(free.privateClaude, true);
+  free.assertDirect();
+});
+
+test('an unreadable record of one folder neither blocks nor erases the others', async (t) => {
+  const x = await fixture(t);
+  const [first, second] = ['회사 하나', '회사 둘'].map((name) => path.join(x.cwd, name));
+  await Promise.all([first, second].map((d) => fs.mkdir(d)));
+  x.actor = account('company');
+  const a = await x.ready(x.work, first);
+  await x.ready(x.work, second);
+  await fs.writeFile(a.file, 'not encrypted');
+  x.actor = account('personal');
+  // The damaged record is skipped; the intact one still holds the outer folder.
+  const outer = await x.ready(x.mine, x.cwd);
+  assert.equal(outer.nested, 1);
+  assert.equal(await fs.readFile(a.file, 'utf8'), 'not encrypted');
+});
+
+test('a record saved before paths were kept gains its path when the folder opens', async (t) => {
+  const x = await fixture(t);
+  const inner = path.join(x.cwd, '회사 저장소');
+  await fs.mkdir(inner);
+  x.actor = account('company');
+  const company = await x.ready(x.work, inner);
+  const legacy = { v: 1, folder: company.folder, ...x.work };
+  await fs.writeFile(company.file, await cipher.encryptStringAsync(JSON.stringify(legacy)));
+  x.actor = account('personal');
+  assert.equal((await x.ready(x.mine, x.cwd)).nested, 0);
+  await x.open(inner);
+  assert.equal((await x.open(x.cwd)).nested, 1);
 });

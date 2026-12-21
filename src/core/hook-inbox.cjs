@@ -65,13 +65,13 @@ function identity(dir) {
 
 // The workspace may already have another session when the retry runs.
 // Check the original directory on every attempt, even for the same path.
-async function retire(dir, stamp) {
+async function retire(dir, stamp, background = false) {
   for (let i = 0; i < attempts; i++) {
     if (i) await delay(i * 100, undefined, { ref: false });
     try {
       if (identity(dir) !== stamp) return false;
       const options = { recursive: true, force: true };
-      if (i === 0) fs.rmSync(dir, options);
+      if (i === 0 && !background) fs.rmSync(dir, options);
       else await fs.promises.rm(dir, options);
       return true;
     } catch (err) {
@@ -82,6 +82,21 @@ async function retire(dir, stamp) {
   return false;
 }
 
+// Names a session writes: the inbox markers, queued events and reply mailboxes.
+const inboxName =
+  /^(?:observation\.(?:ready|gap)|relay\.active|reserve\.low|\d{13}-[0-9a-f-]{36}\.(?:json|tmp)|[0-9a-f-]{36}\.(?:reply|open|sent)(?:\.tmp)?)$/;
+// A folder holds only what a session writes. Anything else keeps it in place,
+// even when the profile path was pointed at a folder that other programs use.
+function owned(dir) {
+  for (const name of fs.readdirSync(dir)) {
+    const file = path.join(dir, name);
+    if (name === 'observer.json' && fs.lstatSync(file).isFile()) continue;
+    if (name !== 'inbox' || !fs.lstatSync(file).isDirectory()) return false;
+    for (const entry of fs.readdirSync(file))
+      if (!inboxName.test(entry) || !fs.lstatSync(path.join(file, entry)).isFile()) return false;
+  }
+  return true;
+}
 // Only the profile's single instance creates run folders. A crash or a failed
 // retire leaves one behind. Call this before any session starts: it lists the
 // folders once, so a run folder created afterwards is never a candidate.
@@ -92,14 +107,16 @@ function sweep(base) {
       if (!/^run-[A-Za-z0-9]{6}$/.test(name)) continue;
       const dir = path.join(base, name);
       try {
-        found.push([dir, identity(dir)]);
-      } catch {} // A file or link with a run name is not a run folder.
+        const stamp = identity(dir);
+        if (owned(dir)) found.push([dir, stamp]);
+      } catch {} // A file, a link or an unreadable folder is left alone.
     }
   } catch {
     return Promise.resolve(0);
   }
+  // Remove in the background so the first window does not wait for the disk.
   return found.reduce(
-    (prior, [dir, stamp]) => prior.then(async (n) => n + ((await retire(dir, stamp)) ? 1 : 0)),
+    (prior, [dir, stamp]) => prior.then(async (n) => n + ((await retire(dir, stamp, true)) ? 1 : 0)),
     Promise.resolve(0)
   );
 }

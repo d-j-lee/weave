@@ -17,14 +17,30 @@ test('startup sweep removes run folders a crashed session left and nothing else'
   const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'weave-sweep-target-'));
   t.after(() => fs.rmSync(outside, { recursive: true, force: true, maxRetries: 4 }));
   fs.writeFileSync(path.join(outside, 'keep.txt'), 'keep');
-  for (const name of ['run-Ab12Cd', 'run-zz9999']) {
+  const session = (name) => {
     const inbox = path.join(base, name, 'inbox');
     fs.mkdirSync(path.dirname(inbox));
     Inbox.create(inbox);
-    fs.writeFileSync(path.join(inbox, Date.now() + '-' + crypto.randomUUID() + '.json'), '{}');
+    const ticket = crypto.randomUUID();
+    for (const file of [
+      Date.now() + '-' + crypto.randomUUID() + '.json',
+      'relay.active',
+      ticket + '.reply',
+      ticket + '.sent',
+    ])
+      fs.writeFileSync(path.join(inbox, file), '');
     fs.writeFileSync(path.join(base, name, 'observer.json'), '{}');
-  }
+    return inbox;
+  };
+  session('run-Ab12Cd');
+  session('run-zz9999');
+  // A crash right after the folder was created leaves it empty.
   fs.mkdirSync(path.join(base, 'run-empty0'));
+  // Anything a session does not write keeps the folder, e.g. when the profile
+  // path points at a folder that other programs also use.
+  fs.writeFileSync(path.join(session('run-other1'), '..', 'notes.txt'), 'theirs');
+  fs.writeFileSync(path.join(session('run-other2'), 'notes.txt'), 'theirs');
+  fs.mkdirSync(path.join(session('run-other3'), 'nested'));
   // Other profile entries keep their names, including ones close to a run folder.
   fs.mkdirSync(path.join(base, 'run-keep'));
   fs.mkdirSync(path.join(base, 'runner'));
@@ -38,8 +54,12 @@ test('startup sweep removes run folders a crashed session left and nothing else'
     'run-file01',
     'run-keep',
     'run-link01',
+    'run-other1',
+    'run-other2',
+    'run-other3',
     'runner',
   ]);
+  assert.equal(fs.readFileSync(path.join(base, 'run-other1', 'notes.txt'), 'utf8'), 'theirs');
   assert.deepEqual(fs.readdirSync(outside), ['keep.txt']);
 });
 

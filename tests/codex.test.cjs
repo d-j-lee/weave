@@ -1534,6 +1534,42 @@ test('a conflicting usage identity in the first read prevents even the initial t
   assert.equal(x.w.account.state, 'changed');
   assert(!x.w.pty);
 });
+test('a lower Codex reading in the same period recovers once a later full read confirms it', async (t) => {
+  const x = setup(t);
+  await route(x);
+  await x.start();
+  const base = x.now;
+  const meter = x.w.flight.meter;
+  // Reads a minute apart; a confirmation must repeat at least that much later.
+  const read = async (p) => {
+    x.now += 61000;
+    x.limits = sample(base, p);
+    await x.w.refreshAccount();
+  };
+  await read(50);
+  assert(!meter.unverified);
+  // One lower reading is not trusted on its own.
+  await read(40);
+  assert(meter.unverified);
+  assert.equal(meter.windows.five_hour.used, 50);
+  // A different lower value is a new candidate, not a confirmation.
+  await read(39);
+  assert(meter.unverified);
+  assert.equal(meter.windows.five_hour.used, 50);
+  // A partial notification never confirms a drop.
+  x.now += 61000;
+  x.push('account/rateLimits/updated', sample(base, 39));
+  await wait();
+  assert(meter.unverified);
+  assert.equal(meter.windows.five_hour.used, 50);
+  await read(39);
+  assert(!meter.unverified);
+  assert.equal(meter.windows.five_hour.used, 39);
+  // A rise in the same period is accepted as before.
+  await read(45);
+  assert(!meter.unverified);
+  assert.equal(meter.windows.five_hour.used, 45);
+});
 test('a deferred or non-boolean spend answer is awaited before dispatch', async (t) => {
   for (const answer of [false, 'yes', true]) {
     const x = setup(t);

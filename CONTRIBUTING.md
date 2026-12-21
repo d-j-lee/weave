@@ -51,12 +51,13 @@ Describe what passed, what failed and what you could not run. Distinguish simula
 
 All changes to `main` go through a pull request. For dependent work, target the prerequisite branch and identify it in the description. After the prerequisite lands, confirm the final base, inspect the diff again and wait for checks on the new candidate. If retargeting alone did not start fresh checks, reopen the PR or push the next reviewed change. A manual branch run only tests the selected ref. Keep one reversible change per review. Never include a partial migration that requires a later PR to keep existing projects usable.
 
-[Windows verification](.github/workflows/windows.yml) runs on pull requests, merge groups, pushes to main and manual dispatches. **Weave PR quality** requires both jobs to succeed.
+[Windows verification](.github/workflows/windows.yml) runs on pull requests, merge groups, pushes to main and manual dispatches. **Weave PR quality** requires all three jobs to succeed.
 
 | Check | Evidence |
 | --- | --- |
 | `test` · Windows x64 | Node and Electron scenarios, five-project load, ConPTY, install and rollback, unpacked executable, actual ZIP and offline acceptance sheet |
 | `preview` · Linux | Rebuilt HTML and its asset parity, followed by the Chromium scenarios under `tools/` with browser networking disabled |
+| `assistant` · Linux | Home Assistant Core integration test against the real loopback Weave server, with phone registration, notifications and the task runner simulated |
 
 To reproduce the browser checks in a Python 3.13 virtual environment, run these commands after building the preview. The acceptance suite also needs the ZIP and its matching acceptance HTML in `dist` from the same Windows build.
 

@@ -4,8 +4,25 @@ const { app, clipboard, dialog, Menu } = require('electron');
 const assert = require('node:assert/strict'),
   path = require('node:path'),
   fs = require('node:fs'),
-  os = require('node:os');
+  os = require('node:os'),
+  { execFile } = require('node:child_process');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'weave-ui-'));
+// The text another application would paste. Weave copies only through the renderer's async
+// clipboard, so on Windows read Unicode text with the OS shell instead of judging the copy with
+// Electron's main-process reader, which the product never uses.
+function pasted() {
+  if (process.platform !== 'win32') return clipboard.readText();
+  const script =
+    '[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); [Console]::Out.Write((Get-Clipboard -Raw))';
+  return new Promise((resolve, reject) =>
+    execFile(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-Command', script],
+      { encoding: 'utf8', windowsHide: true, timeout: 30000 },
+      (error, out) => (error ? reject(error) : resolve(out))
+    )
+  );
+}
 app.setPath('userData', dir);
 // Test-only observation of workspace lifetimes. No factory override in shipped code.
 const opened = new Map();
@@ -75,20 +92,27 @@ app.once('browser-window-created', (_, win) => {
       assert.equal(await js('typeof window.desk.init'), 'function');
       // Copy buttons and Ctrl+Shift+C use the async clipboard. Exercise the real
       // permission handler instead of a page-level substitute.
-      // Restore the tester's plain-text clipboard afterwards.
-      const savedClipboard = await clipboard.readText();
+      // Restore the tester's plain-text clipboard afterwards through the same path.
+      const savedClipboard = await pasted();
+      const copy = (text) =>
+        js(
+          'navigator.clipboard.writeText(' +
+            JSON.stringify(text) +
+            ").then(()=>'copied',e=>e.name+': '+e.message)"
+        );
       win.focus();
       win.webContents.focus();
       // The async clipboard requires a focused document.
       await until('document.hasFocus()');
+      assert.equal(await copy('Weave 복사 확인 ✓'), 'copied');
+      const copied = await pasted();
       assert.equal(
-        await js(
-          "navigator.clipboard.writeText('Weave 복사 확인').then(()=>'copied',e=>e.name+': '+e.message)"
-        ),
-        'copied'
+        copied,
+        'Weave 복사 확인 ✓',
+        'Pasted text differs. Electron main-process reader: ' +
+          JSON.stringify(await clipboard.readText())
       );
-      assert.equal(await clipboard.readText(), 'Weave 복사 확인');
-      await clipboard.writeText(savedClipboard);
+      assert.equal(await copy(savedClipboard), 'copied');
       // Only sanitized writes are granted. Reads and every other permission stay denied.
       assert.equal(
         await js("navigator.clipboard.readText().then(()=>'read',e=>e.name)"),

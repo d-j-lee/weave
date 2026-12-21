@@ -77,13 +77,13 @@ Linux x64, Electron 45.7.0에서 [5개 프로젝트 부하](../tools/load-test.c
 
 ## 복사, 협업 편집 상한, 설치와 터미널 단축키
 
-- [데스크톱 복사](../tools/ui-test.cjs)는 실제 권한 처리기를 거친다. 기본 세션은 열린 작업실 슬롯의 `weave://desk/` 메인 프레임에만 `clipboard-sanitized-write`를 허용하고 다른 권한은 계속 거부한다. Linux 헤드리스 Electron 45.7.0에서 작업실의 쓰기가 성공했고, 작업실의 클립보드 읽기·알림 권한과 원격 HTTPS 탭의 쓰기는 거부됐다. 변경 전에는 작업실의 쓰기도 `Write permission denied`로 실패했다. Windows 패키지의 Ctrl+Shift+C는 확인하지 않았다.
+- [데스크톱 복사](../tools/ui-test.cjs)는 실제 권한 처리기를 거친다. 기본 세션은 열린 작업실 슬롯의 `weave://desk/` 메인 프레임에만 `clipboard-sanitized-write`를 허용하고 다른 권한은 계속 거부한다. Linux 헤드리스 Electron 45.7.0에서 작업실의 쓰기가 성공했고, 작업실의 클립보드 읽기·알림 권한과 원격 HTTPS 탭의 쓰기는 거부됐다. 변경 전에는 작업실의 쓰기도 `Write permission denied`로 실패했다. Windows CI 러너에서는 작업실이 쓴 `Weave 복사 확인 ✓`를 PowerShell `Get-Clipboard`가 그대로 읽었다. 같은 러너에서 Electron 메인 프로세스의 `clipboard.readText()`는 한글을 `?`로 돌려줬다. 제품은 이 읽기를 쓰지 않으므로 검사도 Windows에서는 OS 셸로 읽는다. Windows 패키지의 Ctrl+Shift+C는 확인하지 않았다.
 - [협업](../tests/team.test.cjs)은 합친 편집 1~15개 결정을 유지한다. 구현 세션은 배정마다 담당 파일 수에 비례한 몫(한 세션 15개, 파일 수가 같은 두 세션 8개·7개, 3:1이면 11개·4개)을 받는다. 합이 넘거나 모든 세션이 무변경이면 검토 전에 그 이유로 끝난다. 공유 단위의 개인 Codex에는 슬롯·파일과 이 숫자만 간다([전송 투영](../tests/unit-projection.test.cjs)). Codex는 대역이며 실제 Codex가 몫을 지키는 비율은 확인하지 않았다.
 - [설치 도구](../tests/installer.test.cjs)는 바로 가기 스크립트를 `-ExecutionPolicy Bypass`로 실행한다. 이 설정은 해당 PowerShell 프로세스에만 적용되고 그룹 정책을 넘지 않는다. Windows 11 기본값은 Restricted이고 Windows Server 러너는 RemoteSigned라 CI가 이 차이를 보지 못했다. [패키지 검사](../tools/check-window.ps1)는 이제 Restricted를 상속한 PowerShell로 설치·실행 중 보호·제거를 확인한다. 이 단계는 Windows CI에서만 실행되고, 러너에는 PowerShell 7이 있어 Windows PowerShell 5.1과 내려받은 파일 표시(MOTW)는 재현하지 않는다.
 - Node.js 24 고정은 유지한다. 저장한 복사본 검증 기록이 24.x 결과만 받기 때문이다. Linux에서 Node.js 26.15.1로 버전 검사만 풀어 본 실험에서 복사본 검증 테스트 25건 중 23건이 통과했고, 나머지 2건은 26의 결과가 담긴 기록을 다시 열지 못해 프로젝트 열기를 중단했다. 설치 도구와 복사본 검증은 감지한 버전을 알려 준다.
 - [터미널](../tools/preview-test.py) 안의 Alt+F는 CLI로 간다. Linux용 Claude Code 2.1.353의 도움말에 Alt+B·Alt+F 단어 이동 안내가 있다. 확대 토글은 터미널 밖의 Alt+F와, 입력 중에도 쓰는 명령 팔레트(Ctrl+Shift+P)의 **현재 구간 확대와 복귀**로 쓴다. Chromium 미리보기에서 터미널의 Alt+F가 `ESC f`를 내고 화면을 바꾸지 않았다. Windows Claude Code에서의 실제 동작은 확인하지 않았다.
 - [Git 경로 재정의 차단](../tests/validation.test.cjs)은 그대로이고 메시지에 해당 변수 이름을 최대 세 개 보여 준다. 값은 표시하지 않는다.
-- Linux x64, Node 24.22.3에서 `npm test` 975건, Electron 45.7.0 UI 하네스 39개 확인 지점과 Electron·Node 스크립트 8개, Chromium 미리보기 시나리오 23개가 통과했다. `GIT_CONFIG_*`가 설정된 환경에서는 실습·자체 진단 테스트 26건이 의도대로 차단된다.
+- Linux x64, Node 24.22.3에서 `npm test` 1,019건, Electron 45.7.0 UI 하네스 39개 확인 지점과 Electron·Node 스크립트 8개, Chromium 미리보기 시나리오 23개가 통과했다. `GIT_CONFIG_*`가 설정된 환경에서는 실습·자체 진단 테스트 26건이 의도대로 차단된다.
 
 ## 개인 프로젝트 음성·화면 비서
 

@@ -17,6 +17,11 @@ if (second.status !== 0 || /The second instance/.test(second.stderr)) {
 console.log('PASS a second instance quits without opening a window');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'Weave 시작 '));
 app.setPath('userData', dir);
+// A crashed session leaves its run folder in the profile. The next start removes it.
+const orphan = path.join(dir, 'run-Ab12Cd');
+fs.mkdirSync(path.join(orphan, 'inbox'), { recursive: true });
+fs.writeFileSync(path.join(orphan, 'inbox', 'observation.ready'), '');
+fs.mkdirSync(path.join(dir, 'run-keep'));
 if (process.platform === 'linux') app.requestSingleInstanceLock = () => true;
 let closing = false;
 function fail(reason) {
@@ -37,6 +42,9 @@ app.once('browser-window-created', (_, win) => {
 app.once('window-all-closed', () => {
   if (!closing) return fail('Window closed before the test requested it');
   console.log('PASS close during first navigation without a startup dialog');
+  if (fs.existsSync(orphan) || !fs.existsSync(path.join(dir, 'run-keep')))
+    return fail('Startup did not remove only the orphaned run folder');
+  console.log('PASS startup removes a run folder left by a crashed session');
 });
 app.once('quit', () => {
   clearTimeout(timeout);

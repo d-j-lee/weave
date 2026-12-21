@@ -82,4 +82,26 @@ async function retire(dir, stamp) {
   return false;
 }
 
-module.exports = { create, attempts, batch, conflict, quiet, list, take, identity, retire };
+// Only the profile's single instance creates run folders. A crash or a failed
+// retire leaves one behind. Call this before any session starts: it lists the
+// folders once, so a run folder created afterwards is never a candidate.
+function sweep(base) {
+  const found = [];
+  try {
+    for (const name of fs.readdirSync(base)) {
+      if (!/^run-[A-Za-z0-9]{6}$/.test(name)) continue;
+      const dir = path.join(base, name);
+      try {
+        found.push([dir, identity(dir)]);
+      } catch {} // A file or link with a run name is not a run folder.
+    }
+  } catch {
+    return Promise.resolve(0);
+  }
+  return found.reduce(
+    (prior, [dir, stamp]) => prior.then(async (n) => n + ((await retire(dir, stamp)) ? 1 : 0)),
+    Promise.resolve(0)
+  );
+}
+
+module.exports = { create, attempts, batch, conflict, quiet, list, take, identity, retire, sweep };

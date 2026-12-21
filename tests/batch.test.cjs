@@ -336,6 +336,22 @@ test('parse errors preserve the local evidence and block write before any model 
   await assert.rejects(b.integrate(r.id, false, () => true));
   assert.equal(fs.readFileSync(target, 'utf8'), content);
 });
+test('a single builder that needs no change ends with its reason before any review', async (t) => {
+  const { make, content, target } = setup(t);
+  const calls = [];
+  const b = make(async (key) => {
+    calls.push(key);
+    return {
+      data: key === 'build' ? { summary: '이미 한 번만 호출합니다.', edits: [] } : data(key),
+    };
+  });
+  await b.launch(req, () => true);
+  const r = await waitFor(b);
+  assert.equal(r.status, 'failed');
+  assert.match(r.error, /^구현이 변경 없음으로 답했습니다\. 이미 한 번만 호출합니다\./);
+  assert.deepEqual(calls, ['plan', 'build']);
+  assert.equal(fs.readFileSync(target, 'utf8'), content);
+});
 test('a missing reverse result blocks review even if the inspector reports ok', async (t) => {
   const { make, target, content } = setup(t);
   const b = make();

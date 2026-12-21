@@ -95,7 +95,11 @@
       rows.push(
         '위임 · ' +
           W.pilotLabel(p.stage) +
-          (p.until > now ? ' · 판단 포함 ' + p.left + '회 남음' : ' · 남은 승인 확인 필요')
+          (p.returning
+            ? ' · 자동 후속 없음 · 미사용 ' + p.left + '회'
+            : p.until > now
+              ? ' · 판단 포함 ' + p.left + '회 남음'
+              : ' · 남은 승인 확인 필요')
       );
     }
     if (last) rows.push('미확인 기록 · ' + last.label + ' · ' + last.detail);
@@ -117,6 +121,8 @@
       s.goal,
       d?.revision,
       d?.until,
+      entry.pilot?.handback,
+      entry.pilot?.returning,
       s.criteria?.map((c) => [c.id, c.seq, c.status]),
       s.checks?.[0]?.id,
       s.checks?.[0]?.time,

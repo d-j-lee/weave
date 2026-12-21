@@ -333,3 +333,111 @@ test('query projections omit private text and cannot restore a grant or consume 
   assert.deepEqual(result.current.check, failed);
   assert.deepEqual(series.checks, [failed]);
 });
+
+function compare(history, facts = {}, samples = []) {
+  const state = project(
+    history,
+    {
+      provider: 'claude',
+      learning: { mode: 'auto', era: 3 },
+      ...facts,
+    },
+    { comparison: 7, adaptation: { mode: 'auto', samples } }
+  );
+  return require('../src/core/decision-path.js').outcomes(state, state.director, now);
+}
+
+function point(kind, at, observed = {}, fields = {}) {
+  const used = kind === 'wait' ? 0 : kind === 'advice' ? 1 : 2;
+  return record(
+    { quota: 'normal', grant: { used, limit: 4 }, ...observed },
+    {
+      at,
+      point: { kind, span: 7, grant: 33, era: 3, slot: 'first', used, ...fields },
+    }
+  );
+}
+
+test('a wait ends at the next decision and a new run is counted only in its own interval', () => {
+  const wait = point('wait', now - 300, { quota: 'limited', criteria: [blocked] });
+  const after = { ...blocked, status: 'verified', seq: 13 };
+  const advice = point('advice', now - 120, { criteria: [after] });
+  const rows = compare([advice, wait], { checks: [failed], criteria: [after] });
+  assert.deepEqual(
+    rows.map((x) => [x.kind, x.used, x.quota, x.changes, x.check, x.outcome]),
+    [
+      ['advice', 1, 'normal', [], 'failed', null],
+      ['wait', 0, 'limited', ['verified'], null, null],
+    ]
+  );
+  for (const check of [
+    failed,
+    { ...failed, id: 'older', time: now - 300 },
+    { ...failed, id: 'early', status: 'running' },
+  ])
+    assert.equal(
+      compare([point('advice', now - 120, { check: failed })], { checks: [check] })[0].check,
+      null
+    );
+  for (const status of ['pending', 'stale'])
+    assert.deepEqual(compare([wait], { criteria: [{ ...after, status }] })[0].changes, []);
+});
+
+test('a reserved turn is a boundary but cannot stand in for confirmed delivery', () => {
+  const send = point('send', now - 200);
+  const next = point('send', now - 100, { grant: { used: 3, limit: 4 } }, { slot: 'follow', used: 3 });
+  next.effect = { id: 9, era: 3 };
+  const sample = {
+    id: 9,
+    position: 0,
+    slot: 'first',
+    style: 'single',
+    used: 2,
+    grant: 33,
+    at: now - 100,
+    outcome: 'rework',
+  };
+  const [only] = compare([next, send], { checks: [{ ...failed, time: now - 50 }] }, [sample]);
+  assert.deepEqual([only.kind, only.used, only.outcome, only.check], ['single', 2, 'rework', null]);
+  for (const patch of [
+    { id: 8 },
+    { slot: 'follow' },
+    { used: 3 },
+    { grant: 32 },
+    { position: 1 },
+    { at: now - 50 },
+  ])
+    assert.deepEqual(compare([next, send], {}, [{ ...sample, ...patch }]), []);
+  assert.deepEqual(compare([send]), []);
+  assert.deepEqual(
+    compare([next, point('advice', now - 150), send], {}, [sample]).map((x) => x.kind),
+    ['advice']
+  );
+});
+
+test('comparison never skips a missing, out-of-order, expired or reset observation', () => {
+  const wait = point('wait', now - 300);
+  for (const barrier of [
+    record({}, { cut: true }),
+    record({ goalEpoch: 1 }),
+    record({}, { goal: '다른 작업' }),
+    record({}, { trace: undefined }),
+    record({}, { at: now + 1 }),
+    record({}, { at: now - 400 }),
+    point('wait', now - 100, {}, { era: 2 }),
+  ])
+    assert.deepEqual(compare([barrier, wait]), []);
+  assert.deepEqual(compare([point('wait', now - 30 * 86400000)]), []);
+  assert.deepEqual(compare([wait], { learningReason: '읽기 보류' }), []);
+  assert.deepEqual(compare([wait], { provider: 'codex' }), []);
+  const old = point('wait', now - 300, {}, { span: 6 });
+  const oldEnd = point('advice', now - 90, { check: failed }, { span: 6 });
+  const rows = compare([oldEnd, old], { checks: [{ ...failed, id: 'two', time: now - 20 }] });
+  assert.deepEqual(
+    rows.map((x) => [x.linked, x.check]),
+    [
+      [false, null],
+      [true, 'failed'],
+    ]
+  );
+});

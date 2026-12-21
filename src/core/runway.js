@@ -234,8 +234,12 @@
     failed: '도구 실패 · 대처 지시가 없거나 이미 한 번 사용했습니다.',
   };
   // The native reply and the read-only preview share all one-turn policy gates.
-  function choose(level, fallback, { failed, handled, blocked, remaining, progress = true }) {
-    if (blocked) return 'blocked';
+  function choose(
+    level,
+    fallback,
+    { failed, handled, blocked, returning, remaining, progress = true }
+  ) {
+    if (blocked || returning) return 'blocked';
     if (!remaining) return 'approval';
     if (!progress) return 'progress';
     if (failed && (!fallback || handled)) return 'failed';

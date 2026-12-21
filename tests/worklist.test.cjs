@@ -8,7 +8,9 @@ const { initial, next, Journal } = require('../src/core/journal.cjs');
 const {
   entry,
   attention,
+  turnFailure,
   signals,
+  lane,
   queue,
   changes,
   digest,
@@ -76,6 +78,30 @@ test('permission prompts outrank local risk and proposed changes, never inferred
   s.events.push({ seq: 4, kind: 'UserPromptSubmit' });
   assert.equal(attention(s, run).target, 'board');
   assert.equal(attention(s, { ...run, stale: true }).label, '기준 변경');
+});
+test('a failure signal resolves only to the latest matching journal event in the active turn', () => {
+  const s = base();
+  s.events = [
+    { seq: 1, kind: 'StopFailure' },
+    { seq: 2, kind: 'UserPromptSubmit' },
+    { seq: 3, kind: 'PostToolUseFailure', tool: 'Bash' },
+    { seq: 4, kind: 'StopFailure' },
+    { seq: 5, kind: 'StopFailure', nested: true },
+    { seq: 6, kind: 'PostToolUseFailure', provider: 'codex' },
+    { seq: 7, kind: 'PostToolUse', tool: 'Bash' },
+    { seq: 8, kind: 'Note', message: 'StopFailure PermissionRequest' },
+  ];
+  s.seq = s.read = s.events.length;
+  assert.equal(turnFailure(s), s.events[3]);
+  assert.equal(turnFailure({ ...s, provider: 'codex' }), s.events[5]);
+  assert.equal(turnFailure({ ...s, coach: { since: 5 } }), null);
+  assert.equal(turnFailure({ ...s, active: false }), null);
+  assert.deepEqual(signals(s), ['tool']);
+  for (const kind of ['Started', 'SessionStart', 'UserPromptSubmit', 'SessionEnd', 'Closed', 'Exited']) {
+    const fresh = { ...s, events: [...s.events, { seq: 9, kind }], seq: 9 };
+    assert.equal(turnFailure(fresh), null);
+    assert.deepEqual(signals(fresh), []);
+  }
 });
 test('the primary status and all independent current decisions share no private payloads', () => {
   const s = {
@@ -575,4 +601,61 @@ test('global guidance cancels inherited reservations and preserves local overrid
   assert(!c.auto.armed && !c.coach.arm);
   assert.equal(c.coach.current.direction, '테스트 우선');
   for (const { ws } of slots) ws.dispose();
+});
+
+test('human decisions, problems and automatic progress are independent of severity', () => {
+  const projects = [
+    { id: 'account', signals: ['account', 'tool'] },
+    { id: 'proposal', signals: ['proposal', 'wakeReview'] },
+    { id: 'progress', signals: ['wake', 'confirming'] },
+    entry('permission', {
+      ...base(),
+      provider: 'codex',
+      phase: 'approval',
+      pendingPermissionUntil: 1900000000000,
+    }),
+  ];
+  const rows = queue(projects);
+  assert.equal(rows[0].id, 'approval');
+  assert.deepEqual(
+    rows.filter((r) => lane(r) === 'decide').map((r) => r.id),
+    ['approval', 'account', 'wakeReview', 'proposal']
+  );
+  assert.deepEqual(
+    rows.filter((r) => lane(r) === 'watch').map((r) => r.id),
+    ['confirming', 'wake']
+  );
+  assert.equal(lane({ id: 'terminal' }), 'check');
+  assert.equal(lane({ id: 'test', signal: 'validation' }), 'check');
+  assert.equal(lane({ id: 'test' }), 'watch');
+  assert.equal(lane({ id: 'review', signal: 'assignment' }), 'decide');
+  assert.equal(lane({ id: 'review', signal: 'stale' }), 'check');
+  assert.equal(lane({ id: 'running' }), 'watch');
+});
+test('a returning pilot keeps the allowance separate from unrelated reservations', () => {
+  const s = {
+    ...base(),
+    director: { armed: true, left: 3, handback: 'edit' },
+    flight: { armed: true, status: 'active', remaining: 2 },
+    coach: { remaining: 1 },
+  };
+  assert.equal(entry('pilot', s).reserved, 4);
+  s.director.handbackCue = true;
+  const row = entry('pilot', s);
+  assert.equal(row.reserved, 1);
+  assert.equal(row.pilot.left, 3);
+});
+
+test('only the active project boundary and an observed bit may appear in peer status', () => {
+  const director = { armed: true, left: 2, until: 1900000000000, handbackCue: 'PRIVATE reason' };
+  const show = (handback, armed = true) =>
+    entry('pilot', { ...base(), director: { ...director, handback, armed, busy: true } }).pilot;
+  for (const handback of ['failure', 'edit']) {
+    assert.equal(show(handback).handback, handback);
+    assert.equal(show(handback).returning, true);
+    assert.doesNotMatch(JSON.stringify(show(handback)), /PRIVATE/);
+    assert(!Object.hasOwn(show(handback, false), 'handback'));
+  }
+  for (const value of [undefined, 'standard', 'PRIVATE value', 'constructor', ['edit']])
+    assert.deepEqual(show(value), { stage: 'assessing', left: 2, until: director.until });
 });

@@ -52,9 +52,14 @@ with sync_playwright() as pw:
         if value != "normal":
             scenario(value)
 
-    def confirm(op="Arm", mobile=False):
+    def confirm(op="Arm", mobile=False, *, handback="standard"):
         before = js("state.director.revision")
         spending = charges()
+        boundary = {"standard": "", "edit": "편집 도구", "failure": "도구 오류"}[handback]
+        if op == "Arm":
+            expect(loc("#directorHandback")).to_have_value("standard")
+            if boundary:
+                page.select_option("#directorHandback", handback)
         click("#director" + op)
         consent = loc("#directorConsent")
         expect(consent).to_be_visible()
@@ -65,6 +70,8 @@ with sync_playwright() as pw:
             expect(loc("#directorConsentDetail")).to_contain_text("60분")
             limit = loc("#directorLimit").input_value()
             expect(loc("#directorConsentDetail")).to_contain_text(f"최대 {limit}회")
+            if boundary:
+                expect(loc("#directorConsentDetail")).to_contain_text(boundary)
         if mobile:
             assert consent.evaluate("n => n.scrollWidth <= n.clientWidth + 2")
         assert charges() == spending
@@ -73,6 +80,9 @@ with sync_playwright() as pw:
         page.wait_for_function(
             "rev => state.director.revision > rev && !state.director.busy", arg=before
         )
+        if boundary and js("state.director.armed"):
+            expect(loc("#directorHandback")).not_to_be_visible()
+            expect(loc("#directorStatus")).to_contain_text(boundary)
 
     def finish():
         # Move the fixture through the same tool and Stop events as its timer.
@@ -83,6 +93,8 @@ with sync_playwright() as pw:
             step.evaluate("b => { if (!b.disabled && !b.hidden) b.click() }")
         assert not js("state.preview.running"), events()
         assert not js("state.flight.armed || state.director.armed")
+        expect(loc("#directorHandback")).to_be_visible()
+        expect(loc("#directorHandback")).to_have_value("standard")
 
     fresh(mobile=True)
     page.select_option("#directorLimit", "3")
@@ -164,6 +176,42 @@ with sync_playwright() as pw:
     assert charges() == ["coach"]
     print("PASS protected cold connection, direct input and terminal interruption")
 
+    fresh("cold")
+    confirm("Connect")
+    assert js("state.active && state.phase === 'ready'")
+    loc("#directorLevel").press("ArrowLeft")
+    expect(loc("#directorLevel")).to_have_value("3")
+    click("#directorSave")
+    page.wait_for_function("() => state.director.level === 3")
+    # A one-call grant ends with the briefing, before the session attaches.
+    page.select_option("#directorLimit", "1")
+    confirm(handback="edit")
+    assert charges() == ["coach"] and "UserPromptSubmit" not in events()
+    assert not js("state.director.armed || state.flight.armed || state.preview.running")
+    expect(loc("#directorHandback")).to_be_visible()
+    expect(loc("#directorHandback")).to_have_value("standard")
+
+    # The manual turn belongs to the user. Only this grant's briefing is charged.
+    page.select_option("#directorLimit", "5")
+    scenario("failure")
+    confirm(handback="failure")
+    assert js("state.director.attached && state.flight.armed && state.phase === 'ready'")
+    assert charges() == ["coach", "coach"]
+    click("#close")
+    prompt.fill("검증 결과를 확인해 줘.")
+    prompt.press("Enter")
+    page.wait_for_function("() => state.preview.running")
+    click("#director")
+    finish()
+    assert events().count("PostToolUseFailure") == 1 and events().count("Stop") == 1
+    assert charges() == ["coach", "coach"]
+    assert js("state.director.history[0].trace.grant") == {"used": 1, "limit": 5}
+    expect(loc("#directorImpact")).to_be_visible()
+    expect(loc("#directorImpact")).to_have_text("위임 1/5회 차감")
+    expect(loc("#directorReviewChanges")).to_be_visible()
+    expect(loc("#directorReason, #directorNote").filter(has_text="도구 오류").first).to_be_visible()
+    print("PASS one-call reset and low-risk manual turn handback without an automatic follow-up")
+
     fresh("limited")
     assert js("state.flight.view.level") == "limited"
     expect(loc("#directorBrief")).to_be_disabled()
@@ -220,6 +268,50 @@ with sync_playwright() as pw:
     assert events().count("Stop") == 2 and events().count("UserPromptSubmit") == 1
     assert "실패 원인" in js("api.screen")
     assert charges() == ["coach", "turn", "turn"]
+
+    # Both early returns skip the diagnostic. A read-only turn must still
+    # advance, and a successful edit alone must not trip the error-only rule.
+    for rule in ["failure", "edit"]:
+        fresh("failure")
+        confirm(handback=rule)
+        finish()
+        assert events().count("PostToolUseFailure") == 1 and events().count("Stop") == 1
+        assert charges() == ["coach", "turn"]
+        assert js("state.phase === 'ready' && state.active && state.director.needsReview")
+        expect(loc("#directorReason, #directorNote").filter(has_text="도구 오류").first).to_be_visible()
+        assert "실패 원인 한 가지 확인" not in js("api.screen")
+
+    fresh("editing")
+    confirm(handback="failure")
+    finish()
+    assert charges() == ["coach", "turn", "turn", "turn"]
+    assert events().count("Stop") == 3 and "PostToolUseFailure" not in events()
+
+    fresh("editing", mobile=True)
+    confirm(handback="edit", mobile=True)
+    # Inspect the signal while the editing turn is still running, before Stop.
+    for _ in range(4):
+        if js("state.director.handbackCue"):
+            break
+        loc("#directorStep").evaluate("b => b.click()")
+    assert js("state.flight.armed && state.director.armed && state.preview.running")
+    expect(loc("#autopilot .flightNext")).to_have_text("이번 턴 뒤 인계 · 자동 후속 없음")
+    pilot = js("async () => (await api.worklist()).items.find(p => p.id === api.id)")
+    assert pilot["pilot"]["returning"] and pilot["pilot"]["left"] == 2
+    assert pilot["reserved"] == 0
+    finish()
+    assert events().count("Stop") == 2 and events().count("UserPromptSubmit") == 1
+    assert charges() == ["coach", "turn", "turn"]
+    assert js("state.phase === 'ready' && state.active && state.director.needsReview")
+    assert js("state.director.history[0].trace.grant") == {"used": 3, "limit": 5}
+    expect(loc("#directorImpact")).to_have_text("위임 3/5회 차감")
+    expect(loc("#directorReason, #directorNote").filter(has_text="편집 도구").first).to_be_visible()
+    click("#directorReviewChanges")
+    expect(loc("#git")).to_be_visible()
+    assert charges() == ["coach", "turn", "turn"]
+    assert not js("state.flight.armed || state.director.armed")
+    print("PASS edit and failure handback, preserved allowance and local file review")
+
     fresh("stalled")
     confirm()
     finish()
@@ -251,6 +343,6 @@ with sync_playwright() as pw:
     assert "docs/guide.md" not in js("api.screen")
     print("PASS background usage reaches the foreground project without sharing its grant or output")
     assert page.context.pages == [page]
-    assert requests == [url] * 8 and not errors, (requests, errors)
+    assert requests == [url] * 13 and not errors, (requests, errors)
     print("PASS single diagnostic on failure, idle loop prevention and offline boundaries")
     browser.close()

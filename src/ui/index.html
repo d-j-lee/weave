@@ -502,7 +502,7 @@
       ><button id="returnInfo" hidden></button><span id="signal"><b class="dot"></b> 로컬</span
       ><span id="signalText"></span>
       <div class="space"></div>
-      <span id="cli"></span><span class="mono">Weave 1.0.0-rc.2</span>
+      <span id="cli"></span><span class="mono">Weave 1.0.0-rc.4</span>
     </footer>
     <template id="evidenceTemplate">
       <section id="evidenceMap" aria-label="현재 프로젝트의 판단 근거">
@@ -559,6 +559,7 @@
             <option value="cold">사용률 미수신</option>
             <option value="limited">한도 대기</option>
             <option value="approval">권한 요청</option>
+            <option value="editing">읽기 후 편집</option>
             <option value="failure">도구 실패</option>
             <option value="stalled">진행 근거 없음</option>
             <option value="interrupted">중단 후 다시 열기</option>
@@ -580,6 +581,11 @@
             <button id="adaptPause" type="button"></button>
           </div>
           <small id="adaptNotice" role="status"></small>
+          <details id="adaptCompare" hidden>
+            <summary>판단 이후 대조 <span id="adaptCount"></span></summary>
+            <small>다음 대기·자문·자동 요청 또는 지금까지의 변화를 비교합니다. 한도와 단계가 같아도 작업이 달라 개입 효과를 단정할 수 없습니다.</small>
+            <div id="adaptWindows"></div>
+          </details>
           <ol id="adaptSamples" aria-label="최근 개입 결과와 내 평가"></ol>
         </details>
         <div class="directorColumns">
@@ -644,6 +650,7 @@
               </details>
               <div class="directorRow">
                 <button id="directorFollow" hidden></button>
+                <button id="directorReviewChanges" hidden>변경 파일</button>
                 <button id="directorDefer">판단 보류</button>
                 <button id="directorStart"><i data-i="play"></i>세션 1회 시작</button>
               </div>
@@ -700,9 +707,12 @@
           <label id="directorBudget">위임 상한
             <select id="directorLimit"></select>
           </label>
+          <label id="directorBoundary" hidden>턴 뒤 인계
+            <select id="directorHandback" aria-describedby="directorTerms"></select>
+          </label>
           <button id="directorReset">편집 취소</button>
           <button id="directorSave">방향 저장</button>
-          <button id="directorArm" class="primary" aria-describedby="directorBudget directorTerms">자동 개입 켜기</button>
+          <button id="directorArm" class="primary" aria-describedby="directorBudget directorBoundary directorTerms">자동 개입 켜기</button>
           <button id="directorStop"><i data-i="stop"></i>자동 개입 중지</button>
         </div>
       </div>

@@ -49,6 +49,9 @@ with sync_playwright() as pw:
         assert not js("state.flight.armed")
 
     def rate(value):
+        preference = samples.first.locator(".adaptPreference")
+        if not preference.evaluate("e => e.open"):
+            preference.locator("summary").click()
         return samples.first.locator("[data-rating=" + value + "]")
 
     def learning(mode):
@@ -199,4 +202,70 @@ with sync_playwright() as pw:
     assert charges() == ["coach", "turn"]
     assert requests == [url, url] and not errors, (requests, errors)
     print("PASS permission handback, no synthetic outcome or further charge, offline isolation")
+    def use(value):
+        return samples.first.locator("[data-outcome=" + value + "]")
+
+    fresh()
+    approve()
+    finish()
+    windows = loc("#adaptCompare")
+    assert js("state.director.adaptation.samples.map(x => x.used)") == [4, 3, 2]
+    expect(windows).to_be_visible()
+    spent = charges()
+    js("window.outdated = $('adaptSamples').querySelector('[data-outcome=accepted]')")
+    use("rework").press("Enter")
+    expect(use("rework")).to_be_focused()
+    expect(use("rework")).to_have_attribute("aria-pressed", "true")
+    expect(follow).to_have_attribute("data-policy", "baseline")
+    js("outdated.click()")
+    assert js("state.director.adaptation.samples[0].outcome") == "rework"
+    samples.nth(1).locator("[data-outcome=rework]").click()
+    assert js("state.director.adaptation.follow.rework") == 1 and charges() == spent
+    expect(follow).to_have_attribute("data-policy", "baseline")
+    approve()
+    expect(use("rework")).to_be_disabled()
+    click("#close")
+    page.fill("#demoInput", "중복 요청을 한 번 더 확인해 줘.")
+    page.press("#demoInput", "Enter")
+    page.wait_for_function("() => state.preview.running")
+    finish()
+    click("#director")
+    summary.click()
+    spent = charges()
+    use("rework").tap()
+    expect(follow).to_have_attribute("data-policy", "single")
+    expect(loc("#forecastSteps")).to_have_text("브리핑 1회 · 일반 최대 1턴")
+    windows.locator("summary").click()
+    expect(windows).to_contain_text("위임 A")
+    expect(windows).to_contain_text("위임 B")
+    expect(windows).to_contain_text("새 검증·기준 판정 미확인")
+    assert js("state.director.adaptation.follow.rework") == 2
+    for width in (1366, 1030, 740, 390, 320):
+        page.set_viewport_size({"width": width, "height": 844})
+        for selector in ("#body", "#directorAdaptation", "#adaptWindows", "#adaptSamples"):
+            assert loc(selector).evaluate("e => e.scrollWidth <= e.clientWidth + 2"), (width, selector)
+    rate("timing").tap()
+    expect(follow).to_have_attribute("data-policy", "hold")
+    use("accepted").tap()
+    expect(follow).to_have_attribute("data-policy", "hold")
+    use("none").tap()
+    expect(use("none")).to_be_hidden()
+    expect(rate("timing")).to_have_attribute("aria-pressed", "true")
+    rate("none").tap()
+    expect(follow).to_have_attribute("data-policy", "baseline")
+    assert charges() == spent and not js("state.director.armed")
+    print("PASS two-grant rework, independent correction, no new authority, grouped evidence at five widths")
+    page.set_viewport_size({"width": 1440, "height": 960})
+    fresh()
+    page.select_option("#directorScenario", "limited")
+    click("#directorArm")
+    click("#directorConfirm")
+    page.wait_for_function("() => state.director.waiting")
+    expect(samples).to_have_count(0)
+    windows.locator("summary").click()
+    expect(windows).to_contain_text("지시 없이 대기")
+    expect(windows).to_contain_text("누적 차감 0회")
+    assert charges() == []
+    assert requests == [url] * 4 and not errors, (requests, errors)
+    print("PASS decision without a new request is visible but does not get a policy vote")
     browser.close()

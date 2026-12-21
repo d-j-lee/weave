@@ -135,6 +135,92 @@ test('interrupted prepare, publish and mirror updates select only the committed 
   assert.equal(open().data.goal, '그다음');
 });
 
+// Track only staging descriptors. Checking an existing head also opens a file.
+function watchStages(t, pair, step) {
+  const files = [pair.file, pair.head, pair.mirror];
+  const temps = files.map((name) => name + '.tmp');
+  const handles = new Map();
+  const { openSync, closeSync, renameSync } = fs;
+  t.mock.method(fs, 'openSync', (file, flags, mode) => {
+    const index = temps.indexOf(file);
+    if (index < 0) return openSync(file, flags, mode);
+    assert.equal(flags, 'wx');
+    assert.equal(mode, 0o600);
+    step('open', index);
+    const fd = openSync(file, flags, mode);
+    handles.set(fd, index);
+    return fd;
+  });
+  for (const method of ['writeFileSync', 'fsyncSync']) {
+    const original = fs[method];
+    t.mock.method(fs, method, (fd, ...args) => {
+      if (handles.has(fd)) step(method === 'writeFileSync' ? 'write' : 'sync', handles.get(fd));
+      return original(fd, ...args);
+    });
+  }
+  t.mock.method(fs, 'closeSync', (fd) => {
+    closeSync(fd); // Release the OS handle even when simulating a close error.
+    const index = handles.get(fd);
+    if (handles.delete(fd)) step('close', index);
+  });
+  t.mock.method(fs, 'renameSync', (from, to) => {
+    step('rename', files.indexOf(to));
+    return renameSync(from, to);
+  });
+  return handles;
+}
+
+test('all temporary files are written before sync and closed before publication', (t) => {
+  const { open } = fixture(t);
+  const j = open();
+  const steps = [];
+  const handles = watchStages(t, j.pair, (op, index) => steps.push(op + index));
+  j.set({ goal: '작업' });
+  assert.equal(handles.size, 0);
+  assert.deepEqual(steps, [
+    'open0', 'write0', 'open1', 'write1', 'open2', 'write2',
+    'sync0', 'sync1', 'sync2',
+    'close0', 'close1', 'close2',
+    'rename0', 'rename1', 'rename2',
+  ]);
+});
+
+for (const operation of ['open', 'write', 'sync', 'close']) {
+  test(`failed ${operation} on each temporary file releases handles and allows retry`, (t) => {
+    const { dir } = fixture(t);
+    const pair = new RecordPair(path.join(dir, '기록'), 1024);
+    const reopen = () => new RecordPair(pair.file, pair.max).read();
+    let previous = Buffer.from('이전');
+    pair.write(previous);
+    for (let i = 0; i < 3; i++) {
+      const next = Buffer.from('변경' + i);
+      const fault = Object.assign(Error(operation), { code: operation === 'open' ? 'EBUSY' : 'ENOSPC' });
+      let published = false;
+      const handles = watchStages(t, pair, (op, index) => {
+        if (op === 'rename') published = true;
+        if (op === operation && index === i) throw fault;
+        if (operation === 'sync' && op === 'close' && index === 0) throw Error('secondary failure');
+      });
+      try {
+        assert.throws(() => pair.write(next), (err) => err === fault);
+      } finally {
+        t.mock.restoreAll();
+      }
+      assert.equal(handles.size, 0);
+      assert.equal(published, false);
+      assert(!pair.uncertain);
+      assert(!fs.readdirSync(dir).some((name) => name.endsWith('.tmp')));
+      assert.deepEqual(fs.readFileSync(pair.file), previous);
+      assert.deepEqual(fs.readFileSync(pair.mirror), previous);
+      assert.equal(fs.readFileSync(pair.head, 'utf8'), pair.digest(previous));
+      assert.deepEqual(reopen(), previous);
+      pair.write(next);
+      assert.deepEqual(reopen(), next);
+      previous = next;
+    }
+  });
+}
+
 test('failed atomic renames preserve the previous record and never acknowledge a partial write', (t) => {
   const { open } = fixture(t);
   const j = open();
@@ -291,4 +377,87 @@ test('an absent recent index is never restored by deleting a project and its rem
   await r.forget(folder);
   assert.deepEqual(await recent().list(), []);
   assert.deepEqual(fs.readdirSync(dir), []);
+});
+// A diagnostic separate from the Electron load scenario. Report only times
+// for synthetic data. No timing threshold on shared Windows runners.
+test('measure durable saves and reopen a full journal after rolling its event window', (t) => {
+  const { open } = fixture(t);
+  const j = open();
+  const { next } = require('../src/core/journal.cjs');
+  let data = j.data;
+  for (let i = 0; i < 300; i++) data = next(data, { kind: 'Note', message: '한글 메모 ' + i });
+  j.set(data);
+  const samples = { prepare: [], sync: [], close: [], publish: [], total: [] };
+  let start, mark;
+  const elapsed = (key) => {
+    const now = performance.now();
+    samples[key].push(now - mark);
+    mark = now;
+  };
+  let syncs = 0;
+  for (const method of ['fsyncSync', 'renameSync']) {
+    const call = fs[method];
+    t.mock.method(fs, method, (...args) => {
+      const sync = method === 'fsyncSync';
+      if (sync && syncs++ === 0) elapsed('prepare');
+      if (!sync && args[1] === j.file) elapsed('close');
+      const result = call(...args);
+      if (sync && syncs === 3) elapsed('sync');
+      if (!sync && args[1] === j.pair.mirror) elapsed('publish');
+      return result;
+    });
+  }
+  for (let i = 0; i < 60; i++) {
+    syncs = 0;
+    mark = start = performance.now();
+    j.add({ kind: 'Note', message: '다음 메모 ' + i });
+    samples.total.push(performance.now() - start);
+    assert.equal(syncs, 3);
+  }
+  t.mock.restoreAll();
+  assert.deepEqual(open().data, j.data);
+  assert.equal(j.data.events.length, 300);
+  assert.deepEqual(fs.readFileSync(j.file), fs.readFileSync(j.pair.mirror));
+  const ms = {};
+  for (const [key, rows] of Object.entries(samples)) {
+    assert.equal(rows.length, 60);
+    rows.sort((a, b) => a - b);
+    ms[key] = [rows[29], rows[56]].map((v) => Number(v.toFixed(3)));
+  }
+  console.log('JOURNAL p50/p95 ms', JSON.stringify(ms));
+});
+
+test('a failed mirror repair is retryable but an incomplete rollback needs a fresh reader', (t) => {
+  const { open } = fixture(t);
+  const j = open();
+  j.set({ goal: '선택' });
+  fs.truncateSync(j.pair.mirror, 0);
+  const damaged = open();
+  const repair = watchStages(t, damaged.pair, (op, index) => {
+    if (op === 'sync' && index === 2) throw Error('repair failed');
+  });
+  assert.throws(() => damaged.set({ goal: '미저장' }), /저장/);
+  t.mock.restoreAll();
+  assert.equal(repair.size, 0);
+  assert.equal(open().data.goal, '선택');
+  damaged.set({ goal: '재시도 성공' });
+
+  let rollback = false;
+  const handles = watchStages(t, damaged.pair, (op, index) => {
+    if (op === 'rename' && index === 1) {
+      rollback = true;
+      throw Error('publish failed');
+    }
+    if (rollback && op === 'sync') throw Error('rollback failed');
+  });
+  assert.throws(() => damaged.set({ goal: '미확정' }), /저장/);
+  t.mock.restoreAll();
+  assert.equal(handles.size, 0);
+  assert(damaged.uncertain);
+  assert.throws(() => damaged.set({ goal: '이전 작성자' }), /저장/);
+  const fresh = open();
+  assert(fresh.recovered);
+  assert.equal(fresh.data.goal, '재시도 성공');
+  fresh.set({ goal: '복구 후 변경' });
+  assert.equal(open().data.goal, '복구 후 변경');
 });

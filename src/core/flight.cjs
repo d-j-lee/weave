@@ -201,6 +201,7 @@ class Flight {
             progress: !g.started || !!g.progress,
             reduced: !!g.reduced,
             finish: !!g.finish,
+            ...(g.owner?.handbackCue ? { returning: true } : {}),
           }
         : null,
     };
@@ -485,7 +486,7 @@ class Flight {
       this.meter.take(kind, this.config.reserve, this.clock());
     }
   }
-  reserveTurn(kind) {
+  reserveTurn(kind, onDebit) {
     const g = this.grant,
       now = this.clock(),
       reserve = this.config.reserve,
@@ -498,7 +499,7 @@ class Flight {
       now >= g.until ||
       !this.currentAccount() ||
       !fits(now) ||
-      !this.ws.consume('turn')
+      !this.ws.consume('turn', undefined, onDebit)
     )
       return false;
     // A local debit writes to disk, then notifies the workspace. Recheck time,
@@ -741,7 +742,13 @@ class Flight {
           this.cancel('계정 확인 시간 초과 · 직접 확인하세요.', 'timing');
         send(this.grant === g ? this.observe(e) : undefined);
       } catch {
-        this.cancel('자동 진행 신호 처리 실패 · 직접 확인하세요.', 'signal');
+        const reason = '자동 진행 신호 처리 실패 · 직접 확인하세요.';
+        try {
+          this.cancel(reason, 'signal');
+        } finally {
+          if (g.owner?.pendingTurnDebit && g.owner === w.director?.grant)
+            w.director.cancel(reason, 'pilot');
+        }
       }
     };
     // Expire before the hook stops waiting. A delayed check cannot spend a
@@ -868,7 +875,9 @@ class Flight {
       return this.cancel('복귀 확인 범위가 달라졌습니다. 직접 확인하세요.', 'signal');
     if (['PostToolUse', 'PostToolUseFailure'].includes(e.kind)) {
       g.steps++;
-      g.lastTool = require('./hook.cjs').TOOLS.includes(e.tool) ? e.tool : '기타';
+      const known = require('./hook.cjs').TOOLS.includes(e.tool);
+      g.lastTool = known ? e.tool : '기타';
+      if (g.owner) g.unidentifiedTool = !known;
       g.progress = true;
       if (e.kind === 'PostToolUseFailure') {
         g.failures++;
@@ -915,6 +924,10 @@ class Flight {
       w.director.finishTurn(e);
       if (this.grant !== g) return;
     }
+    // A project may reclaim control at this boundary, including after an
+    // attached operator turn. Do not park, reserve a fallback or spend a call.
+    if (matching && g.owner?.handbackCue)
+      return this.cancel('지정한 조건으로 인계 · ' + g.owner.handbackCue, 'eligibility');
     if (g.finish)
       return this.cancel('마지막 승인 단계를 마쳤습니다. 결과를 확인하세요.', 'exhausted');
     if (!matching || e.halt)
@@ -1003,12 +1016,19 @@ class Flight {
         decision.text = g.guide.direction + '\n' + investigate;
       }
     }
-    const reserved = this.reserveTurn(decision.kind);
+    const reserved = this.reserveTurn(decision.kind, () => {
+      // The project charge survives a missed response deadline. Account for
+      // it on the session and the owner's receipt even if no request follows.
+      g.left--;
+      if (g.owner) g.owner.pendingTurnDebit = true;
+    });
     // Charging notifies every meter listener synchronously. Losing the
     // relay or the operator's grant during notification must win over Stop.
     if (this.grant !== g) return;
     if (!reserved) return this.cancel('한도 소진 또는 저장 실패', 'eligibility');
-    if (!this.valid(e) || this.eligibility(true) || (g.owner && !w.director?.valid?.(g.owner)))
+    if (!this.valid(e))
+      return this.cancel('후속 응답 기한이나 세션 상태가 달라졌습니다.', 'timing');
+    if (this.eligibility(true) || (g.owner && !w.director?.valid?.(g.owner)))
       return this.cancel('한도 예약 중 오토파일럿 승인이 달라졌습니다.', 'eligibility');
     // Distinguish initiating the wake check from choosing a real follow-up.
     const kind = g.probe
@@ -1020,7 +1040,6 @@ class Flight {
       : g.failed
         ? 'fallback'
         : decision.kind;
-    g.left--;
     g.handled ||= !!g.failed;
     g.failed = false;
     g.chain = true;

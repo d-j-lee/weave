@@ -199,7 +199,7 @@
   color: var(--ink);
 }
 #directorConsent[open] {
-  width: min(530px, 94vw);
+  width: min(680px, 94vw);
   max-height: 92dvh;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
@@ -417,18 +417,39 @@
   color: var(--danger);
   margin-bottom: 6px;
 }
-#directorBudget {
+#directorBudget,
+#directorBoundary {
   display: flex;
   align-items: center;
   gap: 7px;
+  min-width: 0;
+  max-width: 100%;
+}
+#directorBudget {
+  margin-right: auto;
+}
+#directorBudget:has(+ #directorBoundary:not([hidden])) {
+  margin-right: 8px;
+}
+#directorBoundary {
   margin-right: auto;
 }
 #directorControls :is(select, button) {
   padding: 7px 12px;
 }
-#directorControls #directorLimit {
+#directorControls :is(#directorLimit, #directorHandback) {
   width: auto;
+  min-width: 0;
   background: var(--surface);
+}
+@media (max-width: 570px) {
+  #directorBoundary {
+    order: -1;
+    flex-basis: 100%;
+  }
+  #directorBudget:has(+ #directorBoundary:not([hidden])) {
+    margin-right: auto;
+  }
 }
 @media (max-width: 740px) {
   #directorPreview {
@@ -847,6 +868,8 @@
 }
 #adaptPlans small {
   margin-top: 3px;
+  white-space: pre-line;
+  word-break: keep-all;
 }
 #adaptScope {
   flex: 1 1 330px;
@@ -880,12 +903,47 @@
   color: var(--sub);
   font-size: 12px;
 }
+.adaptUse,
 .adaptRating {
   display: flex;
   flex-wrap: wrap;
-  grid-area: 1 / 2 / 3 / 3;
   gap: 5px;
 }
+.adaptUse {
+  grid-area: 1 / 2 / 3 / 3;
+}
+.adaptPreference {
+  grid-column: 1 / -1;
+}
+#directorPanel .adaptPreference summary {
+  width: fit-content;
+  font-size: 12px;
+}
+#adaptCompare {
+  margin-top: 8px;
+  padding: 0 12px;
+  background: var(--panel-bg);
+  border-radius: 9px;
+}
+#adaptCount {
+  font-variant-numeric: tabular-nums;
+}
+#adaptWindows section {
+  padding: 10px 0;
+  overflow-wrap: anywhere;
+}
+.adaptWindow {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(205px, 100%), 1fr));
+  align-items: baseline;
+  gap: 3px 10px;
+  border-top: 1px solid var(--rule-color);
+  margin-top: 6px;
+  padding-top: 6px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.adaptUse [aria-pressed='true'],
 .adaptRating [aria-pressed='true'] {
   background: var(--brand-surface);
   color: var(--brand);
@@ -899,7 +957,7 @@
   #adaptSamples li {
     grid-template-columns: minmax(0, 1fr);
   }
-  .adaptRating {
+  .adaptUse {
     grid-area: auto;
     margin-top: 5px;
   }
@@ -909,10 +967,12 @@
     display: block;
     margin-left: 16px;
   }
+  .adaptUse,
   .adaptRating {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
+  #directorAdaptation .adaptUse button,
   #directorAdaptation .adaptRating button {
     padding-inline: 3px;
     white-space: normal;

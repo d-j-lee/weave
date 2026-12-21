@@ -25,6 +25,7 @@
     const storage = '오토파일럿 기록을 저장할 수 없어 자동 개입을 해제했습니다.';
     const expired = '위임 시간이 끝났습니다.';
     const hour = 3600000;
+    const editTools = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
     const lastPhase = {
       waiting: '다음 판단을 기다리던 위임의 종료 기록이 없습니다.',
       advising: '요청한 브리핑의 결과가 기록되지 않았습니다.',
@@ -45,7 +46,10 @@
         impact: stage === 'starting' || stage === 'turn' ? 'high' : 'medium',
         auto: false,
         consensus: true,
-        evidence: ['중단 전 차감 기록 ' + used + '/' + limit + '회 · 실제 처리 여부는 미확인'],
+        evidence: [
+          '중단 전 차감 기록 ' + used + '/' + limit + '회 · 마지막 저장 기준',
+          '프로젝트 차감은 더 많을 수 있습니다. 실제 처리 여부는 미확인입니다.',
+        ],
       };
     }
     function bounded(s, max = 900) {
@@ -92,6 +96,7 @@
         this.revision = randomInt(1, 2 ** 40);
         // Revisions can only be compared within this live, account-bound director.
         this.stream = this.revision;
+        this.endComparison();
         try {
           const saved = this.store.load();
           if (!saved && this.store.legacy)
@@ -199,6 +204,17 @@
             auto: false,
             consensus: true,
           });
+        const cue = this.grant?.handbackCue;
+        if (cue && (d.auto || (s.phase === 'busy' && d.action === 'wait')))
+          return {
+            ...d,
+            action: 'hold',
+            label: '턴 뒤 인계',
+            reason: cue,
+            next: '이번 턴이 끝나면 다음 요청을 멈춥니다. 출력과 변경 파일을 대조하세요.',
+            target: 'terminal',
+            auto: false,
+          };
         // The underlying policy and any handback are authoritative. Adaptive
         // changes only narrow an otherwise eligible automatic intervention.
         if (trigger === 'policy' || trigger === 'attach' || !this.history.length) return d;
@@ -223,8 +239,32 @@
       // Keep the reading that qualified the request, even if the reservation
       // changes the meter. Only the grant count reflects this debit.
       debit(g, d) {
+        g.pendingTurnDebit = false;
         g.left--;
         if (d.trace?.grant) d.trace.grant.used = g.limit - g.left;
+      }
+      // Project criteria are shared. A switch, reopen or opt-out breaks
+      // comparisons with live state even when past feedback is still valid.
+      endComparison() {
+        this.comparison = randomInt(1, 2 ** 46);
+      }
+      canObserve() {
+        const j = this.w.journal;
+        return !j.learningReason && ['auto', 'observe'].includes(j.data.learning?.mode);
+      }
+      // The debit describes this decision, independently of the preceding
+      // turn whose tool results might be saved on the same row.
+      markPoint(g, d, kind, slot) {
+        const used = g.limit - g.left;
+        if (!d.trace?.grant || (kind === 'wait' && used) || !this.canObserve()) return;
+        d.point = {
+          kind,
+          span: this.comparison,
+          grant: g.group,
+          slot,
+          era: this.w.journal.data.learning.era ?? 0,
+          used,
+        };
       }
       snapshot(s = this.facts()) {
         const persistent = this.store.available;
@@ -261,6 +301,7 @@
           armed: !!g,
           waiting: !!g?.waiting,
           attached: !!g?.attached,
+          ...(g?.handback ? { handback: g.handback, handbackCue: g.handbackCue || '' } : {}),
           limit: g?.limit || 0,
           interruption: this.interruption && { ...this.interruption },
           needsReview: !!this.needsReview,
@@ -269,6 +310,7 @@
           left: g?.left || 0,
           decision: this.evaluate(s),
           adaptation: this.adaptation(s),
+          comparison: this.comparison,
           history: this.history,
           note: s.resumeBlocked || this.note,
           persistent,
@@ -311,8 +353,10 @@
           // A restart notice has no observation of the interrupted decision.
           ...(d.trace ? { trace: d.trace } : {}),
           ...(d.effect ? { effect: d.effect } : {}),
+          ...(d.point ? { point: d.point } : {}),
           ...(d.adjustment ? { adjustment: d.adjustment } : {}),
           ...(d.rating ? { rating: d.rating } : {}),
+          ...(d.followup ? { followup: d.followup } : {}),
           ...(d.override === undefined ? {} : { override: d.override }),
           ...(d.cut ? { cut: true } : {}),
         };
@@ -346,6 +390,7 @@
               : {}),
           });
         } catch {
+          this.endComparison();
           this.clear();
           this.note = storage;
           this.needsReview = true;
@@ -376,6 +421,18 @@
         if (!this.active) return;
         const d = this.decision(this.facts());
         if (actor === 'pilot' && this.grant?.completed) d.effect = this.grant.completed;
+        if (this.grant?.pendingTurnDebit) {
+          this.debit(this.grant, d);
+          reason = '후속 1회 차감 · 전송 전 중단 · ' + reason;
+        }
+        if (this.grant?.handbackCue) {
+          const { handback, handbackCue, limit, left, followups = 0 } = this.grant;
+          reason += ' · 자동 후속 ' + followups + '회 차감';
+          d.evidence.unshift(
+            '이번 위임의 인계 조건 · ' + D.handbacks[handback],
+            handbackCue + ' · 위임 ' + (limit - left) + '/' + limit + '회 차감'
+          );
+        }
         if (this.grant?.unexpectedEdit)
           reason =
             '확인 전용 요청 중 편집 도구 사용을 감지했습니다. 변경 사항을 확인하세요. · ' + reason;
@@ -491,8 +548,8 @@
           '사용자의 승인 범위에서만 적용합니다. 한도와 개별 권한을 매번 다시 확인합니다.',
         ].join('\n');
       }
-      // One explicit assessment per delivered turn. Keep the old receipt
-      // intact, append a correction, and never treat feedback as consent.
+      // Preference and reported use are independent. A correction to one
+      // cannot retract the other, acknowledge a handback or grant permission.
       feedback(s, req) {
         const p = this.adaptation(s);
         check(
@@ -501,16 +558,26 @@
             !s.flight?.armed &&
             !s.pendingPermission &&
             s.phase !== 'approval' &&
+            !s.learningReason &&
+            this.canObserve() &&
             p.mode !== 'off',
           stale
         );
         const d = this.decision(s, 'policy');
         let choice, reason;
-        if (req.op === 'rate') {
+        if (req.op === 'rate' || req.op === 'outcome') {
           const sample = p.samples.find((x) => x.id === req.id);
-          check(sample && I.validRating(req.rating) && sample.rating !== req.rating, stale);
-          d.rating = { id: sample.id, value: req.rating };
-          choice = '개입 평가 · ' + I.ratings[req.rating];
+          check(!sample?.readOnly, '기록 보관 한도에 도달한 결과는 읽기만 할 수 있습니다.');
+          const use = req.op === 'outcome';
+          const labels = use ? I.outcomes : I.ratings;
+          const value = use ? req.outcome : req.rating;
+          const previous = use ? sample?.outcome : sample?.rating;
+          check(
+            sample && (use ? I.validOutcome(value) : I.validRating(value)) && previous !== value,
+            stale
+          );
+          d[use ? 'followup' : 'rating'] = { id: sample.id, value };
+          choice = (use ? '개입 결과 · ' : '개입 평가 · ') + labels[value];
           reason =
             (sample.slot === 'first' ? '첫 자동 요청' : '자동 후속') +
             ' · 도구 ' +
@@ -518,9 +585,9 @@
             '회 중 오류 ' +
             sample.errors +
             '회 · ' +
-            (sample.rating === 'none' ? '평가 전' : I.ratings[sample.rating]) +
+            (previous === 'none' ? (use ? '결과 미기록' : '평가 전') : labels[previous]) +
             ' → ' +
-            I.ratings[req.rating];
+            labels[value];
         } else {
           check(p.mode === 'auto' && req.paused === !p.paused, stale);
           d.override = req.paused;
@@ -536,7 +603,7 @@
           storage
         );
       }
-      consent(op, limit, ask, bounds) {
+      consent(op, limit, ask, bounds, handback) {
         const connect = op === 'connect',
           start = op === 'start',
           arm = op === 'arm';
@@ -565,6 +632,12 @@
                   '회' +
                   (arm ? ' · 60분 동안 이 프로젝트가 백그라운드에 있어도 적용' : ''),
                 '방향 · ' + this.policy.direction,
+                handback &&
+                  (handback === 'standard'
+                    ? '인계 · 기본 조건만 적용합니다.'
+                    : '이번 위임 · ' +
+                      D.handbacks[handback] +
+                      ' 신호가 있는 턴이 끝나면 인계합니다. 연결 후 관측한 도구 결과가 기준입니다. 하위 작업이나 미식별 도구도 인계합니다. 현재 턴을 중단하지 않으며 셸을 통한 변경은 놓칠 수 있습니다.'),
                 (arm || start) && this.interventionNotice(bounds),
                 !start &&
                   '브리핑은 방향·목표·개입 단계, 업무와 완료 기준 각 앞 8개 제목·상태와 개수, 세션·검증 상태, 최근 이벤트 24개 종류와 도구명을 제한 모드 Claude에 보냅니다. 터미널 본문과 소스는 제외합니다. 브리핑마다 CLI 예산 상한 $1을 요청합니다. 실제 과금과 구독 사용량은 다를 수 있습니다.',
@@ -594,7 +667,7 @@
         let d = this.decision(s);
         let approval;
         try {
-          if (op === 'rate' || op === 'pauseLearning') this.feedback(s, req);
+          if (op === 'rate' || op === 'outcome' || op === 'pauseLearning') this.feedback(s, req);
           else if (op === 'save') this.save(req);
           else if (op === 'reflect') {
             check(!this.active && !this.pendingApproval && req.seq === s.seq, stale);
@@ -660,6 +733,16 @@
             }
             const limit = op === 'arm' ? req.limit : 1;
             check(Number.isInteger(limit) && limit >= 1 && limit <= 10, '호출 상한은 1~10회입니다.');
+            // Capture a primitive before the asynchronous confirmation. A new grant
+            // never inherits an earlier boundary, including after a restart.
+            const selectable = op === 'arm' && level >= 3;
+            const handback = selectable && req.handback === undefined ? 'standard' : req.handback;
+            check(
+              selectable
+                ? typeof handback === 'string' && Object.hasOwn(D.handbacks, handback)
+                : handback === undefined,
+              '이번 위임의 인계 조건을 확인하세요.'
+            );
             if (op === 'connect') check(!s.active, stale);
             if (op === 'start')
               check(
@@ -683,7 +766,7 @@
               this.store.available;
             const ready = () => current() && available() && key === this.key(this.facts());
             const bounds = op === 'arm' || op === 'start' ? this.adaptation(s) : null;
-            const consent = this.consent(op, limit, ask, bounds);
+            const consent = this.consent(op, limit, ask, bounds, handback);
             const confirmed = typeof consent?.then === 'function' ? await consent : consent;
             check(current(), stale);
             if (!confirmed) {
@@ -726,6 +809,7 @@
                 monitor,
                 since,
                 bounds,
+                handback,
                 group: randomInt(1, 2 ** 46),
                 goalEpoch: s.goalEpoch,
                 until: since + hour,
@@ -744,7 +828,11 @@
                 this.record(
                   'user',
                   op === 'brief' ? 'AI 브리핑 요청' : op === 'start' ? '한 번 시작' : '위임 시작',
-                  D.levels[level] + ' · 최대 ' + limit + '회',
+                  D.levels[level] +
+                    ' · 최대 ' +
+                    limit +
+                    '회' +
+                    (handback ? ' · 인계 조건 ' + D.handbacks[handback] : ''),
                   op === 'arm' ? '진행 상황을 최대 60분 동안 확인합니다.' : '이번 요청만 승인했습니다.',
                   d,
                   { resolve: op === 'arm' }
@@ -821,10 +909,7 @@
           const ready = s.flight.view;
           const cap = capacity(s, { armed: true, until: g.until }, this.now);
           const canCheck =
-            ready.level === 'normal' &&
-            !ready.unverified &&
-            cap.left &&
-            w.flight.willFit('coach');
+            ready.level === 'normal' && !ready.unverified && cap.left && w.flight.willFit('coach');
           if (s.problem || s.phase === 'approval' || s.phase === 'failed' || s.phase === 'ending')
             return this.cancel(this.evaluate(s).reason, 'pilot');
           if (
@@ -845,12 +930,9 @@
             if (!g.waiting) {
               changed = true;
               g.waiting = true;
-              this.record(
-                'pilot',
-                '상황 관찰',
-                this.evaluate(s).reason,
-                '추가 호출 없이 변경을 기다립니다.'
-              );
+              const d = this.decision(s);
+              this.markPoint(g, d, 'wait', s.active ? 'follow' : 'first');
+              this.record('pilot', '상황 관찰', d.reason, '추가 호출 없이 변경을 기다립니다.', d);
             }
             return;
           }
@@ -881,12 +963,18 @@
                 check(valid() && g.left > 0, stale);
                 g.left--;
                 g.stage = 'advising';
+                // A paid briefing ends a no-call interval at dispatch, even
+                // if it never returns or its final receipt cannot be saved.
+                const debit = this.decision(this.facts());
+                if (once) this.endComparison();
+                else this.markPoint(g, debit, 'dispatch', s.active ? 'follow' : 'first');
                 check(
                   this.record(
                     'pilot',
                     'Claude 자문',
                     '승인된 요약 범위에서 다음 행동을 확인합니다.',
-                    '브리핑 1회 사용'
+                    '브리핑 1회 사용',
+                    debit
                   ),
                   storage
                 );
@@ -907,6 +995,7 @@
               result.consensus ||
               result.impact === 'high';
             g.stage = 'waiting';
+            if (final && g.op === 'arm') this.markPoint(g, d, 'advice', s.active ? 'follow' : 'first');
             check(this.record('pilot', d.label, d.reason, d.next, d, { final }), storage);
             if (final) {
               if (g.monitor)
@@ -982,6 +1071,7 @@
               onDispatch: () => {
                 check(this.grant === g && this.job === job && g.left > 0, stale);
                 this.debit(g, d);
+                this.markPoint(g, d, 'send', 'first');
                 g.attached = true;
                 g.stage = 'starting';
                 check(
@@ -1014,6 +1104,38 @@
             this.w.update();
         }
       }
+      // The handback is an execution limit even when learning is off. Observe
+      // only this attachment, never journal history or terminal screen text.
+      observeHandback(e) {
+        const g = this.grant;
+        const flight = this.w.flight.grant;
+        if (
+          !g?.attached ||
+          !g.handback ||
+          g.handback === 'standard' ||
+          !flight?.started ||
+          flight.owner !== g ||
+          flight.id !== g.session
+        )
+          return;
+        const tool = e.kind === 'PostToolUse' || e.kind === 'PostToolUseFailure';
+        if (e.nested || e.background || e.kind === 'SubagentStart' || e.kind === 'SubagentStop') {
+          g.uncertain = true;
+        } else if (tool) {
+          if (!e.session || e.session !== g.session) return;
+          if (!e.tool || e.tool === 'Agent' || flight.unidentifiedTool) g.uncertain = true;
+          if (e.kind === 'PostToolUseFailure') g.errors = (g.errors || 0) + 1;
+          else if (g.handback === 'edit' && editTools.has(e.tool)) g.edits = (g.edits || 0) + 1;
+          else if (!g.uncertain) return;
+        } else return;
+        g.handbackCue = [
+          g.edits && '편집 도구 사용 ' + g.edits + '회',
+          g.errors && '도구 오류 ' + g.errors + '회',
+          g.uncertain && '도구 관측 범위 불명확',
+        ]
+          .filter(Boolean)
+          .join(' · ');
+      }
       // Start observation only after relay has returned successfully. A
       // direct prompt, foreign event, or ambiguous nested tool breaks attribution.
       observeDelivery(e, output) {
@@ -1022,6 +1144,9 @@
         const flight = this.w.flight.grant;
         const data = this.w.journal.data;
         if (
+          g.uncertain ||
+          (['PostToolUse', 'PostToolUseFailure'].includes(e.kind) &&
+            (!e.tool || e.tool === 'Agent' || flight?.unidentifiedTool)) ||
           e.nested ||
           e.background ||
           !e.session ||
@@ -1029,7 +1154,7 @@
           !flight?.directed ||
           flight.owner !== g ||
           flight.id !== g.session ||
-          !['auto', 'observe'].includes(data.learning?.mode) ||
+          !this.canObserve() ||
           this.w.problem ||
           [
             'SubagentStart',
@@ -1055,6 +1180,7 @@
             v: 1,
             id: this.revision,
             grant: g.group,
+            used: g.limit - g.left,
             at: this.now,
             goalEpoch: g.goalEpoch ?? 0,
             era: data.learning.era ?? 0,
@@ -1064,11 +1190,7 @@
             errors: 0,
           };
         } else if (g.observation && ['PostToolUse', 'PostToolUseFailure'].includes(e.kind)) {
-          if (
-            g.observation.style === 'inspect' &&
-            e.kind === 'PostToolUse' &&
-            ['Write', 'Edit', 'MultiEdit', 'NotebookEdit'].includes(e.tool)
-          ) {
+          if (g.observation.style === 'inspect' && e.kind === 'PostToolUse' && editTools.has(e.tool)) {
             g.unexpectedEdit = true;
             g.observation = null;
             return;
@@ -1107,7 +1229,7 @@
           (x.slot === 'follow') !== e.chain ||
           now < x.at ||
           now - x.at > hour ||
-          !['auto', 'observe'].includes(data.learning?.mode) ||
+          !this.canObserve() ||
           (data.learning.era ?? 0) !== x.era
         )
           return;
@@ -1154,6 +1276,8 @@
         d.effect = g.completed;
         g.completed = null;
         this.debit(g, d);
+        this.markPoint(g, d, 'send', 'follow');
+        g.followups = (g.followups || 0) + 1;
         g.stage = 'turn';
         return this.record(
           'pilot',
@@ -1164,9 +1288,22 @@
         );
       }
       observe(e, output) {
+        this.observeHandback(e);
         this.observeDelivery(e, output);
         if (e.nested || !this.policy.direction || this.w.disposed) return;
         const g = this.grant;
+        // A late Stop can arrive after the operator has already received control.
+        // Only a new foreground prompt may start another ordinary turn here.
+        if (e.kind === 'SessionStart' || e.kind === 'SessionEnd') this.reviewPrompt = null;
+        if (!g && this.needsReview && (e.kind === 'Stop' || e.kind === 'UserPromptSubmit')) {
+          const last = this.history.find((item) => item.actor === 'pilot');
+          if (last?.choice === '자동 개입 종료') {
+            if (e.kind === 'Stop') {
+              if (e.background || this.reviewPrompt !== last) return;
+              this.reviewPrompt = null;
+            } else if (!e.background) this.reviewPrompt = last;
+          }
+        }
         if (g?.monitor && g.attached && !e.background && e.session && e.session === g.session) {
           const flight = this.w.flight.grant;
           if (

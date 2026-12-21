@@ -10,6 +10,8 @@ const { Workspace } = require('../src/core/workspace.cjs');
 const { Routing } = require('../src/core/routing.cjs');
 const { suspend } = require('../src/core/projects.cjs');
 const { Director } = require('../src/core/director-runtime.cjs');
+const Mission = require('../src/core/mission.js');
+const Runway = require('../src/core/runway.js');
 
 const direction = '인덱스를 한 단위씩 확인한다.\n테스트 결과를 남긴다.';
 const goal = '검색 응답 시간 측정';
@@ -134,7 +136,18 @@ function hook(w, kind, fields = {}, instrumentation) {
 async function hookReply(w, kind, fields, round = 1) {
   const before = w.journal.data.policy.charges.length;
   const started = performance.now();
-  let closed;
+  let closed, debitStartMs, debitEndMs;
+  const consume = w.consume;
+  const own = Object.hasOwn(w, 'consume');
+  if (kind === 'Stop') {
+    w.consume = function (...args) {
+      const at = w.director.turn?.event?.at;
+      if (Number.isSafeInteger(at)) debitStartMs = w.flight.clock() - at;
+      const charged = consume.apply(this, args);
+      if (Number.isSafeInteger(at)) debitEndMs = w.flight.clock() - at;
+      return charged;
+    };
+  }
   try {
     const output = await hook(w, kind, fields);
     closed = performance.now();
@@ -152,6 +165,8 @@ async function hookReply(w, kind, fields, round = 1) {
       kind,
       round,
       spawnToCloseMs: Math.round((closed ?? performance.now()) - started),
+      debitStartMs,
+      debitEndMs,
       phase: w.phase,
       status: w.flight.status,
       lastKind: last?.kind ?? null,
@@ -160,6 +175,11 @@ async function hookReply(w, kind, fields, round = 1) {
       replies,
     };
     assert.fail('Expected JSON hook reply ' + JSON.stringify(diagnostic));
+  } finally {
+    if (kind === 'Stop') {
+      if (own) w.consume = consume;
+      else delete w.consume;
+    }
   }
 }
 test('resident workflow from cold project through real hook dispatch, bounded follow-up and handback', async (t) => {
@@ -168,6 +188,16 @@ test('resident workflow from cold project through real hook dispatch, bounded fo
   await save();
   const waiting = await cmd('arm', { limit: 3 });
   assert.equal(waiting.armed, true);
+  const point = {
+    kind: 'wait',
+    span: waiting.comparison,
+    grant: w.director.grant.group,
+    slot: 'first',
+    era: w.journal.data.learning.era,
+    used: 0,
+  };
+  assert.deepEqual(waiting.history[0].point, point);
+  assert.deepEqual(waiting.adaptation.samples, []);
   assert.equal(x.calls + x.launches, 0);
   sample();
   await w.director.cycle(w.director.grant);
@@ -175,6 +205,7 @@ test('resident workflow from cold project through real hook dispatch, bounded fo
   assert.equal(x.launches, 1, w.director.note);
   assert.equal(w.director.snapshot().left, 1);
   assert.deepEqual(w.director.history[0].trace.grant, { used: 2, limit: 3 });
+  assert.deepEqual(w.director.history[0].point, { ...point, kind: 'send', used: 2 });
   assert.equal(w.director.history[0].trace.action, 'start');
   assert.equal(w.director.history[0].trace.phase, 'idle');
   assert.equal(w.director.history[0].trace.revision, w.director.revision);
@@ -191,6 +222,8 @@ test('resident workflow from cold project through real hook dispatch, bounded fo
   assert.equal(w.director.snapshot().left, 0);
   assert.equal(w.journal.data.policy.charges.length, 3);
   assert.deepEqual(w.director.history[0].trace.grant, { used: 3, limit: 3 });
+  assert.equal(w.director.history[0].effect.used, 2);
+  assert.deepEqual(w.director.history[0].point, { ...point, kind: 'send', slot: 'follow', used: 3 });
   assert.equal(w.director.history[0].trace.action, 'continue');
   assert.equal(w.director.history[0].trace.phase, 'ready');
   assert.match(w.director.history[0].context, /입력 대기/);
@@ -214,11 +247,32 @@ test('advice can propose an updated goal, but adopting it is a user decision wit
   assert.equal(x.w.journal.data.goal, goal);
   assert.equal(x.launches, 0);
   assert.equal(state.armed, false);
+  assert.equal(state.history[0].point.kind, 'advice');
+  assert.equal(state.history[0].point.slot, 'first');
+  assert.equal(state.history[0].point.used, 1);
+  assert.deepEqual(state.adaptation.samples, []);
   await x.cmd('accept');
   assert.equal(x.w.journal.data.goal, x.answer.goal);
   assert.equal(x.w.director.history[0].actor, 'user');
   assert.ok(x.w.director.history[0].reason.includes(goal));
   await assert.rejects(x.cmd('accept'));
+});
+test('a manual briefing and an attached delegation ending with advice are distinct', async (t) => {
+  const { w, save, cmd, sample, post } = await setup(t);
+  await save();
+  await cmd('connect');
+  post('SessionStart');
+  sample();
+  const brief = await cmd('brief');
+  assert.ok(!brief.history.some((r) => r.point));
+  w.record('Note', { message: '새 진행 근거' });
+  const after = await cmd('arm', { limit: 1 });
+  assert.equal(after.armed, false);
+  const { point } = after.history[0];
+  assert.equal(point.kind, 'advice');
+  assert.equal(point.slot, 'follow');
+  assert.equal(point.used, 1);
+  assert.deepEqual(after.adaptation.samples, []);
 });
 test('stale UI, denied native consent, Codex, credential text and new approvals cannot borrow a grant', async (t) => {
   const x = await setup(t);
@@ -686,11 +740,11 @@ async function outcomeFixture(t) {
     w.director = new Director(w, { advise: w.director.advise });
   };
   let round = 0;
-  const begin = async (limit = 4) => {
+  const begin = async (limit = 4, handback) => {
     assert.equal(w.director.active, false);
     w.pty?.exit({ exitCode: 0 });
     x.sample();
-    const state = await cmd('arm', { limit });
+    const state = await cmd('arm', { limit, handback });
     assert.ok(w.pty, state.note);
     post('SessionStart');
     const prompt = await hookReply(w, 'UserPromptSubmit', { prompt: w.pty.args.at(-1) }, ++round);
@@ -703,6 +757,248 @@ async function outcomeFixture(t) {
   return Object.assign(x, { plan, charges, begin, stop, follow, reopen });
 }
 
+test('handback · only the approved project grant gets a validated boundary', async (t) => {
+  const { w, cmd, charges, sample, save } = await outcomeFixture(t);
+  sample();
+  const unexpected = () => assert.fail('Invalid requests must not reach consent');
+  for (const handback of [null, '', ['edit'], 'constructor', 'anything'])
+    await assert.rejects(cmd('arm', { limit: 4, handback }, unexpected), /인계 조건/);
+  for (const op of ['start', 'brief', 'connect'])
+    await assert.rejects(cmd(op, { handback: 'edit' }, unexpected), /인계 조건/);
+  await save({ level: 2 });
+  await assert.rejects(cmd('arm', { limit: 4, handback: 'edit' }, unexpected), /인계 조건/);
+  await save();
+  await cmd('arm', { limit: 4, handback: 'edit' }, () => false);
+  assert.equal(charges(), 0);
+  const req = { op: 'arm', revision: w.director.revision, limit: 4, handback: 'edit' };
+  const approved = await w.director.command(req, async (_, detail) => {
+    assert.match(detail, /편집 도구 또는 오류/);
+    assert.match(detail, /셸/);
+    req.handback = 'standard';
+    return true;
+  });
+  assert.equal(approved.handback, 'edit');
+  assert.equal(w.director.grant.handback, 'edit');
+  assert.ok(approved.history.some((r) => r.actor === 'user' && /편집 도구/.test(r.reason)));
+  assert.equal((await cmd('stop')).handback, undefined);
+  assert.equal(charges(), 2);
+});
+
+test('handback · first matching follow-up yields before a debit even with learning off', async (t) => {
+  const { w, begin, post, stop, follow, charges, plan, reopen } = await outcomeFixture(t);
+  w.experience.command({ op: 'mode', mode: 'off', revision: w.journal.data.learning.revision });
+  await begin(5, 'edit');
+  post('PostToolUse', { tool: 'Read' });
+  assert.equal((await follow()).decision, 'block');
+  for (const tool of ['Edit', 'Write', 'NotebookEdit', 'MultiEdit']) post('PostToolUse', { tool });
+  const cue = w.director.snapshot();
+  assert.equal(cue.handbackCue, '편집 도구 사용 4회');
+  assert.equal(cue.decision.action, 'hold');
+  assert.equal(cue.decision.auto, false);
+  assert.ok(cue.armed && w.flight.armed);
+  const receipt = w.entry('pilot', 0);
+  assert.ok(receipt.pilot.returning);
+  assert.equal(receipt.pilot.left, 2);
+  assert.equal(receipt.reserved, 0);
+  assert.equal(charges(), 3);
+  assert.equal(await stop(true), '');
+  assert.ok(!w.director.active && !w.flight.armed && w.pty);
+  assert.equal(w.phase, 'ready');
+  assert.equal(w.flight.wakeAt, 0);
+  assert.equal(charges(), 3);
+  assert.deepEqual(plan().samples, []);
+  const last = w.director.history[0];
+  assert.match(last.reason, /편집 도구 사용 4회/);
+  assert.match(last.reason, /자동 후속 1회 차감/);
+  assert.equal(last.trace.action, 'hold');
+  assert.ok(last.evidence.some((s) => /3\/5회 차감/.test(s)));
+  assert.deepEqual(last.trace.grant, { used: 3, limit: 5 });
+  reopen();
+  assert.ok(w.director.needsReview && !w.director.active);
+  assert.match(w.director.note, /편집 도구 사용 4회/);
+  assert.deepEqual(Mission.handback(w.director.snapshot()), { used: 3, limit: 5 });
+  assert.equal(w.director.snapshot().handback, undefined);
+  await begin();
+  assert.equal(w.director.snapshot().handback, 'standard');
+  post('PostToolUse', { tool: 'Edit' });
+  assert.equal((await follow()).decision, 'block');
+});
+
+test('handback · another Stop without a fresh prompt cannot acknowledge the receipt', async (t) => {
+  const { w, begin, post, stop, reopen, charges } = await outcomeFixture(t);
+  await begin(5, 'edit');
+  post('PostToolUse', { tool: 'Edit' });
+  assert.equal(await stop(), '');
+  const pending = () => {
+    const revision = w.director.revision;
+    post('Stop');
+    assert.equal(w.director.revision, revision);
+    assert.ok(w.entry('pilot', 0).signals.includes('director'));
+    assert.deepEqual(Mission.handback(w.director.snapshot()), { used: 2, limit: 5 });
+    assert.equal(charges(), 2);
+  };
+  pending();
+  reopen();
+  pending();
+  const revision = w.director.revision;
+  post('UserPromptSubmit');
+  post('PostToolUse', { tool: 'Read' });
+  post('Stop');
+  assert.equal(w.director.revision, revision + 1);
+  assert.equal(Mission.handback(w.director.snapshot()), undefined);
+  assert.equal(charges(), 2);
+});
+
+test('handback · a failed notification after a debit preserves the receipt', async (t) => {
+  const { w, begin, post, charges, reopen } = await outcomeFixture(t);
+  await begin(4);
+  post('PostToolUse', { tool: 'Read' });
+  clearInterval(w.interval);
+  const send = w.send;
+  let failed = false;
+  w.send = (...args) => {
+    if (!failed && charges() === 3) {
+      failed = true;
+      throw Error('notification');
+    }
+    send(...args);
+  };
+  post('Stop', { ticket: randomUUID(), at: w.flight.clock(), chain: false });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.ok(failed);
+  assert.equal(charges(), 3);
+  assert.ok(!w.director.active && !w.flight.armed);
+  assert.equal(w.flight.history.at(-1).left, 1);
+  reopen();
+  assert.deepEqual(Mission.handback(w.director.snapshot()), { used: 3, limit: 4 });
+});
+
+for (const age of [2099, 2100]) {
+  test('handback · keep the charged count across the follow-up deadline at ' + age, async (t) => {
+    const { w, begin, post, charges, reopen } = await outcomeFixture(t);
+    await begin(3);
+    post('PostToolUse', { tool: 'Read' });
+    clearInterval(w.interval);
+    const at = w.flight.clock();
+    const consume = w.consume.bind(w);
+    w.consume = (...args) => {
+      const charged = consume(...args);
+      w.flight.clock = () => at + age;
+      return charged;
+    };
+    const ticket = randomUUID();
+    const { answer } = require('../src/core/hook.cjs').mailbox(w.inbox, ticket);
+    post('Stop', { ticket, at, chain: false });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(charges(), 3);
+    assert.equal(w.flight.history.at(-1).left, 0);
+    assert.equal(fs.statSync(answer).size > 0, age < 2100);
+    if (age < 2100) {
+      assert.deepEqual(w.director.history[0].trace.grant, { used: 3, limit: 3 });
+      return;
+    }
+    assert.equal(w.flight.history.at(-1).reason, 'timing');
+    const checkReceipt = () => {
+      const d = w.director.snapshot();
+      assert.ok(d.needsReview && !d.armed && !w.flight.armed);
+      assert.match(d.note, /차감.*전송 전 중단.*기한/);
+      assert.ok(!d.history.some((row) => row.point?.slot === 'follow'));
+      assert.deepEqual(Mission.handback(d), { used: 3, limit: 3 });
+    };
+    checkReceipt();
+    reopen();
+    checkReceipt();
+  });
+}
+
+test('handback · an error boundary permits an edit, then blocks the automatic failure probe', async (t) => {
+  const { w, begin, post, stop, follow, charges, plan } = await outcomeFixture(t);
+  await begin(5, 'failure');
+  post('PostToolUse', { tool: 'Edit' });
+  assert.equal((await follow()).decision, 'block');
+  post('PostToolUseFailure', { tool: 'Bash' });
+  post('PostToolUse', { tool: 'Read' });
+  assert.equal(w.director.snapshot().handbackCue, '도구 오류 1회');
+  assert.equal(await stop(true), '');
+  assert.equal(w.director.active, false);
+  assert.match(w.director.note, /도구 오류 1회/);
+  assert.equal(plan().samples[0].errors, 1);
+  assert.equal(charges(), 3);
+});
+
+test('handback · an attached user turn counts only events after attachment', async (t) => {
+  const { w, cmd, post, stop, follow, charges, sample } = await outcomeFixture(t);
+  await cmd('connect');
+  post('SessionStart');
+  sample();
+  post('UserPromptSubmit');
+  post('PostToolUse', { tool: 'Edit' });
+  await cmd('arm', { limit: 4, handback: 'edit' });
+  assert.equal(charges(), 0);
+  assert.equal(w.director.snapshot().handbackCue, '');
+  await hook(w, 'PostToolUse', { tool_name: 'Read' });
+  assert.equal((await follow()).decision, 'block');
+  await hook(w, 'PostToolUseFailure', { tool_name: 'Write' });
+  assert.equal(await stop(true), '');
+  assert.equal(w.director.active, false);
+  assert.equal(charges(), 1);
+  assert.match(w.director.note, /도구 오류 1회/);
+  assert.doesNotMatch(w.director.note, /편집 도구 사용/);
+});
+
+for (const level of [3, 4]) {
+  test(
+    'handback · attached failure preserves receipt and zero follow-ups at level ' + level,
+    async (t) => {
+      const { w, cmd, post, save, sample, stop, charges } = await outcomeFixture(t);
+      await save({ level });
+      await cmd('connect');
+      post('SessionStart');
+      sample();
+      post('UserPromptSubmit');
+      await cmd('arm', { limit: 4, handback: 'failure' });
+      await hook(w, 'PostToolUseFailure', { tool_name: 'Write' });
+      w.drain();
+      const before = w.snapshot();
+      assert.equal(Mission.summary(before).title, '턴 뒤 인계');
+      const f = before.flight;
+      const flags = { ...f.intent, remaining: f.remaining, fallback: '추가 확인' };
+      assert.equal(Runway.horizon(f.view, flags).total, 0);
+      assert.equal(Runway.decision(f.view, f.config, flags).kind, 'hold');
+      assert.equal(await stop(), '');
+      const after = w.snapshot();
+      assert.equal(after.director.decision.action, level === 3 ? 'ask' : 'investigate');
+      assert.deepEqual(Mission.handback(after.director), { used: 0, limit: 4 });
+      assert.equal(Mission.summary(after).title, '결과 확인');
+      assert.match(after.director.note, /자동 후속 0회 차감/);
+      assert.equal(Mission.summary({ ...after, pendingPermission: true }).title, '권한 확인');
+      assert.equal(charges(), 0);
+    }
+  );
+}
+
+for (const event of [
+  { tool_name: 'Other' },
+  { tool_name: 'Agent' },
+  { tool_name: 'Edit', agent_id: 'a' },
+]) {
+  test(
+    'handback · ambiguous results yield without a learning sample · ' + event.tool_name,
+    async (t) => {
+      const { w, begin, post, stop, charges, plan } = await outcomeFixture(t);
+      await begin(5, 'edit');
+      post('PostToolUse', { tool: 'Read' });
+      await hook(w, 'PostToolUse', event);
+      assert.equal(await stop(), '');
+      assert.equal(w.director.active, false);
+      assert.match(w.director.note, /관측 범위 불명확/);
+      assert.doesNotMatch(w.director.note, /편집 도구 사용/);
+      assert.equal(charges(), 2);
+      assert.deepEqual(plan().samples, []);
+    }
+  );
+}
+
 test('learning · only delivered turns count, including the last paid follow-up', async (t) => {
   const { w, begin, post, stop, follow, cmd, plan, charges, reopen } = await outcomeFixture(t);
   await begin(3);
@@ -712,6 +1008,7 @@ test('learning · only delivered turns count, including the last paid follow-up'
   const first = plan().samples[0];
   assert.equal(first.slot, 'first');
   await assert.rejects(cmd('rate', { id: first.id, rating: 'timing' }));
+  await assert.rejects(cmd('outcome', { id: first.id, outcome: 'rework' }));
   await assert.rejects(cmd('pauseLearning', { paused: true }));
   post('PostToolUse', { tool: 'Grep' });
   post('PostToolUseFailure', { tool: 'Bash' });
@@ -729,6 +1026,9 @@ test('learning · only delivered turns count, including the last paid follow-up'
   );
   assert.equal(samples[1].id, first.id);
   assert.notEqual(samples[0].id, first.id);
+  assert.equal(samples[0].grant, first.grant);
+  assert.deepEqual(samples.map((s) => s.used), [3, 2]);
+  assert.equal(plan().samples[0].outcome, 'none');
   await cmd('rate', { id: samples[0].id, rating: 'direction' });
   const { history, adaptation } = w.snapshot().director;
   for (const s of adaptation.samples) assert.equal(history[s.position].effect.id, s.id);
@@ -747,6 +1047,82 @@ test('learning · only delivered turns count, including the last paid follow-up'
   assert.equal(await stop(), '');
   assert.equal(w.director.active, false);
   assert.equal(charges(), 8);
+});
+
+test('learning · reported use adjusts real turns independently of ratings and can be withdrawn', async (t) => {
+  const { w, begin, post, stop, cmd, plan, charges, reopen } = await outcomeFixture(t);
+  for (const [i, expected] of ['baseline', 'single', 'inspect'].entries()) {
+    await begin(i === 2 ? 4 : 2);
+    post('PostToolUse', { tool: 'Read' });
+    assert.equal(await stop(), '');
+    const [{ id, style }] = plan().samples;
+    assert.equal(style, i === 2 ? 'single' : 'advance');
+    const revision = w.director.revision;
+    const before = charges();
+    await cmd('rate', { id, rating: 'helpful' });
+    await assert.rejects(cmd('outcome', { id, revision, outcome: 'rework' }));
+    for (const patch of [
+      { id: id + 1, outcome: 'rework' },
+      { id: String(id), outcome: 'rework' },
+      { id, outcome: 'timing' },
+      { id, outcome: 'none' },
+    ])
+      await assert.rejects(cmd('outcome', patch));
+    const result = await cmd('outcome', {
+      id,
+      outcome: 'rework',
+      used: 10,
+      effect: { tools: 99 },
+      point: { kind: 'advice' },
+    });
+    assert.deepEqual(result.history[0].followup, { id, value: 'rework' });
+    assert.ok(!result.history[0].effect && !result.history[0].point);
+    await assert.rejects(cmd('outcome', { id, outcome: 'rework' }));
+    reopen();
+    assert.equal(w.director.needsReview, true);
+    assert.equal(plan().samples[0].rating, 'helpful');
+    assert.equal(plan().samples[0].outcome, 'rework');
+    assert.equal(plan().samples[0].used, 2);
+    assert.equal(plan().first.policy, expected);
+    assert.equal(plan().follow.policy, 'baseline');
+    assert.equal(charges(), before);
+  }
+  const [{ id }] = plan().samples;
+  assert.match(await begin(4), /이번 요청은 확인 전용/);
+  post('PostToolUse', { tool: 'Read' });
+  assert.equal(await stop(), '');
+  assert.equal(plan().first.policy, 'inspect');
+  await cmd('outcome', { id, outcome: 'accepted' });
+  assert.equal(plan().first.policy, 'single');
+  await cmd('outcome', { id, outcome: 'none' });
+  assert.equal(plan().samples[1].rating, 'helpful');
+  assert.equal(plan().samples[1].outcome, 'none');
+  assert.equal(plan().first.policy, 'single');
+  assert.equal(charges(), 8);
+});
+
+test('learning · a storage hold freezes new evidence and feedback without relaxing a limit', async (t) => {
+  const { w, begin, post, stop, cmd, plan, charges } = await outcomeFixture(t);
+  await begin(2);
+  post('PostToolUse', { tool: 'Read' });
+  await stop();
+  const [{ id }] = plan().samples;
+  await cmd('rate', { id, rating: 'intensity' });
+  const points = () => w.director.history.filter((r) => r.point).map((r) => r.point);
+  const before = structuredClone(points());
+  assert.deepEqual(before.map((p) => p.kind), ['send', 'dispatch']);
+  Object.defineProperty(w.journal, 'learningReason', { value: '학습 기록 저장 실패' });
+  await assert.rejects(cmd('outcome', { id, outcome: 'accepted' }));
+  await assert.rejects(cmd('rate', { id, rating: 'none' }));
+  await assert.rejects(cmd('pauseLearning', { paused: true }));
+  assert.equal(plan().first.policy, 'single');
+  await begin(4);
+  post('PostToolUse', { tool: 'Read' });
+  assert.equal(await stop(), '');
+  assert.equal(charges(), 4);
+  assert.deepEqual(points(), before);
+  assert.equal(plan().samples.length, 1);
+  assert.equal(plan().first.policy, 'single');
 });
 
 test('learning · wrong timing hands back before advice, intensity caps the next grant', async (t) => {
@@ -841,12 +1217,16 @@ test('learning · repeated first-turn failures narrow real prompts only when app
   reopen();
   assert.deepEqual(plan().samples, []);
   await assert.rejects(cmd('rate', { id, rating: 'helpful' }));
+  await assert.rejects(cmd('outcome', { id, outcome: 'accepted' }));
   learn('off');
+  const points = () => w.director.history.filter((r) => r.point).length;
+  const count = points();
   assert.doesNotMatch(await begin(2), /이번 요청은 확인 전용/);
   post('PostToolUse', { tool: 'Read' });
   assert.equal(await stop(), '');
   learn('auto');
   assert.deepEqual(plan().samples, []);
+  assert.equal(points(), count);
 });
 
 test('learning · follow-up failures from two grants narrow only the next follow-up', async (t) => {
@@ -940,6 +1320,20 @@ test('learning · model markers and ambiguous work cannot establish a result', a
   assert.equal(await hook(w, 'Stop'), '');
   assert.deepEqual(plan().samples, []);
   assert.equal(charges(), 6);
+});
+
+test('handback · a standard grant excludes unknown results only from the affected learning sample', async (t) => {
+  const { begin, w, post, follow, stop, plan } = await outcomeFixture(t);
+  await begin(3);
+  await hook(w, 'PostToolUse', { tool_name: 'Other' });
+  assert.equal((await follow()).decision, 'block');
+  assert.deepEqual(plan().samples, []);
+  post('PostToolUse', { tool: 'Read' });
+  assert.equal(await stop(true), '');
+  assert.deepEqual(
+    plan().samples.map((x) => x.slot),
+    ['follow']
+  );
 });
 
 test('learning mode change invalidates pending approval even when the dialog later confirms', async (t) => {
@@ -1421,5 +1815,90 @@ for (const next of ['none', 'session', 'project']) {
     assert.equal(charges(), before);
     assert.deepEqual(w.journal.data.learning.rows.flow, []);
     assert.deepEqual(plan().samples, []);
+  });
+}
+
+for (const gap of ['off', 'codex', 'reopen', 'continuous']) {
+  test('comparison · shared criteria only cross continuous observation · ' + gap, async (t) => {
+    const { w, begin, post, stop, reopen, plan } = await outcomeFixture(t);
+    const windows = () => require('../src/core/decision-path.js').outcomes(w.snapshot(), undefined, w.flight.clock());
+    const update = (op, fields) =>
+      w.criterion({ op, ...fields, seq: w.snapshot().seq, goal: w.snapshot().goal });
+    const mode = (mode) =>
+      w.experience.command({ op: 'mode', mode, revision: w.journal.data.learning.revision });
+    await update('add', { title: '예시 결과 대조' });
+    const id = w.journal.data.criteria[0].id;
+    await begin(2);
+    post('PostToolUse', { tool: 'Read' });
+    await stop();
+    w.pty?.exit({ exitCode: 0 });
+    assert.equal(windows().length, 1);
+    if (gap === 'off') mode('off');
+    if (gap === 'codex') w.selectProvider('codex');
+    if (gap === 'reopen') reopen();
+    await update('verified', { id, note: '확인' });
+    if (gap === 'off') mode('auto');
+    if (gap === 'codex') w.selectProvider('claude');
+    assert.equal(windows()[0].linked, gap === 'continuous');
+    assert.deepEqual(windows()[0].changes, gap === 'continuous' ? ['verified'] : []);
+    assert.equal(plan().samples.length, 1);
+  });
+}
+
+test('feedback cannot evict its own evidence at the history limit', async (t) => {
+  const { w, begin, post, stop, cmd, plan, reopen } = await outcomeFixture(t);
+  await begin(2);
+  post('PostToolUse', { tool: 'Read' });
+  await stop();
+  const [{ id }] = plan().samples;
+  await cmd('rate', { id, rating: 'timing' });
+  for (let i = 0; i < 78; i++)
+    await cmd('reflect', { seq: w.snapshot().seq, reason: '대조', disposition: 'reviewed', impact: 'low' });
+  const [{ position, readOnly }] = plan().samples;
+  assert.equal(position, 79);
+  assert(readOnly);
+  await assert.rejects(cmd('outcome', { id, outcome: 'rework' }), /보관 한도/);
+  await assert.rejects(cmd('rate', { id, rating: 'helpful' }), /보관 한도/);
+  reopen();
+  assert.equal(plan().first.policy, 'hold');
+  assert.equal(plan().samples[0].outcome, 'none');
+});
+
+for (const gap of ['dispatch', 'result', 'interrupted']) {
+  test('comparison · a wait cannot span a missing briefing · ' + gap, async (t) => {
+    const { w, cmd, save, sample } = await setup(t);
+    await save();
+    const update = (op, fields) =>
+      w.criterion({ op, ...fields, seq: w.snapshot().seq, goal: w.snapshot().goal });
+    await update('add', { title: '대기 후 확인' });
+    const id = w.journal.data.criteria[0].id;
+    await cmd('arm', { limit: 1 });
+    const store = w.director.store;
+    const write = store.save;
+    const advise = w.director.advise;
+    let hits = 0;
+    if (gap === 'interrupted') {
+      w.director.advise = async (...args) => {
+        await advise(...args);
+        hits++;
+        throw Error('unavailable');
+      };
+    } else {
+      t.mock.method(store, 'save', (data) => {
+        if (data.history[0].point?.kind === (gap === 'dispatch' ? 'dispatch' : 'advice')) {
+          hits++;
+          throw Error('unavailable');
+        }
+        return write.call(store, data);
+      });
+    }
+    sample();
+    await w.director.cycle(w.director.grant);
+    assert.equal(hits, 1);
+    assert.equal(w.snapshot().policy.charges.length, 1);
+    await update('verified', { id, note: '별도 확인' });
+    const rows = require('../src/core/decision-path.js').outcomes(w.snapshot(), undefined, w.flight.clock());
+    assert.deepEqual(rows.map(r => [r.kind, r.used, r.changes]), [['wait', 0, []]]);
+    assert.equal(rows[0].linked, gap !== 'dispatch');
   });
 }

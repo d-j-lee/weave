@@ -37,6 +37,20 @@
       '예시 두 건 중 정상 입력 한 건을 확인했습니다. 경계 입력은 실행 근거가 더 필요합니다.',
     ],
   ];
+  const editing = [
+    [
+      ['Read', 'docs/guide.md', '설치 안내의 링크가 이전 경로를 가리킵니다.'],
+      '예시 문서에서 경로가 다른 링크를 하나 찾았습니다.',
+    ],
+    [
+      ['Edit', 'docs/guide.md', '설치 링크의 경로를 예시에서 수정했습니다.'],
+      '편집 도구가 응답했습니다. 링크가 실제로 열리는지는 아직 확인하지 않았습니다.',
+    ],
+    [
+      ['Read', 'docs/setup.md', '예시 문서의 설치 항목을 찾았습니다.'],
+      '예시에서 설치 항목과 링크를 대조했습니다. 실제 파일은 변경하지 않았습니다.',
+    ],
+  ];
   const failure = [
     [
       ['Read', 'example/check.json', 'FAIL  예시 결과 파일을 찾을 수 없습니다.', 'PostToolUseFailure'],
@@ -61,6 +75,7 @@
 
   function scenario(mode, goal) {
     if (mode === 'approval') return permission;
+    if (mode === 'editing') return editing;
     if (mode === 'failure') return failure;
     if (mode === 'stalled') return stalled;
     return /링크|안내|문서|\b(?:docs?|links?|guide|readme)\b/i.test(goal) ? docs : review;

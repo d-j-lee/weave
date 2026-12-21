@@ -53,6 +53,16 @@ with sync_playwright() as pw:
     assert "새 기록 2건" in page.inner_text("#returnStrip")
     click("#returnStrip")
     assert "판단 기록 추가 2회" in page.inner_text(".recapSteps")
+    assert js("document.querySelector('.recapNext').getBoundingClientRect().top < document.querySelector('.recapStats').getBoundingClientRect().top")
+    click('.recapNow button')
+    assert page.get_attribute('#scopeHere','aria-pressed') == 'true'
+    assert page.get_attribute('#queueCount [data-lane=decide]','aria-pressed') == 'true'
+    assert page.locator('#inboxRows .issue').count() == 1
+    assert js("document.activeElement.matches('#queueCount [data-lane=decide]')")
+    assert page.is_visible('#queueOutside')
+    assert js("state.read") == before
+    click('#close')
+    click('#returnStrip')
     assert "다른 프로젝트" in page.inner_text(".recap")
     target = page.locator(".recapSteps button").last.get_attribute("data-seq")
     page.locator(".recapSteps button").last.click()
@@ -101,6 +111,44 @@ with sync_playwright() as pw:
         page.keyboard.press("Escape")
     assert not errors and not network, (errors, network)
     print("PASS Codex aliases, conditional commands and offline isolation")
+
+    # A pending Codex ticket can disappear without moving the read cursor or
+    # producing a journal entry. The sheet keeps its original receipt.
+    observed = js("""() => {
+        const s = {...state, active:true, phase:'approval', pendingPermission:true,
+                   pendingPermissionId:'first', pendingPermissionUntil:Date.now()+90000};
+        sync(s);
+        workUI.recap();
+        return [state.seq,state.read];
+    }""")
+    assert "권한 검토" in page.inner_text(".recapNext")
+    js("""sync({...state, phase:'busy', pendingPermission:false,
+        pendingPermissionId:null, pendingPermissionUntil:null})""")
+    assert "확인할 일 변경" in page.inner_text(".recapRefresh")
+    click(".recapRefresh")
+    assert "권한 검토" not in page.inner_text(".recapNext")
+    assert js("[state.seq,state.read]") == observed
+    assert not errors and not network, (errors, network)
+    print("PASS live withdrawal without a journal write or acknowledgement")
+
+    page.set_viewport_size({"width": 1240, "height": 900})
+    page.reload()
+    page.locator("#lensStream .has-fail").first.wait_for()
+    js("api.note('검토할 메모')")
+    click("#newTeam")
+    click("#actions .primary")
+    js("workUI.recap()")
+    observed = js("[state.seq,state.read,state.director.revision]")
+    assert "직접 판단 1건" in page.inner_text(".recapNow")
+    wait("!!latestRun?.awaiting")
+    assert page.is_visible(".recapRefresh")
+    assert "확인할 일 변경" in page.inner_text(".recapRefresh")
+    click(".recapRefresh")
+    assert "직접 판단 2건" in page.inner_text(".recapNow")
+    assert js("[state.seq,state.read,state.director.revision]") == observed
+    assert js("!!latestRun.awaiting")
+    assert not errors and not network, (errors, network)
+    print("PASS pending assignment during recap without approval or acknowledgement")
     browser.close()
 
 # A quota wait can expire without any new journal entry. The clock belongs to

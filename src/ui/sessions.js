@@ -71,8 +71,10 @@ const sessionUI = (() => {
   const pilotText = (p) =>
     [
       '오토파일럿 ' + WeaveWork.pilotLabel(p.stage),
-      '잔여 ' + p.left + '회',
+      (p.returning ? '미사용 ' : '잔여 ') + p.left + '회',
       p.until && time(p.until) + '까지',
+      p.handback &&
+        (p.returning ? '자동 후속 없음' : WeaveDirector.handbacks[p.handback] + ' 관측 시 턴 뒤 인계'),
     ]
       .filter(Boolean)
       .join(' · ');
@@ -252,8 +254,8 @@ const sessionUI = (() => {
       if (p.pilot) who.append(node('div', 'sessionPilot', pilotText(p.pilot)));
       const summary = node('div', 'sessionStats');
       for (const [key, value] of [
-        ['완료', x.turns],
-        ['수정', x.edits],
+        ['턴 종료', x.turns],
+        ['편집 도구', x.edits],
         ['실패', x.failures],
         ['검토', x.reviews],
       ]) {
@@ -377,7 +379,10 @@ const sessionUI = (() => {
       const metrics = [
         ['연결 세션', list.filter((p) => p.active).length + ' / ' + list.length],
         ['실행 중인 보조·위임', list.reduce((n, p) => n + p.pulse.helpers + p.pulse.workers, 0)],
-        ['확인할 일', inbox.length],
+        [
+          '직접 판단 / 전체 상태',
+          inbox.filter((r) => WeaveWork.lane(r) === 'decide').length + ' / ' + inbox.length,
+        ],
         ['자동 예약', list.reduce((n, p) => n + p.reserved, 0) + '회'],
       ];
       for (const [i, [key, value]] of metrics.entries()) {
@@ -414,7 +419,7 @@ const sessionUI = (() => {
             'sessionFirst'
           );
           jump.append(
-            node('small', '', issue.level === 'info' ? '경과' : '우선 확인'),
+            node('small', '', WeaveWork.lanes[WeaveWork.lane(issue)]),
             node('strong', '', nameFor(first) + ' · ' + issue.title),
             node(
               'span',
@@ -499,6 +504,7 @@ const sessionUI = (() => {
     desk = { live, update };
     update();
     modal('병렬 세션', [box]);
+    if (document.activeElement === document.body) $('close').focus({ preventScroll: true });
     deskUI.tick();
   }
   on('openSessions', open);

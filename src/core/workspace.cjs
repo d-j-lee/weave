@@ -177,6 +177,7 @@ class Workspace {
     }
   }
   learningFailed(reason) {
+    this.director.endComparison();
     this.experience.clear();
     this.director.cancel(reason, 'pilot');
     this.flight.cancel(reason);
@@ -195,6 +196,7 @@ class Workspace {
     this.experience?.clear();
     if (this.auto?.armed) this.auto.set(false);
     if (this.coach.arm || this.coach.busy) this.coach.clear(reason);
+    this.director.endComparison();
     // The previous owner is no longer verified. Leave its checkpoint intact
     // and withdraw the live approval, including a still-open consent dialog.
     if (this.director.active || this.director.pendingApproval) this.director.clear();
@@ -282,6 +284,8 @@ class Workspace {
           waiting: !!this.director.grant?.waiting,
           until: this.director.grant?.until || 0,
           left: this.director.grant?.left || 0,
+          handback: this.director.grant?.handback,
+          handbackCue: !!this.director.grant?.handbackCue,
         },
       },
       this.batch.run,
@@ -364,7 +368,7 @@ class Workspace {
     this.update();
     return true;
   }
-  consume(kind, team) {
+  consume(kind, team, onDebit) {
     if (team !== undefined && (kind !== 'turn' || !['claude', 'codex'].includes(team))) return false;
     const b = O.budget(this.journal.data);
     if (kind !== 'turn' && !this.flight.willFit(kind === 'coach' ? 'coach' : 'review')) return false;
@@ -391,6 +395,8 @@ class Workspace {
       this.update();
       return false;
     }
+    // A renderer notification can fail after the journal commit.
+    onDebit?.();
     if (b.left === 1) {
       this.auto.set(false);
       this.coach.arm = null;

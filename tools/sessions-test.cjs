@@ -176,14 +176,13 @@ async function checkSessions(child, source, root) {
   source.record('PostToolUse', { tool: 'Edit' });
   const list = await call(child, 'worklist');
   assert.equal(list.items.find((item) => item.id === root).pulse.edits, 1);
-  await until(
-    () =>
-      js(
-        child,
-        "document.querySelector('.sessionRow:not(.current) .sessionStats').textContent.includes('수정 1')"
-      ),
-    'live activity counters'
-  );
+  const counters = () =>
+    js(
+      child,
+      "[...document.querySelectorAll('.sessionRow:not(.current) .sessionStats span')].map(el => el.textContent)"
+    );
+  await until(async () => (await counters()).includes('편집 도구 1'), 'live edit-tool count');
+  assert.ok((await counters()).includes('턴 종료 0'));
   assert.equal(await js(child, "document.querySelector('.sessionForm input').value"), '다음 작업');
   assert.equal(await js(child, "document.querySelector('.sessionForm select').value"), 'codex');
   await click(child, '.sessionDiff');

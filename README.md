@@ -1,7 +1,7 @@
 # Weave
 
 [![Windows verification](https://github.com/d-j-lee/weave/actions/workflows/windows.yml/badge.svg?branch=main)](https://github.com/d-j-lee/weave/actions/workflows/windows.yml?query=branch%3Amain)
-**Windows x64 · 1.0.0-rc.2 · 2026-12-21** · [한국어 안내](README.ko.md) · [Windows builds and offline demo](https://github.com/d-j-lee/weave/releases) · [Contribute](CONTRIBUTING.md)
+**Windows x64 · 1.0.0-rc.4 · 2026-12-21** · [한국어 안내](README.ko.md) · [Windows builds and offline demo](https://github.com/d-j-lee/weave/releases) · [Contribute](CONTRIBUTING.md)
 
 **A Windows workspace for Claude Code and Codex.** Run two sessions side by side, follow a failed test back to its output, and review a proposed patch before it reaches your working tree.
 
@@ -26,7 +26,7 @@ Open **비서** in a personal project for an evidence-based briefing. Pairing al
 ## Find the decision that needs you
 
 1. Read the line under the goal. Open it for completed, current and remaining work. Select **작업 흐름** to search by turn and jump to the original output. A failure cue helps you find evidence. Only a recorded check can establish the result.
-2. Switch projects with **Alt+8**. A pending Codex approval shows its remaining time. Opening the project leaves the decision with you. **Alt+7** lists the other requests. On Windows, **보기 설정 → Codex 권한 대기 알림 → 작업 표시줄 강조** lets the taskbar signal a live, time-limited personal Codex request while you work in another app. It resets on exit.
+2. Switch projects with **Alt+8**. A pending Codex approval shows its remaining time. Opening the project leaves the decision with you. **Alt+7 → 직접 판단** filters for decisions. **문제 점검** groups problems to investigate and **진행·대기** shows progress and waits. A separate link brings back permission requests outside the active filter. On Windows, **보기 설정 → Codex 권한 대기 알림 → 작업 표시줄 강조** lets the taskbar signal a live, time-limited personal Codex request while you work in another app. It resets on exit.
 3. Return to **복귀 요약** after a project or window switch. If a delegation expired without a new terminal event, the card still shows the decision and its reason. Reading it leaves permissions and interruption checkpoints intact. Open **한도 대기 중 만료 예상** to compare the next estimated call with the deadline.
 4. Try **▶ 체험 → 예시 상황 → 중단 후 다시 열기 → 자동 개입 켜기 → 위임 시작**. The host disappears during a turn. On return, check the last saved stage and two debits. No grant or automatic retry survives. Compare the files and test results before approving further work.
 5. Use **내 판단 남기기** to record your choice, reason and expected impact. Search the last 80 decisions by actor or impact. A handoff can include a status summary. Your private rationale stays out of it.
@@ -43,11 +43,19 @@ Open **오토파일럿** beside the project goal. Write the outcome and the cond
 
 **Try it offline.** Choose **▶ 체험** next to **오토파일럿**, or **예시 · Tour → English → Try autopilot**. A separate project opens with a goal and direction. Keep the default five calls and choose **자동 개입 켜기 → 위임 시작**. Follow the assessment, launch and two follow-up turns. Open **선택과 개입 기록** for decisions and **터미널 확인** for the four internal links checked and the one external link left open. The fifth call stays unused.
 
+To review the first edit, choose **읽기 후 편집** in the demo and set **턴 뒤 인계** to **편집 도구 또는 오류**. The project stops scheduling follow-ups after a turn with a reported edit tool or tool error. The current turn can continue and shell edits may go undetected. This choice applies to one grant. Check the actual files and test results before continuing.
+
 Reload the page to start over. Choose **한도 대기** before approving, then switch to **정상 진행** and watch the quota check release the first request. Try **권한 요청** to see control return to you. The browser shares the project decision engine, consent text and usage calculations with Windows. Model replies, terminal events and usage observations are scripted. Autopilots using the same simulated login share a usage meter. Each project keeps its own approvals, history and call cap.
 
 **On Windows**, level 4 is the default preference. Execution requires a separate approval for up to 60 minutes and 1–10 calls, including assessments and automated session turns. The matching Claude account, recent usage readings, project budget and local encryption must be available. Weave can open or resume a protected session. An existing idle terminal waits for your next request. The host checks fresh evidence at each turn boundary. Permission prompts stay with you. The project director never forwards private work to personal Codex. The separate session controls still support both providers.
 
 The project must remain open in Weave. Closing it cancels the grant. The saved policy and up to 80 decisions are encrypted locally. The accepted goal is part of the ordinary local project journal. Approved Claude sessions can change files and run commands under their current permissions. Natural-language conditions are guidance and cannot guarantee isolation. See the [Windows guide](docs/WINDOWS.md) for the data sent, cold-start behavior and limits.
+
+### Teach the next grant from the actual result
+
+In **오토파일럿 → 개입 조정**, choose **그대로 사용** if you used the result as delivered or **다시 손봄** if you had to rework it. You can correct the result independently of your feedback on timing or direction. Two separate grants requiring rework in the same slot narrow the next automatic request. Several turns of one grant count once. Approval and quota limits still apply.
+
+Open **판단 이후 대조** to compare waits, advice that ended without a session request and confirmed turns. It shows the cumulative calls spent at each decision, subsequent verification and changes to acceptance criteria. These observations cannot establish what would have happened with another choice. In **Alt+7**, a failure opens the actual event and a review signal opens the current revision.
 
 ## What happens when two projects need the last reviews?
 
@@ -138,7 +146,7 @@ The preview estimates follow-up turns from the current readings. It holds back u
 2. Open a trusted folder and check the project scope and account. Start the session yourself. **Ctrl+K** switches projects, **Ctrl+Shift+P** works inside the terminal, and **Alt+6** opens the in-app guide.
 3. For delegated work, select the files and review the assignment. In team mode Claude coordinates one or two Codex implementation sessions, two independent reviews and the final assessment. Applying a change requires a separate confirmation.
 
-**Keep the acceptance decision with the operator.** Open the Korean **Weave-Acceptance.html** from the same build in a local browser and choose the inner Windows ZIP. The page checks the archive digest offline. Record evidence for ten scenarios and export a plain JSON file to resume your review later. This never changes application permissions or authenticates the publisher.
+**Keep the acceptance decision with the operator.** Open the Korean **Weave-Acceptance.html** from the same build in a local browser and choose the inner Windows ZIP. The page checks the archive digest offline. Record evidence for each scenario and export a plain JSON file to resume your review later. This never changes application permissions or authenticates the publisher.
 
 **Per-commit test build** · From a [successful main run](https://github.com/d-j-lee/weave/actions/workflows/windows.yml?query=branch%3Amain), download **Weave-unsigned-windows-x64**. GitHub sign-in is required and artifacts expire after seven days. Extract the outer ZIP, compare the inner ZIP with `SHA256SUMS.txt`, then extract it and run `Weave\Weave.exe`. The build is unsigned. Follow your organization's software policy.
 

@@ -66,6 +66,37 @@ test('briefing states remaining seconds at query time without changing revision 
   assert.equal(view().revision, first.revision);
 });
 
+test('a handback replaces the active turn on the PC and in an open conversation', () => {
+  const { entry } = require('../src/core/worklist.js');
+  const s = {
+    provider: 'claude',
+    active: true,
+    phase: 'busy',
+    flight: { armed: true, status: 'active', remaining: 3 },
+    director: { armed: true, handback: 'edit', left: 3, until: Date.now() + minute },
+  };
+  const { facts, view, say } = setup();
+  Object.assign(facts, project(s));
+  const key = facts.key;
+  const pending = say('첫 번째');
+  assert.ok(pending.draft);
+  s.director.handbackCue = secret;
+  Object.assign(facts, project(s));
+  assert.notEqual(facts.key, key);
+  assert.equal(facts.phase, 'Claude · ' + entry('one', s).label);
+  assert.match(facts.headline, /이번 턴 뒤 인계/);
+  assert.match(facts.advice, /자동 후속 없음/);
+  assert.match(facts.evidence.join(' '), /미사용 3회/);
+  assert.doesNotMatch(JSON.stringify(facts), /PRIVATE|3회 남음/);
+  assert.equal(view().draft, null);
+  assert.throws(() => say('확정', pending.revision), changed);
+  assert.match(say('브리핑').spoken, /이번 턴 뒤 인계/);
+  s.phase = 'approval';
+  const approval = project(s);
+  assert.match(approval.headline, /권한/);
+  assert.match(approval.evidence.join(' '), /자동 후속 없음/);
+});
+
 test('phone and PC can correct a shared choice but only mark it for review', () => {
   const { say, view, facts } = setup();
   const start = view();

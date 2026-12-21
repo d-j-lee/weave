@@ -7,6 +7,11 @@
 })(globalThis, function (lens, C, O) {
   'use strict';
   const levels = Object.freeze(['관찰', '가이드', '매번 확인', '저위험 자율', '완전 자율']);
+  const handbacks = Object.freeze({
+    standard: '기본 조건만',
+    failure: '도구 오류',
+    edit: '편집 도구 또는 오류',
+  });
   const labels = {
     start: '새 세션 시작',
     resume: '세션 재개',
@@ -432,6 +437,7 @@
   }
   return {
     levels,
+    handbacks,
     labels: Object.freeze(labels),
     options,
     valid,

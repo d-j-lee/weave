@@ -11,6 +11,8 @@
   'use strict';
   // Even the cheapest such calls together cover 100% of the newly observed period.
   const deferredLimit = Math.ceil(100 / Math.min(...Object.values(R.costs).flat()));
+  // A drop must repeat at least this much later, within this much of the period end.
+  const confirmGap = 60000;
   const holdLifetime = 10 * 60000;
   const invalidHold = '협업 한도 보호 시간이 지났거나 배정이 바뀌었습니다. 다시 확인하세요.';
   // A hold belongs to the two meter instances, not a project name, account label or UI ID.
@@ -71,6 +73,9 @@
       // A lower Codex reading in a live period waits here until a later full read
       // repeats it. Only then does it replace the higher baseline.
       this.lowered = {};
+      // The highest usage observed in each live period. After an accepted drop,
+      // a rise back to this level is not new usage and pays off no booking.
+      this.ceiling = [0, 0];
     }
     get keys() {
       return this.single ? R.keys.slice(0, 1) : R.keys;
@@ -141,6 +146,8 @@
       // A drop within a live period is trusted only when a later full read repeats
       // the same value for the same period. Usage can fall after a server
       // correction; one reading alone may be stale or mixed up.
+      // Two reads close together can repeat one lagging snapshot. The period end
+      // can move by a few seconds between reads of the same period.
       const repeats = (k) => {
         const seen = this.lowered[k],
           item = clean[k];
@@ -148,16 +155,21 @@
           full &&
           !!seen &&
           !!item &&
-          seen.at < now &&
+          now - seen.at >= confirmGap &&
           seen.used === item.used &&
-          seen.reset === item.reset &&
+          Math.abs(seen.reset - item.reset) <= confirmGap &&
           seen.minutes === item.minutes
         );
       };
       // Decide once, before candidates or windows change.
       const confirmed = Object.fromEntries(R.keys.map((k) => [k, repeats(k)]));
       const lower = (item, old) =>
-        !!item && !!old && old.reset > now && old.minutes === item.minutes && item.used < old.used;
+        !!item &&
+        !!old &&
+        now >= old.at &&
+        old.reset > now &&
+        old.minutes === item.minutes &&
+        item.used < old.used;
       const rejected = (item, old, k) =>
         !item ||
         (old &&
@@ -170,10 +182,17 @@
         if (this.keys.some((k) => rejected(clean[k], this.windows[k], k))) this.unverified = true;
         if (full)
           for (const k of R.keys) {
-            const item = clean[k];
-            if (lower(item, this.windows[k]) && !confirmed[k])
+            const item = clean[k],
+              seen = this.lowered[k];
+            if (!lower(item, this.windows[k]) || confirmed[k]) delete this.lowered[k];
+            // The same value again keeps the time it was first seen.
+            else if (
+              !seen ||
+              seen.used !== item.used ||
+              seen.minutes !== item.minutes ||
+              Math.abs(seen.reset - item.reset) > confirmGap
+            )
               this.lowered[k] = { used: item.used, reset: item.reset, minutes: item.minutes, at: now };
-            else delete this.lowered[k];
           }
       }
       let changed = false;
@@ -190,14 +209,16 @@
         // Do not let an out-of-order status redraw replenish the same period.
         if (old && old.reset > now) {
           item.reset = Math.max(old.reset, item.reset);
-          const delta = item.used - old.used;
+          const delta = item.used - Math.max(old.used, this.ceiling[i]);
           this.peak[i] = Math.max(this.peak[i], Math.ceil(delta * 10) / 10);
           if (!beforeProbe) this.reconcile(i, now, delta, partial || this.unverified);
+          this.ceiling[i] = Math.max(this.ceiling[i], old.used, item.used);
         } else {
           this.unmatched[i].length = 0;
           this.pending[i] = 0;
           this.covered[i] = 0;
           this.peak[i] = 0;
+          this.ceiling[i] = item.used;
         }
         if (this.deferred[i].length && !beforeProbe && !partial && !this.unverified) {
           // The first reading gives a baseline, not proof of payment for a probe

@@ -1540,8 +1540,9 @@ test('a lower Codex reading in the same period recovers once a later full read c
   await x.start();
   const base = x.now;
   const meter = x.w.flight.meter;
+  // Reads a minute apart; a confirmation must repeat at least that much later.
   const read = async (p) => {
-    x.now += 1000;
+    x.now += 61000;
     x.limits = sample(base, p);
     await x.w.refreshAccount();
   };
@@ -1556,7 +1557,7 @@ test('a lower Codex reading in the same period recovers once a later full read c
   assert(meter.unverified);
   assert.equal(meter.windows.five_hour.used, 50);
   // A partial notification never confirms a drop.
-  x.now += 1000;
+  x.now += 61000;
   x.push('account/rateLimits/updated', sample(base, 39));
   await wait();
   assert(meter.unverified);

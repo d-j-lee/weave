@@ -181,6 +181,28 @@ test('meter-only connections and policy changes keep an unresolved launch visibl
   assert.equal(x.reload().needsReview, false);
 });
 
+test('an empty or spacing-only echo of the goal keeps the advised step instead of asking', async (t) => {
+  const x = await fixture(t);
+  x.sample();
+  // Ideographic space and doubled spaces normalize to the saved goal.
+  for (const echo of ['', goal.replace(' ', '  ') + ' ', goal.replace(' ', '\u3000')]) {
+    x.answer.goal = echo;
+    const state = await x.cmd('brief');
+    assert.equal(state.decision.proposedGoal, '', JSON.stringify(echo));
+    assert.notEqual(state.decision.label, '목표 변경 검토');
+    assert.notEqual(state.decision.action, 'ask');
+  }
+  // Only spacing and full-width ASCII fold; other compatibility forms stay distinct.
+  await x.cmd('save', { goal: 'API O(n2) 정렬 검증', direction, level: 4 });
+  x.answer.goal = 'ＡＰＩ O(n2) 정렬 검증';
+  assert.equal((await x.cmd('brief')).decision.proposedGoal, '');
+  x.answer.goal = 'API O(n²) 정렬 검증';
+  assert.equal((await x.cmd('brief')).decision.proposedGoal, 'API O(n²) 정렬 검증');
+  x.answer.goal = '다른 목표';
+  const proposal = await x.cmd('brief');
+  assert.equal(proposal.decision.proposedGoal, '다른 목표');
+  assert.equal(proposal.decision.label, '목표 변경 검토');
+});
 test('one-off advice and goal proposals cannot acknowledge a previous interrupted launch', async (t) => {
   const x = await pendingLaunch(t);
   x.sample();

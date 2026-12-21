@@ -4,6 +4,17 @@ const { app, dialog } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
+const { spawnSync } = require('node:child_process');
+// A second launch quits without a window before this launch starts.
+const second = spawnSync(process.execPath, [path.join(__dirname, 'second-instance-test.cjs')], {
+  encoding: 'utf8',
+  timeout: 30000,
+});
+if (second.status !== 0 || /The second instance/.test(second.stderr)) {
+  console.error('Second instance', second.status, second.error || '', second.stderr);
+  process.exit(1);
+}
+console.log('PASS a second instance quits without opening a window');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'Weave 시작 '));
 app.setPath('userData', dir);
 if (process.platform === 'linux') app.requestSingleInstanceLock = () => true;

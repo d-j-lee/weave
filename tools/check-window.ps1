@@ -10,6 +10,10 @@ if (-not $IsWindows) { throw 'Windows x64 is required.' }
 $root = Join-Path ([IO.Path]::GetTempPath()) ("Weave 패키지 " + [Guid]::NewGuid().ToString('N'))
 [void][IO.Directory]::CreateDirectory($root)
 $child = $null
+# Windows Server runners default to RemoteSigned, Windows 11 clients to Restricted.
+# Child PowerShell processes inherit this process-scope value, as on a fresh client.
+$previousPolicy = $env:PSExecutionPolicyPreference
+$env:PSExecutionPolicyPreference = 'Restricted'
 try {
     $extract = Join-Path $root 'unpacked'
     [IO.Compression.ZipFile]::ExtractToDirectory((Resolve-Path -LiteralPath $Archive).Path, $extract)
@@ -48,6 +52,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Removal or profile preservation failed.' }
     Write-Output 'PASS refused to remove a running app, then removed the package and preserved profile data.'
 } finally {
+    $env:PSExecutionPolicyPreference = $previousPolicy
     if ($null -ne $child) {
         if (-not $child.HasExited) { $child.Kill($true); [void]$child.WaitForExit(5000) }
         $child.Dispose()

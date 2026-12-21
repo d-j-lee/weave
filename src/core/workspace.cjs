@@ -659,6 +659,8 @@ class Workspace {
               UserPromptSubmit: 'busy',
               Stop: 'ready',
               StopFailure: 'failed',
+              // An interrupted turn has no Stop. The session is back at its prompt.
+              Interrupt: 'ready',
               PermissionRequest: 'approval',
               PostToolUse: 'busy',
               PostToolUseFailure: 'busy',

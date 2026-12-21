@@ -111,7 +111,11 @@ protocol.registerSchemesAsPrivileged([
   { scheme: 'weave', privileges: { standard: true, secure: true } },
 ]);
 app.enableSandbox();
-if (!app.requestSingleInstanceLock()) app.quit();
+// A second launch only hands focus to the first instance. app.quit() is
+// asynchronous, so the ready chain below must not run: both instances would
+// share the profile, the recent list and project records.
+const primary = app.requestSingleInstanceLock();
+if (!primary) app.quit();
 let win,
   info,
   front,
@@ -1645,7 +1649,7 @@ async function handle(slot, key, arg) {
   }
 }
 app.on('second-instance', () => {
-  if (win) {
+  if (win && !win.isDestroyed()) {
     win.restore();
     win.focus();
   }
@@ -1653,6 +1657,7 @@ app.on('second-instance', () => {
 app
   .whenReady()
   .then(async () => {
+    if (!primary) return;
     recents = new Recents(app.getPath('userData'), safeStorage);
     // The allowlist is finite and contains only bundled, immutable assets.
     // Share in-flight reads across windows. Never cache project files or HTTPS pages.
@@ -1675,7 +1680,17 @@ app
         headers: { 'Content-Type': type + '; charset=utf-8', 'X-Content-Type-Options': 'nosniff' },
       });
     });
-    session.defaultSession.setPermissionRequestHandler((_wc, _p, cb) => cb(false));
+    // Copy buttons and Ctrl+Shift+C need sanitized clipboard writes from the bundled
+    // desk page only. Remote pages use their own partitions, which deny everything.
+    session.defaultSession.setPermissionRequestHandler((wc, permission, cb, details) =>
+      cb(
+        permission === 'clipboard-sanitized-write' &&
+          details?.requestingUrl === origin &&
+          details.isMainFrame !== false &&
+          !!slots.get(wc) &&
+          !slots.get(wc).closed
+      )
+    );
     session.defaultSession.setPermissionCheckHandler(() => false);
     info = {
       platform: process.platform,

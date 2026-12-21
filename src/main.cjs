@@ -26,7 +26,10 @@ const { catalog } = require('./core/batch.cjs');
 const { selfTest } = require('./core/selftest.cjs');
 let recents,
   diagnosing = false,
-  opening = false;
+  opening = false,
+  // An account save writes route records that other folders are checked
+  // against. It holds new projects and other saves, not the rest of the app.
+  saving = false;
 const { Routing } = require('./core/routing.cjs');
 const profileMeters = new (require('./core/profile-meters.cjs').ProfileMeters)();
 const codexMeter = new (require('./core/meter.cjs').Meter)('codex');
@@ -759,8 +762,10 @@ async function handle(slot, key, arg) {
     broadcast();
     return true;
   }
+  // Leaving for another project does not touch a save in progress here.
   check(
-    !ws?.routing.busy || ['init', 'hide', 'git', 'diff', 'recheck', 'recall'].includes(key),
+    !ws?.routing.busy ||
+      ['init', 'hide', 'git', 'diff', 'recheck', 'recall', 'switchWork'].includes(key),
     '계정 설정을 처리하는 중입니다.'
   );
   if (key === 'floatWork' || key === 'compareWork') {
@@ -787,6 +792,7 @@ async function handle(slot, key, arg) {
   }
   if (key === 'forkWork') {
     check(!ws?.routing.broken, '원본의 계정 설정을 먼저 복구하세요.');
+    check(!saving, '계정 설정 저장이 끝난 뒤 세션을 여세요.');
     check(
       ws && !opening && !ws.batch.locked && projects().length < work.limit,
       '기존 작업 준비를 마치고 열린 세션 수를 확인하세요.'
@@ -938,6 +944,7 @@ async function handle(slot, key, arg) {
   }
   if (key === 'openSet') {
     const ready = () => isFront() && slot === root && !slot.ws && !projects().length;
+    check(!saving, '계정 설정 저장이 끝난 뒤 프로젝트를 여세요.');
     check(!opening && ready(), '첫 화면에서 프로젝트를 선택하세요.');
     opening = true;
     try {
@@ -969,6 +976,7 @@ async function handle(slot, key, arg) {
   }
   if (['open', 'pilot', 'openRecent'].includes(key)) {
     check(!opening, '프로젝트를 여는 중입니다.');
+    check(!saving, '계정 설정 저장이 끝난 뒤 프로젝트를 여세요.');
     opening = true;
     try {
       const item = key === 'openRecent' ? await recentById(arg) : null;
@@ -1024,7 +1032,7 @@ async function handle(slot, key, arg) {
     }
     case 'routeSave': {
       check(
-        !opening && !ws.active && !ws.auto.armed && !ws.coach.arm,
+        !opening && !saving && !ws.active && !ws.auto.armed && !ws.coach.arm,
         '세션과 예약을 종료하고 업무 범위를 변경하세요.'
       );
       check(
@@ -1070,10 +1078,16 @@ async function handle(slot, key, arg) {
       ].join('\n\n');
       if (!(await ask('이 프로젝트의 계정 설정을 저장할까요?', detail, '설정 저장'))) return null;
       check(
-        isFront() && !opening && !ws.active && !ws.auto.armed && !ws.coach.arm && !route.busy,
+        isFront() &&
+          !opening &&
+          !saving &&
+          !ws.active &&
+          !ws.auto.armed &&
+          !ws.coach.arm &&
+          !route.busy,
         '세션과 예약을 종료하고 업무 범위를 변경하세요.'
       );
-      route.busy = opening = true;
+      route.busy = saving = true;
       try {
         const previous = route.settings;
         await route.save({ scope: arg.scope, domain, profile });
@@ -1081,7 +1095,7 @@ async function handle(slot, key, arg) {
           reset: was !== route.meterKey() || previous.scope !== arg.scope || previous.domain !== domain,
         });
       } finally {
-        opening = route.busy = false;
+        saving = route.busy = false;
         ws.update();
       }
       return route.snapshot(ws.active || !!ws.coach.arm || !!ws.auto.armed);
@@ -1754,6 +1768,11 @@ app
       if (opening && projects().length) {
         e.preventDefault();
         send(front, 'fault', '세션 준비가 끝난 뒤 닫으세요.');
+        return;
+      }
+      if (saving) {
+        e.preventDefault();
+        send(front, 'fault', '계정 설정 저장이 끝난 뒤 닫으세요.');
         return;
       }
       if (projects().some((s) => s.ws.batch.locked)) {

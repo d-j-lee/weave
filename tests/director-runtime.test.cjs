@@ -1388,7 +1388,23 @@ test('reset during a directed turn preserves the receipt and debits but bars a f
   post('SessionStart');
   await hook(w, 'UserPromptSubmit', { prompt: w.pty.args.at(-1) });
   post('PostToolUse', { tool: 'Read' });
-  assert.ok(w.director.active && w.flight.armed);
+  // This failed once on Windows CI with no detail. Report why the grant ended,
+  // using bounded host metadata only.
+  const last = w.flight.history.at(-1);
+  assert.ok(
+    w.director.active && w.flight.armed,
+    'Directed turn ended early ' +
+      JSON.stringify({
+        active: w.director.active,
+        armed: w.flight.armed,
+        status: w.flight.status,
+        note: w.flight.note,
+        phase: w.phase,
+        lastKind: last?.kind ?? null,
+        lastReason: last?.reason ?? null,
+        director: w.director.history[0]?.reason ?? null,
+      })
+  );
   const before = structuredClone(w.director.history);
   const { revision, era } = w.journal.data.learning;
   w.experience.command({ op: 'reset', revision });

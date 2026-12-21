@@ -97,7 +97,10 @@ test('renderer scripts share one global scope with the globals the runtime adds'
         '',
       ].join('\n')
     );
-    const xterm = programs.renderer.roots().find((f) => f.includes('@xterm/xterm'));
+    const xterm = programs.renderer
+      .roots()
+      .find((f) => f.split(path.sep).join('/').includes('/@xterm/xterm/'));
+    assert(xterm, 'The renderer loads the bundled terminal');
     assert.deepEqual(found(diagnose('renderer', [xterm, shared, first, second])), [
       'second.js TS2552 line 2',
       'second.js TS2304 line 4',

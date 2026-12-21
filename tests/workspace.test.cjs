@@ -137,6 +137,18 @@ test('a second failure during rollback requires reopening before retrying a note
   assert.equal(reopened.data.seq, 2);
 });
 
+test('an interrupted turn returns the session to ready, from work and from a permission prompt', (t) => {
+  const { desk, post } = setup(t);
+  desk.start(dims);
+  post({ kind: 'SessionStart' });
+  // ESC ends the turn without Stop. Weave records it as Interrupt.
+  for (const kind of ['UserPromptSubmit', 'PermissionRequest']) {
+    post({ kind });
+    assert.notEqual(desk.phase, 'ready');
+    post({ kind: 'Interrupt' });
+    assert.equal(desk.phase, 'ready', kind);
+  }
+});
 test('interactive process does not pass terminal or input strings to journal', (t) => {
   const { desk, proc, post, messages } = setup(t);
   desk.start(dims);

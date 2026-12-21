@@ -369,3 +369,12 @@ test('paired HTTP voice confirmation runs the real project validator without fur
   assert.equal(ws.journal.data.checks.length, 2);
   assert(!JSON.stringify(view).includes('once.cjs'));
 });
+
+test('a deferred native answer is awaited before arming voice execution', async (t) => {
+  const { device, pc } = await fixture(t);
+  assert.equal(await device.grant({}, async () => false), null);
+  assert.equal(await device.grant({}, () => 'yes'), null);
+  assert.equal((await device.get()).voice, null);
+  await device.grant({}, async () => true);
+  assert.equal((await pc('view')).delegate.device, device.id);
+});

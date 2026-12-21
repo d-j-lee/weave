@@ -134,7 +134,8 @@ function assistantHost({
         ),
         '철회해도 이미 전달한 작업은 진행될 수 있습니다. 다른 기기에는 실행 권한을 주지 않습니다.',
       ].join('\n\n');
-      if (ask('이 기기에 음성 실행을 미리 허용할까요?', detail, '사전 위임') !== true) return false;
+      if ((await ask('이 기기에 음성 실행을 미리 허용할까요?', detail, '사전 위임')) !== true)
+        return false;
       check(ready() && Date.now() < until, '위임 조건이 바뀌었습니다.');
       const grant = { device: target };
       grant.dialog = voice.create({ plans, until, authorized: () => ch.grant === grant && current() });
@@ -244,7 +245,7 @@ function assistantHost({
           '만 열립니다. 외부 기기는 신뢰하는 사설 HTTPS 경로만 사용하세요.',
         '코드는 한 번만 쓸 수 있고 3분 뒤 만료됩니다. 연결은 최대 8시간입니다.',
       ].join('\n\n');
-      if (!ask('위브 비서 연결 코드를 발급할까요?', detail, '코드 발급')) return null;
+      if ((await ask('위브 비서 연결 코드를 발급할까요?', detail, '코드 발급')) !== true) return null;
       sync(ws, ws.snapshot());
       check(front() && channels.get(ws) === ch && (!owner || owner === ch));
       if (!ch.server) {

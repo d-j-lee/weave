@@ -303,8 +303,8 @@ app.once('browser-window-created', (_, win) => {
       // Also work from a source archive with no .git metadata and no project selected.
       const cwd = path.join(dir, 'UI 검증');
       fs.mkdirSync(cwd);
-      dialog.showOpenDialogSync = () => [cwd];
-      dialog.showMessageBoxSync = () => 1;
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [cwd] });
+      dialog.showMessageBox = async () => ({ response: 1, checkboxChecked: false });
       await click('#pilot');
       await until("document.querySelector('#dialog').innerText.includes('동시 요청 8개')");
       await click('#actions .primary');
@@ -571,8 +571,8 @@ app.once('browser-window-created', (_, win) => {
       await click('.asScopes input[value=verify]');
       await js("document.querySelector('.asFields label:last-child select').value='3'");
       const prompts = [];
-      const confirm = dialog.showMessageBoxSync;
-      dialog.showMessageBoxSync = (owner, details) => {
+      const confirm = dialog.showMessageBox;
+      dialog.showMessageBox = (owner, details) => {
         prompts.push(details);
         return confirm(owner, details);
       };
@@ -586,7 +586,7 @@ app.once('browser-window-created', (_, win) => {
       assert.equal(countChecks(), beforeVoice);
       sayFromPhone('실행 확정');
       await until("document.querySelector('.asResult').innerText.includes('5건 중 3건 통과')");
-      dialog.showMessageBoxSync = confirm;
+      dialog.showMessageBox = confirm;
       assert.equal(countChecks(), beforeVoice + 1);
       assert.equal(prompts.length, 1);
       assert(prompts[0].detail.includes('E0A443') && prompts[0].detail.includes('once.test.cjs'));
@@ -784,7 +784,7 @@ app.once('browser-window-created', (_, win) => {
       await click('#openBoard');
       console.log('PASS session preference via sandboxed preload');
       console.log('PASS fresh pilot repository, user guide and scoped delegation defaults');
-      dialog.showOpenDialogSync = () => [pilotPath];
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [pilotPath] });
       await click('#project');
       await until("document.querySelector('.jumpSearch')");
       await js(
@@ -798,11 +798,11 @@ app.once('browser-window-created', (_, win) => {
       await js("desk.task({op:'add',title:'비공개 작업',reason:'내 상황',waiting:false})");
       await js("desk.note('첫 폴더의 메모')");
       const firstId = (await js('desk.worklist()')).self;
-      dialog.showOpenDialogSync = () => [cwd];
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [cwd] });
       assert(await js('desk.open().then(()=>false,e=>e.message.includes("상위"))'));
       const second = path.join(cwd, '프로젝트 B');
       fs.mkdirSync(second);
-      dialog.showOpenDialogSync = () => [second];
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [second] });
       await js('desk.open()');
       assert.equal(win.contentView.children.length, 1);
       const child = win.contentView.children[0].webContents;
@@ -1127,14 +1127,51 @@ app.once('browser-window-created', (_, win) => {
       hostA.auto.set(true, 1);
       hostA.update();
       hostB.update();
-      dialog.showMessageBoxSync = () => 0;
+      dialog.showMessageBox = async () => ({ response: 0, checkboxChecked: false });
       assert.equal(await childJS('desk.pauseAll()'), false);
       assert(hostA.auto.armed && hostB.auto.armed);
-      dialog.showMessageBoxSync = () => 1;
+      dialog.showMessageBox = async () => ({ response: 1, checkboxChecked: false });
       assert.equal(await childJS('desk.pauseAll()'), true);
       assert(!hostA.auto.armed && !hostB.auto.armed);
       console.log(
         'PASS two simulated PTYs through real renderer IPC, background output, foreground-only input, aggregate reservation control'
+      );
+      // A native question does not hold the event loop. Only one is shown at a
+      // time, and one whose project leaves the foreground closes as cancelled.
+      hostB.auto.set(true, 3);
+      hostA.auto.set(true, 1);
+      const shown = [];
+      dialog.showMessageBox = (owner, options) =>
+        new Promise((resolve) => {
+          const answer = (response) => resolve({ response, checkboxChecked: false });
+          options.signal.addEventListener('abort', () => answer(options.cancelId));
+          shown.push({ options, answer });
+        });
+      const asked = async (n) => {
+        for (let i = 0; i < 200 && shown.length < n; i++) await wait(10);
+        assert.equal(shown.length, n);
+      };
+      const firstPause = childJS('desk.pauseAll()');
+      await asked(1);
+      assert.equal(await childJS('desk.init().then(()=>true)'), true);
+      const secondPause = childJS('desk.pauseAll()');
+      await wait(400);
+      assert.equal(shown.length, 1);
+      shown[0].answer(0);
+      assert.equal(await firstPause, false);
+      await asked(2);
+      assert(hostA.auto.armed && hostB.auto.armed);
+      await childJS("desk.switchWork({id:'" + firstId + "'})");
+      assert.equal(await Promise.race([secondPause, wait(3000).then(() => 'still open')]), false);
+      assert(shown[1].options.signal.aborted);
+      assert(hostA.auto.armed && hostB.auto.armed);
+      await js("desk.switchWork({id:'" + projects.self + "'})");
+      assert.equal(win.contentView.children[0].webContents, child);
+      dialog.showMessageBox = async () => ({ response: 1, checkboxChecked: false });
+      assert.equal(await childJS('desk.pauseAll()'), true);
+      assert(!hostA.auto.armed && !hostB.auto.armed);
+      console.log(
+        'PASS native questions keep IPC running, open one at a time and close when the project leaves'
       );
 
       await childJS("desk.note('두 번째 폴더')");
@@ -1192,9 +1229,17 @@ app.once('browser-window-created', (_, win) => {
       await js("desk.switchWork({id:'" + projects.self + "'})");
       assert.equal(win.contentView.children[0].webContents, child);
       assert.equal((await childJS('desk.init()')).state.tasks[0].title, '검토 요청');
-      dialog.showMessageBoxSync = () => 0;
+      dialog.showMessageBox = async () => ({ response: 0, checkboxChecked: false });
       assert.equal(await childJS('desk.closeWork()'), false);
-      dialog.showMessageBoxSync = () => 1;
+      // A patch that starts while the question is open stops the close.
+      dialog.showMessageBox = async () => {
+        hostB.batch.locked = true;
+        return { response: 1, checkboxChecked: false };
+      };
+      assert(await childJS("desk.closeWork().then(()=>false,e=>e.message.includes('패치'))"));
+      hostB.batch.locked = false;
+      assert(!hostB.disposed);
+      dialog.showMessageBox = async () => ({ response: 1, checkboxChecked: false });
       await closeAndObserve(child);
       await until("document.querySelectorAll('#workList button').length===1");
       assert.equal(win.contentView.children.length, 0);
@@ -1370,14 +1415,14 @@ app.once('browser-window-created', (_, win) => {
         'PASS integrated offline patch, comparison and recovery diagnostics through Electron'
       );
       await click('#close');
-      dialog.showOpenDialogSync = () => [second];
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [second] });
       await js('desk.open()');
       const remaining = win.contentView.children[0].webContents;
       await remaining.executeJavaScript("desk.switchWork({id:'" + firstId + "'})");
       await closeAndObserve(win.webContents, true);
       assert.equal(win.contentView.children[0].webContents, remaining);
       assert.equal((await remaining.executeJavaScript('desk.worklist()')).items.length, 1);
-      dialog.showOpenDialogSync = () => [pilotPath];
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [pilotPath] });
       await remaining.executeJavaScript('desk.open()');
       await until("document.querySelectorAll('#workList button').length===2");
       assert.equal((await js('desk.init()')).state.name, path.basename(pilotPath));
@@ -1390,7 +1435,7 @@ app.once('browser-window-created', (_, win) => {
       for (let i = 2; i < 5; i++) {
         const folder = path.join(cwd, '작업 ' + i);
         fs.mkdirSync(folder);
-        dialog.showOpenDialogSync = () => [folder];
+        dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] });
         await liveFrame.executeJavaScript('desk.open()');
         liveFrame = win.contentView.children[0].webContents;
         frames.push(liveFrame);

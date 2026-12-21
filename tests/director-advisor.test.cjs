@@ -397,3 +397,20 @@ test('strict local validation rejects extra actions, command drafts, controls an
     assert.deepEqual(validate(data), data);
   }
 });
+
+test('a deferred or non-boolean briefing answer is awaited and never reaches the advisor', async (t) => {
+  const { ws, options, order } = await setup(t);
+  const d = ws.director;
+  await d.command({
+    op: 'save',
+    revision: d.revision,
+    goal: '',
+    level: 4,
+    direction: options.direction,
+  });
+  for (const answer of [async () => false, () => 'yes', () => 1])
+    await d.command({ op: 'brief', revision: d.revision }, answer);
+  assert.deepEqual(order, []);
+  await d.command({ op: 'brief', revision: d.revision }, async () => true);
+  assert.deepEqual(order, ['probe', 'spawn']);
+});

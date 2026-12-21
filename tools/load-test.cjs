@@ -84,9 +84,9 @@ const { step, completed, fail, succeed } = require('./load-evidence.cjs').observ
   samples: { journalSave: journalSaves, focusSwitch: switches, worklist: pings },
 });
 dialog.showErrorBox = () => fail('error box');
-dialog.showMessageBoxSync = (_, opts) => {
+dialog.showMessageBox = async (_, opts) => {
   assert(opts.message.includes('신뢰'));
-  return 2;
+  return { response: 2, checkboxChecked: false };
 };
 const N = 5,
   B = 120,
@@ -122,7 +122,7 @@ async function run(win) {
     step('open', { project: i });
     const dir = path.join(base, '프로젝트' + i);
     fs.mkdirSync(dir);
-    dialog.showOpenDialogSync = () => [dir];
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] });
     if (!i) await runJs(0, "document.getElementById('choose').click()");
     else {
       await runJs(i - 1, 'desk.open()');

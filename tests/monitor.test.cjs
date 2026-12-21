@@ -363,3 +363,44 @@ test('criteria invalidated before matching Stop cancel the reserved call even wi
   assert.equal(invocations.length, 0);
   assert.equal(w.journal.data.criteria[0].status, 'stale');
 });
+test('a deferred briefing answer is awaited, and a change while the question is open cancels it', async (t) => {
+  const { c, w, invocations } = setup(t);
+  w.journal.set({ goal: '명시한 목표' });
+  assert.equal(await c.run('발췌', async () => false), false);
+  assert.equal(await c.run('발췌', () => 'yes'), false);
+  await assert.rejects(
+    c.run('발췌', async () => {
+      w.journal.set({ goal: '다른 목표' });
+      return true;
+    }),
+    /조건/
+  );
+  await assert.rejects(
+    c.run('발췌', async () => {
+      c.configure({ scope: 'session', policy: { ...auto } });
+      return true;
+    }),
+    /조건/
+  );
+  assert.equal(invocations.length, 0);
+  assert(await c.run('발췌', async () => true));
+  assert.equal(invocations.length, 1);
+});
+test('a reservation stays inactive while its question is open and commits only unchanged conditions', (t) => {
+  const { c, w, push } = setup(t);
+  push(turn[0]);
+  const request = c.prepareReserve(1);
+  assert.equal(request.view.mode, 'prepare');
+  assert(!c.arm);
+  w.journal.set({ goal: '바뀐 목표' });
+  assert.throws(() => c.commitReserve(request), /바뀌/);
+  const second = c.prepareReserve(1);
+  c.configure({ scope: 'session', policy: { ...auto } });
+  assert.throws(() => c.commitReserve(second), /바뀌/);
+  const third = c.prepareReserve(1);
+  w.pty = {};
+  assert.throws(() => c.commitReserve(third), /바뀌/);
+  assert(!c.arm);
+  assert(c.commitReserve(c.prepareReserve(1)));
+  assert.equal(c.arm.remaining, 1);
+});

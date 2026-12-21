@@ -24,8 +24,16 @@ for (const [op, v] of Object.entries(group)) {
   console.log(`${op}: n=${v.length} p50=${v[Math.floor(v.length / 2)]} max=${v.at(-1)}ms`);
 }
 // Per hook process timeline.
+// Windows reuses PIDs: a 'start' line begins a new hook process.
 const byPid = new Map();
-for (const e of lines) if (e.role === 'hook') (byPid.get(e.pid) || byPid.set(e.pid, []).get(e.pid)).push(e);
+const current = new Map();
+let serial = 0;
+for (const e of lines) {
+  if (e.role !== 'hook') continue;
+  if (e.op === 'start' || !current.has(e.pid)) current.set(e.pid, e.pid + '#' + serial++);
+  const key = current.get(e.pid);
+  (byPid.get(key) || byPid.set(key, []).get(key)).push(e);
+}
 const hostClaim = new Map(); // event file -> host unlink ok ms
 for (const e of lines) if (e.role === 'host' && e.op === 'unlinkSync' && e.res === 'ok') hostClaim.set(e.file, e.ms);
 const published = lines.filter((e) => e.role === 'host' && e.op === 'renameSync' && e.res === 'ok' && e.file.endsWith('.reply.tmp'));

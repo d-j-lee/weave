@@ -49,11 +49,11 @@ const fail = (e) => {
 const timeout = setTimeout(() => fail(Error('resilience test timed out')), 80000);
 let choice = 0;
 const prompts = [];
-dialog.showMessageBoxSync = (_, opts) => {
+dialog.showMessageBox = async (_, opts) => {
   prompts.push(opts);
-  return choice;
+  return { response: choice, checkboxChecked: false };
 };
-dialog.showOpenDialogSync = () => assert.fail('unexpected folder dialog');
+dialog.showOpenDialog = async () => assert.fail('unexpected folder dialog');
 dialog.showErrorBox = (title, m) => fail(title + ' / ' + m);
 const ready = app.whenReady().then(async () => {
   const index = new recent.Recents(profile, safeStorage);
@@ -121,7 +121,7 @@ app.once('browser-window-created', (_, win) => {
     await crashed;
     assert.equal(first.isCurrent(), false);
     assert.equal(first.isForeground(), false);
-    assert.equal(first.codexConfirm('불허', '대기', '확인'), false);
+    assert.equal(await first.codexConfirm('불허', '대기', '확인'), false);
     assert.equal(prompts.length, 2);
     await until(
       "document.querySelector('#dialog[open] #title')?.textContent.includes('화면을 복구') && state?.name==='결제 승인'"

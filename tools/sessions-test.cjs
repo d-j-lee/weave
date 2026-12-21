@@ -47,12 +47,12 @@ function fail(reason) {
 const timeout = setTimeout(() => fail('Session test timed out'), 90000);
 dialog.showErrorBox = (title, message) => fail(title + ' / ' + message);
 let selected = project;
-dialog.showOpenDialogSync = () => [selected];
+dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [selected] });
 const prompts = [];
 let answer = 2; // Open the source folder once without remembering it.
-dialog.showMessageBoxSync = (_, options) => {
+dialog.showMessageBox = async (_, options) => {
   prompts.push(options);
-  return answer;
+  return { response: answer, checkboxChecked: false };
 };
 
 // Prevent even CLI capability probes on a developer machine with providers installed.
@@ -540,6 +540,21 @@ async function run(win) {
   assert.deepEqual(b.writes, ['B', 'B2', 'B3', 'B4']);
   console.log('PASS closing the source project preserves the detached session in the main window');
   await checkCapacity(win, view, target, b);
+  // The close question is answered after the close event returns. Cancelling
+  // keeps every running session. The final quit answers it with approval.
+  const running = () => [...opened.values()].filter((w) => !w.disposed && w.pty).length;
+  const before = running();
+  assert(before > 0);
+  answer = 0;
+  const asked = prompts.length;
+  win.close();
+  await until(() => prompts.length === asked + 1, 'close question');
+  assert.match(prompts.at(-1).message, /실행 중인 작업을 모두 종료/);
+  await wait(100);
+  assert(!win.isDestroyed());
+  assert.equal(running(), before);
+  answer = 1;
+  console.log('PASS a cancelled close question keeps the window and every running session');
 }
 
 app.once('browser-window-created', (_, win) => {

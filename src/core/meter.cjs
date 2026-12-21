@@ -68,6 +68,9 @@
       this.listeners = new Set();
       this.waking = null;
       this.spent = 0;
+      // A lower Codex reading in a live period waits here until a later full read
+      // repeats it. Only then does it replace the higher baseline.
+      this.lowered = {};
     }
     get keys() {
       return this.single ? R.keys.slice(0, 1) : R.keys;
@@ -134,24 +137,50 @@
     sample(raw, now = Date.now(), { partial = false } = {}) {
       const clean = R.normalize(raw, now, this.provider);
       const beforeProbe = now < this.lastProbeAt;
-      const rejected = (item, old) =>
+      const full = this.provider === 'codex' && !partial && !beforeProbe;
+      // A drop within a live period is trusted only when a later full read repeats
+      // the same value for the same period. Usage can fall after a server
+      // correction; one reading alone may be stale or mixed up.
+      const repeats = (k) => {
+        const seen = this.lowered[k],
+          item = clean[k];
+        return (
+          full &&
+          !!seen &&
+          !!item &&
+          seen.at < now &&
+          seen.used === item.used &&
+          seen.reset === item.reset &&
+          seen.minutes === item.minutes
+        );
+      };
+      // Decide once, before candidates or windows change.
+      const confirmed = Object.fromEntries(R.keys.map((k) => [k, repeats(k)]));
+      const lower = (item, old) =>
+        !!item && !!old && old.reset > now && old.minutes === item.minutes && item.used < old.used;
+      const rejected = (item, old, k) =>
         !item ||
         (old &&
           (now < old.at ||
-            (old.reset > now && (old.minutes !== item.minutes || item.used < old.used))));
+            (old.reset > now &&
+              (old.minutes !== item.minutes || (item.used < old.used && !confirmed[k])))));
       // Check the complete read before notifying peers or reconciling either period.
       // A duration change alone is not evidence of a reset in the active period.
-      if (
-        this.provider === 'codex' &&
-        !partial &&
-        this.keys.some((k) => rejected(clean[k], this.windows[k]))
-      )
-        this.unverified = true;
+      if (this.provider === 'codex' && !partial) {
+        if (this.keys.some((k) => rejected(clean[k], this.windows[k], k))) this.unverified = true;
+        if (full)
+          for (const k of R.keys) {
+            const item = clean[k];
+            if (lower(item, this.windows[k]) && !confirmed[k])
+              this.lowered[k] = { used: item.used, reset: item.reset, minutes: item.minutes, at: now };
+            else delete this.lowered[k];
+          }
+      }
       let changed = false;
       for (const [i, k] of R.keys.entries()) {
         const item = clean[k],
           old = this.windows[k];
-        if (rejected(item, old)) continue;
+        if (rejected(item, old, k)) continue;
         // Sparse or pre-probe notifications can tighten a known period, never replace it.
         if (partial || beforeProbe) {
           if (!old || item.minutes !== old.minutes || item.reset !== old.reset || item.used <= old.used)

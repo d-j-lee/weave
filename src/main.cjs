@@ -317,7 +317,22 @@ function separate(s) {
     throw error;
   }
 }
+// A launcher left closed after repeated crashes gets a new slot when it is
+// needed again: one load, no stale incident, no closed channel, no loop.
+function revive(s) {
+  if (s !== root || !s.dormant || quitting) return s;
+  incidents.delete(s.wc);
+  s.closed = true;
+  s.channel.close();
+  slots.delete(s.wc);
+  s.reader.close();
+  root = register(win.webContents);
+  if (front === s) front = root;
+  root.wc.loadURL(origin).catch(() => {});
+  return root;
+}
 function activate(s, target, signal) {
+  s = revive(s);
   check(s && !s.closed && !s.wc.isDestroyed(), '프로젝트가 닫혔습니다.');
   const prev = front;
   if (prev !== s && s !== companion) {
@@ -388,10 +403,16 @@ function rendererLost(slot) {
         valid
       )
         .then((response) => {
-          if (valid() && response === 1) {
+          if (!valid()) return;
+          if (response === 1) {
             incidents.delete(wc);
             detach(slot);
+            return;
           }
+          // Leave the launcher closed. It loads again only when it is needed.
+          slot.dormant = true;
+          const other = projects().find((o) => o !== companion);
+          if (front === slot && other) activate(other);
         })
         .catch(() => {});
       return;
@@ -621,7 +642,8 @@ async function open(slot, pilot, saved, fork, group) {
   if (pilot) locate(cwd, projects());
   let dest = slot;
   if (ws) {
-    if (!root.ws) dest = root;
+    // A launcher that is recovering or was left closed keeps its own state.
+    if (!root.ws && !root.recovering) dest = root;
     else {
       const view = new WebContentsView({ webPreferences: prefs() });
       dest = register(view.webContents, view);

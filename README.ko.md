@@ -261,7 +261,7 @@ HTML 예시에서 **오프라인 상황 실험**을 바꾸며 5시간 또는 7�
 - 막힘·재확인이 있거나 등록한 기준을 모두 확인했을 때는 예약 AI 브리핑과 자동 초안 준비를 보류한다. 개별 요청과 별도 승인한 편집 후 검토는 독립적이다. 테스트 실행은 직접 요청한다. 통과한 결과도 완료 기준과 연결하고 확인한 범위를 기록해야 한다.
 - 로컬 요약과 인계문 작성에는 모델 호출이 없다. 터미널에 보이는 파일명과 결과 문구는 확인을 위한 단서다. 적용과 동작 검증은 각각 별도로 확인한다.
 
-[Windows 사용 안내](docs/WINDOWS.md) · [설계와 의사결정](docs/Weave-Blueprint.ko.md) · [검증 기록과 SHA-256](docs/STATUS.md) · [의존성 고지](THIRD-PARTY.md)
+[Windows 사용 안내](docs/WINDOWS.md) · [설계와 의사결정](docs/Weave-Blueprint.ko.md) · [검증 기록](docs/STATUS.md) · [의존성 고지](THIRD-PARTY.md)
 
 ## 시작 경로
 

@@ -165,6 +165,12 @@ class Coach {
       this.ws.update();
       return true;
     }
+    const request = this.prepareReserve(n, investigation);
+    if (ask(request.view, n) !== true) return false;
+    return this.commitReserve(request, now);
+  }
+  // Every condition a reservation needs. Called before the question and again after it.
+  reservable(n, investigation) {
     const w = this.ws;
     check(!w.flight?.armed, '오토파일럿을 먼저 해제하세요.');
     check(
@@ -187,8 +193,25 @@ class Coach {
     check(!O.hold(w.journal.data), '테스트 검증에서 결과를 확인한 뒤 예약하세요.');
     const gap = C.summary(w.journal.data);
     check(!gap.hold, gap.hold + ' 자동 브리핑을 보류합니다.');
+  }
+  // A caller with an asynchronous question shows request.view between these
+  // two steps. The commit repeats every check and requires the same goal and settings.
+  prepareReserve(n, investigation = false) {
+    this.reservable(n, investigation);
+    const w = this.ws;
     const authority = w.privateGrant?.(true);
-    if (!ask({ goal: w.journal.data.goal, ...this.current, investigation }, n)) return false;
+    const view = { goal: w.journal.data.goal, ...this.current, investigation };
+    return { n, investigation, authority, pty: w.pty, settings: this.current, view };
+  }
+  commitReserve(request, now = Date.now()) {
+    const { n, investigation, authority, pty, settings, view } = request;
+    const w = this.ws;
+    this.reservable(n, investigation);
+    check(
+      this.current === settings && w.journal.data.goal === view.goal && w.pty === pty,
+      '방향이나 목표가 바뀌었습니다. 다시 예약하세요.'
+    );
+    if (authority) w.routing.assert(authority);
     this.arm = {
       authority,
       investigation,
@@ -285,7 +308,22 @@ class Coach {
         .join('\n'),
     };
     const authority = automatic ? grant?.authority : w.privateGrant?.();
-    if (!automatic && !ask(input)) return false;
+    if (!automatic) {
+      const { pty } = w,
+        settings = this.current;
+      if ((await ask(input)) !== true) return false;
+      // The question does not hold the event loop. Recheck what the briefing would use.
+      check(
+        !w.disposed &&
+          !w.batch.locked &&
+          !this.busy &&
+          w.pty === pty &&
+          this.current === settings &&
+          w.journal.data.goal === input.goal,
+        '브리핑 조건이 바뀌었습니다. 다시 요청하세요.'
+      );
+      if (authority) w.routing.assert(authority);
+    }
     const sourceTurn = signal(this.events).turn;
     const task = (this.controller = new AbortController());
     this.result = null;

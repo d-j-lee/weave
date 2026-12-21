@@ -154,14 +154,14 @@ class Validation {
       guard();
       check(front(), '현재 프로젝트에서 다시 요청하세요.');
       if (
-        !approve({
+        (await approve({
           entry,
           names,
           bytes: base.bytes,
           revision: base.revision,
           target: trial.revision,
           runId: r?.id,
-        })
+        })) !== true
       )
         return false;
       check((await unchanged()) && front(), '승인 중 작업 범위가 달라졌습니다. 다시 확인하세요.');

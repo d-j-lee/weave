@@ -615,6 +615,13 @@ class Flight {
     };
   }
   arm(input, confirm, directed = false) {
+    const request = this.prepareArm(input, directed);
+    if (confirm(request.plan, request.view, request.goal) !== true) return false;
+    return this.commitArm(request);
+  }
+  // Measure a plan without leaving it active. A caller with an asynchronous
+  // question shows request.plan between prepareArm and commitArm.
+  prepareArm(input, directed = false) {
     const w = this.ws,
       d = w.journal.data,
       { config, guide } = directed ? directorOptions(input) : { config: R.options(input) };
@@ -644,6 +651,8 @@ class Flight {
       check(authority.unit === 'private', accountHold);
       require('./claude-owner.cjs').checkResume(w, d.session);
     }
+    // Other work keeps running while the question is open. Restore the active
+    // configuration before returning so nothing observes an unapproved plan.
     const saved = this.config;
     this.config = config;
     try {
@@ -652,33 +661,56 @@ class Flight {
       const view = this.view();
       check(['short', 'normal'].includes(view.level), view.why);
       const { pty, generation, phase, provider } = w;
-      const { session, goal } = d;
-      const opened = this.clock();
-      if (confirm(guide || config, view, goal) !== true) {
-        this.config = saved;
-        return false;
-      }
-      check(
-        w.journal.data === d &&
-          d.goal === goal &&
-          d.session === session &&
-          w.pty === pty &&
-          w.provider === provider &&
-          w.generation === generation &&
-          w.phase === phase &&
-          w.seen &&
-          this.enabled &&
-          !this.armed &&
-          !w.disposed &&
-          !w.closing &&
-          !w.coach.arm &&
-          !w.auto.armed &&
-          this.clock() >= opened &&
-          (provider !== 'codex' || !pty.busy) &&
-          (!requiresPin || w.coreAuthority === authority),
-        '세션이 바뀌었습니다.'
-      );
-      // A modal may remain open through sleep or a window reset. Never activate
+      return {
+        input,
+        directed,
+        config,
+        guide,
+        plan: guide || config,
+        view,
+        goal: d.goal,
+        session: d.session,
+        data: d,
+        pty,
+        generation,
+        phase,
+        provider,
+        authority,
+        requiresPin,
+        opened: this.clock(),
+      };
+    } finally {
+      this.config = saved;
+    }
+  }
+  commitArm(request) {
+    const w = this.ws,
+      { input, directed, config, guide, data: d, goal, session } = request,
+      { pty, generation, phase, provider, authority, requiresPin, opened } = request;
+    check(
+      w.journal.data === d &&
+        d.goal === goal &&
+        d.session === session &&
+        w.pty === pty &&
+        w.provider === provider &&
+        w.generation === generation &&
+        w.phase === phase &&
+        w.seen &&
+        this.enabled &&
+        !this.armed &&
+        !w.disposed &&
+        !w.closing &&
+        !w.coach.arm &&
+        !w.auto.armed &&
+        this.clock() >= opened &&
+        (provider !== 'codex' || !pty.busy) &&
+        (!requiresPin || w.coreAuthority === authority),
+      '세션이 바뀌었습니다.'
+    );
+    const saved = this.config;
+    this.config = config;
+    try {
+      // A question may remain open through sleep or a window reset. Never activate
       // a plan on the strength of the pre-dialog measurement alone.
       const current = this.view();
       check(['short', 'normal'].includes(current.level), current.why);

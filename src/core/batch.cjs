@@ -525,7 +525,7 @@ class Batch {
       check(!this.ws.disposed);
       this.checkCodex?.();
       if (
-        !confirm(snap, claude * cap, {
+        (await confirm(snap, claude * cap, {
           unit: authority?.unit,
           brief: authority?.brief,
           actor: authority?.pin?.kind,
@@ -537,9 +537,17 @@ class Batch {
           rules,
           feedback,
           checkpoint: req.checkpoint,
-        })
+        })) !== true
       )
         return false;
+      // The question does not hold the event loop. Send only the files the user
+      // approved: the project can close or the selection can change meanwhile.
+      check(!this.ws.disposed);
+      const approved = await this.snapshot(req.names);
+      check(
+        !this.ws.disposed && approved.revision === snap.revision,
+        '승인하는 동안 선택한 파일이 바뀌었습니다. 다시 요청하세요.'
+      );
       this.checkCodex?.();
       if (!reference) this.ws.routing?.assert(authority);
       this.authority = authority;
@@ -648,7 +656,7 @@ class Batch {
       };
       await verify();
       await apply(this.ws.bin.git, this.ws.cwd, r.patch, reverse, true);
-      if (!ask(r)) return false;
+      if ((await ask(r)) !== true) return false;
       const approved = await verify();
       if (protect && !reverse) {
         this.ws.recovery.save(r, approved);

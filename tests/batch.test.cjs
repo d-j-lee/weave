@@ -639,3 +639,36 @@ for (const veto of [false, true]) {
     }
   );
 }
+test('a deferred answer is awaited: a late refusal or a non-boolean answer starts and applies nothing', async (t) => {
+  const { target, content, make } = setup(t);
+  const b = make();
+  const later = (answer) => () => delay(5).then(() => answer);
+  assert.equal(await b.launch(req, later(false)), false);
+  assert.equal(await b.launch(req, () => 'yes'), false);
+  assert(!b.active && !b.run);
+  assert(await b.launch(req, later(true)));
+  const r = await waitFor(b);
+  assert.equal(r.status, 'ready', r.error);
+  assert.equal(await b.integrate(r.id, false, later(false)), false);
+  assert.equal(await b.integrate(r.id, false, () => 1), false);
+  assert.equal(fs.readFileSync(target, 'utf8'), content);
+  assert(await b.integrate(r.id, false, later(true)));
+  assert.equal(fs.readFileSync(target, 'utf8'), content.replace(before, after));
+});
+test('a file changed while the question is open is not sent', async (t) => {
+  const { target, make } = setup(t);
+  const calls = [];
+  const b = make(async (key) => {
+    calls.push(key);
+    return { data: data(key), cost: 0.05 };
+  });
+  await assert.rejects(
+    b.launch(req, async () => {
+      fs.appendFileSync(target, '// edited during the question');
+      return true;
+    }),
+    /바뀌었습니다/
+  );
+  assert(!b.active && !b.run);
+  assert.deepEqual(calls, []);
+});

@@ -33,7 +33,13 @@ const TOOLS = [
   'WebFetch',
   'WebSearch',
 ];
-const replyWindow = 2950;
+// One budget for an automatic reply. Claude Code waits for a hook up to
+// hookTimeout; the hook lives for Node start, stdin, a 350 ms Stop delay,
+// replyWindow and stdout. The host must decide within relayBudget of the
+// event, leaving the same 850 ms as before for the hook to collect and print.
+const hookTimeout = 10;
+const replyWindow = 4950;
+const relayBudget = 4100;
 // A permit is specific to this request, even if another grant becomes active
 // in the same terminal. Only the hook can promote it after writing stdout.
 function mailbox(dir, ticket) {
@@ -73,7 +79,7 @@ function statusCommand(node, dir) {
   return args.map((s) => "'" + s.replaceAll("'", "'\\''") + "'").join(' ');
 }
 function config(node, dir, monitor = false) {
-  const action = { type: 'command', command: node, args: [__filename, dir], timeout: 5 };
+  const action = { type: 'command', command: node, args: [__filename, dir], timeout: hookTimeout };
   if (monitor) action.args.push('observe');
   return {
     hooks: Object.fromEntries(EVENTS.map((name) => [name, [{ hooks: [action] }]])),
@@ -242,4 +248,14 @@ async function record(dir, stream, mode) {
   }
 }
 if (require.main === module) record(process.argv[2], process.stdin, process.argv[3]).catch(() => {});
-module.exports = { minimize, config, EVENTS, TOOLS, directorPrompt, mailbox, replyWindow };
+module.exports = {
+  minimize,
+  config,
+  EVENTS,
+  TOOLS,
+  directorPrompt,
+  mailbox,
+  replyWindow,
+  relayBudget,
+  hookTimeout,
+};

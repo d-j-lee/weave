@@ -4,6 +4,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const cp = require('node:child_process');
 const fs = require('node:fs');
+const fsp = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { probe, same, normalizeDomain, workerEnv } = require('../src/core/identity.cjs');
@@ -234,6 +235,25 @@ test('worker environment isolates credentials, preserves independent config root
   assert.equal(inherited.cLaUdE_cOnfig_dir, home);
   for (const dir of ['relative', './config', '//server/share', null, {}, '\x00bad'])
     assert.throws(() => workerEnv(inherited, dir));
+});
+
+test('a Windows sharing delay on the status folder does not hold the account result', async (t) => {
+  fixture(t, { CLAUDE_CONFIG_DIR: home });
+  const rm = fsp.rm;
+  const later = Promise.withResolvers();
+  const removals = [];
+  t.mock.method(fsp, 'rm', (dir, options) => {
+    removals.push(options);
+    if (removals.length === 1) return Promise.reject(Object.assign(Error('busy'), { code: 'EBUSY' }));
+    return later.promise.then(() => rm(dir, options));
+  });
+  const result = await probe(exe);
+  assert.equal(result.kind, 'personal');
+  // The first removal failed fast; the retrying one is still running.
+  assert.equal(removals.length, 2);
+  assert.equal(removals[0].maxRetries, undefined);
+  assert.equal(removals[1].maxRetries, 3);
+  later.resolve();
 });
 
 test('status probe uses a clean directory, bounded output, no shell, input, tokens or project environment', async (t) => {

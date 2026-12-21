@@ -9,7 +9,7 @@ const O = require('./oversight.js'),
   R = require('./runway.js');
 const { Meter } = require('./meter.cjs');
 const inbox = require('./hook-inbox.cjs');
-const { mailbox, replyWindow } = require('./hook.cjs');
+const { mailbox, replyWindow, relayBudget } = require('./hook.cjs');
 const { directorOptions, deadline } = require('./director-launch.cjs');
 const History = require('./flight-history.cjs');
 const timeline = require('./turn-window.cjs');
@@ -47,12 +47,13 @@ function reply(dir, file, e, output) {
     try {
       fs.rmSync(target, { force: true });
     } catch {}
-  }, 4500).unref();
+  }, replyWindow + 700).unref();
 }
 class Flight {
   // One idle session may need a fresh grant after a failed parking check.
   // This notice is never saved with the checkpoint or restored on restart.
   #wakeReview = false;
+  #timing = null;
 
   constructor(ws, meter, cipher, clock = () => Date.now()) {
     this.ws = ws;
@@ -746,6 +747,19 @@ class Flight {
       throw err;
     }
   }
+  // Name where the time went when a request misses its reply budget.
+  late(note, e) {
+    const t = this.#timing;
+    if (!Number.isSafeInteger(e?.at)) return note;
+    const s = (ms) => (Math.max(0, ms) / 1000).toFixed(1) + '초';
+    const parts = ['이벤트 후 ' + s(this.clock() - e.at)];
+    if (t?.at === e.at) {
+      parts.push('수거·기록 ' + s(t.claimed - e.at));
+      if (t.result === 'timeout') parts.push('계정 확인 미완료');
+      else if (t.verified) parts.push('계정 확인·대기 ' + s(t.verified - t.claimed));
+    }
+    return note + ' (' + parts.join(' · ') + ')';
+  }
   // Keep the mailbox synchronous for ordinary tool events. Only the two
   // hooks that can send the goal or authorize another turn wait for auth.
   deferRelay(e, send) {
@@ -758,11 +772,15 @@ class Flight {
     }
     if (!['UserPromptSubmit', 'Stop'].includes(e.kind) || !this.valid(e)) return false;
     const { inbox, pty, generation } = w;
+    const timing = { at: e.at, claimed: this.clock(), verified: 0, result: '' };
     const finish = (result) => {
       if (this.grant !== g || !g.relay) return;
       clearTimeout(g.relay);
+      timing.verified = this.clock();
+      timing.result = result;
       if (w.disposed || w.inbox !== inbox || w.pty !== pty || w.generation !== generation || w.closing)
         return this.cancel('세션 상태가 달라졌습니다.', 'session');
+      this.#timing = timing;
       try {
         // The next mailbox poll may still be up to 350 ms away. Honor a queued
         // permission request, user turn, or meter update before replying.
@@ -771,7 +789,7 @@ class Flight {
         g.relay = null;
         if (result === 'failed') this.cancel(accountHold, 'session');
         else if (result === 'timeout' || !this.valid(e))
-          this.cancel('계정 확인 시간 초과 · 직접 확인하세요.', 'timing');
+          this.cancel(this.late('계정 확인 시간 초과 · 직접 확인하세요.', e), 'timing');
         send(this.grant === g ? this.observe(e) : undefined);
       } catch {
         const reason = '자동 진행 신호 처리 실패 · 직접 확인하세요.';
@@ -781,11 +799,16 @@ class Flight {
           if (g.owner?.pendingTurnDebit && g.owner === w.director?.grant)
             w.director.cancel(reason, 'pilot');
         }
+      } finally {
+        this.#timing = null;
       }
     };
     // Expire before the hook stops waiting. A delayed check cannot spend a
     // turn, reactivate a cancelled grant or reply into a different inbox.
-    g.relay = setTimeout(() => finish('timeout'), Math.max(1, e.at + 2100 - this.clock())).unref();
+    g.relay = setTimeout(
+      () => finish('timeout'),
+      Math.max(1, e.at + relayBudget - this.clock())
+    ).unref();
     w.routing.verify(g.authority).then(
       () => finish('verified'),
       () => finish('failed')
@@ -875,7 +898,7 @@ class Flight {
         w.closing ||
         !w.pty
       )
-        return this.cancel('첫 요청 확인 기한이나 세션 상태가 달라졌습니다.', 'timing');
+        return this.cancel(this.late('첫 요청 확인 기한이나 세션 상태가 달라졌습니다.', e), 'timing');
       // Attaching to a user's prompt also returns context, but the Director
       // did not send that request and must not learn from it as its own.
       if (initial && g.owner)
@@ -1059,7 +1082,7 @@ class Flight {
     if (this.grant !== g) return;
     if (!reserved) return this.cancel('한도 소진 또는 저장 실패', 'eligibility');
     if (!this.valid(e))
-      return this.cancel('후속 응답 기한이나 세션 상태가 달라졌습니다.', 'timing');
+      return this.cancel(this.late('후속 응답 기한이나 세션 상태가 달라졌습니다.', e), 'timing');
     if (this.eligibility(true) || (g.owner && !w.director?.valid?.(g.owner)))
       return this.cancel('한도 예약 중 오토파일럿 승인이 달라졌습니다.', 'eligibility');
     // Distinguish initiating the wake check from choosing a real follow-up.
@@ -1095,7 +1118,7 @@ class Flight {
         return this.cancel('후속 요청 기록이나 위임 상태를 확인하세요.', 'eligibility');
     }
     if (!this.valid(e) || this.eligibility(true) || !w.pty || w.closing)
-      return this.cancel('응답 기한이나 세션 상태가 달라졌습니다.', 'timing');
+      return this.cancel(this.late('응답 기한이나 세션 상태가 달라졌습니다.', e), 'timing');
     if (g.owner) {
       g.turnAt = this.clock();
       g.delivery = decision.kind === 'short' ? 'inspect' : single ? 'single' : 'advance';
@@ -1118,7 +1141,7 @@ class Flight {
       e.session === this.grant?.id &&
       Number.isSafeInteger(e.at) &&
       e.at <= this.clock() + 500 &&
-      this.clock() - e.at < 2100
+      this.clock() - e.at < relayBudget
     );
   }
   tick() {

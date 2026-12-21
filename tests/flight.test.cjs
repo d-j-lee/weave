@@ -11,7 +11,7 @@ const R = require('../src/core/runway.js'),
 const { Workspace } = require('../src/core/workspace.cjs');
 const work = require('../src/core/worklist.js');
 const { Routing } = require('../src/core/routing.cjs');
-const { config } = require('../src/core/hook.cjs');
+const { config, relayBudget, replyWindow, hookTimeout } = require('../src/core/hook.cjs');
 const { suspend } = require('../src/core/projects.cjs');
 const { wakePrompt } = require('../src/core/flight.cjs');
 const now = () => Date.now();
@@ -404,7 +404,7 @@ test('verified Claude hook replies are single-use even when a new turn overtakes
         path.join(x.desk.inbox, Date.now() + '-' + crypto.randomUUID() + '.json'),
         JSON.stringify({ kind: 'PermissionRequest', session: x.id })
       );
-    if (mode === 'expired') x.advance(2101);
+    if (mode === 'expired') x.advance(relayBudget + 1);
     probe.resolve(x.actor);
     await new Promise((resolve) => setImmediate(resolve));
     const file = path.join(x.desk.inbox, ticket + '.reply');
@@ -413,6 +413,71 @@ test('verified Claude hook replies are single-use even when a new turn overtakes
     assert.equal(x.fl.armed, mode === 'valid');
     if (mode === 'queued') assert.equal(x.desk.phase, 'approval');
     assert.equal(x.desk.journal.data.policy.charges.length, mode === 'valid' ? 1 : 0);
+  }
+});
+
+test('the hook timeout covers the reply window and the host decides early enough to collect', (t) => {
+  const x = setup(t);
+  for (const kind of ['Stop', 'UserPromptSubmit'])
+    assert.equal(
+      config(process.execPath, x.desk.inbox, true).hooks[kind][0].hooks[0].timeout,
+      hookTimeout
+    );
+  // Node start and stdin get at least two seconds besides the 350 ms Stop delay.
+  assert.ok(350 + replyWindow + 2000 <= hookTimeout * 1000);
+  // The hook keeps the same 850 ms to poll, decrypt, print and confirm.
+  assert.equal(replyWindow - relayBudget, 850);
+});
+
+test('an account check that takes three seconds still reaches the reply', async (t) => {
+  for (const kind of ['UserPromptSubmit', 'Stop']) {
+    const x = await managed(t);
+    if (kind === 'Stop') x.begin();
+    else x.arm();
+    x.advance(1);
+    const probe = Promise.withResolvers();
+    x.route.probe = () => probe.promise;
+    const ticket = crypto.randomUUID();
+    x.post(kind, { ticket, at: x.clock(), chain: false, idle: true });
+    x.advance(3000);
+    probe.resolve(x.actor);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.ok(fs.readFileSync(path.join(x.desk.inbox, ticket + '.reply')).length > 0, kind);
+    assert.ok(x.fl.armed, kind);
+  }
+});
+
+test('a request that misses its budget names where the time went', async (t) => {
+  // A check that finishes late, and one that has not finished when the timer fires.
+  for (const late of [true, false]) {
+    const x = await managed(t);
+    x.begin();
+    x.advance(1);
+    const probe = Promise.withResolvers();
+    x.route.probe = () => probe.promise;
+    const ticket = crypto.randomUUID();
+    if (late) {
+      x.post('Stop', { ticket, at: x.clock(), chain: false, idle: true });
+      x.advance(relayBudget + 1);
+      probe.resolve(x.actor);
+      await new Promise((resolve) => setImmediate(resolve));
+    } else {
+      // Claimed 50 ms before the budget ends, so the real timer fires almost at once.
+      // The event itself still happened after the grant began.
+      x.advance(relayBudget);
+      const at = x.clock() - relayBudget + 50;
+      x.post('Stop', { ticket, at, observedAt: at, chain: false, idle: true });
+      await new Promise((resolve) => setTimeout(resolve, 150));
+    }
+    assert(!x.fl.armed);
+    assert.equal(x.desk.journal.data.policy.charges.length, 0);
+    assert.match(
+      x.fl.note,
+      late
+        ? /시간 초과.*\(이벤트 후 4\.\d초 · 수거·기록 0\.0초 · 계정 확인·대기 4\.\d초\)/
+        : /시간 초과.*\(이벤트 후 4\.\d초 · 수거·기록 4\.\d초 · 계정 확인 미완료\)/
+    );
+    assert.equal(fs.readFileSync(path.join(x.desk.inbox, ticket + '.reply')).length, 0);
   }
 });
 
@@ -1046,7 +1111,7 @@ test('a suspended checkpoint write never replies to an expired request or stop t
     x.fl.cipher = {
       ...cipher,
       encryptString(s) {
-        if (JSON.parse(s).status === 'active') x.fl.clock = () => x.clock() + 2100;
+        if (JSON.parse(s).status === 'active') x.fl.clock = () => x.clock() + relayBudget;
         return cipher.encryptString(s);
       },
     };

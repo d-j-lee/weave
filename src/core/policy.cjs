@@ -7,6 +7,19 @@ const run = promisify(execFile);
 function check(ok, message = '잘못된 요청입니다.') {
   if (!ok) throw new Error(message);
 }
+// Refuse Git path overrides and name the variables so the user knows what to unset.
+// Values can be private paths, so only names appear in the message.
+function gitOverrides(pattern, message) {
+  const names = Object.keys(process.env).filter((k) => pattern.test(k));
+  check(
+    !names.length,
+    message +
+      ' (' +
+      names.slice(0, 3).join(', ') +
+      (names.length > 3 ? ' 외 ' + (names.length - 3) + '개' : '') +
+      ')'
+  );
+}
 function text(value, max = 500) {
   check(typeof value === 'string' && value.length <= max && !value.includes('\0'));
   return value.trim();
@@ -137,6 +150,7 @@ function reviewPrompt(role, request, files) {
 }
 module.exports = {
   check,
+  gitOverrides,
   text,
   url,
   size,

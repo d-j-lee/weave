@@ -9,7 +9,7 @@ const { randomUUID } = require('node:crypto');
 const { PassThrough } = require('node:stream');
 const { EventEmitter } = require('node:events');
 const { Workspace } = require('../src/core/workspace.cjs');
-const { validateTeam, roles } = require('../src/core/flow.js');
+const { validateTeam, editShares, roles } = require('../src/core/flow.js');
 const { Routing } = require('../src/core/routing.cjs');
 const { budget } = require('../src/core/oversight.js');
 const git = require('../src/core/policy.cjs').binaries().git;
@@ -199,7 +199,7 @@ function setup(t, opts = {}) {
                 role === 'build'
                   ? {
                       summary: opts.workerReport || f.name,
-                      edits: [
+                      edits: opts.edits?.(f, data) || [
                         {
                           file: opts.wrong ? names[1] : f.name,
                           before: f.content.trim(),
@@ -595,6 +595,51 @@ test('a malformed merged candidate ends before Codex reviews and the Claude deci
   await assert.rejects(x.batch.integrate(r.id, false, yes));
   x.clean();
 });
+test('edit shares follow the assigned file counts and always sum to the merged limit', () => {
+  const group = (...counts) =>
+    counts.map((n) => ({ files: Array.from({ length: n }, (_, i) => i + '.js') }));
+  assert.deepEqual(editShares(group(1)), [15]);
+  assert.deepEqual(editShares(group(1, 1)), [8, 7]);
+  assert.deepEqual(editShares(group(3, 1)), [11, 4]);
+  assert.deepEqual(editShares(group(1, 7)), [2, 13]);
+  for (let a = 1; a < 8; a++)
+    for (let b = 1; a + b <= 8; b++) {
+      const shares = editShares(group(a, b));
+      assert.equal(shares[0] + shares[1], 15);
+      assert(shares.every((x) => x >= 1));
+    }
+});
+test('each builder is told its share of the merged edit limit and an overflow names both totals', async (t) => {
+  // Each worker may return up to 15 edits on its own, but the merged candidate
+  // keeps the single-proposal limit of 15. Eight from each worker exceeds it.
+  const eight = (f) =>
+    Array.from({ length: 8 }, (_, i) => ({ file: f.name, before: 'line ' + i, after: 'next ' + i }));
+  const x = setup(t, { edits: eight });
+  const r = await x.start({ checkpoint: false, repair: false });
+  await x.done();
+  const builds = x.codex.filter(({ role }) => role === 'build');
+  assert.deepEqual(builds.map(({ data }) => [data.assignment.slot, data.assignment.editLimit]).sort(), [
+    [1, 8],
+    [2, 7],
+  ]);
+  for (const { p } of builds) assert.match(p.input[0].text, /assignment\.editLimit개 이하/);
+  assert.equal(r.status, 'failed');
+  assert.match(r.error, /편집 합 16개.*상한 15개/);
+  assert.deepEqual(
+    x.codex.map(({ role }) => role),
+    ['build', 'build']
+  );
+  for (const key of ['audit', 'verify', 'decide']) assert.notEqual(r.nodes[key].state, 'done');
+  x.clean();
+});
+test('a round where every builder reports no change ends with that reason', async (t) => {
+  const x = setup(t, { edits: () => [] });
+  const r = await x.start({ checkpoint: false, repair: false });
+  await x.done();
+  assert.equal(r.status, 'failed');
+  assert.match(r.error, /모든 구현 세션이 변경 없음/);
+  x.clean();
+});
 test('a live Codex reading during approval cannot be undone by a delayed full read', async (t) => {
   const x = setup(t),
     r = await x.start();
@@ -810,7 +855,9 @@ test('Gmail Claude orchestrates work without leaking internal context to any Cod
     assert.equal(body.goal, publicBrief);
     if (body.assignment) {
       assert.deepEqual(Object.keys(body).sort(), ['assignment', 'files', 'goal']);
-      assert.deepEqual(Object.keys(body.assignment).sort(), ['files', 'slot']);
+      // Only the host-computed share of the merged edit limit joins the file scope.
+      assert.deepEqual(Object.keys(body.assignment).sort(), ['editLimit', 'files', 'slot']);
+      assert.equal(body.assignment.editLimit, body.assignment.slot === 1 ? 8 : 7);
       assert.deepEqual(body.files, [files[body.assignment.slot - 1]]);
     } else {
       assert.deepEqual(Object.keys(body).sort(), ['files', 'goal', 'proposedEdits', 'reviewScope']);

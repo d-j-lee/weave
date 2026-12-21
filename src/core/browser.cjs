@@ -31,9 +31,13 @@ class Reader {
         webSecurity: true,
         devTools: false,
         navigateOnDragDrop: false,
+        // Native confirmations carry authority in Weave. A page gets none.
+        disableDialogs: true,
       },
     });
     const wc = this.view.webContents;
+    // A page cannot hold the reader on itself with a beforeunload prompt.
+    wc.on('will-prevent-unload', (event) => event.preventDefault());
     wc.on('context-menu', (_event, params) => {
       if (
         !this.visible ||

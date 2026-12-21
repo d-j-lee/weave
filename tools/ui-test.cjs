@@ -1,11 +1,28 @@
 // Use the actual preload and packaged renderer. No Claude or network calls.
 'use strict';
-const { app, dialog, Menu } = require('electron');
+const { app, clipboard, dialog, Menu } = require('electron');
 const assert = require('node:assert/strict'),
   path = require('node:path'),
   fs = require('node:fs'),
-  os = require('node:os');
+  os = require('node:os'),
+  { execFile } = require('node:child_process');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'weave-ui-'));
+// The text another application would paste. Weave copies only through the renderer's async
+// clipboard, so on Windows read Unicode text with the OS shell instead of judging the copy with
+// Electron's main-process reader, which the product never uses.
+function pasted() {
+  if (process.platform !== 'win32') return clipboard.readText();
+  const script =
+    '[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); [Console]::Out.Write((Get-Clipboard -Raw))';
+  return new Promise((resolve, reject) =>
+    execFile(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-Command', script],
+      { encoding: 'utf8', windowsHide: true, timeout: 30000 },
+      (error, out) => (error ? reject(error) : resolve(out))
+    )
+  );
+}
 app.setPath('userData', dir);
 // Test-only observation of workspace lifetimes. No factory override in shipped code.
 const opened = new Map();
@@ -73,6 +90,35 @@ app.once('browser-window-created', (_, win) => {
       await until("!document.querySelector('#welcome').hidden");
       assert.equal(await js('typeof window.require'), 'undefined');
       assert.equal(await js('typeof window.desk.init'), 'function');
+      // Copy buttons and Ctrl+Shift+C use the async clipboard. Exercise the real
+      // permission handler instead of a page-level substitute.
+      // Restore the tester's plain-text clipboard afterwards through the same path.
+      const savedClipboard = await pasted();
+      const copy = (text) =>
+        js(
+          'navigator.clipboard.writeText(' +
+            JSON.stringify(text) +
+            ").then(()=>'copied',e=>e.name+': '+e.message)"
+        );
+      win.focus();
+      win.webContents.focus();
+      // The async clipboard requires a focused document.
+      await until('document.hasFocus()');
+      assert.equal(await copy('Weave 복사 확인 ✓'), 'copied');
+      const copied = await pasted();
+      assert.equal(
+        copied,
+        'Weave 복사 확인 ✓',
+        'Pasted text differs. Electron main-process reader: ' +
+          JSON.stringify(await clipboard.readText())
+      );
+      assert.equal(await copy(savedClipboard), 'copied');
+      // Only sanitized writes are granted. Reads and every other permission stay denied.
+      assert.equal(
+        await js("navigator.clipboard.readText().then(()=>'read',e=>e.name)"),
+        'NotAllowedError'
+      );
+      assert.equal(await js('Notification.requestPermission()'), 'denied');
       assert(
         await js(
           "!!document.querySelector('#monitor.no-project #term #welcome').offsetWidth && !!document.querySelector('#environment').offsetWidth"
@@ -1270,6 +1316,34 @@ app.once('browser-window-created', (_, win) => {
       assert.equal(await wc.executeJavaScript('document.title'), 'Local fixture');
       assert.equal(await wc.executeJavaScript('typeof window.desk'), 'undefined');
       assert.equal(await wc.executeJavaScript('typeof window.require'), 'undefined');
+      // The desk may write to the clipboard. A remote page keeps every permission denied.
+      wc.focus();
+      assert.match(
+        await wc.executeJavaScript(
+          "navigator.clipboard.writeText('remote').then(()=>'copied',e=>e.name+': '+e.message)",
+          true
+        ),
+        /^NotAllowedError: .*permission denied/i
+      );
+      // A remote page cannot raise native dialogs over the desk, whose own native
+      // confirmations carry authority, and cannot hold the reader on its page.
+      assert.equal(
+        await Promise.race([
+          // Electron never implements prompt(); alert and confirm would open native dialogs.
+          wc.executeJavaScript("alert('x'); confirm('y') === false", true),
+          wait(3000).then(() => 'a dialog blocked the page'),
+        ]),
+        true
+      );
+      await wc.executeJavaScript(
+        "addEventListener('beforeunload', (e) => { e.preventDefault(); e.returnValue = ''; }); true",
+        true
+      );
+      const next = 'https://docs.weave.invalid/next';
+      await js('document.querySelector("#url").value=' + JSON.stringify(next));
+      await click('#go');
+      for (let n = 0; n < 75 && wc.getURL() !== next; n++) await wait(40);
+      assert.equal(wc.getURL(), next);
       assert.notEqual(win.webContents.session, wc.session);
       await click('#openHandbook');
       for (let n = 0; n < 50 && win.contentView.children.length; n++) await wait(30);

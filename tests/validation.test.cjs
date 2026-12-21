@@ -9,7 +9,7 @@ const { setTimeout: pause } = require('node:timers/promises');
 const { Workspace } = require('../src/core/workspace.cjs');
 const { createPilot, seed, reference } = require('../src/core/pilot.cjs');
 const { runCopy, decode, isTest, compare } = require('../src/core/test-runner.cjs');
-const { binaries } = require('../src/core/policy.cjs');
+const { binaries, gitOverrides } = require('../src/core/policy.cjs');
 const O = require('../src/core/oversight.js');
 const H = require('../src/core/handoff.js');
 const W = require('../src/core/worklist.js');
@@ -63,6 +63,28 @@ async function run(w, r = null) {
 const JS = (body) => [{ name: 'check.test.cjs', content: body }];
 const script = (code, controller = new AbortController(), timeout = 5000) =>
   runCopy(bin.node, JS(code), 'check.test.cjs', controller.signal, timeout);
+test('a Git override names the variables to unset but never their values', async (t) => {
+  const keys = ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR'];
+  const saved = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
+  t.after(() => {
+    for (const k of keys) saved[k] === undefined ? delete process.env[k] : (process.env[k] = saved[k]);
+  });
+  for (const k of keys) process.env[k] = 'C:\\private-' + k;
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'Weave 검증 '));
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  await assert.rejects(createPilot(base, bin.git), (e) => {
+    assert.match(e.message, /^Git 경로 재정의를 해제하세요\. \(GIT_/);
+    assert.match(e.message, / 외 \d+개\)$/);
+    assert(!e.message.includes('private-'));
+    return true;
+  });
+  assert.throws(
+    () => gitOverrides(/^GIT_DIR$/, '확인'),
+    (e) => e.message === '확인 (GIT_DIR)'
+  );
+  delete process.env.GIT_DIR;
+  assert.doesNotThrow(() => gitOverrides(/^GIT_DIR$/, '확인'));
+});
 test('Node copy runner rejects empty, skipped-only, forged and malformed success signals', async () => {
   assert(!isTest('../x.test.cjs'));
   assert(!isTest('secret.test.cjs'));

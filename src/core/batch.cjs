@@ -5,7 +5,7 @@ const os = require('node:os');
 const { execFile, spawn } = require('node:child_process');
 const { createHash, randomUUID } = require('node:crypto');
 const { Flow, estimate } = require('./flow.js');
-const { text, check } = require('./policy.cjs');
+const { text, check, gitOverrides } = require('./policy.cjs');
 const sum = (raw) => createHash('sha256').update(raw).digest('hex');
 const allowed = (name) =>
   typeof name === 'string' &&
@@ -21,12 +21,8 @@ const allowed = (name) =>
   );
 function command(exe, cwd, args, { codes = [0], input, env } = {}) {
   check(exe, 'Git 실행 파일이 필요합니다.');
-  check(
-    !Object.keys(process.env).some((k) =>
-      /^GIT_(DIR|WORK_TREE|INDEX_FILE|COMMON_DIR|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES)$/i.test(
-        k
-      )
-    ),
+  gitOverrides(
+    /^GIT_(DIR|WORK_TREE|INDEX_FILE|COMMON_DIR|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES)$/i,
     'Git 경로 재정의를 해제한 후 실행하세요.'
   );
   return new Promise((resolve, reject) => {

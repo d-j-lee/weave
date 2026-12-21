@@ -1253,7 +1253,8 @@ async function handle(slot, key, arg) {
       ws.update();
       return true;
     case 'limits':
-      check(Number.isInteger(arg?.limit) && typeof arg?.strict === 'boolean');
+      // Refuse an invalid request before any question opens.
+      ws.checkLimits(arg);
       if (
         !(await ask(
           '이 프로젝트의 자동화 설정을 변경할까요?',
@@ -1529,6 +1530,7 @@ async function handle(slot, key, arg) {
         break;
       }
       check([1, 3, 5].includes(arg));
+      ws.armable();
       if (
         await ask(
           '30분 동안 최대 ' + arg + '번 편집 결과를 검토할까요?',
@@ -1544,6 +1546,7 @@ async function handle(slot, key, arg) {
     }
     case 'review':
       check(process.platform === 'win32' && process.arch === 'x64', 'Windows x64 환경이 필요합니다.');
+      ws.reviewable(text(arg?.role, 12));
       if (await ask('독립적인 읽기 전용 검토를 시작할까요?', cost, '실행'))
         return ws.review(text(arg.role, 12), text(arg.request, 1000));
       break;

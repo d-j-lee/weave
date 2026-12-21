@@ -350,11 +350,15 @@ class Workspace {
     this.pendingState = false;
     if (!this.disposed) this.send('state', this.snapshot());
   }
-  setLimits({ limit, strict }) {
+  // Checked before the question and again when applied.
+  checkLimits({ limit, strict } = {}) {
     check(
       O.limits.includes(limit) && typeof strict === 'boolean' && !this.batch.locked,
       '한도 또는 적용 조건을 확인하세요.'
     );
+  }
+  setLimits({ limit, strict }) {
+    this.checkLimits({ limit, strict });
     const charges = O.budget(this.journal.data).charges;
     this.journal.set({
       ...require('./journal.cjs').next(this.journal.data, { kind: 'Limits' }),
@@ -916,14 +920,20 @@ class Workspace {
     const { cols, rows } = size(dims);
     if (!this.closing && !this.disposed) this.pty?.resize(cols, rows);
   }
-  arm(enabled, count = 1) {
+  // The lasting conditions of a review reservation. Checked before the question
+  // and again when armed; arm() also checks the session after draining events.
+  armable() {
     check(
-      !enabled || (this.pty && this.seen && this.cap.review),
+      this.pty && this.seen && this.cap.review,
       '핵심 세션의 Hooks와 최신 Claude Code가 필요합니다.'
     );
+    this.privateGrant(true);
+    check(!this.flight.armed, '오토파일럿을 먼저 해제하세요.');
+    check(O.budget(this.journal.data).left, '프로젝트의 자동 호출 한도를 확인하세요.');
+  }
+  arm(enabled, count = 1) {
     if (enabled) {
-      this.privateGrant(true);
-      check(!this.flight.armed, '오토파일럿을 먼저 해제하세요.');
+      this.armable();
       const session = this.journal.data.session;
       this.drain();
       check(
@@ -938,16 +948,21 @@ class Workspace {
     this.auto.set(enabled, count);
     this.record(enabled ? 'Armed' : 'Disarmed');
   }
-  async review(role, request, automatic = false, valid = null) {
+  // What a read-only review needs. Checked before the question and again when it starts.
+  reviewable(role, automatic = false) {
     check(!this.batch.locked, '패치 적용 중입니다.');
     check(this.cap.review, '현재 Claude Code에서는 제한 모드를 확인하지 못했습니다.');
     check(Object.hasOwn(roleNames, role), '알 수 없는 역할입니다.');
     const authority = this.privateGrant(automatic);
-    const current = [...this.helpers.values()];
     check(
-      current.filter((h) => h.status === 'running').length < 2,
+      [...this.helpers.values()].filter((h) => h.status === 'running').length < 2,
       '동시에 두 개의 보조 작업만 실행합니다.'
     );
+    return authority;
+  }
+  async review(role, request, automatic = false, valid = null) {
+    const authority = this.reviewable(role, automatic);
+    const current = [...this.helpers.values()];
     if (current.length >= 8) this.helpers.delete(current.find((h) => h.status !== 'running').id);
     const id = randomUUID();
     const generation = this.generation;

@@ -1173,6 +1173,25 @@ app.once('browser-window-created', (_, win) => {
       console.log(
         'PASS native questions keep IPC running, open one at a time and close when the project leaves'
       );
+      // An invalid request is refused before any question opens.
+      let questioned = 0;
+      dialog.showMessageBox = async () => {
+        questioned++;
+        return { response: 1, checkboxChecked: false };
+      };
+      assert(
+        await childJS(
+          "desk.limits({limit:7,strict:false}).then(()=>false,e=>e.message.includes('한도'))"
+        )
+      );
+      const capabilities = hostB.cap;
+      hostB.cap = { ...capabilities, review: false };
+      assert(await childJS("desk.arm(3).then(()=>false,e=>e.message.includes('Claude Code'))"));
+      hostB.cap = capabilities;
+      assert.equal(questioned, 0);
+      assert(!hostB.auto.armed);
+      dialog.showMessageBox = async () => ({ response: 1, checkboxChecked: false });
+      console.log('PASS an invalid limit or review reservation is refused before any question');
 
       await childJS("desk.note('두 번째 폴더')");
       await childJS("desk.task({op:'add',title:'검토 요청',reason:'',waiting:true})");

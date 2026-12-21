@@ -17,7 +17,11 @@ async function runtime(node) {
     timeout: 4000,
     windowsHide: true,
   });
-  check(/^v24\.\d+\.\d+$/.test(result.stdout.trim()), '복사본 검증은 Node.js 24가 필요합니다.');
+  const version = result.stdout.trim();
+  check(
+    /^v24\.\d+\.\d+$/.test(version),
+    '복사본 검증은 Node.js 24.x가 필요합니다. 현재 ' + version.slice(0, 40) + '입니다.'
+  );
 }
 function candidate(base, r) {
   const output = propose(r.files, r.proposal.edits);

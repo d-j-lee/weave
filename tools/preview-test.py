@@ -298,6 +298,16 @@ with sync_playwright() as pw:
         assert prompt.input_value() == unsent
         assert prompt.evaluate('e => [document.activeElement === e, e.selectionStart, e.selectionEnd]') == [True, 0, 6]
     prompt.fill('')
+    # Inside the terminal Alt+F belongs to the CLI (word forward), not the focus toggle.
+    # The offline terminal disables stdin. Enable it only to observe what xterm would send.
+    p.evaluate("() => { window.altSent = []; term.options.disableStdin = false; term.onData(d => altSent.push(d)); }")
+    focused = p.locator('#lensStream').is_hidden()
+    p.focus('#console textarea')
+    p.keyboard.press('Alt+f')
+    p.wait_for_function('() => altSent.length > 0')
+    assert p.evaluate('altSent') == ['\x1bf']
+    assert p.locator('#lensStream').is_hidden() == focused
+    p.evaluate('() => { term.options.disableStdin = true; }')
     click('[data-tab=git]')
     contains('#patch','reuses an approval')
     click('#files button')

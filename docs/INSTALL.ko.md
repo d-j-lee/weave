@@ -4,13 +4,13 @@
 
 같은 빌드의 **Weave-Acceptance.html**에서 Windows ZIP을 선택하면 파일을 전송하지 않고 SHA-256을 계산한다. 이 페이지와 ZIP을 모두 신뢰할 수 있는 경로로 받았는지 확인한다. 현장 기록은 저장 버튼으로 내보내기 전까지 브라우저 창에만 남는다. 저장한 JSON은 평문이다.
 
-설치 도구는 사용자별 시작 메뉴 바로 가기를 만들고 읽기 위해 PowerShell의 `Add-Type`과 Windows 유니코드 셸 인터페이스를 사용한다. 스크립트 실행이나 이 기능이 제한되면 조직의 배포 담당자와 확인한다.
+설치 도구는 사용자별 시작 메뉴 바로 가기를 만들고 읽기 위해 PowerShell의 `Add-Type`과 Windows 유니코드 셸 인터페이스를 사용한다. 이 스크립트는 `-ExecutionPolicy Bypass`로 실행한다. 이 설정은 해당 PowerShell 프로세스에만 적용되므로 Windows 11 기본값(Restricted)이나 내려받은 ZIP 표시 때문에 막히지 않고, PC의 정책은 바꾸지 않는다. 그룹 정책으로 실행 정책을 정했거나 이 기능을 제한한 조직에서는 여전히 차단될 수 있으니 배포 담당자와 확인한다.
 
 ## 처음 설치할 때
 
 1. 출처가 확인된 ZIP의 SHA-256을 신뢰하는 배포 기록과 대조한다. PowerShell에서 `Get-FileHash -Algorithm SHA256 .\Weave-Windows-x64.zip`으로 계산할 수 있다. 파일 이름은 내려받은 이름에 맞춘다.
 2. **새 폴더**에 압축을 푼다. 기존 파일 위에 덮어쓰지 않는다. 설치 없이 쓰려면 `Weave.exe`를 연다.
-3. 사용자별 설치에는 PATH의 Node.js 24 x64와 Windows PowerShell 또는 표준 위치의 PowerShell 7이 필요하다. 실행 중인 Weave를 직접 종료한다.
+3. 사용자별 설치에는 PATH의 Node.js 24.x x64와 Windows PowerShell 또는 표준 위치의 PowerShell 7이 필요하다. Node.js 25 이상(nodejs.org의 기본 LTS가 더 새 버전이어도)은 아직 지원하지 않는다. 복사본 검증 기록이 Node.js 24의 결과만 받기 때문이다. 다른 버전이면 설치 도구가 감지한 버전을 알려 주고 멈춘다. 실행 중인 Weave를 직접 종료한다.
 4. 압축을 푼 폴더의 **Weave-Setup.cmd**를 열고 **2 설치 또는 업데이트**를 선택한다. 설치가 끝나면 시작 메뉴에서 **Weave**를 연다. 프로그램은 자동으로 실행되지 않는다.
 5. 압축을 푼 원본 폴더나 ZIP을 보관한다. 검증·되돌리기·제거할 때 같은 도구를 사용한다.
 

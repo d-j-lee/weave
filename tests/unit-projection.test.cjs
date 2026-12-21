@@ -144,8 +144,9 @@ test('approved builders receive only their files, and both independent reviews u
       /PRIVATE|UNAPPROVED_FIELD|BUILDER_REPORT|_EVIDENCE|plan\.(audit|verify)/
     );
   [a, b].forEach((worker, i) => {
+    // The host-computed share of the merged 15-edit limit is the only added field.
     const files = [file(names[i], i)],
-      assignment = { slot: i + 1, files: [names[i]] };
+      assignment = { slot: i + 1, files: [names[i]], editLimit: [8, 7][i] };
     assert.deepEqual(canon(worker.input), { goal: brief, files, assignment });
     assert.deepEqual(worker.ctx, { team: true, unit: 'shared', brief, files, assignment });
   });
@@ -185,7 +186,13 @@ test('shared prompt ignores foreign metadata, history, edits summaries and previ
     ...request(),
     plan: allocation('PRIVATE'),
     files: [file(names[0], 0)],
-    assignment: { slot: 1, task: 'PRIVATE_TASK', files: [names[0]], extra: 'PRIVATE_EXTRA' },
+    assignment: {
+      slot: 1,
+      task: 'PRIVATE_TASK',
+      files: [names[0]],
+      editLimit: 8,
+      extra: 'PRIVATE_EXTRA',
+    },
     proposal: {
       summary: 'PRIVATE_SUMMARY',
       edits: [{ file: names[0], before: 'sample0', after: 'updated', note: 'PRIVATE_NOTE' }],
@@ -200,7 +207,15 @@ test('shared prompt ignores foreign metadata, history, edits summaries and previ
     assert.doesNotMatch(input, /PRIVATE/);
     assert.equal(canon(input).goal, brief);
   }
-  assert.throws(() => prompt('build', { ...ctx, assignment: { slot: 1, files: [names[1]] } }));
+  assert.throws(() =>
+    prompt('build', { ...ctx, assignment: { slot: 1, files: [names[1]], editLimit: 8 } })
+  );
+  // A shared builder without a valid host share is refused, never sent unbounded.
+  for (const editLimit of [undefined, 0, 16, '8', 7.5])
+    assert.throws(
+      () => prompt('build', { ...ctx, assignment: { slot: 1, files: [names[0]], editLimit } }),
+      /편집 상한/
+    );
   assert.throws(() => prompt('verify', { ...ctx, unit: 'mistyped' }));
   assert.throws(() => prompt('unexpected', ctx));
 });

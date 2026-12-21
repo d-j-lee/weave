@@ -1537,7 +1537,7 @@ function dockControls() {
   show($('web'), tab === 'web');
   show($('dockGrip'), !focused());
   $('focus').setAttribute('aria-pressed', String(large));
-  $('focus').title = large ? '확대 해제 (Alt + F)' : '현재 구간 확대 (Alt + F)';
+  $('focus').title = large ? '확대 해제 (터미널 밖 Alt + F)' : '현재 구간 확대 (터미널 밖 Alt + F)';
   $('focus').setAttribute('aria-label', $('focus').title);
   const up = $('closeDock');
   up.title = focused() ? '작업 페이지로 복귀' : '작업 경과로 이동 (Alt + 5)';
@@ -1732,10 +1732,8 @@ function openTerm() {
       safe(() => copy(current.getSelection()))();
       return false;
     }
-    if (
-      e.altKey &&
-      ['Digit0', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'KeyF'].includes(e.code)
-    )
+    // Alt+F stays with the CLI (word forward). The focus toggle works outside the terminal.
+    if (e.altKey && ['Digit0', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5'].includes(e.code))
       return false;
     return true;
   });
@@ -2126,7 +2124,7 @@ document.addEventListener('keydown', (e) => {
     e.preventDefault();
     monitor.open();
   }
-  if (e.code === 'KeyF') {
+  if (e.code === 'KeyF' && !e.target.closest?.('#console')) {
     e.preventDefault();
     if ($('handbook').hidden) $('focus').click();
   }

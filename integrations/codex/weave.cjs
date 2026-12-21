@@ -13,7 +13,8 @@ const voiceTitles = { verify: '테스트 재실행', brief: 'AI 브리핑', star
 const snapshotArg = {
   type: 'string',
   pattern: '^[0-9a-f]{24}$',
-  description: '사용자가 본 최신 결과의 snapshot',
+  description:
+    '바로 직전 Weave 도구 결과의 snapshot. 어떤 Weave 도구를 부르든 새 값이 나오므로 그 사이 다른 Weave 도구를 부르면 다시 읽고 고르세요.',
 };
 const makeTool = (name, description, properties = {}) => ({
   name,
@@ -41,7 +42,7 @@ const tools = [
   ),
   makeTool(
     'weave_review',
-    '사용자가 고른 항목만 초안에 반영하거나 정정합니다. stage는 초안을 PC 검토로 넘기고 discard는 초안을 취소합니다. 실행과 권한 승인은 지원하지 않습니다.',
+    '사용자가 고른 항목만 초안에 반영하거나 정정합니다. first·second·third는 choices의 1·2·3번을 초안에 반영하고, stage는 초안을 PC 검토로 넘기며, discard는 초안을 취소합니다. 실행과 권한 승인은 지원하지 않습니다.',
     {
       snapshot: snapshotArg,
       action: { type: 'string', enum: Object.keys(actions) },

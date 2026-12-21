@@ -67,14 +67,14 @@ function launch(dir, phase) {
   let selected = cwd;
   let moveAtPrompt = false;
   const prompts = [];
-  dialog.showOpenDialogSync = () => {
+  dialog.showOpenDialog = async () => {
     picks++;
-    return [selected];
+    return { canceled: false, filePaths: [selected] };
   };
-  dialog.showMessageBoxSync = (_, options) => {
+  dialog.showMessageBox = async (_, options) => {
     prompts.push(options);
     if (moveAtPrompt) fs.renameSync(cwd, cwd + '.moved');
-    return answer;
+    return { response: answer, checkboxChecked: false };
   };
 
   app.once('browser-window-created', (_, win) => {

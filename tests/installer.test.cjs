@@ -11,6 +11,8 @@ const {
   locations,
   change,
   required,
+  runtimeIssue,
+  shortcutArgs,
 } = require('../tools/installer/Weave-Setup.cjs');
 function fixture(t) {
   const base = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'Weave 설치 ')));
@@ -50,6 +52,37 @@ function fixture(t) {
   const apply = (source, action = 'install') => change(host, source, action);
   return { base, host, profile, pack, apply, ...locations(host) };
 }
+test('setup names the detected runtime and keeps Node.js 24 as the supported line', () => {
+  const win = { platform: 'win32', arch: 'x64' };
+  assert.equal(runtimeIssue({ ...win, node: '24.22.3' }), null);
+  // nodejs.org offers 26 as its default LTS. Saved copy evidence still accepts 24 only.
+  assert.match(
+    runtimeIssue({ ...win, node: '26.15.1' }),
+    /^Node\.js 24\.x LTS가 필요합니다\. 현재 Node\.js 26\.15\.1입니다\. Node\.js 25 이상은 아직 지원하지 않습니다\./
+  );
+  const older = runtimeIssue({ ...win, node: '22.12.0' });
+  assert.match(older, /현재 Node\.js 22\.12\.0입니다\. PATH/);
+  assert.doesNotMatch(older, /25 이상/);
+  assert.match(
+    runtimeIssue({ platform: 'win32', arch: 'arm64', node: '24.1.0' }),
+    /Windows x64.*win32 arm64/
+  );
+});
+test('shortcut script runs under a process-only Bypass policy before -File', () => {
+  // Windows 11 defaults to Restricted. Without the flag, -File is refused there.
+  const args = shortcutArgs('C:\\Weave\\Weave-Shortcut.ps1', 'create', 'link.lnk', 'target', 'id');
+  const file = args.indexOf('-File');
+  assert.equal(args[args.indexOf('-ExecutionPolicy') + 1], 'Bypass');
+  assert(args.indexOf('-ExecutionPolicy') >= 0 && args.indexOf('-ExecutionPolicy') < file);
+  assert.deepEqual(args.slice(file), [
+    '-File',
+    'C:\\Weave\\Weave-Shortcut.ps1',
+    'create',
+    'link.lnk',
+    'target',
+    'id',
+  ]);
+});
 test('setup sorts release candidates numerically and refuses ambiguous version data', () => {
   const ordered = [
     '0.24.1',

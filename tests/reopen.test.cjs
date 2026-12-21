@@ -115,3 +115,35 @@ test('reopening through a linked parent or a replaced folder link fails before b
   fs.symlinkSync(rows[2].cwd, original, 'junction');
   assert.throws(() => verify(entry), /바뀌/);
 });
+test('a deferred refusal or a non-boolean answer opens nothing; a deferred approval opens the selection', async (t) => {
+  const { rows, ids } = setup(t);
+  const choose = { ids: ids.slice(0, 2) };
+  assert.equal(
+    await authorize(
+      choose,
+      () => rows,
+      async () => false,
+      yes
+    ),
+    null
+  );
+  assert.equal(
+    await authorize(
+      choose,
+      () => rows,
+      () => 'yes',
+      yes
+    ),
+    null
+  );
+  const result = await authorize(
+    choose,
+    () => rows,
+    async () => true,
+    yes
+  );
+  assert.deepEqual(
+    result.map((r) => r.id),
+    choose.ids
+  );
+});

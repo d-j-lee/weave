@@ -80,7 +80,7 @@
 | 개인 업무 | 개인 ChatGPT만 | 개인 Gmail Claude |
 | 회사 업무 | 차단 | 확인된 Claude로 별도 승인한 공유 단위만 |
 
-Gmail·Googlemail은 개인으로, 그 외에는 등록한 회사 도메인과 정확히 일치할 때만 회사로 인식한다. Claude 계정이 미확인이면 협업을 시작할 수 없다. Codex는 직접 대화와 협업 모두 ChatGPT 계정 유형과 개인 요금제를 확인한다. 실제 비용 부담자까지 판별할 수는 없다. [Windows에서 두 계정 분리하기](docs/WINDOWS.md#profiles) · [Claude Code 공식 안내](https://code.claude.com/docs/en/authentication#log-in-with-multiple-accounts)
+개인 요금제의 Gmail·Googlemail은 개인으로, 그 외에는 등록한 회사 도메인과 정확히 일치할 때만 회사로 인식한다. 팀·엔터프라이즈 요금제의 Gmail은 미확인으로 둔다. Claude 계정이 미확인이면 협업을 시작할 수 없다. Codex는 직접 대화와 협업 모두 ChatGPT 계정 유형과 개인 요금제를 확인한다. 실제 비용 부담자까지 판별할 수는 없다. [Windows에서 두 계정 분리하기](docs/WINDOWS.md#profiles) · [Claude Code 공식 안내](https://code.claude.com/docs/en/authentication#log-in-with-multiple-accounts)
 
 ![회사 업무에서 개인 Codex에 제공할 공개 지시와 파일을 확인하는 전송 범위 미리보기](docs/media/clearance.png)
 

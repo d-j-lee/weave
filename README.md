@@ -73,7 +73,7 @@ Open the subscription menu → **계정과 범위**. A new folder opens for loca
 | Personal | Personal ChatGPT only | Personal Gmail Claude |
 | Work | Blocked | One explicitly cleared unit with a recognized Claude account |
 
-Gmail and Googlemail count as personal. A company login must match the configured non-Gmail domain exactly. Unknown Claude accounts cannot start a team. All Codex paths check ChatGPT account type and individual plan. These signals cannot prove who pays the bill. [Set up separate Claude profiles on Windows](docs/WINDOWS.md#profiles) using [Claude Code’s account instructions](https://code.claude.com/docs/en/authentication#log-in-with-multiple-accounts).
+Gmail and Googlemail on an individual plan count as personal. On a Team or Enterprise plan they stay unknown, because the organization manages that account. A company login must match the configured non-Gmail domain exactly. Unknown Claude accounts cannot start a team. All Codex paths check ChatGPT account type and individual plan. These signals cannot prove who pays the bill. [Set up separate Claude profiles on Windows](docs/WINDOWS.md#profiles) using [Claude Code’s account instructions](https://code.claude.com/docs/en/authentication#log-in-with-multiple-accounts).
 
 ![Preview of a work unit before sharing selected files and a public brief with personal Codex](docs/media/clearance.png)
 

@@ -36,6 +36,12 @@ test('generic code without sensitive markers passes without rewriting instructio
     },
     { name: 'src/client.js', content: 'function tokenize(source) { return source.split(" "); }' },
     { name: 'notes.md', content: '두 수의 합. JWT parsing, cookie handling and private fields.' },
+    // Package specs carry a version, not a mail domain.
+    {
+      name: 'pnpm-lock.yaml',
+      content: '/lodash@4.17.21:\n  npm install lodash@4.17.21 pkg@1.10.0-rc.1 react@18.2.0',
+    },
+    { name: 'guide.md', content: 'Slack hooks guide, npm_config_cache and sk_live_ placeholders' },
     { name: 'index.ts', content: '' },
   ]);
   assert.equal(checkUnit({ brief, files }), undefined);
@@ -82,6 +88,14 @@ test('block credential and connection material in either brief or any source', (
     'mongodb+srv://example.invalid',
     'https://user:password@example.invalid',
     'Server=database;Database=customers;',
+    // Webhook addresses are bearer credentials. Each part below is a fixture.
+    'https://hooks.slack.com/services/' + 'T0000/B0000/' + 'x'.repeat(24),
+    'https://hooks.slack.com/workflows/' + 'T0000/A0000/1/' + 'x'.repeat(24),
+    'https://discord.com/api/webhooks/' + '1'.repeat(18) + '/' + 'x'.repeat(24),
+    'sk_' + 'live_' + 'x'.repeat(24),
+    'rk_' + 'test_' + 'x'.repeat(24),
+    'glpat-' + 'x'.repeat(20),
+    'npm_' + 'x'.repeat(36),
   ])
     rejects(marker, /인증 또는 연결 정보/);
 });
@@ -90,6 +104,8 @@ test('personal details include Korean contact and identification formats', () =>
   for (const marker of [
     'person+test@example.invalid',
     'sample＠example.invalid',
+    'user@163.example',
+    'user@dept.2024.example',
     '010-0000-0000',
     '+82 10 0000 0000',
     '02 000 0000',

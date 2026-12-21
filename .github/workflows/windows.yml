@@ -17,6 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        mode: [full]
         shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -32,15 +33,15 @@ jobs:
         run: |
           Get-MpComputerStatus | Format-List RealTimeProtectionEnabled,OnAccessProtectionEnabled
           "TEMP=$env:TEMP CPUs=$env:NUMBER_OF_PROCESSORS"
-      - name: director-runtime with mailbox trace
+      - name: npm test with mailbox trace
         shell: bash
         env:
           HOOKTRACE_FILE: ${{ runner.temp }}/hooktrace.log
         run: |
           set +e
           pre="$(pwd -W)/diag/trace.cjs"
-          for i in 1 2 3 4 5 6; do
-            NODE_OPTIONS="--require $pre" node --test tests/director-runtime.test.cjs > "dr-$i.log" 2>&1
+          for i in 1 2 3 4; do
+            NODE_OPTIONS="--require $pre" npm test > "dr-$i.log" 2>&1
             echo "== run $i exit $?"
             grep -E "^ℹ (pass|fail|duration)|^✖ |Expected JSON" "dr-$i.log" | grep -v 'failing tests' | sort -u | head -30
           done

@@ -48,7 +48,8 @@ for (const [pid, ev] of byPid) {
   const flag = (seenReply && !unlinked) || failedOps.length || (waited != null && waited > 2500);
   if (!flag) continue;
   suspicious++;
-  rows.push(`pid ${pid}: event@${rel(made?.ms)} hostClaim@${rel(claim)} replyPub@${rel(reply?.ms)} hookSaw@${rel(seenReply?.ms)} hookUnlink@${rel(unlinked?.ms)} errs=${failedOps.map((e) => e.op + ':' + e.res + '@' + rel(e.ms)).join(',') || 0} relayMissing@${rel(relayMissing?.ms)} exit=${exit?.res}`);
+  const near = slow.filter((e) => e.ms >= start && e.ms <= (exit?.ms ?? start + 6000)).map((e) => `${e.op}:${e.res}@${rel(e.ms)}`);
+  rows.push(`pid ${pid}: near=[${near.slice(0, 8).join(',')}${near.length > 8 ? ',+' + (near.length - 8) : ''}] event@${rel(made?.ms)} hostClaim@${rel(claim)} replyPub@${rel(reply?.ms)} hookSaw@${rel(seenReply?.ms)} hookUnlink@${rel(unlinked?.ms)} errs=${failedOps.map((e) => e.op + ':' + e.res + '@' + rel(e.ms)).join(',') || 0} relayMissing@${rel(relayMissing?.ms)} exit=${exit?.res}`);
 }
 console.log(`hook processes ${total}, suspicious ${suspicious}`);
 for (const r of rows.slice(0, 60)) console.log('  ' + r);

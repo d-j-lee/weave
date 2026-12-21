@@ -440,7 +440,7 @@ Windows에서 확인할 때는 민감하지 않은 임시 프로젝트로 다음
 | --- | --- |
 | [Codex CLI](https://developers.openai.com/codex/cli/) | Codex 세션에 필요. ChatGPT 로그인과 로컬 app-server 지원 확인 |
 | [Claude Code 네이티브 설치](https://code.claude.com/docs/en/setup) | Claude Code 세션에 필요. Windows용 claude.exe가 PATH 또는 사용자 홈의 .local/bin에 있어야 한다. 기존 로그인과 사용 한도를 따른다. |
-| [Node.js](https://nodejs.org/) | Hooks와 자체 진단에 필요. 복사본 검증에는 Node.js 24 필수. node.exe를 PATH에서 찾는다. 없어도 기본 터미널을 열 수 있다. |
+| [Node.js](https://nodejs.org/) | Hooks와 자체 진단에 필요. 복사본 검증에는 Node.js 24.x 필수(25 이상 미지원). node.exe를 PATH에서 찾는다. 없어도 기본 터미널을 열 수 있다. |
 | [Git for Windows](https://git-scm.com/download/win) | 위임과 변경 파일, 자체 진단에 필요. Bash 사용 여부는 Claude Code가 결정한다. |
 | [PowerShell 7](https://github.com/PowerShell/PowerShell) | 선택 사항. 기본값은 ConPTY에서 claude.exe 직접 실행이다. pwsh 실행을 선택해도 Claude의 내부 명령 도구가 고정되지는 않는다. |
 

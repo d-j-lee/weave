@@ -10,7 +10,7 @@
 
 1. 출처가 확인된 ZIP의 SHA-256을 신뢰하는 배포 기록과 대조한다. PowerShell에서 `Get-FileHash -Algorithm SHA256 .\Weave-Windows-x64.zip`으로 계산할 수 있다. 파일 이름은 내려받은 이름에 맞춘다.
 2. **새 폴더**에 압축을 푼다. 기존 파일 위에 덮어쓰지 않는다. 설치 없이 쓰려면 `Weave.exe`를 연다.
-3. 사용자별 설치에는 PATH의 Node.js 24 x64와 Windows PowerShell 또는 표준 위치의 PowerShell 7이 필요하다. 실행 중인 Weave를 직접 종료한다.
+3. 사용자별 설치에는 PATH의 Node.js 24.x x64와 Windows PowerShell 또는 표준 위치의 PowerShell 7이 필요하다. Node.js 25 이상(nodejs.org의 기본 LTS가 더 새 버전이어도)은 아직 지원하지 않는다. 복사본 검증 기록이 Node.js 24의 결과만 받기 때문이다. 다른 버전이면 설치 도구가 감지한 버전을 알려 주고 멈춘다. 실행 중인 Weave를 직접 종료한다.
 4. 압축을 푼 폴더의 **Weave-Setup.cmd**를 열고 **2 설치 또는 업데이트**를 선택한다. 설치가 끝나면 시작 메뉴에서 **Weave**를 연다. 프로그램은 자동으로 실행되지 않는다.
 5. 압축을 푼 원본 폴더나 ZIP을 보관한다. 검증·되돌리기·제거할 때 같은 도구를 사용한다.
 

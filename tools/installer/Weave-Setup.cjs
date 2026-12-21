@@ -167,11 +167,27 @@ function shortcutArgs(script, mode, link, ...args) {
     ...args,
   ];
 }
-function windows() {
-  fail(
-    process.platform === 'win32' && process.arch === 'x64' && process.versions.node.startsWith('24.'),
-    'Windows x64, Node.js 24가 필요합니다.'
+// Copy checks and their saved evidence accept Node.js 24 results only. Name the
+// detected runtime, because nodejs.org offers a newer LTS by default.
+function runtimeIssue({ platform, arch, node }) {
+  if (platform !== 'win32' || arch !== 'x64')
+    return 'Windows x64가 필요합니다. 현재 ' + platform + ' ' + arch + '입니다.';
+  if (/^24\./.test(node)) return null;
+  return (
+    'Node.js 24.x LTS가 필요합니다. 현재 Node.js ' +
+    node +
+    '입니다. ' +
+    (Number.parseInt(node, 10) > 24 ? 'Node.js 25 이상은 아직 지원하지 않습니다. ' : '') +
+    'PATH에서 Node.js 24가 먼저 실행되게 한 뒤 다시 시도하세요.'
   );
+}
+function windows() {
+  const issue = runtimeIssue({
+    platform: process.platform,
+    arch: process.arch,
+    node: process.versions.node,
+  });
+  fail(!issue, issue);
   const local = process.env.LOCALAPPDATA,
     roaming = process.env.APPDATA;
   const sys = path.join(process.env.SystemRoot, 'System32');
@@ -477,7 +493,18 @@ async function main() {
   if (result.exe) console.log('시작 메뉴에서 Weave를 여세요.\n' + result.exe);
   if (result.warning) console.warn(result.warning);
 }
-module.exports = { build, verify, compare, locations, change, windows, locked, required, shortcutArgs };
+module.exports = {
+  build,
+  verify,
+  compare,
+  locations,
+  change,
+  windows,
+  locked,
+  required,
+  runtimeIssue,
+  shortcutArgs,
+};
 if (require.main === module)
   main().catch((error) => {
     console.error('진행을 중단했습니다. ' + error.message);

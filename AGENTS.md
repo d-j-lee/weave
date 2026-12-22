@@ -11,6 +11,6 @@ Read README.md, docs/STATUS.md and docs/Weave-Blueprint.ko.md before changing th
 
 ## Pull requests
 
-Use a work branch and a pull request for every change to main. Keep the target branch usable on its own. If a change depends on another PR, identify the base, state the merge order and recheck the combined tree against the intended target. Do not merge, release or change repository settings without the owner's approval.
+Use a work branch and a pull request for every change to main. Keep the target branch usable on its own. If a change depends on another PR, identify the base, state the merge order and recheck the combined tree against the intended target. The owner pre-approves merging a pull request you opened once its required checks pass on a head that is up to date with the target and its evidence is in the description: finish every change through that merge, confirm the checks on main afterwards and repair main first if they fail. Releases, including candidates, and repository settings still need the owner's approval.
 
 Exercise the affected user journey and add a regression check for a bug. For performance work, use the same harness and data on both revisions and verify output, isolation and input preservation alongside timing. See [the review protocol](CONTRIBUTING.md#review-and-merge) for automated checks, remaining manual evidence and recovery.

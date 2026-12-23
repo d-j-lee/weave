@@ -276,8 +276,17 @@ class Edits {
   // order of their rows, and answers are looked for only while a call waits.
   #shown(buffer, end) {
     const within = (hit) => hit >= 0 && hit < end;
+    // Once no answer is left in this stretch, none is looked for again: every
+    // byte is passed once, however many calls wait.
+    let dry = false;
+    const seek = (from) => {
+      if (dry) return -1;
+      const hit = buffer.indexOf(ANSWER, from);
+      dry = !within(hit);
+      return hit;
+    };
     let call = buffer.indexOf(CALL);
-    let answer = this.asked.size ? buffer.indexOf(ANSWER) : -1;
+    let answer = this.asked.size ? seek(0) : -1;
     while (within(call) || within(answer)) {
       if (within(call) && (!within(answer) || call < answer)) {
         if (!SHELL.test(buffer.latin1Slice(call + CALL.length, Math.min(end, call + CALL.length + 11)))) {
@@ -291,13 +300,13 @@ class Edits {
             this.asked.set(a.id, { ...a, off: this.offset + from });
             if (this.asked.size > PENDING) this.asked.delete(this.asked.keys().next().value);
           }
-        if (this.asked.size && !within(answer)) answer = buffer.indexOf(ANSWER, nl);
+        if (this.asked.size && !within(answer)) answer = seek(nl);
         call = buffer.indexOf(CALL, nl);
         continue;
       }
       const id = buffer.latin1Slice(answer + ANSWER.length, Math.min(end, answer + ANSWER.length + 129)).split('"')[0];
       if (!this.asked.has(id)) {
-        answer = buffer.indexOf(ANSWER, answer + ANSWER.length);
+        answer = seek(answer + ANSWER.length);
         continue;
       }
       // Each row is read once, for every answer it holds.
@@ -310,7 +319,7 @@ class Edits {
       }
       // A row that does not read as an answer leaves the call unanswered.
       this.asked.delete(id);
-      answer = this.asked.size ? buffer.indexOf(ANSWER, nl) : -1;
+      answer = this.asked.size ? seek(nl) : -1;
     }
     for (const [id, a] of this.asked) if (this.offset + end - a.off > FAR) this.asked.delete(id);
   }

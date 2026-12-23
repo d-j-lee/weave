@@ -207,11 +207,14 @@ test('whatever a record says, it is read once and the same edits are never count
   write(s.file, [made(1, 'D:\\work\\a.md', '글\n'), { ...shell(2, 't1', 'code D:/work/a.md'), timestamp: { toString: 1, valueOf: 1 } }, back(2, 't1')]);
   const c = new Changes(s.file);
   for (let i = 0; i < 3; i++) assert.deepEqual(all(c).map((f) => [f.n, f.shown]), [[1, 0]]);
-  // Thousands of calls nobody answered, then answers nobody asked for in one row.
+  // Thousands of calls nobody answered, in rows as long as real ones, then answers nobody asked for in one row.
   write(
     s.file,
-    Array.from({ length: 3000 }, (_, i) => shell(3, 'q' + i, 'code D:/work/a.md')),
+    Array.from({ length: 3000 }, (_, i) => shell(3, 'q' + i, 'code D:/work/a.md', { pad: 'x'.repeat(1200) })),
   );
+  const first = performance.now();
+  all(c);
+  assert(performance.now() - first < 700, String(performance.now() - first));
   write(s.file, [{ type: 'user', timestamp: at(4), message: { role: 'user', content: Array.from({ length: 3000 }, (_, i) => ({ tool_use_id: 'x' + i, type: 'tool_result', content: '' })) } }]);
   // Many folders named in one call, in many calls.
   write(s.file, Array.from({ length: 40 }, (_, i) => [shell(5, 'm' + i, 'cd ' + 'd'.repeat(900) + i + '; code' + ' a.md'.repeat(1500)), back(5, 'm' + i)]).flat());

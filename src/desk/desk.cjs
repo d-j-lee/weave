@@ -11,7 +11,7 @@ const { answer, decide } = require('./answer.cjs');
 const { turn } = require('./pages.cjs');
 const { waiting } = require('./waiting.cjs');
 const { outside } = require('./outside.cjs');
-const { draft, current, holds, free, read, tells, exact } = require('./ui/prompt.js');
+const { draft, current, holds, free, ready, read, tells, exact } = require('./ui/prompt.js');
 
 const inside = (dir, root) => (path.win32.normalize(String(dir)) + '\\').toLowerCase().startsWith(path.win32.normalize(root).toLowerCase().replace(/\\?$/, '\\'));
 const keep = 256 * 1024;
@@ -615,6 +615,7 @@ class Desk {
         draft: () => tab.line !== '',
         holds: async (words) => holds(await this.screen(key), words),
         free: async () => free(await this.screen(key)),
+        ready: async () => ready(await this.screen(key)),
         blank: async () => draft(await this.screen(key)) === '',
         arrived: (words, since) => this.#arrived(tab, mark(words), since),
       });

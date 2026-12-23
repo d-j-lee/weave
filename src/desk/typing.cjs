@@ -59,10 +59,22 @@ function hold(row, draft) {
 // from that.
 // port: write(data), mark() -> output size so far, since(mark) -> raw output after
 //       it, row(), look(), draft(), holds(text) -> the session's input line shows
-//       exactly this text, free() -> the screen shows no prompt, blank() -> its
-//       input line is there and empty
+//       exactly this text, free() -> the screen shows no prompt, ready() -> its
+//       input line is in sight, blank() -> it is there and empty
 function attached(port, { echo }) {
   let entered = false;
+  // The state is a moment late, the screen is not. A key goes in only while the
+  // session's own input line is in sight: into a prompt a number is a choice and
+  // Enter is a yes. A line that is only being drawn is waited for. -> why not
+  async function barred(ms, unsafe) {
+    for (const end = Date.now() + ms; ; ) {
+      const open = !port.ready || (await port.ready());
+      const why = unsafe();
+      if (why || open) return why;
+      if (Date.now() > end) return '세션의 입력 줄이 보이지 않습니다. 터미널에 창이나 메뉴가 떠 있는지 확인하세요.';
+      await sleep(50);
+    }
+  }
   return {
     async place(words, unsafe) {
       // Left there by an Enter that was not taken: it only needs another one.
@@ -73,7 +85,8 @@ function attached(port, { echo }) {
       const from = port.mark();
       let n = 0;
       for (const piece of pieces(words)) {
-        const why = unsafe(n && n % 8 === 0 ? await port.look() : port.row());
+        // A session that wakes takes a while to draw its line for the first time.
+        const why = unsafe(n && n % 8 === 0 ? await port.look() : port.row()) || (await barred(n ? 1500 : echo, unsafe));
         if (why) return { reason: why, typed: n > 0 };
         port.write(piece);
         n++;
@@ -96,9 +109,10 @@ function attached(port, { echo }) {
       }
       return shown ? {} : { reason: '글이 세션 화면에 나타나지 않아 보내지 않았습니다.', typed: true };
     },
-    async press() {
-      // The state is a moment late. A prompt is on the screen before that.
+    async press(words, unsafe) {
       if (port.free && !(await port.free())) return { reason: '세션이 답을 기다리는 창을 띄웠습니다.' };
+      const why = await barred(1500, unsafe);
+      if (why) return { reason: why };
       port.write('\r');
       entered = true;
       return { done: true };

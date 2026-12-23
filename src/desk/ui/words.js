@@ -79,7 +79,8 @@
     unknown: { text: '세션 상태를 확인하는 중입니다.', act: '' },
   };
   const MODES = { default: '승인 모드', acceptEdits: '수정 자동', plan: '계획', auto: 'auto', dontAsk: '묻지 않음', bypassPermissions: '확인 건너뜀' };
-  const model = (id) => id.replace(/^claude-/, '').replace(/-(\d+)-(\d+).*$/, ' $1.$2').replace(/^\w/, (c) => c.toUpperCase());
+  // The number has one or two digits a part. More of them are the date in the id.
+  const model = (id) => id.replace(/^claude-/, '').replace(/^([a-z]+)-(\d{1,2})(?:-(\d{1,2}))?(?!\d).*$/, (_, family, a, b) => family + ' ' + a + (b ? '.' + b : '')).replace(/^\w/, (c) => c.toUpperCase());
 
   // The shortest name that tells each file from the others in a list: its own,
   // or with as many of its folders as it takes.

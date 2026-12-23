@@ -43,6 +43,9 @@ jobs:
           "TMP=$t" >> $env:GITHUB_ENV
       - run: npm run test:sessions
         timeout-minutes: 3
+      # The session desk is what opens. Its window is walked on made-up session records.
+      - run: npm run test:desk
+        timeout-minutes: 4
       - run: npm test
       - run: npm run preview
       - run: npm run test:public

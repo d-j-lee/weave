@@ -131,6 +131,13 @@ test('what a turn came to is told in its first words, without a table or marks',
   assert.equal(told('답변은 **이렇게** 받았습니다.\n| 질문 | 답 |\n|---|---|\n| 가 | 나 |'), '답변은 이렇게 받았습니다.');
   assert.equal(told('| a | b |\n|---|---|\n\n`p4 submit` 은 하지 않았습니다.\n이어서 볼까요?\n\n끝'), 'p4 submit 은 하지 않았습니다. 이어서 볼까요?');
   assert.equal(told('네'), '네');
+  // A heading alone is not what the turn came to.
+  assert.equal(told('## 결과\n\n승인은 한 번만 납니다.\n\n- 키를 선점합니다'), '승인은 한 번만 납니다.');
+  assert.equal(told('# 끝'), '끝');
+  // And it is told at once, however many blanks stand between the mark and the words.
+  const began = performance.now();
+  assert.equal(told('# ' + ' '.repeat(100000) + '끝\n입니다'), '끝 입니다');
+  assert(performance.now() - began < 1000, String(performance.now() - began));
 });
 
 test('a question keeps its options and gains the choice, the hand-written answer and the note', () => {

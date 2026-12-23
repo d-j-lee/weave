@@ -1,15 +1,16 @@
 # Weave
 
 [![Windows verification](https://github.com/d-j-lee/weave/actions/workflows/windows.yml/badge.svg?branch=main)](https://github.com/d-j-lee/weave/actions/workflows/windows.yml?query=branch%3Amain)
-**Windows x64 · 1.0.0-rc.5 · 2026-12-23** · [한국어 안내](README.ko.md) · [Windows builds and offline demo](https://github.com/d-j-lee/weave/releases) · [Contribute](CONTRIBUTING.md)
+**Windows x64 · 1.0.0-rc.6 · 2026-12-23** · [한국어 안내](README.ko.md) · [Windows builds and offline demo](https://github.com/d-j-lee/weave/releases) · [Contribute](CONTRIBUTING.md)
 
-**A Windows desk for the Claude Code sessions you already run.** Weave opens on the **session desk**: every session running on this PC is there as a tab, whichever terminal started it. Read the conversation, speak into it and answer its questions without moving, restarting or reconfiguring anything. The earlier project **workspace**, with delegated reviews and autopilot, opens with `Weave.exe --classic`.
+**A Windows desk for the Claude Code sessions you already run.** Weave opens on the **session desk**: every session running on this PC is in the rail on the left, whichever terminal started it. Read the conversation in the middle, speak into it and answer its questions without moving, restarting or reconfiguring anything. The right side keeps where that session stands. Weave is becoming one product: the earlier project **workspace**, with delegated reviews and autopilot, is the model for this screen and opens with `Weave.exe --classic` while its capabilities move over.
 
 ## The session desk
 
 | To | Do this |
 | --- | --- |
-| See what runs | Running sessions are tabs from the start. Find a closed one under **+ 세션** (Ctrl+T) and carry it on. Ctrl+1–9 switches tabs |
+| See what runs | Running sessions are in the rail from the start. Find a closed one under **+ 세션** (Ctrl+T) and carry it on. Ctrl+1–9 switches |
+| See where one stands | The first box on the right always holds your last words, what came of them and what is asked now. It comes from the record and calls no model |
 | Speak | Type in the box and press Enter. During a turn your words are inserted. `/commands` and `!shell` work the same. Ctrl+S keeps words for later |
 | Look over all of them | **한눈에** (Ctrl+H) shows for each session your last words, what it is doing and what it asks, and sends from there. Ctrl+0 goes to the next one that waits for you |
 | Answer a question | The question and its choices stand as a card. Several questions are answered page by page, and you send them yourself at the end |

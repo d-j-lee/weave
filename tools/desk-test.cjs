@@ -1,0 +1,191 @@
+// Opens the session desk on made-up session records and walks what a person does first:
+// finds their sessions in the rail, reads one, sees where it stands, looks at what it changed,
+// looks over all of them and folds the screen to what matters. No Claude Code is started, no
+// model is called and no console of another process is touched.
+'use strict';
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { randomUUID } = require('node:crypto');
+
+// Chromium still holds its profile when the app quits. The folder is made and
+// removed by a supervisor in Node, as in sessions-test.cjs, and a mark tells a
+// finished run from an early exit.
+if (!process.versions.electron) {
+  const { spawnSync } = require('node:child_process');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'weave-desk-'));
+  const flags = process.platform === 'linux' ? ['--ozone-platform=headless', '--disable-gpu'] : [];
+  try {
+    const child = spawnSync(require('electron'), [...flags, __filename], { env: { ...process.env, WEAVE_DESK_ROOT: tmp }, stdio: 'inherit', timeout: 170000 });
+    if (child.error) throw child.error;
+    assert.equal(child.status, 0, 'Electron desk scenario failed');
+    assert(fs.existsSync(path.join(tmp, 'passed')), 'App quit before checks finished');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5 });
+  }
+  return;
+}
+const { app, dialog } = require('electron');
+function fail(reason) {
+  console.error(reason);
+  app.exit(1);
+}
+// A failure is a line and an exit code, never a dialog on someone's screen.
+process.on('uncaughtException', fail);
+process.on('unhandledRejection', fail);
+dialog.showErrorBox = (title, message) => fail(title + ' / ' + message);
+
+const dir = fs.realpathSync(process.env.WEAVE_DESK_ROOT);
+const config = path.join(dir, 'claude');
+// The desk reads Claude Code's own records. Here they are made up and live in a folder of their own.
+process.env.CLAUDE_CONFIG_DIR = config;
+app.setPath('userData', path.join(dir, 'profile'));
+
+const A = '0a1b2c3d-0000-4000-8000-00000000000a';
+const B = '0a1b2c3d-0000-4000-8000-00000000000b';
+const at = (minutes) => new Date(Date.now() - minutes * 60000).toISOString();
+function session(sid, cwd, title, rows) {
+  const who = { sessionId: sid, cwd };
+  const lines = [{ type: 'custom-title', customTitle: title, sessionId: sid }];
+  for (const [minutes, kind, a, b, c] of rows) {
+    const row = { timestamp: at(minutes), uuid: randomUUID(), ...who };
+    if (kind === 'me') lines.push({ ...row, type: 'user', promptSource: 'typed', origin: { kind: 'human' }, message: { role: 'user', content: a } });
+    else if (kind === 'ai') lines.push({ ...row, type: 'assistant', message: { id: 'm' + lines.length, model: 'claude-opus-5-6', role: 'assistant', stop_reason: b || 'tool_use', content: a } });
+    else lines.push({ ...row, type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: a, content: b }] }, ...(c ? { toolUseResult: c } : {}) });
+  }
+  const file = path.join(config, 'projects', cwd.replace(/[^A-Za-z0-9]/g, '-'), sid + '.jsonl');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, lines.map((l) => JSON.stringify(l)).join('\n') + '\n');
+}
+const ledger = 'C:\\work\\ledger-api';
+const plan = '# 계획\n\n1. 키를 먼저 선점한다\n2. 승인한 뒤 기록한다\n';
+session(A, ledger, '결제 중복 승인 막기', [
+  [30, 'me', '결제 재시도에서 같은 키로 중복 승인이 나지 않게 막아 줘.'],
+  [29, 'ai', [{ type: 'text', text: '승인 경로와 키를 보관하는 순서를 먼저 확인하겠습니다.' }, { type: 'tool_use', id: 't1', name: 'Read', input: { file_path: ledger + '\\src\\authorize.ts' } }]],
+  [29, 'back', 't1', 'export async function authorize(req) {}'],
+  [27, 'ai', [{ type: 'tool_use', id: 't2', name: 'Write', input: { file_path: ledger + '\\docs\\plan.md', content: plan } }]],
+  [27, 'back', 't2', 'File created', { type: 'create', filePath: ledger + '\\docs\\plan.md', content: plan, structuredPatch: [], originalFile: null }],
+  [26, 'ai', [{ type: 'tool_use', id: 't3', name: 'Edit', input: { file_path: ledger + '\\src\\authorize.ts', old_string: 'charge', new_string: 'claim' } }]],
+  [26, 'back', 't3', 'ok', { filePath: ledger + '\\src\\authorize.ts', oldString: 'a', newString: 'b', originalFile: '', userModified: false, structuredPatch: [{ oldStart: 10, oldLines: 2, newStart: 10, newLines: 3, lines: [' const key = idempotencyKey(req);', '-  await gateway.charge(req);', '+  await claim(key);', '+  await gateway.charge(req);'] }] }],
+  [24, 'ai', [{ type: 'text', text: '## 결과\n\n같은 키의 요청 네 건을 겹쳐 보내도 승인은 한 번만 납니다.\n\n- 승인하기 전에 키를 선점합니다\n- 계획은 `docs/plan.md` 에 있습니다' }], 'end_turn'],
+]);
+session(B, 'C:\\work\\storefront-web', '설정 화면 문구', [
+  [90, 'me', '설정 화면의 문구를 점검해 줘.'],
+  [88, 'ai', [{ type: 'text', text: '문구 세 곳을 고쳤습니다.' }], 'end_turn'],
+]);
+// The tabs a person left open the last time.
+const kept = path.join(dir, 'profile', 'desk', 'sessions', 'desk.json');
+fs.mkdirSync(path.dirname(kept), { recursive: true });
+fs.writeFileSync(kept, JSON.stringify({ tabs: [A, B].map((sid, i) => ({ key: randomUUID(), sid, cwd: i ? 'C:\\work\\storefront-web' : ledger, label: '', held: false })), front: 0, hidden: [] }));
+
+// Nothing here may reach a real terminal or a model.
+const { Reach } = require('../src/desk/reach.cjs');
+for (const name of ['look', 'keys', 'step']) Reach.prototype[name] = () => Promise.reject(Object.assign(new Error('test'), { code: 'fault' }));
+require('../src/desk/host.cjs').Host.prototype.think = async () => {
+  throw new Error('test');
+};
+dialog.showMessageBox = async () => ({ response: 1 });
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const guard = setTimeout(() => fail('Desk scenario timed out'), 150000);
+app.once('browser-window-created', (_event, win) => {
+  const wc = win.webContents;
+  const errors = [];
+  wc.on('console-message', (event) => event.level === 'error' && errors.push(event.message));
+  const js = (code) => wc.executeJavaScript(code, true);
+  const key = (code, ...modifiers) => wc.sendInputEvent({ type: 'keyDown', keyCode: code, modifiers });
+  // Escape first leaves the box a person writes in, and the box takes the focus when a session is ready.
+  const leave = async () => {
+    await js('document.activeElement?.blur()');
+    key('Escape');
+  };
+  async function until(code, what) {
+    for (let i = 0; i < 400; i++) {
+      if (await js(code).catch(() => false)) return;
+      await sleep(50);
+    }
+    throw new Error('Not reached: ' + (what || code));
+  }
+  const text = (selector) => js(`document.querySelector(${JSON.stringify(selector)})?.innerText || ''`);
+  wc.once('did-finish-load', async () => {
+    try {
+      // The size it opens at, also where the screen is too small for it.
+      win.setContentSize(1395, 960);
+      await until(`!document.body.classList.contains('slim')`, 'the full form');
+      // The rail: the sessions left open are there by name, and the build number is in sight.
+      await until(`document.querySelectorAll('#tabs .tab').length === 2`, 'two sessions in the rail');
+      assert.equal(await js('typeof window.require'), 'undefined');
+      assert.match(await text('#tabs'), /결제 중복 승인 막기[\s\S]*설정 화면 문구/);
+      await until(`document.getElementById('ver').textContent !== ''`, 'the build number');
+      assert.match(await js('document.title'), /결제 중복 승인 막기 · Weave$/);
+      console.log('PASS the rail lists the sessions left open, by name, with the build in sight');
+
+      // The work: the person's words, what the session said, and what it came to.
+      await until(`document.querySelector('.lane.front')?.innerText.includes('승인은 한 번만')`, 'the conversation');
+      const lane = await text('.lane.front');
+      assert.match(lane, /중복 승인이 나지 않게 막아 줘/);
+      assert.match(await text('#who'), /결제 중복 승인 막기[\s\S]*ledger-api/);
+      // Beside it, from the record alone: my last words and what came of them.
+      await until(`!document.getElementById('brief').hidden`, 'where things stand');
+      const brief = await text('#brief');
+      assert.match(brief, /중복 승인이 나지 않게 막아 줘/);
+      assert.match(brief, /승인은 한 번만/);
+      console.log('PASS the conversation reads in the middle, and where it stands is kept beside it');
+
+      // What it changed, from the record, and a closer look that gives the conversation back.
+      await js(`[...document.querySelectorAll('.leafTab')].find((b) => b.textContent.includes('고친 파일')).click()`);
+      await until(`document.querySelectorAll('#files .file').length === 2`, 'two changed files');
+      assert.match(await text('#files'), /plan\.md[\s\S]*authorize\.ts|authorize\.ts[\s\S]*plan\.md/);
+      await js(`[...document.querySelectorAll('#files .file')].find((b) => b.textContent.includes('authorize.ts')).click()`);
+      await until(`!document.getElementById('deep').hidden && document.getElementById('deep').innerText.includes('claim(key)')`, 'the change itself');
+      await leave();
+      await until(`document.getElementById('deep').hidden`, 'back to the conversation');
+      console.log('PASS changed files come from the record, and a closer look opens over the work and closes');
+
+      // Only what matters: the rail folds to marks and the work keeps the room.
+      key('J', 'control');
+      await until(`document.body.classList.contains('short') && document.body.classList.contains('slim')`, 'the short form');
+      assert.equal(await js(`getComputedStyle(document.getElementById('side')).display`), 'none');
+      assert((await js(`document.getElementById('bar').offsetWidth`)) < 80);
+      key('J', 'control');
+      await until(`!document.body.classList.contains('short') && !document.body.classList.contains('slim')`, 'the full form again');
+      console.log('PASS the short form folds the rail and gives it back');
+
+      // Every session at once, then the other session.
+      key('H', 'control');
+      await until(`!document.getElementById('over').hidden && document.querySelectorAll('#over .one').length === 2`, 'the overview');
+      assert.match(await text('#over'), /설정 화면의 문구를 점검해 줘[\s\S]*|문구 세 곳을 고쳤습니다/);
+      key('H', 'control');
+      await until(`document.getElementById('over').hidden`, 'out of the overview');
+      await js(`document.querySelectorAll('#tabs .tab')[1].click()`);
+      await until(`document.querySelector('#who h1')?.textContent === '설정 화면 문구'`, 'the other session');
+      await until(`document.querySelector('.lane.front')?.innerText.includes('문구 세 곳을 고쳤습니다')`, 'its conversation');
+      console.log('PASS the overview shows every session, and the rail goes to another one');
+
+      // Any session on this PC can be found and opened.
+      key('T', 'control');
+      await until(`document.getElementById('picker').open && document.querySelectorAll('#found .hit').length >= 2`, 'the list of sessions');
+      key('Escape');
+      await until(`!document.getElementById('picker').open`, 'the list closed');
+
+      // A narrow window: marks in the rail, and what is kept beside the work opens over it.
+      win.setContentSize(820, 700);
+      await until(`document.body.classList.contains('slim') && getComputedStyle(document.getElementById('more')).display !== 'none'`, 'the narrow form');
+      await js(`document.getElementById('more').click()`);
+      await until(`getComputedStyle(document.getElementById('side')).position === 'fixed'`, 'the side over the work');
+      key('Escape');
+      await until(`!document.body.classList.contains('panel')`, 'the side closed');
+      console.log('PASS sessions are found from the list, and a narrow window keeps everything in reach');
+
+      assert.deepEqual(errors, []);
+      clearTimeout(guard);
+      fs.writeFileSync(path.join(dir, 'passed'), '');
+      app.exit(0);
+    } catch (error) {
+      if (errors.length) console.error('Renderer errors:', errors);
+      fail(error);
+    }
+  });
+});
+require('../src/app.cjs');

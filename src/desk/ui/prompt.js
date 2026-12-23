@@ -312,6 +312,9 @@
   // No prompt is open: the input line is there, or nothing looks like one. Words
   // on the input line can start with a number too.
   const free = (lines) => draft(lines) !== null || read(lines) === null;
+  // Keys may go in: the session's own input line is in sight. A screen that did
+  // not answer, or a prompt too tall to be recognised, is not one to type into.
+  const ready = (lines) => draft(lines) !== null || entry(lines) !== null;
   // A label is whole, or cut only because the line was full.
   const same = (seen, label, width) => seen === label || (cells(seen) > width - 30 && label.startsWith(seen));
   // Which of the questions is on screen: all its words and every option in order.
@@ -417,5 +420,5 @@
     const text = (a) => JSON.stringify({ ...a, id: 0, at: 0 });
     return found.every((a) => text(a) === text(found[0])) ? found.at(-1) : null;
   }
-  return { read, tells, exact, sheet, page, leaf, wrote, permission, question, fits, pick, current, notes, draft, holds, entry, shows, part, free, drawn, bare };
+  return { read, tells, exact, sheet, page, leaf, wrote, permission, question, fits, pick, current, notes, draft, holds, entry, shows, part, free, ready, drawn, bare };
 });

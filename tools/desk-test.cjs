@@ -44,6 +44,7 @@ app.setPath('userData', path.join(dir, 'profile'));
 
 const A = '0a1b2c3d-0000-4000-8000-00000000000a';
 const B = '0a1b2c3d-0000-4000-8000-00000000000b';
+const C = '0a1b2c3d-0000-4000-8000-00000000000c';
 const at = (minutes) => new Date(Date.now() - minutes * 60000).toISOString();
 function session(sid, cwd, title, rows) {
   const who = { sessionId: sid, cwd };
@@ -68,23 +69,44 @@ session(A, ledger, '결제 중복 승인 막기', [
   [27, 'back', 't2', 'File created', { type: 'create', filePath: ledger + '\\docs\\plan.md', content: plan, structuredPatch: [], originalFile: null }],
   [26, 'ai', [{ type: 'tool_use', id: 't3', name: 'Edit', input: { file_path: ledger + '\\src\\authorize.ts', old_string: 'charge', new_string: 'claim' } }]],
   [26, 'back', 't3', 'ok', { filePath: ledger + '\\src\\authorize.ts', oldString: 'a', newString: 'b', originalFile: '', userModified: false, structuredPatch: [{ oldStart: 10, oldLines: 2, newStart: 10, newLines: 3, lines: [' const key = idempotencyKey(req);', '-  await gateway.charge(req);', '+  await claim(key);', '+  await gateway.charge(req);'] }] }],
+  [25, 'ai', [{ type: 'tool_use', id: 't4', name: 'Write', input: { file_path: ledger + '\\ops\\plan.md', content: '# 배포 순서\n' } }]],
+  [25, 'back', 't4', 'File created', { type: 'create', filePath: ledger + '\\ops\\plan.md', content: '# 배포 순서\n', structuredPatch: [], originalFile: null }],
+  [25, 'ai', [{ type: 'tool_use', id: 't5', name: 'Bash', input: { command: 'code docs/plan.md' } }]],
+  [25, 'back', 't5', ''],
   [24, 'ai', [{ type: 'text', text: '## 결과\n\n같은 키의 요청 네 건을 겹쳐 보내도 승인은 한 번만 납니다.\n\n- 승인하기 전에 키를 선점합니다\n- 계획은 `docs/plan.md` 에 있습니다' }], 'end_turn'],
 ]);
 session(B, 'C:\\work\\storefront-web', '설정 화면 문구', [
   [90, 'me', '설정 화면의 문구를 점검해 줘.'],
   [88, 'ai', [{ type: 'text', text: '문구 세 곳을 고쳤습니다.' }], 'end_turn'],
 ]);
+// Two of them are running now. Claude Code keeps one small file for each, by the
+// number of its process: here the two processes of this check, alive while it runs.
+const running = (pid, sid, cwd, more) => fs.writeFileSync(path.join(config, 'sessions', pid + '.json'), JSON.stringify({ pid, procStart: '134100000000000000', sessionId: sid, cwd, kind: 'interactive', startedAt: Date.now() - 30000, statusUpdatedAt: Date.now() - 240000, ...more }));
+fs.mkdirSync(path.join(config, 'sessions'), { recursive: true });
+running(process.pid, A, ledger, { status: 'idle' });
+// This one is in a window the desk cannot reach: it is read here and answered there.
+running(process.ppid, B, 'C:\\work\\storefront-web', { status: 'waiting', waitingFor: 'input needed', procStart: undefined });
+session(C, 'C:\\work\\batch-jobs', '배치 로그 정리', [
+  [200, 'me', '지난달 배치 로그에서 실패한 작업만 추려 줘.'],
+  [190, 'ai', [{ type: 'text', text: '실패한 작업 일곱 건을 날짜순으로 정리했습니다.' }], 'end_turn'],
+]);
 // The tabs a person left open the last time.
 const kept = path.join(dir, 'profile', 'desk', 'sessions', 'desk.json');
 fs.mkdirSync(path.dirname(kept), { recursive: true });
-fs.writeFileSync(kept, JSON.stringify({ tabs: [A, B].map((sid, i) => ({ key: randomUUID(), sid, cwd: i ? 'C:\\work\\storefront-web' : ledger, label: '', held: false })), front: 0, hidden: [] }));
+const folders = { [A]: ledger, [B]: 'C:\\work\\storefront-web', [C]: 'C:\\work\\batch-jobs' };
+fs.writeFileSync(kept, JSON.stringify({ tabs: [A, B, C].map((sid) => ({ key: randomUUID(), sid, cwd: folders[sid], label: '', held: false })), front: 0, hidden: [] }));
+// What the status line last said of the limits.
+fs.writeFileSync(path.join(path.dirname(kept), 'usage.json'), JSON.stringify({ rate_limits: { five_hour: { used_percentage: 38, resets_at: Math.round(Date.now() / 1000) + 7200 }, seven_day: { used_percentage: 21, resets_at: Math.round(Date.now() / 1000) + 4 * 86400 } } }));
 
 // Nothing here may reach a real terminal or a model.
 const { Reach } = require('../src/desk/reach.cjs');
 for (const name of ['look', 'keys', 'step']) Reach.prototype[name] = () => Promise.reject(Object.assign(new Error('test'), { code: 'fault' }));
-require('../src/desk/host.cjs').Host.prototype.think = async () => {
+const { Host } = require('../src/desk/host.cjs');
+Host.prototype.think = async () => {
   throw new Error('test');
 };
+// The sign-in is asked of Claude Code itself. Here nobody is asked.
+Host.prototype.account = async () => ({ ok: true, name: 'dev@example.com' });
 dialog.showMessageBox = async () => ({ response: 1 });
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -114,10 +136,16 @@ app.once('browser-window-created', (_event, win) => {
       win.setContentSize(1395, 960);
       await until(`!document.body.classList.contains('slim')`, 'the full form');
       // The rail: the sessions left open are there by name, and the build number is in sight.
-      await until(`document.querySelectorAll('#tabs .tab').length === 2`, 'two sessions in the rail');
+      await until(`document.querySelectorAll('#tabs .tab').length === 3`, 'three sessions in the rail');
       assert.equal(await js('typeof window.require'), 'undefined');
       assert.match(await text('#tabs'), /결제 중복 승인 막기[\s\S]*설정 화면 문구/);
-      await until(`document.getElementById('ver').textContent !== ''`, 'the build number');
+      await until(`document.getElementById('ver').textContent === ${JSON.stringify(require('../package.json').version)}`, 'the build number');
+      // Two of them are running: one has come to its end, one waits for an answer, and that one is in the line of what waits for me.
+      await until(`document.getElementById('queue').innerText.includes('설정 화면 문구')`, 'what waits for me');
+      assert.match(await text('#queue'), /질문에 답을 기다립니다/);
+      // The limits come from what the status line last said. The sign-in is asked
+      // only where Claude Code is installed, so it is not looked for here.
+      await until(`/5h[\\s\\S]*38%[\\s\\S]*7d[\\s\\S]*21%/.test(document.getElementById('meter').innerText)`, 'the limits');
       assert.match(await js('document.title'), /결제 중복 승인 막기 · Weave$/);
       console.log('PASS the rail lists the sessions left open, by name, with the build in sight');
 
@@ -135,25 +163,45 @@ app.once('browser-window-created', (_event, win) => {
 
       // What it changed, from the record, and a closer look that gives the conversation back.
       await js(`[...document.querySelectorAll('.leafTab')].find((b) => b.textContent.includes('고친 파일')).click()`);
-      await until(`document.querySelectorAll('#files .file').length === 2`, 'two changed files');
-      assert.match(await text('#files'), /plan\.md[\s\S]*authorize\.ts|authorize\.ts[\s\S]*plan\.md/);
+      await until(`document.querySelectorAll('#files .file').length === 3`, 'three changed files');
+      // The one it put before me says so.
+      assert.deepEqual(await js(`[...document.querySelectorAll('#files .file')].map((b) => [b.querySelector('b').textContent, [...b.querySelectorAll('.tag')].map((t) => t.textContent).join()])`), [['plan.md', '새 파일'], ['authorize.ts', ''], ['plan.md', '새 파일,띄움']]);
       await js(`[...document.querySelectorAll('#files .file')].find((b) => b.textContent.includes('authorize.ts')).click()`);
       await until(`!document.getElementById('deep').hidden && document.getElementById('deep').innerText.includes('claim(key)')`, 'the change itself');
       await leave();
       await until(`document.getElementById('deep').hidden`, 'back to the conversation');
       console.log('PASS changed files come from the record, and a closer look opens over the work and closes');
 
-      // A document it wrote since my words is one step away and reads as a page. This
-      // one is not on this PC, so it reads from the record and says so.
-      await until(`[...document.querySelectorAll('#brief .pages .btn')].some((b) => b.textContent === 'plan.md')`, 'the document beside the work');
-      await js(`[...document.querySelectorAll('#brief .pages .btn')].find((b) => b.textContent === 'plan.md').click()`);
+      // Its documents since my words are one step away: the one it put before me
+      // first, then the one it only wrote, told apart by folder as both are plan.md.
+      const pages = `[...document.querySelectorAll('#brief .pages')].map((row) => row.innerText.replace(/\\s+/g, ' ').trim())`;
+      await until(`${pages}.join() === '띄운 문서 docs/plan.md,쓴 문서 ops/plan.md'`, 'the documents beside the work');
+      const shown = `[...document.querySelectorAll('#brief .pages .btn')].find((b) => b.textContent === 'docs/plan.md')`;
+      assert.equal(await js(`${shown}.classList.contains('read')`), false);
+      // It reads as a page. This one is not on this PC, so it reads from the record and says so.
+      await js(`${shown}.click()`);
       await until(`document.querySelector('#deep .page .h1')?.textContent === '계획'`, 'the document as a page');
       assert.match(await text('#deep .page'), /기록에서 보입니다[\s\S]*키를 먼저 선점한다/);
       await js(`[...document.querySelectorAll('#deep .deepBar .btn')].find((b) => b.textContent === '고친 곳 보기').click()`);
       await until(`document.querySelector('#deep .diff')?.innerText.includes('# 계획')`, 'what was changed in it');
-      key('Escape');
+      await leave();
       await until(`document.getElementById('deep').hidden`, 'back from the document');
+      // Read here: it steps back, and the other one stays to be read.
+      assert.deepEqual(await js(`[...document.querySelectorAll('#brief .pages .btn')].map((b) => b.classList.contains('read'))`), [true, false]);
       console.log('PASS a document the session wrote is one step away and reads as a page');
+
+      // The picture the guides show is this window, on these made-up records.
+      if (process.env.WEAVE_DESK_SHOT) {
+        win.setContentSize(1320, 780);
+        // A window that has just been resized can refuse a few times.
+        let image = null;
+        for (let left = 8; left && !image; left--) {
+          await sleep(500);
+          image = await wc.capturePage().then((got) => (got.isEmpty() ? null : got), () => null);
+        }
+        assert(image, 'The window gave no picture');
+        fs.writeFileSync(process.env.WEAVE_DESK_SHOT, image.toPNG());
+      }
 
       // Only what matters: the rail folds to marks and the work keeps the room.
       key('J', 'control');
@@ -166,7 +214,7 @@ app.once('browser-window-created', (_event, win) => {
 
       // Every session at once, then the other session.
       key('H', 'control');
-      await until(`!document.getElementById('over').hidden && document.querySelectorAll('#over .one').length === 2`, 'the overview');
+      await until(`!document.getElementById('over').hidden && document.querySelectorAll('#over .one').length === 3`, 'the overview');
       assert.match(await text('#over'), /설정 화면의 문구를 점검해 줘[\s\S]*|문구 세 곳을 고쳤습니다/);
       key('H', 'control');
       await until(`document.getElementById('over').hidden`, 'out of the overview');

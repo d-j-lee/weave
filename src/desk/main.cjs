@@ -244,7 +244,8 @@ function start() {
       first = '';
       if (sid) await desk.open(sid).catch((error) => post({ type: 'fault', why: error.message }));
       void account();
-      return { version: app.getVersion(), claude: !!bin.claude };
+      // The product's own number. Started from a script, the app would give Electron's.
+      return { version: require('../../package.json').version, claude: !!bin.claude };
     },
     list: () => desk.list(),
     open: (sid) => desk.open(sid),

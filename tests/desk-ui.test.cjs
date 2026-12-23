@@ -199,3 +199,9 @@ test('the lines of a text are counted where they are drawn, whatever ends them',
   // The limit of a page is a number of these lines.
   assert.match(fs.readFileSync(path.join(__dirname, '../src/desk/ui/deep.js'), 'utf8'), /Md\.lines\(got\.text\)/);
 });
+
+test('files of the same name are told apart by the folders that differ', () => {
+  assert.deepEqual(W.names(['D:\\w\\rc6\\PR.md', 'D:/w/rc7/pr.md', 'D:\\w\\TICKET.md']), ['rc6/PR.md', 'rc7/pr.md', 'TICKET.md']);
+  assert.deepEqual(W.names(['D:\\a\\docs\\plan.md', 'D:\\b\\docs\\plan.md', 'D:\\b\\docs\\plan.md']), ['a/docs/plan.md', 'D:/b/docs/plan.md', 'D:/b/docs/plan.md']);
+  assert.deepEqual(W.names([]), []);
+});

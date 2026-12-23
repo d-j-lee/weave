@@ -45,7 +45,7 @@
     #draw() {
       const { files = [], done, total = 0 } = this.got || {};
       const want = this.find.value.trim().toLowerCase();
-      const key = JSON.stringify([this.sid, this.all, want, done, total, files[0]?.at, files.reduce((n, f) => n + f.n, 0), this.at]);
+      const key = JSON.stringify([this.sid, this.all, want, done, total, files[0]?.at, files.reduce((n, f) => n + f.n + (f.shown || 0), 0), this.at]);
       if (key === this.key) return;
       this.key = key;
       const W = root.Words;
@@ -62,11 +62,12 @@
         day = f.at;
         const b = el('button', 'file' + (f.file === this.at ? ' at' : ''));
         b.type = 'button';
-        b.title = f.file + '\n' + f.n + '번 고침 · ' + W.when(f.first) + ' ~ ' + W.when(f.at) + (f.by.length ? '\n에이전트: ' + f.by.join(', ') : '');
+        b.title = f.file + '\n' + f.n + '번 고침 · ' + W.when(f.first) + ' ~ ' + W.when(f.at) + (f.by.length ? '\n에이전트: ' + f.by.join(', ') : '') + (f.shown ? '\n' + W.when(f.shown) + ' 에 세션이 띄움' : '');
         const top = el('span', 'fileTop');
         top.append(el('time', '', W.clock(f.at)), el('b', '', base(f.file)), el('span', 'add', '+' + f.add), el('span', 'del', '−' + f.del));
         if (f.made) top.append(el('span', 'tag', '새 파일'));
         if (f.by.length) top.append(el('span', 'tag', '에이전트'));
+        if (f.shown) top.append(el('span', 'tag', '띄움'));
         b.append(top, el('span', 'fileDir', folder(f.file)));
         // A document opens as it reads, anything else as what was changed in it.
         b.onclick = () => this.open(f.file, !!f.page);

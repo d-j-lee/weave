@@ -11,13 +11,11 @@ const { now } = require('./now.cjs');
 const live = require('./live.cjs');
 const { Asks } = require('./asks.cjs');
 const { dossier } = require('./dossier.cjs');
-const { Changes, agents } = require('./changes.cjs');
+const { Changes, agents, pages } = require('./changes.cjs');
 const path = require('node:path');
 
 const batch = 400;
 
-// What a person reads as it is: plain text and Markdown.
-const pages = /\.(?:md|markdown|txt)$/i;
 const pageLimit = 600 * 1024;
 const room = Buffer.allocUnsafe(pageLimit + 1);
 function decode(bytes) {

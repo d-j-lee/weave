@@ -114,6 +114,132 @@ test('a session missing for one look keeps its running work, a gone one does not
   assert.equal(heard.at(-1), 'done');
 });
 
+const shell = (n, id, command, more = {}) => ({ type: 'assistant', cwd: 'D:\\work', timestamp: at(n), message: { role: 'assistant', content: [{ type: 'tool_use', id, name: 'Bash', input: { command } }] }, ...more });
+const back = (n, id, more = {}) => ({ type: 'user', timestamp: at(n), message: { role: 'user', content: [{ tool_use_id: id, type: 'tool_result', content: '', ...more }] }, toolUseResult: { stdout: '', stderr: '', interrupted: false } });
+
+test('a document the session opened for the person is marked, once that call came back', (t) => {
+  const { opens } = require('../src/sessions/changes.cjs');
+  // The two shells' ways to name a file, and lines that only mention one.
+  assert.deepEqual(opens('code "D:/work/a b.md" 2>&1; python -X utf8 D:/tools/view.py open \'D:/work/c.md\' | tail -1', true), ['D:/work/a b.md', 'D:/work/c.md']);
+  assert.deepEqual(opens('cd docs && code -r plan.md notes.txt && start "" ../README.md', true), ['docs/plan.md', 'docs/notes.txt', 'docs/../README.md']);
+  assert.deepEqual(opens('cd /d D:/work; cd docs; code plan.md; code -g "notes.md:191" | head -2', true), ['D:/work/docs/plan.md', 'D:/work/docs/notes.md']);
+  assert.deepEqual(opens("code 'D:\\work\\가 나.md'; Invoke-Item D:\\work\\b.md; & 'C:\\Program Files\\App\\Code.exe' D:\\work\\d.md", false), ['D:\\work\\가 나.md', 'D:\\work\\b.md', 'D:\\work\\d.md']);
+  for (const line of ['cat plan.md', 'git commit -m "open plan.md"', 'echo open > plan.md', 'echo open plan.md', 'tool > open plan.md', 'gh issue list --state open plan.md', 'grep -n code plan.md', 'code *.md', 'code "$DOC.md"', 'code "plan.md', 'rm plan.md && codegen open.md', 'code > plan.md']) assert.deepEqual(opens(line, true), [], line);
+  // `open` is a word like any other unless a script of one's own stands before it.
+  for (const line of ['grep open plan.md', 'rg open plan.md', 'mytool open plan.md', 'echo python view.py open plan.md']) assert.deepEqual(opens(line, true), [], line);
+  assert.deepEqual(opens('./view open plan.md; bin\\view.exe open notes.md', false), ['plan.md', 'notes.md']);
+  // A text handed to a command and a comment are not commands, in either shell.
+  assert.deepEqual(opens("cat > notes.sh <<'EOF'\ncode plan.md\nEOF\ncode real.md", true), ['real.md']);
+  assert.deepEqual(opens('git commit -F - <<-EOF\n\tfix\n\n\topen.py open plan.md\n\tEOF', true), []);
+  assert.deepEqual(opens('ls # not now; code plan.md\ncode real.md # code other.md', true), ['real.md']);
+  assert.deepEqual(opens("$t = @'\ncode plan.md\n'@; code real.md", false), ['real.md']);
+  assert.deepEqual(opens('<#\ncode plan.md\n#>\ncode real.md', false), ['real.md']);
+  // The message of a commit is often given so, inside quotes and with quotes of its own.
+  assert.deepEqual(opens('git commit -m "$(cat <<\'EOF\'\nsay "open it"\n\ncode plan.md\nEOF\n)"; code real.md', true), ['real.md']);
+  // Three of them hand over a word, and two in a sum shift a number: neither is such a text.
+  assert.deepEqual(opens('wc -c <<< $v; code a.md\necho $((1<<4))\ncode b.md', true), ['a.md', 'b.md']);
+  // Back out of a folder, a setting in front of the command, and a folder nobody can name.
+  assert.deepEqual(opens('pushd sub; code in.md; popd; FOO=1 BAR=2 code out.md', true), ['sub/in.md', 'out.md']);
+  for (const line of ['cd; code plan.md', 'cd -; code plan.md', 'cd ' + 'd'.repeat(2000) + '; code plan.md', 'popd; code plan.md']) assert.deepEqual(opens(line, true), [], line.slice(0, 30));
+  // From there a whole path still says which file, and a whole folder says where the line is again.
+  assert.deepEqual(opens('cd /c && code D:/work/plan.md; code lost.md; cd D:/work; code found.md', true), ['D:/work/plan.md', 'D:/work/found.md']);
+  // However long a line is, it is read once, and one call shows a handful at most.
+  const began = performance.now();
+  assert.equal(opens('code' + ' a.md'.repeat(3000), true).length, 8);
+  assert.deepEqual(opens('cd ' + '/'.repeat(8000) + 'x; code' + ' a.md'.repeat(1500), true), []);
+  assert.deepEqual(opens('cd a' + '; cd b'.repeat(2500) + '; code plan.md', true), []);
+  assert(performance.now() - began < 500, String(performance.now() - began));
+
+  const s = session(t);
+  write(s.file, [
+    made(1, 'D:\\work\\plan.md', '# 계획\n'),
+    made(1, 'D:\\work\\docs\\notes.md', '적은 것\n'),
+    made(1, 'D:\\work\\rc6\\PR.md', '여섯\n'),
+    made(1, 'D:\\work\\rc7\\PR.md', '일곱\n'),
+    made(1, 'D:\\work\\main.cpp', 'int x;\n'),
+    made(1, 'D:\\work\\late.md', '아직\n'),
+    made(1, 'D:\\work\\twice.md', '두 번\n'),
+    // Whole, in the form Git Bash gives a drive, and with another program in the same line.
+    shell(2, 't2', 'code /d/work/plan.md; python D:/tools/view.py open "D:/work/twice.md"'),
+    back(2, 't2'),
+    // From the folder the call was made in, and from one the line itself went to.
+    shell(3, 't3', 'code docs/notes.md'),
+    back(3, 't3', { is_error: false }),
+    shell(4, 't4', 'cd rc7 && code PR.md', { cwd: 'D:\\work\\.local' }),
+    back(4, 't4'),
+    // Not a document, not this session's, refused, and not yet answered.
+    shell(5, 't5', 'code D:/work/main.cpp D:/else/other.md'),
+    back(5, 't5'),
+    shell(6, 't6', 'code D:/work/rc6/PR.md'),
+    back(6, 't6', { is_error: true }),
+    shell(7, 't7', 'code D:/work/late.md'),
+    // The same words where no call was made.
+    { type: 'user', timestamp: at(7), message: { role: 'user', content: '{"type":"tool_use","id":"t9","name":"Bash","input":{"command":"code D:/work/rc6/PR.md"}}' } },
+    { type: 'user', timestamp: at(7), message: { role: 'user', content: [{ tool_use_id: 't9', type: 'tool_result', content: '' }] } },
+    shell(8, 't8', 'code D:/work/twice.md'),
+    back(8, 't8'),
+  ]);
+  const c = new Changes(s.file);
+  const shown = () => Object.fromEntries(all(c).map((f) => [f.file.slice('D:\\work\\'.length), f.shown ? (f.shown - T) / 60000 : 0]));
+  assert.deepEqual(shown(), { 'plan.md': 2, 'docs\\notes.md': 3, 'rc7\\PR.md': 4, 'rc6\\PR.md': 0, 'main.cpp': 0, 'late.md': 0, 'twice.md': 8 });
+  // The answer comes later, as it does while a session works.
+  write(s.file, [back(9, 't7')]);
+  assert.equal(shown()['late.md'], 7);
+  // Two documents end the same way: a line that does not say which marks neither.
+  write(s.file, [shell(10, 't10', 'code PR.md', { cwd: undefined }), back(10, 't10')]);
+  assert.deepEqual([shown()['rc6\\PR.md'], shown()['rc7\\PR.md']], [0, 4]);
+  // A bare name stands for the file in the folder the call was made in, not for one of that name elsewhere.
+  write(s.file, [made(11, 'D:\\work\\deep\\only.md', '하나뿐\n'), shell(11, 't11', 'code only.md'), back(11, 't11'), shell(11, 't12', 'code deep/only.md', { cwd: 'D:\\elsewhere' }), back(11, 't12')]);
+  assert.equal(shown()['deep\\only.md'], 11);
+  write(s.file, [made(12, 'D:\\work\\deep\\lone.md', '하나뿐\n'), shell(12, 't13', 'code lone.md'), back(12, 't13')]);
+  assert.equal(shown()['deep\\lone.md'], 0);
+  // A call that was stopped showed nothing.
+  write(s.file, [shell(13, 't14', 'code D:/work/main.cpp D:/work/deep/lone.md'), { ...back(13, 't14'), toolUseResult: { stdout: '', stderr: '', interrupted: true } }]);
+  assert.equal(shown()['deep\\lone.md'], 0);
+  // An agent does not speak to the person: what it opened is not put before them.
+  write(s.agent('a1'), [shell(14, 'a14', 'code D:/work/deep/lone.md'), back(14, 'a14')]);
+  assert.equal(shown()['deep\\lone.md'], 0);
+});
+
+test('whatever a record says, it is read once and the same edits are never counted twice', (t) => {
+  const s = session(t);
+  // A time that is no time made the reading stop half way, and every look counted the edit again.
+  write(s.file, [made(1, 'D:\\work\\a.md', '글\n'), { ...shell(2, 't1', 'code D:/work/a.md'), timestamp: { toString: 1, valueOf: 1 } }, back(2, 't1')]);
+  const c = new Changes(s.file);
+  for (let i = 0; i < 3; i++) assert.deepEqual(all(c).map((f) => [f.n, f.shown]), [[1, 0]]);
+  // Thousands of calls nobody answered, in rows as long as real ones, then answers nobody asked for in one row.
+  write(
+    s.file,
+    Array.from({ length: 3000 }, (_, i) => shell(3, 'q' + i, 'code D:/work/a.md', { pad: 'x'.repeat(1200) })),
+  );
+  const first = performance.now();
+  all(c);
+  assert(performance.now() - first < 700, String(performance.now() - first));
+  write(s.file, [{ type: 'user', timestamp: at(4), message: { role: 'user', content: Array.from({ length: 3000 }, (_, i) => ({ tool_use_id: 'x' + i, type: 'tool_result', content: '' })) } }]);
+  // Many folders named in one call, in many calls.
+  write(s.file, Array.from({ length: 40 }, (_, i) => [shell(5, 'm' + i, 'cd ' + 'd'.repeat(900) + i + '; code' + ' a.md'.repeat(1500)), back(5, 'm' + i)]).flat());
+  const began = performance.now();
+  assert.deepEqual(all(c).map((f) => [f.n, f.shown]), [[1, 0]]);
+  assert(performance.now() - began < 1500, String(performance.now() - began));
+  assert(c.main.asked.size <= 64 && c.main.shows.size <= 40 * 8, [c.main.asked.size, c.main.shows.size].join());
+  // The last of them is still answered.
+  write(s.file, [back(6, 'q2999')]);
+  assert.equal(all(c)[0].shown - T, 3 * 60000);
+  // One row that makes thousands of calls, many times over.
+  const wide = { ...shell(7, 'w', ''), cwd: 'D:\\' + 'a'.repeat(1000), message: { role: 'assistant', content: Array.from({ length: 2200 }, (_, i) => ({ type: 'tool_use', id: 'w' + i, name: 'Bash', input: { command: 'code' + ' a.md'.repeat(8) } })) } };
+  write(s.file, Array(16).fill(wide));
+  const again = performance.now();
+  all(c);
+  assert(performance.now() - again < 1000, String(performance.now() - again));
+});
+
+test('calls and their answers are read in the order of their rows, the first time as later', (t) => {
+  const s = session(t);
+  const rows = Array.from({ length: 200 }, (_, i) => [made(1, 'D:\\work\\d' + i + '.md', '글\n'), shell(2, 'c' + i, 'code D:/work/d' + i + '.md'), back(2, 'c' + i)]).flat();
+  write(s.file, rows);
+  assert.equal(all(new Changes(s.file)).filter((f) => f.shown).length, 200);
+});
+
 test('a document reads as it is now, only if this session wrote it, and from the record once it is gone', (t) => {
   const { Service } = require('../src/sessions/service.cjs');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'weave-page-'));

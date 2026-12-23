@@ -16,6 +16,23 @@ const path = require('node:path');
 
 const batch = 400;
 
+// What a person reads as it is: plain text and Markdown.
+const pages = /\.(?:md|markdown|txt)$/i;
+const pageLimit = 600 * 1024;
+function decode(bytes) {
+  const body = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf ? bytes.subarray(3) : bytes;
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(body);
+  } catch {
+    // Older Korean files on Windows. A runtime without that table still shows the Latin part.
+    try {
+      return new TextDecoder('euc-kr').decode(body);
+    } catch {
+      return body.toString('latin1');
+    }
+  }
+}
+
 class Watched {
   constructor(sid) {
     this.sid = sid;
@@ -110,7 +127,29 @@ class Service {
     if (file) return w.changes.of(file);
     const done = w.changes.advance(80);
     const files = w.changes.files();
-    return { done, files: files.slice(0, 1500), total: files.length };
+    return { done, files: files.slice(0, 1500).map((f) => (pages.test(f.file) ? { ...f, page: true } : f)), total: files.length };
+  }
+  // A document as it reads now. Only a file this session is known to have
+  // changed is read, and only text. When the file is gone, what the session
+  // first wrote stands in from the record.
+  read(sid, file) {
+    const w = this.watched.get(sid);
+    if (!w?.changes || typeof file !== 'string') return null;
+    const key = (f) => path.win32.normalize(f).toLowerCase();
+    const known = w.changes.files().find((f) => key(f.file) === key(file));
+    if (!known || !pages.test(known.file)) return null;
+    // A share that does not answer, or a device behind a file name, would hold up
+    // every session read here.
+    if (/^[\\/]{2}/.test(known.file) || /^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/i.test(path.win32.basename(known.file))) return { away: true };
+    try {
+      const stat = fs.statSync(known.file);
+      if (!stat.isFile()) return { gone: true };
+      if (stat.size > pageLimit) return { big: stat.size };
+      return { at: stat.mtimeMs, text: decode(fs.readFileSync(known.file)) };
+    } catch {
+      const made = w.changes.of(known.file).edits.find((e) => e.text !== undefined);
+      return made ? { at: made.at, text: made.text, kept: true } : { gone: true };
+    }
   }
   // The work of one agent, by the call that started it or by its own number.
   // `size` is what the asker already has.

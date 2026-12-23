@@ -113,3 +113,57 @@ test('a session missing for one look keeps its running work, a gone one does not
   service.tick();
   assert.equal(heard.at(-1), 'done');
 });
+
+test('a document reads as it is now, only if this session wrote it, and from the record once it is gone', (t) => {
+  const { Service } = require('../src/sessions/service.cjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'weave-page-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const sid = 'bbbbbbbb-0000-4000-8000-000000000000';
+  const plan = path.join(dir, 'work', '계획.md');
+  const code = path.join(dir, 'work', 'a.cjs');
+  const other = path.join(dir, 'work', '남의 글.md');
+  const old = path.join(dir, 'work', 'old.txt');
+  fs.mkdirSync(path.dirname(plan));
+  fs.writeFileSync(plan, '\ufeff# 계획\n\n고친 뒤의 글');
+  fs.writeFileSync(code, 'x');
+  fs.writeFileSync(other, '이 세션이 쓰지 않은 글');
+  // Written long ago in the code page of a Korean Windows.
+  fs.writeFileSync(old, Buffer.from([0xc7, 0xd1, 0xb1, 0xdb]));
+  write(path.join(dir, 'projects', 'D--x', sid + '.jsonl'), [
+    { type: 'user', uuid: 'u1', timestamp: at(0), cwd: 'D:\\x', message: { role: 'user', content: '계획을 써 줘' }, promptSource: 'typed' },
+    made(1, plan, '# 계획\n\n처음 쓴 글\n'),
+    edit(2, plan, ['-처음 쓴 글', '+고친 뒤의 글']),
+    made(3, code, 'x'),
+    made(4, old, '한글'),
+    made(5, '\\\\far\\share\\note.md', '먼 곳의 글'),
+    made(6, path.join(dir, 'work', 'CON.md'), '장치 이름'),
+    made(7, path.join(dir, 'work', 'folder.md'), '폴더가 된 이름'),
+  ]);
+  fs.mkdirSync(path.join(dir, 'work', 'folder.md'));
+  const service = new Service(() => {}, { projects: path.join(dir, 'projects'), running: '' }, () => []);
+  service.watch([sid], sid);
+  // Nothing is read before the session's changes are known.
+  assert.equal(service.read(sid, plan), null);
+  let got;
+  do got = service.changes(sid);
+  while (!got.done);
+  assert.deepEqual(got.files.map((f) => [path.win32.basename(f.file), !!f.page]).sort(), [['CON.md', true], ['a.cjs', false], ['folder.md', true], ['note.md', true], ['old.txt', true], ['계획.md', true]]);
+  // A share or a device is never asked: one that does not answer would hold up every session.
+  assert.deepEqual(service.read(sid, '\\\\far\\share\\note.md'), { away: true });
+  assert.deepEqual(service.read(sid, path.join(dir, 'work', 'CON.md')), { away: true });
+  // Only a file is a page.
+  assert.deepEqual(service.read(sid, path.join(dir, 'work', 'folder.md')), { gone: true });
+  // As it is on disk now, whatever the case of the path.
+  assert.equal(service.read(sid, plan.toUpperCase()).text, '# 계획\n\n고친 뒤의 글');
+  assert.equal(service.read(sid, old).text, '한글');
+  // Not a document, and not this session's.
+  assert.equal(service.read(sid, code), null);
+  assert.equal(service.read(sid, other), null);
+  assert.equal(service.read('cccccccc-0000-4000-8000-000000000000', plan), null);
+  // Too large to be a page.
+  fs.writeFileSync(plan, 'x'.repeat(700 * 1024));
+  assert.deepEqual(Object.keys(service.read(sid, plan)), ['big']);
+  // Gone: what it first wrote is still in the record, and says so.
+  fs.rmSync(plan);
+  assert.deepEqual([service.read(sid, plan).text, service.read(sid, plan).kept], ['# 계획\n\n처음 쓴 글\n', true]);
+});

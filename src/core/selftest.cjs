@@ -182,7 +182,7 @@ async function pilotProbe(git, node, cipher) {
 }
 async function selfTest(bin, cap, cipher) {
   const report = [
-    'Weave 1.0.0-rc.6 / ' + process.platform + ' ' + process.arch + ' ' + os.release(),
+    'Weave 1.0.0-rc.7 / ' + process.platform + ' ' + process.arch + ' ' + os.release(),
     cap.version && /^\d+\.\d+\.\d+\b/.test(cap.version)
       ? 'Claude Code ' + cap.version.match(/^\d+\.\d+\.\d+/)[0]
       : 'Claude Code 버전 미확인',

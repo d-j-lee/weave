@@ -1,7 +1,7 @@
 # Weave
 
 [![Windows verification](https://github.com/d-j-lee/weave/actions/workflows/windows.yml/badge.svg?branch=main)](https://github.com/d-j-lee/weave/actions/workflows/windows.yml?query=branch%3Amain)
-**Windows x64 · 1.0.0-rc.6 · 2026-12-23** · [한국어 안내](README.ko.md) · [Windows builds and offline demo](https://github.com/d-j-lee/weave/releases) · [Contribute](CONTRIBUTING.md)
+**Windows x64 · 1.0.0-rc.7 · 2026-12-23** · [한국어 안내](README.ko.md) · [Windows builds and offline demo](https://github.com/d-j-lee/weave/releases) · [Contribute](CONTRIBUTING.md)
 
 **A Windows desk for the Claude Code sessions you already run.** Weave opens on the **session desk**: every session running on this PC is in the rail on the left, whichever terminal started it. Read the conversation in the middle, speak into it and answer its questions without moving, restarting or reconfiguring anything. The right side keeps where that session stands. Weave is becoming one product: the earlier project **workspace**, with delegated reviews and autopilot, is the model for this screen and opens with `Weave.exe --classic` while its capabilities move over.
 
@@ -16,6 +16,7 @@
 | Answer a question | The question and its choices stand as a card. Several questions are answered page by page, and you send them yourself at the end |
 | Read only what matters | **핵심만** (Ctrl+J) keeps your words, the answers, questions and the work going on. Everything between folds into one line |
 | Come back after a while | One line says what came meanwhile, and a mark shows where you stopped reading |
+| Read what a session wrote | A document it wrote opens as a page in the middle, from **쓴 문서** in the first box on the right or from **고친 파일**. The box you type in stays, so you read and answer in one place |
 | Look closer | Open what a delegated agent does and the diff of every file a session changed. Ctrl+` shows the terminal itself |
 | Get one page of status | Turn on **현황판** for a session. Part of the conversation goes to Claude under the same login and comes back as purpose, steps and what to decide. Off by default, with a daily limit |
 

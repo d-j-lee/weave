@@ -14,6 +14,7 @@ const calls = {
   older: ({ sid, end }) => service.older(sid, end),
   from: ({ sid, start }) => service.from(sid, start),
   changes: ({ sid, file }) => service.changes(sid, file),
+  read: ({ sid, file }) => service.read(sid, file),
   agent: ({ sid, id, size }) => service.agent(sid, id, size),
   dossier: ({ sid, about }) => service.dossier(sid, about),
 };

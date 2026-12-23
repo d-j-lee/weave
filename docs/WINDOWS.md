@@ -1,4 +1,4 @@
-# Weave 1.0.0-rc.6 · Windows x64 배포 후보
+# Weave 1.0.0-rc.7 · Windows x64 배포 후보
 
 2026-12-21 · Windows 11 x64를 첫 검증 대상으로 삼았다. WSL은 사용하지 않는다.
 

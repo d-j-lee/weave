@@ -405,7 +405,7 @@
   }
   // --- a closer look ---------------------------------------------------------
   const changed = new Map(); // sid -> { done, files, total }
-  const files = new Files($('files'), { open: safe((name) => dig({ file: name })) });
+  const files = new Files($('files'), { open: safe((name, page) => dig({ file: name, page, read: page })) });
   const deep = new Deep($('deep'), {
     close: () => dig(null),
     visit: safe(async (ref) => {
@@ -434,11 +434,18 @@
     if (!d || d.busy) return;
     d.busy = true;
     try {
-      if (d.file) {
+      if (d.file && d.read) {
+        // Read again while it is open: a session often goes on writing it.
+        const got = await api.read(d.sid, d.file);
+        const mark = got ? [got.at, got.text?.length, got.big, got.gone, got.away].join() : 'none';
+        if (digging !== d || d.mark === mark) return;
+        d.mark = mark;
+        deep.doc(d.file, got, () => dig({ file: d.file, page: true, read: false }));
+      } else if (d.file) {
         const got = await api.changes(d.sid, d.file);
         if (digging !== d || d.n === got.edits.length) return;
         d.n = got.edits.length;
-        deep.file(d.file, got);
+        deep.file(d.file, got, d.page && (() => dig({ file: d.file, page: true, read: true })));
       } else {
         const got = await api.agent(d.sid, d.agent, d.size);
         if (digging !== d) return;
@@ -466,14 +473,18 @@
   let asking = false;
   async function changes() {
     const t = now();
-    if (asking || !t?.sid || document.hidden || overall || $('files').hidden) return;
+    // Also while the list is not open: a document just written is offered beside the work.
+    if (asking || !t?.sid || document.hidden || overall) return;
     asking = true;
     try {
       let got;
       do {
         got = await api.changes(t.sid);
         changed.set(t.sid, got);
-        if (now()?.sid === t.sid) leaves(eyes.get(t.sid) || { on: false, board: null });
+        if (now()?.sid === t.sid) {
+          leaves(eyes.get(t.sid) || { on: false, board: null });
+          drawBrief();
+        }
       } while (!got.done && now()?.sid === t.sid);
     } finally {
       asking = false;
@@ -511,7 +522,25 @@
       out.push(next);
     } else if (text) out.push(el('div', 'came', text));
     if (t.hint) out.push(el('div', 'next', t.hint));
+    // A document it wrote since those words is one step away, and read here.
+    const pages = (changed.get(t.sid)?.files || []).filter((f) => f.page && f.at >= (t.said?.at || 0) && !Files.temp(f)).slice(0, 4);
+    if (pages.length) {
+      const row = el('div', 'pages');
+      row.append(el('span', 'dim', '쓴 문서'));
+      for (const f of pages) {
+        const b = el('button', 'btn tiny', f.file.split(/[\\/]/).at(-1));
+        b.type = 'button';
+        b.title = f.file + '\n' + W.when(f.at) + ' 에 고침. 누르면 여기서 읽습니다';
+        b.onclick = safe(() => dig({ file: f.file, page: true, read: true }));
+        row.append(b);
+      }
+      out.push(row);
+    }
     box.hidden = !out.length;
+    // Drawn again only when it says something else: a button must not move under a hand.
+    const says = [t.sid, ...out.map((n) => n.className + '\u0001' + n.textContent + [...n.querySelectorAll('button')].map((b) => b.title).join())].join('\u0002');
+    if (says === box.dataset.says) return;
+    box.dataset.says = says;
     box.replaceChildren(...out);
   }
   function drawSide() {

@@ -288,6 +288,8 @@ function start() {
       return eye.view(sid);
     },
     changes: (sid, file) => work.call('changes', { sid, file }),
+    // Text of a document the session wrote, never of any other file.
+    read: (sid, file) => work.call('read', { sid, file }),
     agent: (sid, id, size) => work.call('agent', { sid, id, size }),
     // Shows where it is. Nothing of a session is ever run or opened from here.
     reveal: (file) => {

@@ -114,6 +114,58 @@ test('a session missing for one look keeps its running work, a gone one does not
   assert.equal(heard.at(-1), 'done');
 });
 
+const shell = (n, id, command, more = {}) => ({ type: 'assistant', cwd: 'D:\\work', timestamp: at(n), message: { role: 'assistant', content: [{ type: 'tool_use', id, name: 'Bash', input: { command } }] }, ...more });
+const back = (n, id, more = {}) => ({ type: 'user', timestamp: at(n), message: { role: 'user', content: [{ tool_use_id: id, type: 'tool_result', content: '', ...more }] }, toolUseResult: { stdout: '', stderr: '', interrupted: false } });
+
+test('a document the session opened for the person is marked, once that call came back', (t) => {
+  const { opens } = require('../src/sessions/changes.cjs');
+  // The two shells' ways to name a file, and lines that only mention one.
+  assert.deepEqual(opens('code "D:/work/a b.md" 2>&1; python -X utf8 D:/tools/view.py open \'D:/work/c.md\' | tail -1', true), ['D:/work/a b.md', 'D:/work/c.md']);
+  assert.deepEqual(opens('cd docs && code -r plan.md notes.txt && start "" ../README.md', true), ['docs/plan.md', 'docs/notes.txt', 'docs/../README.md']);
+  assert.deepEqual(opens('cd /d D:/work; cd docs; code plan.md; code -g "notes.md:191" | head -2', true), ['D:/work/docs/plan.md', 'D:/work/docs/notes.md']);
+  assert.deepEqual(opens("code 'D:\\work\\가 나.md'; Invoke-Item D:\\work\\b.md; & 'C:\\Program Files\\App\\Code.exe' D:\\work\\d.md", false), ['D:\\work\\가 나.md', 'D:\\work\\b.md', 'D:\\work\\d.md']);
+  for (const line of ['cat plan.md', 'git commit -m "open plan.md"', 'echo open > plan.md', 'echo open plan.md', 'tool > open plan.md', 'gh issue list --state open plan.md', 'grep -n code plan.md', 'code *.md', 'code "$DOC.md"', 'code "plan.md', 'rm plan.md && codegen open.md', 'code > plan.md']) assert.deepEqual(opens(line, true), [], line);
+
+  const s = session(t);
+  write(s.file, [
+    made(1, 'D:\\work\\plan.md', '# 계획\n'),
+    made(1, 'D:\\work\\docs\\notes.md', '적은 것\n'),
+    made(1, 'D:\\work\\rc6\\PR.md', '여섯\n'),
+    made(1, 'D:\\work\\rc7\\PR.md', '일곱\n'),
+    made(1, 'D:\\work\\main.cpp', 'int x;\n'),
+    made(1, 'D:\\work\\late.md', '아직\n'),
+    made(1, 'D:\\work\\twice.md', '두 번\n'),
+    // Whole, in the form Git Bash gives a drive, and with another program in the same line.
+    shell(2, 't2', 'code /d/work/plan.md; python D:/tools/view.py open "D:/work/twice.md"'),
+    back(2, 't2'),
+    // From the folder the call was made in, and from one the line itself went to.
+    shell(3, 't3', 'code docs/notes.md'),
+    back(3, 't3', { is_error: false }),
+    shell(4, 't4', 'cd rc7 && code PR.md', { cwd: 'D:\\work\\.local' }),
+    back(4, 't4'),
+    // Not a document, not this session's, refused, and not yet answered.
+    shell(5, 't5', 'code D:/work/main.cpp D:/else/other.md'),
+    back(5, 't5'),
+    shell(6, 't6', 'code D:/work/rc6/PR.md'),
+    back(6, 't6', { is_error: true }),
+    shell(7, 't7', 'code D:/work/late.md'),
+    // The same words where no call was made.
+    { type: 'user', timestamp: at(7), message: { role: 'user', content: '{"type":"tool_use","id":"t9","name":"Bash","input":{"command":"code D:/work/rc6/PR.md"}}' } },
+    { type: 'user', timestamp: at(7), message: { role: 'user', content: [{ tool_use_id: 't9', type: 'tool_result', content: '' }] } },
+    shell(8, 't8', 'code D:/work/twice.md'),
+    back(8, 't8'),
+  ]);
+  const c = new Changes(s.file);
+  const shown = () => Object.fromEntries(all(c).map((f) => [f.file.slice('D:\\work\\'.length), f.shown ? (f.shown - T) / 60000 : 0]));
+  assert.deepEqual(shown(), { 'plan.md': 2, 'docs\\notes.md': 3, 'rc7\\PR.md': 4, 'rc6\\PR.md': 0, 'main.cpp': 0, 'late.md': 0, 'twice.md': 8 });
+  // The answer comes later, as it does while a session works.
+  write(s.file, [back(9, 't7')]);
+  assert.equal(shown()['late.md'], 7);
+  // Two documents end the same way: a line that does not say which marks neither.
+  write(s.file, [shell(10, 't10', 'code PR.md', { cwd: undefined }), back(10, 't10')]);
+  assert.deepEqual([shown()['rc6\\PR.md'], shown()['rc7\\PR.md']], [0, 4]);
+});
+
 test('a document reads as it is now, only if this session wrote it, and from the record once it is gone', (t) => {
   const { Service } = require('../src/sessions/service.cjs');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'weave-page-'));

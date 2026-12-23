@@ -68,6 +68,10 @@ session(A, ledger, '결제 중복 승인 막기', [
   [27, 'back', 't2', 'File created', { type: 'create', filePath: ledger + '\\docs\\plan.md', content: plan, structuredPatch: [], originalFile: null }],
   [26, 'ai', [{ type: 'tool_use', id: 't3', name: 'Edit', input: { file_path: ledger + '\\src\\authorize.ts', old_string: 'charge', new_string: 'claim' } }]],
   [26, 'back', 't3', 'ok', { filePath: ledger + '\\src\\authorize.ts', oldString: 'a', newString: 'b', originalFile: '', userModified: false, structuredPatch: [{ oldStart: 10, oldLines: 2, newStart: 10, newLines: 3, lines: [' const key = idempotencyKey(req);', '-  await gateway.charge(req);', '+  await claim(key);', '+  await gateway.charge(req);'] }] }],
+  [25, 'ai', [{ type: 'tool_use', id: 't4', name: 'Write', input: { file_path: ledger + '\\ops\\plan.md', content: '# 배포 순서\n' } }]],
+  [25, 'back', 't4', 'File created', { type: 'create', filePath: ledger + '\\ops\\plan.md', content: '# 배포 순서\n', structuredPatch: [], originalFile: null }],
+  [25, 'ai', [{ type: 'tool_use', id: 't5', name: 'Bash', input: { command: 'code docs/plan.md' } }]],
+  [25, 'back', 't5', ''],
   [24, 'ai', [{ type: 'text', text: '## 결과\n\n같은 키의 요청 네 건을 겹쳐 보내도 승인은 한 번만 납니다.\n\n- 승인하기 전에 키를 선점합니다\n- 계획은 `docs/plan.md` 에 있습니다' }], 'end_turn'],
 ]);
 session(B, 'C:\\work\\storefront-web', '설정 화면 문구', [
@@ -135,24 +139,31 @@ app.once('browser-window-created', (_event, win) => {
 
       // What it changed, from the record, and a closer look that gives the conversation back.
       await js(`[...document.querySelectorAll('.leafTab')].find((b) => b.textContent.includes('고친 파일')).click()`);
-      await until(`document.querySelectorAll('#files .file').length === 2`, 'two changed files');
-      assert.match(await text('#files'), /plan\.md[\s\S]*authorize\.ts|authorize\.ts[\s\S]*plan\.md/);
+      await until(`document.querySelectorAll('#files .file').length === 3`, 'three changed files');
+      // The one it put before me says so.
+      assert.deepEqual(await js(`[...document.querySelectorAll('#files .file')].map((b) => [b.querySelector('b').textContent, [...b.querySelectorAll('.tag')].map((t) => t.textContent).join()])`), [['plan.md', '새 파일'], ['authorize.ts', ''], ['plan.md', '새 파일,띄움']]);
       await js(`[...document.querySelectorAll('#files .file')].find((b) => b.textContent.includes('authorize.ts')).click()`);
       await until(`!document.getElementById('deep').hidden && document.getElementById('deep').innerText.includes('claim(key)')`, 'the change itself');
       await leave();
       await until(`document.getElementById('deep').hidden`, 'back to the conversation');
       console.log('PASS changed files come from the record, and a closer look opens over the work and closes');
 
-      // A document it wrote since my words is one step away and reads as a page. This
-      // one is not on this PC, so it reads from the record and says so.
-      await until(`[...document.querySelectorAll('#brief .pages .btn')].some((b) => b.textContent === 'plan.md')`, 'the document beside the work');
-      await js(`[...document.querySelectorAll('#brief .pages .btn')].find((b) => b.textContent === 'plan.md').click()`);
+      // Its documents since my words are one step away: the one it put before me
+      // first, then the one it only wrote, told apart by folder as both are plan.md.
+      const pages = `[...document.querySelectorAll('#brief .pages')].map((row) => row.innerText.replace(/\\s+/g, ' ').trim())`;
+      await until(`${pages}.join() === '띄운 문서 docs/plan.md,쓴 문서 ops/plan.md'`, 'the documents beside the work');
+      const shown = `[...document.querySelectorAll('#brief .pages .btn')].find((b) => b.textContent === 'docs/plan.md')`;
+      assert.equal(await js(`${shown}.classList.contains('read')`), false);
+      // It reads as a page. This one is not on this PC, so it reads from the record and says so.
+      await js(`${shown}.click()`);
       await until(`document.querySelector('#deep .page .h1')?.textContent === '계획'`, 'the document as a page');
       assert.match(await text('#deep .page'), /기록에서 보입니다[\s\S]*키를 먼저 선점한다/);
       await js(`[...document.querySelectorAll('#deep .deepBar .btn')].find((b) => b.textContent === '고친 곳 보기').click()`);
       await until(`document.querySelector('#deep .diff')?.innerText.includes('# 계획')`, 'what was changed in it');
       key('Escape');
       await until(`document.getElementById('deep').hidden`, 'back from the document');
+      // Read here: it steps back, and the other one stays to be read.
+      assert.deepEqual(await js(`[...document.querySelectorAll('#brief .pages .btn')].map((b) => b.classList.contains('read'))`), [true, false]);
       console.log('PASS a document the session wrote is one step away and reads as a page');
 
       // Only what matters: the rail folds to marks and the work keeps the room.

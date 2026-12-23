@@ -126,7 +126,9 @@ time { flex: none; font: 11.5px/1 var(--mono); color: var(--dim); }
 #brief .next { padding: 6px 9px; border-radius: 8px; background: var(--wait-wash); color: var(--wait); font-weight: 600; overflow-wrap: anywhere; }
 #brief .next .dim { display: block; font-weight: 400; color: var(--sub); }
 #brief .pages { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 6px; padding-top: 7px; border-top: 1px solid var(--line); font-size: 12px; }
-#brief .pages .btn { max-width: 100%; overflow: hidden; text-overflow: ellipsis; border-color: var(--main); color: var(--main); }
+#brief .pages + .pages { padding-top: 0; border-top: 0; }
+#brief .pages .btn { max-width: 100%; overflow: hidden; text-overflow: ellipsis; border-color: var(--main); color: var(--main); font-weight: 600; }
+#brief .pages .btn.read { border-color: var(--line); color: var(--sub); font-weight: 400; }
 /* A document reads like a page: one column, its own measure, the headings of a paper. */
 .page { max-width: 820px; margin: 0 auto; padding: 22px 34px 60px; font-size: 14.5px; line-height: 1.72; }
 .page .pageAt { margin: 0 0 14px; font-size: 12px; }

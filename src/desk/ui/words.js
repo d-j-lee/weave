@@ -81,6 +81,16 @@
   const MODES = { default: '승인 모드', acceptEdits: '수정 자동', plan: '계획', auto: 'auto', dontAsk: '묻지 않음', bypassPermissions: '확인 건너뜀' };
   const model = (id) => id.replace(/^claude-/, '').replace(/-(\d+)-(\d+).*$/, ' $1.$2').replace(/^\w/, (c) => c.toUpperCase());
 
+  // The shortest name that tells each file from the others in a list: its own,
+  // or with as many of its folders as it takes.
+  function names(files) {
+    const parts = files.map((f) => String(f).split(/[\\/]+/));
+    const end = (p, n) => p.slice(-n).join('/').toLowerCase();
+    return parts.map((p, i) => {
+      for (let n = 1; n < p.length; n++) if (!parts.some((q, j) => j !== i && end(q, n) === end(p, n))) return p.slice(-n).join('/');
+      return p.join('/');
+    });
+  }
   const FAMILIES = { edit: '수정', shell: '셸', read: '읽기', web: '연결', other: '기타' };
   // A folded run says what changed first, then how much was looked at.
   function run(items) {
@@ -127,5 +137,5 @@
     const denied = items.filter((i) => i.state === 'denied').length;
     return { ms: to > from ? to - from : 0, files: r.files.map((f) => f.name), agents, failed, denied };
   }
-  return { work, left, clock, day, sameDay, when, span, ago, tokens, state, waits, HANDS, MODES, model, run, WAITING, HALT, FAMILIES };
+  return { work, left, clock, day, sameDay, when, names, span, ago, tokens, state, waits, HANDS, MODES, model, run, WAITING, HALT, FAMILIES };
 });

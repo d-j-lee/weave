@@ -183,3 +183,9 @@ test('a heading or a table never costs more than its length', () => {
   assert(drawn > 0 && drawn <= 20000, String(drawn));
   assert(performance.now() - began < 2500, String(performance.now() - began));
 });
+
+test('files of the same name are told apart by the folders that differ', () => {
+  assert.deepEqual(W.names(['D:\\w\\rc6\\PR.md', 'D:/w/rc7/pr.md', 'D:\\w\\TICKET.md']), ['rc6/PR.md', 'rc7/pr.md', 'TICKET.md']);
+  assert.deepEqual(W.names(['D:\\a\\docs\\plan.md', 'D:\\b\\docs\\plan.md', 'D:\\b\\docs\\plan.md']), ['a/docs/plan.md', 'D:/b/docs/plan.md', 'D:/b/docs/plan.md']);
+  assert.deepEqual(W.names([]), []);
+});

@@ -419,6 +419,8 @@
     }),
   });
   let digging = null; // { sid, file } or { sid, agent, size }
+  // When each document was last read here, by its path.
+  let readAt = saved('readAt', {});
   async function dig(what) {
     digging = what && { sid: now()?.sid, size: -1, ...what };
     $('deep').hidden = !digging;
@@ -443,6 +445,11 @@
         d.state = state;
         d.mark = got?.mark || '';
         deep.doc(d.file, got, () => dig({ file: d.file, page: true, read: false }));
+        if (got?.text !== undefined) {
+          readAt[d.file.toLowerCase()] = Date.now();
+          save('readAt', (readAt = Object.fromEntries(Object.entries(readAt).sort((a, b) => b[1] - a[1]).slice(0, 300))));
+          drawBrief();
+        }
       } else if (d.file) {
         const got = await api.changes(d.sid, d.file);
         if (digging !== d || d.n === got.edits.length) return;
@@ -524,21 +531,32 @@
       out.push(next);
     } else if (text) out.push(el('div', 'came', text));
     if (t.hint) out.push(el('div', 'next', t.hint));
-    // A document it wrote since those words is one step away, and read here.
-    // In the order they were first written, so that one written on again does not jump.
-    const pages = (changed.get(t.sid)?.files || []).filter((f) => f.page && f.at >= (t.said?.at || 0) && !Files.temp(f)).sort((a, b) => a.first - b.first).slice(-4);
-    if (pages.length) {
+    // Its documents since those words are one step away, and read here. First
+    // the ones it put before me, then the ones it only wrote: each kind in the
+    // order it came, so that one written on again does not jump. A scratch file
+    // counts only when it was put before me.
+    const since = t.said?.at || 0;
+    const docs = (changed.get(t.sid)?.files || []).filter((f) => f.page && (f.shown >= since || (f.at >= since && !Files.temp(f))));
+    const put = docs.filter((f) => f.shown >= since).sort((a, b) => a.shown - b.shown).slice(-4);
+    const rest = put.length < 4 ? docs.filter((f) => !(f.shown >= since)).sort((a, b) => a.first - b.first).slice(put.length - 4) : [];
+    const label = W.names([...put, ...rest].map((f) => f.file));
+    const group = (title, list, from) => {
+      if (!list.length) return;
       const row = el('div', 'pages');
-      row.append(el('span', 'dim', '쓴 문서'));
-      for (const f of pages) {
-        const b = el('button', 'btn tiny', f.file.split(/[\\/]/).at(-1));
+      row.append(el('span', 'dim', title));
+      list.forEach((f, i) => {
+        // Read here, and not written on since.
+        const read = readAt[f.file.toLowerCase()] >= f.at;
+        const b = el('button', 'btn tiny' + (read ? ' read' : ''), label[from + i]);
         b.type = 'button';
-        b.title = f.file + '\n' + W.when(f.at) + ' 에 고침. 누르면 여기서 읽습니다';
+        b.title = f.file + '\n' + (f.shown ? W.when(f.shown) + ' 에 세션이 띄움 · ' : '') + W.when(f.at) + ' 에 고침' + (read ? ' · 여기서 읽음' : '') + '\n누르면 여기서 읽습니다';
         b.onclick = safe(() => dig({ file: f.file, page: true, read: true }));
         row.append(b);
-      }
+      });
       out.push(row);
-    }
+    };
+    group('띄운 문서', put, 0);
+    group('쓴 문서', rest, put.length);
     box.hidden = !out.length;
     // Drawn again only when it says something else: a button must not move under a hand.
     const says = [t.sid, ...out.map((n) => n.className + '\u0001' + n.textContent + [...n.querySelectorAll('button')].map((b) => b.title).join())].join('\u0002');

@@ -2,6 +2,8 @@
 // What a session changed, taken from its own record. Every edit leaves its
 // patch there, so this needs no version control and reads the same for any.
 // Edits made by shell commands leave no patch and are not here.
+// Which of its documents it put before the person is taken from there as well:
+// the shell line that opened one, once that call came back.
 const fs = require('node:fs');
 const path = require('node:path');
 const { slice, lineStart } = require('./tail.cjs');
@@ -10,6 +12,113 @@ const step = 4 * 1024 * 1024;
 const KEY = Buffer.from('"structuredPatch":');
 
 const lines = (text) => (text ? text.replace(/\n$/, '').split('\n').length : 0);
+const fold = (file) => path.win32.normalize(file).toLowerCase();
+// What a person reads as it is: plain text and Markdown.
+const pages = /\.(?:md|markdown|txt)$/i;
+
+// Every call of a tool has this. The two shells are told apart behind it, in one pass.
+const CALL = Buffer.from('"name":"');
+const SHELL = /^(?:Bash|PowerShell)"/;
+const NAMED = /\.(?:md|markdown|txt)\b/i;
+// A row or a line longer than this does other things than open a document.
+const WIDE = 256 * 1024;
+const LONG = 16000;
+// How far a call's answer is looked for behind it.
+const FAR = 32 * 1024 * 1024;
+// Programs that put a file before a person. A tool of one's own says `open <file>`.
+const OPENERS = /^(?:code|code-insiders|cursor|subl|notepad|notepad\+\+|start|open|xdg-open|explorer|ii|invoke-item|start-process|saps)$/i;
+
+// The simple commands of a shell line, each as its words. Enough of the two
+// shells' quoting to find a path. A line stranger than that finds nothing.
+function commands(line, posix) {
+  const out = [[]];
+  let word = null;
+  const end = () => {
+    if (word !== null) out.at(-1).push(word);
+    word = null;
+  };
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (c === "'" || c === '"') {
+      let to = i + 1;
+      while (to < line.length && line[to] !== c) to += c === '"' && posix && line[to] === '\\' ? 2 : 1;
+      if (to >= line.length) return [];
+      const inner = line.slice(i + 1, to);
+      word = (word ?? '') + (c === '"' && posix ? inner.replace(/\\(["\\$`])/g, '$1') : inner);
+      i = to;
+    } else if (posix && c === '\\' && i + 1 < line.length) word = (word ?? '') + line[++i];
+    else if (c === ' ' || c === '\t') end();
+    else if (c === '\n' || c === '\r' || c === ';' || c === '|' || c === '&') {
+      end();
+      if (out.at(-1).length) out.push([]);
+    } else word = (word ?? '') + c;
+  }
+  end();
+  return out.filter((words) => words.length);
+}
+// The documents a shell line opens for the person, as the line names them.
+function opens(line, posix) {
+  const out = [];
+  const rooted = (p) => /^(?:[a-zA-Z]:|[\\/~])/.test(p);
+  // Where the line itself went before it opened something.
+  let dir = '';
+  for (const words of commands(line, posix)) {
+    if (/^(?:cd|chdir|pushd|sl|set-location)$/i.test(words[0])) {
+      const to = words.slice(1).find((w) => !/^[-/]\w$/.test(w));
+      if (to) dir = rooted(to) || !dir ? to : dir + '/' + to;
+      continue;
+    }
+    // `open` right behind the program or its script: `view.py open plan.md`
+    const own = words.indexOf('open');
+    const from = OPENERS.test(path.win32.basename(words[0]).replace(/\.(?:exe|cmd|bat)$/i, '')) ? 1 : own === 1 || (own > 1 && /\.\w{1,4}$/.test(words[own - 1])) ? own + 1 : 0;
+    if (!from || /^(?:echo|printf)$/i.test(words[0])) continue;
+    for (const w of words.slice(from)) {
+      // What follows is where the output goes, not what is opened.
+      if (/^\d*[<>]/.test(w)) break;
+      // `code -g plan.md:12` points at a line of it.
+      const file = w.replace(/(\.\w+):\d+(?::\d+)?$/, '$1');
+      if (pages.test(file) && !/[*?$`]/.test(file)) out.push(dir && !rooted(file) ? dir.replace(/[\\/]+$/, '') + '/' + file : file);
+    }
+  }
+  return out;
+}
+// A path as a shell line has it -> as the record names files: whole, or the end of one.
+function place(word, cwd) {
+  const p = word.replace(/^\/([a-zA-Z])\//, '$1:/');
+  if (/^[a-zA-Z]:[\\/]/.test(p)) return { full: fold(p) };
+  if (/^[\\/~]/.test(p) || p.includes(':')) return null;
+  const from = typeof cwd === 'string' && /^[a-zA-Z]:[\\/]/.test(cwd) ? fold(path.win32.resolve(cwd, p)) : '';
+  return { full: from, tail: '\\' + fold(p).replace(/^(?:\.{1,2}\\)+/, '') };
+}
+// The calls of one row that ask for a document to be opened: [{ id, at, paths }]
+function asks(bytes) {
+  let row;
+  try {
+    row = JSON.parse(bytes.toString('utf8'));
+  } catch {
+    return [];
+  }
+  if (row?.type !== 'assistant' || !Array.isArray(row.message?.content)) return [];
+  const out = [];
+  for (const b of row.message.content) {
+    if (b?.type !== 'tool_use' || (b.name !== 'Bash' && b.name !== 'PowerShell') || typeof b.id !== 'string' || !/^[\w-]{1,128}$/.test(b.id)) continue;
+    const line = b.input?.command;
+    if (typeof line !== 'string' || line.length > LONG) continue;
+    const paths = opens(line, b.name === 'Bash').map((w) => place(w, row.cwd)).filter(Boolean);
+    if (paths.length) out.push({ id: b.id, at: Date.parse(row.timestamp) || 0, paths });
+  }
+  return out;
+}
+// The row is the answer to that call, and the call did not fail.
+function answered(bytes, id) {
+  try {
+    const row = JSON.parse(bytes.toString('utf8'));
+    const got = row?.type === 'user' && Array.isArray(row.message?.content) && row.message.content.find((b) => b?.type === 'tool_result' && b.tool_use_id === id);
+    return !!got && got.is_error !== true;
+  } catch {
+    return false;
+  }
+}
 // More of a new file than this is not kept for reading.
 const KEPT = 200000;
 
@@ -42,7 +151,8 @@ function change(bytes, full) {
 // One record, read once from the start and then only what was added.
 class Edits {
   constructor(file, by = '') {
-    Object.assign(this, { file, by, offset: 0, list: [] });
+    // shows: documents put before the person · asked: calls for that not yet answered
+    Object.assign(this, { file, by, offset: 0, list: [], shows: [], asked: new Map() });
   }
   advance(until) {
     let fd;
@@ -54,7 +164,7 @@ class Edits {
     }
     try {
       const { size } = fs.fstatSync(fd);
-      if (size < this.offset) Object.assign(this, { offset: 0, list: [] });
+      if (size < this.offset) Object.assign(this, { offset: 0, list: [], shows: [], asked: new Map() });
       while (this.offset < size) {
         let to = Math.min(size, this.offset + step);
         let buffer = slice(fd, this.offset, to);
@@ -76,6 +186,27 @@ class Edits {
             // A row in a shape not known here. The rest still counts.
           }
           hit = buffer.indexOf(KEY, nl);
+        }
+        // Shell lines are many and few of them name a document.
+        for (let hit = buffer.indexOf(CALL); hit >= 0 && hit < end; ) {
+          if (!SHELL.test(buffer.latin1Slice(hit + CALL.length, hit + CALL.length + 11))) {
+            hit = buffer.indexOf(CALL, hit + CALL.length);
+            continue;
+          }
+          const from = buffer.lastIndexOf(0x0a, hit) + 1;
+          const nl = buffer.indexOf(0x0a, hit);
+          if (nl - from < WIDE && NAMED.test(buffer.latin1Slice(from, nl))) for (const a of asks(buffer.subarray(from, nl))) this.asked.set(a.id, { ...a, off: this.offset + from });
+          hit = buffer.indexOf(CALL, nl);
+        }
+        for (const [id, a] of this.asked) {
+          // An answer comes after its call.
+          const hit = buffer.indexOf('"tool_use_id":"' + id + '"', Math.max(0, a.off - this.offset));
+          if (hit < 0 || hit >= end) {
+            if (this.offset + end - a.off > FAR) this.asked.delete(id);
+            continue;
+          }
+          this.asked.delete(id);
+          if (answered(buffer.subarray(buffer.lastIndexOf(0x0a, hit) + 1, buffer.indexOf(0x0a, hit)), id)) this.shows.push({ at: a.at, paths: a.paths });
         }
         this.offset += end;
         if (performance.now() > until && this.offset < size) return false;
@@ -116,12 +247,13 @@ class Changes {
   #all() {
     return [this.main, ...this.agents.values()];
   }
-  // One row per file, the one changed last on top.
+  // One row per file, the one changed last on top. `shown` is when the session
+  // last put that document before the person.
   files() {
     const out = new Map();
     for (const e of this.#all())
       for (const c of e.list) {
-        const key = path.win32.normalize(c.file).toLowerCase();
+        const key = fold(c.file);
         const f = out.get(key) || { file: c.file, add: 0, del: 0, n: 0, at: 0, first: c.at, made: false, by: new Set() };
         f.add += c.add;
         f.del += c.del;
@@ -132,11 +264,23 @@ class Changes {
         if (e.by) f.by.add(e.by);
         out.set(key, f);
       }
+    const docs = [...out].filter(([, f]) => pages.test(f.file));
+    for (const e of this.#all())
+      for (const s of e.shows)
+        for (const p of s.paths) {
+          // Named whole, or from a folder the record does not tell: then only one may end so.
+          let f = p.full && out.get(p.full);
+          if (!f && p.tail) {
+            const ends = docs.filter(([key]) => key.endsWith(p.tail));
+            if (ends.length === 1) f = ends[0][1];
+          }
+          if (f && pages.test(f.file)) f.shown = Math.max(f.shown || 0, s.at);
+        }
     return [...out.values()].map((f) => ({ ...f, by: [...f.by] })).sort((a, b) => b.at - a.at);
   }
   #of(name) {
-    const key = path.win32.normalize(name).toLowerCase();
-    return this.#all().flatMap((e) => e.list.filter((c) => path.win32.normalize(c.file).toLowerCase() === key).map((c) => ({ ...c, by: e.by, from: e.file })));
+    const key = fold(name);
+    return this.#all().flatMap((e) => e.list.filter((c) => fold(c.file) === key).map((c) => ({ ...c, by: e.by, from: e.file })));
   }
   // One edit as its row has it. `null` when the record is gone or changed under it.
   #whole(from, off) {
@@ -204,4 +348,4 @@ function agents(dir) {
   return out;
 }
 
-module.exports = { Changes, Edits, change, agents };
+module.exports = { Changes, Edits, change, agents, pages, opens };

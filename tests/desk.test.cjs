@@ -250,6 +250,7 @@ test('sessions start detached, keep their id and edit the real folder', async (t
   assert.throws(() => host.attach('--help', { cols: 80, rows: 24 }), /번호/);
 });
 
+const box = (text = '') => ['─'.repeat(60), '❯ ' + text, '─'.repeat(60)];
 function desk({ rows = [], saved } = {}) {
   const d = { rows, said: [], shown: [], nudged: [], started: [], asked: [], counts: [] };
   d.pty = () => {
@@ -270,8 +271,8 @@ function desk({ rows = [], saved } = {}) {
     count: (what) => d.counts.push(what),
     focused: () => d.focus !== false,
     patience: 1500,
-    // Empty again once Enter has taken what was typed.
-    screen: async () => d.lines || (d.last?.out.at(-1) === '\r' ? ['─'.repeat(60), '❯ ', '─'.repeat(60)] : null),
+    // The input line with what was typed since the last Enter.
+    screen: async () => (d.lines !== undefined ? d.lines : d.last ? box(d.last.out.slice(d.last.out.lastIndexOf('\r') + 1).join('')) : null),
   });
   d.hear = (rows) => ((d.rows = rows), d.desk.hear({ type: 'live', rows }));
   d.view = () => d.shown.findLast((m) => m.type === 'tabs').tabs;
@@ -327,6 +328,38 @@ test('words wait for a waking session and never join a half-written line', async
   d.hear([running(sid, { watched: true })]);
   d.desk.type(tab.key, '\x1b[<35;10;3M');
   assert.equal((await d.desk.say(tab.key, '또')).sent, true);
+});
+
+test('a prompt the state does not know of yet gets neither the words nor the Enter', async () => {
+  const [sid, choices] = [randomUUID(), [' Do you want to proceed?', ' ❯ 1. Yes', "   2. Yes, and don't ask again for rm commands", '   3. No']];
+  const asks = ['─'.repeat(80), ' Bash command', '╌'.repeat(80), ' rm -rf build', '╌'.repeat(80), ...choices];
+  // Its top line has left the window, so nothing tells it from other text.
+  const tall = [...Array.from({ length: 30 }, (_, i) => ' echo step ' + i), '╌'.repeat(80), ...choices];
+  const open = async () => {
+    const d = desk({ rows: [running(sid)], saved: { tabs: [{ sid, cwd: 'D:\\ws', held: true }], front: 0 } });
+    d.desk.hear({ type: 'live', rows: d.rows });
+    await d.desk.boot();
+    d.hear([running(sid, { watched: true, status: 'busy' })]);
+    return d;
+  };
+  const waits = () => [running(sid, { watched: true, status: 'waiting' })];
+  // On screen before the first key: a number would be a choice there. The state
+  // says so a moment later.
+  for (const lines of [asks, tall]) {
+    const d = await open();
+    d.lines = lines;
+    setTimeout(() => d.hear(waits()), 300);
+    const r = await d.desk.say(d.view()[0].key, '2');
+    assert.deepEqual([r.sent, !!r.typed, d.last.out], [false, false, []]);
+  }
+  // It opens behind the words, or the window does not say what it shows.
+  for (const lines of [asks, tall, null]) {
+    const d = await open();
+    const { write } = d.last;
+    d.last.write = (x) => (write(x), (d.lines = lines));
+    const r = await d.desk.say(d.view()[0].key, '계속해 주세요');
+    assert.deepEqual([r.sent, r.typed, d.last.out], [false, true, ['계속해 주세요']]);
+  }
 });
 
 test('a tab follows its session through /clear and says when another window took it', async () => {
@@ -389,6 +422,7 @@ test('words left in the terminal are remembered across a restart, with the tab t
   await again.desk.boot();
   assert.deepEqual([again.attached, again.view()[0].shared], [undefined, true]);
   await again.desk.connect(key);
+  again.lines = box('반쯤');
   assert.match((await again.desk.say(key, '새 말')).reason, /쓰다 만 글/);
 });
 

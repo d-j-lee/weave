@@ -113,6 +113,10 @@ test('the input line is empty only when it is seen empty', () => {
   assert(P.free([edge, '❯ 1. 먼저 이것', '  2. 그다음', edge]));
   assert(P.free(['● 답', edge, '❯ ', edge]));
   for (const name of ['multi 140', 'edit 84', 'question one', 'more single']) assert.equal(P.free(shapes[name]), false, name);
+  // Keys go in only where the input line is seen, never where nothing is known.
+  assert(P.ready(['● 답', edge, '❯ 쓰던 글', edge]) && P.ready([edge, '! ls', edge]));
+  for (const name of Object.keys(shapes)) assert.equal(P.ready(shapes[name]), false, name);
+  for (const lines of [null, [], shapes['multi 140'].slice(-8)]) assert.equal(P.ready(lines), false);
   assert(P.holds([edge, '❯\u00a0이어서 진행해', '  주세요', edge], '이어서 진행해 주세요') && !P.holds([edge, '❯ 이어서 진행해 주세요 그리고', edge], '이어서 진행해 주세요'));
   for (const lines of [null, [], ['❯ '], [edge, '  목록', edge], shapes['multi 140']]) assert.equal(P.draft(lines), null);
 });

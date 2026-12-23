@@ -75,7 +75,7 @@ test('Git Bash is found beside git.exe or from its explicit setting', { skip: pr
 const { git } = binaries();
 const shell =
   process.platform !== 'win32'
-    ? '/bin/sh'
+    ? '/bin/bash' // Not sh: dash has no `time` keyword.
     : [path.dirname(path.dirname(git || '')), path.dirname(path.dirname(path.dirname(git || '')))]
         .map((root) => path.join(root, 'bin', 'bash.exe'))
         .find((p) => fs.existsSync(p));

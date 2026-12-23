@@ -42,7 +42,7 @@
 
 [설치·업데이트·되돌리기](docs/INSTALL.ko.md) · [현장 인수 점검표](docs/ACCEPTANCE.ko.md) · [계정과 데이터 경계](docs/WINDOWS.md#profiles)
 
-1. [배포 목록](https://github.com/d-j-lee/weave/releases)에서 같은 버전의 `Weave-Windows-x64.zip`, `Weave-Acceptance.html`, `SHA256SUMS.txt`를 받는다. 인수 화면에서 ZIP을 대조한 뒤 새 폴더에 푼다. 배포자 서명은 없다. 설치 없이 **Weave.exe**를 실행하거나 **Weave-Setup.cmd → 2**로 사용자 시작 메뉴에 설치한다. 열리는 화면은 세션 데스크다. 설치 도구에는 Node.js 24.x x64(25 이상은 아직 지원하지 않음)와 PowerShell이 필요하다.
+1. [배포 목록](https://github.com/d-j-lee/weave/releases)에서 같은 버전의 `Weave-Windows-x64.zip`, `Weave-Acceptance.html`, `SHA256SUMS.txt`를 받는다. 인수 화면에서 ZIP을 대조한 뒤 새 폴더에 푼다. 배포자 서명은 없다. 설치 없이 **Weave.exe**를 실행하거나 **Weave-Setup.cmd → 2**로 사용자 시작 메뉴에 설치한다. 열리는 화면은 세션 데스크다. 설치 도구에는 Node.js 24 이상 x64(최신 LTS 권장)와 PowerShell이 필요하다.
 2. **환경 및 기록 → 자체 진단**에서 배포 파일과 ConPTY, 테스트 비교와 복원을 확인한다. 업무용 폴더는 계정과 전송 범위를 정한 뒤 사용한다.
 3. 두 폴더 이상을 최근 목록에 저장했다면 첫 화면의 **함께 열기**에서 최대 다섯 개를 순서대로 고른다. 경로를 확인하면 첫 번째가 작업실에 열린다. 실행과 위임은 따로 승인한다.
 4. **작업 인계문 → 개인 인계문 → 재개 요청문 · 상태만**으로 다음 턴을 준비한다. 원하면 목표와 제목을 추가하고 최신 검증과 대조한다. 개인 메모와 원문은 자동으로 첨부하지 않는다.

@@ -11,7 +11,7 @@ const { Host } = require('./host.cjs');
 const { Desk } = require('./desk.cjs');
 const { Eye } = require('./eye.cjs');
 const { Reach } = require('./reach.cjs');
-const { asked } = require('../sessions/paths.cjs');
+const { asked, onThisPc } = require('../sessions/paths.cjs');
 
 const origin = 'weave://desk/';
 const ui = (name) => path.join(__dirname, 'ui', name);
@@ -293,7 +293,7 @@ function start() {
     agent: (sid, id, size) => work.call('agent', { sid, id, size }),
     // Shows where it is. Nothing of a session is ever run or opened from here.
     reveal: (file) => {
-      check(typeof file === 'string' && file.length < 1024 && path.win32.isAbsolute(file) && !/^[\\/]{2}/.test(file) && fs.existsSync(file), '그 파일이 지금은 없습니다.');
+      check(onThisPc(file) && file.length < 1024 && fs.existsSync(file), '그 파일이 지금은 없습니다.');
       shell.showItemInFolder(path.win32.normalize(file));
     },
     older: (sid, end) => work.call('older', { sid, end }),

@@ -163,14 +163,12 @@ test('native launch and PowerShell invocation avoid shell interpolation', () => 
   assert.deepEqual(direct.args, [
     '--session-id',
     id,
-    '--permission-mode',
-    'default',
     '--settings',
     file,
   ]);
   const p = launch(bin, id, true, file, true);
   assert(!p.args.join(' ').includes('foo'));
-  assert.equal(p.env.WEAVE_ARG5, file);
+  assert.equal(p.env.WEAVE_ARG3, file);
   assert.equal(p.env.WEAVE_ARG0, '--resume');
   assert.throws(() => launch(bin, 'x', false, '', true));
   assert(!uuid(''));

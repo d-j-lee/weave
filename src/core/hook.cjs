@@ -2,11 +2,14 @@
 // Executed by node.exe, outside Electron. Do not echo stdin or let it supply output paths.
 const fs = require('node:fs'),
   path = require('node:path'),
-  { randomUUID } = require('node:crypto');
+  { randomUUID } = require('node:crypto'),
+  { replaceSync } = require('./replace.cjs'),
+  { statusLine } = require('./statusline.cjs');
 const EVENTS = [
   'SessionStart',
   'UserPromptSubmit',
   'PermissionRequest',
+  'PermissionDenied',
   'Interrupt',
   'PostToolUse',
   'PostToolUseFailure',
@@ -33,6 +36,10 @@ const TOOLS = [
   'WebFetch',
   'WebSearch',
 ];
+const MODES = ['default', 'plan', 'acceptEdits', 'auto', 'dontAsk', 'bypassPermissions'];
+// Commands can run unasked and unclassified in these. Plan is one of them
+// wherever bypassPermissions is available, which a hook cannot tell.
+const skipsChecks = (mode) => ['bypassPermissions', 'plan'].includes(mode);
 // One budget for an automatic reply. Claude Code waits for a hook up to
 // hookTimeout; the hook lives for Node start, stdin, a 350 ms Stop delay,
 // replyWindow and stdout. The host must decide within relayBudget of the
@@ -52,8 +59,14 @@ function minimize(input) {
     kind: input.hook_event_name,
     tool: TOOLS.includes(input.tool_name) ? input.tool_name : '',
     nested: !!input.agent_id && !['SubagentStart', 'SubagentStop'].includes(input.hook_event_name),
+    ...(MODES.includes(input.permission_mode) ? { mode: input.permission_mode } : {}),
   };
 }
+const wakePrompt =
+  'Weave 재개 확인입니다. 도구를 호출하거나 파일을 변경하지 말고, 직전의 미완료 단계와 다음 확인 항목만 두 줄로 답하세요.';
+// Claude Code reports its own helpers (a prompt suggestion after each turn, a
+// /btw answer) as a SubagentStop with an empty type. They are not session work.
+const internal = (input) => input.hook_event_name === 'SubagentStop' && input.agent_type === '';
 // The CLI receives this exact inert request, never the user's direction.
 // Only its single-use id may enter the mailbox. Do not retain prompt text.
 function directorPrompt(id) {
@@ -63,36 +76,19 @@ function directorPrompt(id) {
     id
   );
 }
-// CLI statusLine is shell-form on Windows. Encode the fixed script, never the JSON payload.
-function statusCommand(node, dir) {
-  const args = [node, __filename, dir, 'meter'];
-  if (process.platform === 'win32') {
-    const quote = (s) => "'" + s.replaceAll("'", "''") + "'";
-    const ps =
-      '$OutputEncoding=[Console]::InputEncoding=[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); [Console]::In.ReadToEnd() | & ' +
-      args.map(quote).join(' ');
-    return (
-      'powershell.exe -NoLogo -NoProfile -NonInteractive -EncodedCommand ' +
-      Buffer.from(ps, 'utf16le').toString('base64')
-    );
-  }
-  return args.map((s) => "'" + s.replaceAll("'", "'\\''") + "'").join(' ');
-}
-function config(node, dir, monitor = false) {
+function config(node, dir, monitor = false, line) {
   const action = { type: 'command', command: node, args: [__filename, dir], timeout: hookTimeout };
   if (monitor) action.args.push('observe');
   return {
     hooks: Object.fromEntries(EVENTS.map((name) => [name, [{ hooks: [action] }]])),
-    ...(monitor
-      ? { statusLine: { type: 'command', command: statusCommand(node, dir), padding: 0 } }
-      : {}),
+    ...(monitor ? { statusLine: statusLine([node, __filename, dir, 'meter'], line) } : {}),
   };
 }
 function enqueue(dir, event, mode) {
   const file = path.join(dir, Date.now() + '-' + randomUUID());
   try {
     fs.writeFileSync(file + '.tmp', JSON.stringify(event), { flag: 'wx', mode: 0o600 });
-    fs.renameSync(file + '.tmp', file + '.json');
+    replaceSync(file + '.tmp', file + '.json');
     return file;
   } catch (error) {
     // A partially published observation is not a sample. Mark the whole
@@ -109,7 +105,7 @@ function enqueue(dir, event, mode) {
   }
 }
 // A short-lived mailbox lets Stop return only the instruction approved by the host.
-async function record(dir, stream, mode) {
+async function record(dir, stream, mode, tee) {
   const started = Date.now();
   const limit = 4 * 1024 * 1024;
   const parts = [];
@@ -128,9 +124,16 @@ async function record(dir, stream, mode) {
     if (bytes <= limit)
       raw = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(parts)));
   } catch {
-    return gap();
+    if (!tee) return gap();
+  }
+  // The user's own status line reads the next stage of this pipeline. Give it
+  // the exact input first; a failed sample must not blank it.
+  if (tee) {
+    process.stdout.once('error', () => {});
+    process.stdout.write(Buffer.concat(parts));
   }
   if (!raw) return gap();
+  if (internal(raw)) return;
   const relay = mode === 'observe' && fs.existsSync(path.join(dir, 'relay.active'));
   if (relay && raw?.hook_event_name === 'Stop') await new Promise((r) => setTimeout(r, 350));
   const now = Date.now();
@@ -147,8 +150,12 @@ async function record(dir, stream, mode) {
       e.rates[k] = { used_percentage: clean[k].used, resets_at: clean[k].reset / 1000 };
       return (i ? '7d' : '5h') + ' ' + Math.floor(100 - clean[k].used) + '% left';
     });
-    process.stdout.write('Weave  ' + line.join('  |  ') + '\n');
+    if (!tee) process.stdout.write('Weave  ' + line.join('  |  ') + '\n');
     if (!Object.keys(e.rates).length) return;
+    // A timer or a mode change reruns the line with the last known limits.
+    // Only another API response makes them a new observation.
+    const api = raw.cost?.total_api_duration_ms;
+    if (Number.isFinite(api) && api >= 0) e.api = api;
   }
   if (e.kind === 'StopFailure' && raw.error === 'rate_limit') e.limited = true;
   const chat =
@@ -168,6 +175,18 @@ async function record(dir, stream, mode) {
   ) {
     const id = raw.prompt.slice(-36);
     if (/^[0-9a-f-]{36}$/.test(id) && raw.prompt === directorPrompt(id)) e.directorNonce = id;
+    // Weave typed this request, not the user. Cancelling the grant would come
+    // too late, so stop the turn itself before the event tells the host.
+    if ((e.directorNonce || raw.prompt === wakePrompt) && skipsChecks(e.mode)) {
+      const reason = 'Weave: 권한 확인을 건너뛸 수 있는 모드에서는 자동 요청을 실행하지 않습니다.';
+      await new Promise((resolve, reject) =>
+        process.stdout.write(JSON.stringify({ decision: 'block', reason }), (err) =>
+          err ? reject(err) : resolve()
+        )
+      );
+      enqueue(dir, e, mode);
+      return;
+    }
   }
   if (chat) {
     e.ticket = randomUUID();
@@ -240,20 +259,23 @@ async function record(dir, stream, mode) {
           if (completed < at || completed >= Math.min(end, until)) return;
           // r+ cannot resurrect a permit withdrawn during stdout delivery.
           fs.writeFileSync(permit, String(completed), { flag: 'r+' });
-          fs.renameSync(permit, sent);
+          replaceSync(permit, sent);
         }
       }
       break;
     }
   }
 }
-if (require.main === module) record(process.argv[2], process.stdin, process.argv[3]).catch(() => {});
+if (require.main === module)
+  record(process.argv[2], process.stdin, process.argv[3], process.argv[4] === 'tee').catch(() => {});
 module.exports = {
   minimize,
   config,
   EVENTS,
   TOOLS,
   directorPrompt,
+  wakePrompt,
+  skipsChecks,
   mailbox,
   replyWindow,
   relayBudget,

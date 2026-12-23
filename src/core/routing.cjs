@@ -7,6 +7,7 @@ const paths = require('node:path');
 const { createHash, randomUUID } = require('node:crypto');
 const identity = require('./identity.cjs');
 const { check, text } = require('./policy.cjs');
+const { replace } = require('./replace.cjs');
 const changed = 'Claude 계정 또는 업무 범위가 달라져 요청을 중지했습니다. 계정을 다시 확인하세요.';
 const again = '공유 내용이나 계정이 바뀌었거나 확인 시간이 지났습니다. 다시 미리 보세요.';
 const initial = () => ({ scope: 'unset', domain: '', profile: '' });
@@ -174,7 +175,7 @@ class Routing {
       );
       await fs.mkdir(paths.dirname(this.file), { recursive: true, mode: 0o700 });
       await fs.writeFile(tmp, encrypted, { flag: 'wx', mode: 0o600, flush: true });
-      await fs.rename(tmp, this.file);
+      await replace(tmp, this.file);
     } catch (err) {
       await fs.rm(tmp, { force: true }).catch(() => {});
       throw err;
@@ -213,12 +214,15 @@ class Routing {
     );
     return identity.workerEnv(base, this.settings.profile);
   }
-  meterKey() {
-    const home =
+  get configDir() {
+    return (
       this.settings.profile ||
       process.env.CLAUDE_CONFIG_DIR ||
-      paths.join(require('node:os').homedir(), '.claude');
-    return key(lower(paths.resolve(home)));
+      paths.join(require('node:os').homedir(), '.claude')
+    );
+  }
+  meterKey() {
+    return key(lower(paths.resolve(this.configDir)));
   }
   assertDirect() {
     check(

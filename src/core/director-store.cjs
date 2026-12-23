@@ -11,6 +11,7 @@ const {
   protectedRecord,
 } = require('./record-scope.cjs');
 const { check } = require('./policy.cjs');
+const { replaceSync } = require('./replace.cjs');
 const { secure } = require('./session-owner.cjs');
 const Trace = require('./decision-trace.js');
 const I = require('./intervention.js');
@@ -191,7 +192,7 @@ class DirectorStore {
       fs.closeSync(fd);
       fd = null;
       check(this.available && acceptOwner(this.ws, this.scope, fields.owner), unavailable);
-      fs.renameSync(tmp, this.file);
+      replaceSync(tmp, this.file);
     } catch {
       if (typeof fd === 'number') {
         try {

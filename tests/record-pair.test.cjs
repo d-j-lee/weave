@@ -247,6 +247,29 @@ test('failed atomic renames preserve the previous record and never acknowledge a
   }
 });
 
+test('a transient Windows sharing error on each published copy still commits the change', (t) => {
+  const { open } = fixture(t);
+  const j = open();
+  j.set({ goal: '선택' });
+  const original = fs.renameSync;
+  for (const suffix of ['', '.head', '.mirror']) {
+    let held = 1;
+    const trap = t.mock.method(fs, 'renameSync', (src, dst) => {
+      if (dst === j.file + suffix && held-- > 0)
+        throw Object.assign(Error('held by a scanner'), { code: 'EPERM' });
+      return original(src, dst);
+    });
+    try {
+      j.set({ goal: '저장' + suffix });
+    } finally {
+      trap.mock.restore();
+    }
+    assert.equal(held, -1);
+    assert.equal(open().data.goal, '저장' + suffix);
+    assert.deepEqual(fs.readFileSync(j.file), fs.readFileSync(j.file + '.mirror'));
+  }
+});
+
 test('purge removes only its own replicas and temporary files and prevents stale writer resurrection', (t) => {
   const { dir, open } = fixture(t);
   const j = open();
@@ -394,13 +417,18 @@ test('measure durable saves and reopen a full journal after rolling its event wi
     samples[key].push(now - mark);
     mark = now;
   };
-  let syncs = 0;
+  let syncs = 0,
+    closed = false;
   for (const method of ['fsyncSync', 'renameSync']) {
     const call = fs[method];
     t.mock.method(fs, method, (...args) => {
       const sync = method === 'fsyncSync';
       if (sync && syncs++ === 0) elapsed('prepare');
-      if (!sync && args[1] === j.file) elapsed('close');
+      // A held file is renamed again. Time the close once, up to the first attempt.
+      if (!sync && args[1] === j.file && !closed) {
+        closed = true;
+        elapsed('close');
+      }
       const result = call(...args);
       if (sync && syncs === 3) elapsed('sync');
       if (!sync && args[1] === j.pair.mirror) elapsed('publish');
@@ -409,6 +437,7 @@ test('measure durable saves and reopen a full journal after rolling its event wi
   }
   for (let i = 0; i < 60; i++) {
     syncs = 0;
+    closed = false;
     mark = start = performance.now();
     j.add({ kind: 'Note', message: '다음 메모 ' + i });
     samples.total.push(performance.now() - start);

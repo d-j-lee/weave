@@ -23,9 +23,14 @@ function observed(dir) {
 }
 
 // Parking must be safe even before the next observation drain.
+// A usage sample can come from a status line timer. It is not activity.
 function quiet(dir) {
   try {
-    return !observed(dir).some((name) => name.endsWith('.json'));
+    return !observed(dir).some(
+      (name) =>
+        name.endsWith('.json') &&
+        JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8')).kind !== 'Meter'
+    );
   } catch {
     return false;
   }

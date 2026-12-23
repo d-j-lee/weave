@@ -3,13 +3,14 @@ const fs = require('node:fs'),
   path = require('node:path'),
   crypto = require('node:crypto');
 const { check, uuid } = require('./policy.cjs');
+const { replaceSync } = require('./replace.cjs');
 const { abstain } = require('./lens.js');
 const O = require('./oversight.js'),
   C = require('./criteria.js'),
   R = require('./runway.js');
 const { Meter } = require('./meter.cjs');
 const inbox = require('./hook-inbox.cjs');
-const { mailbox, replyWindow, relayBudget } = require('./hook.cjs');
+const { mailbox, wakePrompt, skipsChecks, replyWindow, relayBudget } = require('./hook.cjs');
 const { directorOptions, deadline } = require('./director-launch.cjs');
 const History = require('./flight-history.cjs');
 const timeline = require('./turn-window.cjs');
@@ -17,9 +18,9 @@ const { ownerFields, acceptOwner } = require('./record-scope.cjs');
 const { secure } = require('./session-owner.cjs');
 const hour = 3600000;
 const probeTimeout = 120000;
+const modeHold =
+  '권한 확인을 건너뛸 수 있는 모드(bypassPermissions·plan)에서는 자동 진행을 쓸 수 없습니다. 모드를 바꾸고 짧은 요청을 한 번 보낸 뒤 다시 허용하세요.';
 const accountHold = '로그인 계정과 업무 범위를 다시 확인하세요. 자동 진행을 중지했습니다.';
-const wakePrompt =
-  'Weave 재개 확인입니다. 도구를 호출하거나 파일을 변경하지 말고, 직전의 미완료 단계와 다음 확인 항목만 두 줄로 답하세요.';
 const directive =
   '한 번에 한 단위(검증할 수 있는 변경 하나와 그 확인)만 수행하세요. 목표를 달성하면 WEAVE_DONE, 사람의 판단이나 권한 승인이 필요하거나 더 진행할 수 없으면 WEAVE_HOLD를 응답 마지막 줄에 단독으로 쓰세요. 권한 승인을 대신하거나 임의로 범위를 넓히지 마세요.';
 const investigate =
@@ -42,7 +43,7 @@ function reply(dir, file, e, output) {
     data = Buffer.concat([nonce, c.getAuthTag(), bytes]);
   }
   fs.writeFileSync(target + '.tmp', data, { mode: 0o600, flag: 'wx' });
-  fs.renameSync(target + '.tmp', target);
+  replaceSync(target + '.tmp', target);
   setTimeout(() => {
     try {
       fs.rmSync(target, { force: true });
@@ -308,7 +309,7 @@ class Flight {
           History.accountMatches(w, this.scope) &&
           acceptOwner(w, this.scope, fields.owner)
       );
-      fs.renameSync(tmp, this.file);
+      replaceSync(tmp, this.file);
       this.point = point;
       this.history = history;
     } catch {
@@ -639,6 +640,7 @@ class Flight {
       !this.armed && this.enabled && w.pty && w.seen && !w.closing && uuid(d.session),
       '한도 보호와 이벤트가 연결된 핵심 세션이 필요합니다.'
     );
+    check(w.provider !== 'claude' || !skipsChecks(w.mode), modeHold);
     if (w.provider === 'codex')
       check(w.phase === 'ready' && !w.pty.busy, 'Codex가 입력 대기 상태일 때 설정하세요.');
     check(d.goal, '작업 목표를 먼저 설정하세요.');
@@ -832,6 +834,9 @@ class Flight {
     if (e.session && e.session !== g.id)
       return this.cancel('다른 작업 세션이 감지됐습니다.', 'session');
     if (e.kind === 'SessionEnd' && this.status === 'parking') return;
+    if (skipsChecks(e.mode)) return this.cancel(modeHold, 'permission');
+    if (e.kind === 'PermissionDenied')
+      return this.cancel('자동 모드가 거부한 동작이 있습니다 · 직접 확인하세요.', 'permission');
     if (['PermissionRequest', 'SessionEnd', 'StopFailure', 'Interrupt'].includes(e.kind)) {
       return this.cancel(
         e.limited
@@ -1294,7 +1299,9 @@ class Flight {
       w.pty
     )
       return this.cancel('예약 시각 또는 복귀 조건이 달라졌습니다.', 'timing');
-    w.start({ ...this.startOptions, resume: true }, wakePrompt, g.authority);
+    // Come back in the mode the user approved, not in a default set meanwhile.
+    const mode = w.mode || 'default';
+    w.start({ ...this.startOptions, resume: true, mode }, wakePrompt, g.authority);
     this.signal();
   }
   exited() {

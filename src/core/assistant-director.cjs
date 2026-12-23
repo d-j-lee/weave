@@ -34,6 +34,8 @@ function report(op, monitor) {
   }
   if (interrupted === 'PermissionRequest')
     return hold('권한 요청으로 위임을 멈췄어요. 권한은 승인하지 않았어요.');
+  if (interrupted === 'PermissionDenied')
+    return hold('자동 모드가 거부한 동작이 있어 위임을 멈췄어요. PC에서 확인하세요.');
   if (interrupted === 'StopFailure')
     return { ok: false, summary: '클로드에서 오류 신호를 받아 위임을 멈췄어요.' };
   if (interrupted === 'Interrupt' || interrupted === 'SessionEnd')

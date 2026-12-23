@@ -7,6 +7,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
 const { check } = require('./policy.cjs');
+const { replaceSync } = require('./replace.cjs');
 const changed = '저장된 기록이 바뀌었습니다. 프로젝트를 다시 열어 확인하세요.';
 
 function directory(file) {
@@ -162,17 +163,17 @@ class RecordPair {
       // primary. A recovered primary is replaced only by a real user write.
       if (this.repair && exists) {
         stage([mirror, this.repair]);
-        fs.renameSync(mirror + '.tmp', mirror);
+        replaceSync(mirror + '.tmp', mirror);
         this.repair = null;
       }
       stage([file, bytes], [head, stamp], [mirror, bytes]);
       // Before the head rename an interrupted update can still read the old
       // mirror. After it, only the new primary or its identical copy qualifies.
-      fs.renameSync(file + '.tmp', file);
+      replaceSync(file + '.tmp', file);
       installed = true;
-      fs.renameSync(head + '.tmp', head);
+      replaceSync(head + '.tmp', head);
       committed = true;
-      fs.renameSync(mirror + '.tmp', mirror);
+      replaceSync(mirror + '.tmp', mirror);
       this.previous = bytes;
       this.stamp = stamp;
       this.legacy = false;
@@ -187,10 +188,10 @@ class RecordPair {
         if (this.previous) {
           if (committed && !this.legacy) {
             stage([head, this.stamp]);
-            fs.renameSync(head + '.tmp', head);
+            replaceSync(head + '.tmp', head);
           }
           stage([file, this.previous]);
-          fs.renameSync(file + '.tmp', file);
+          replaceSync(file + '.tmp', file);
         } else remove(file);
         if (committed && (!this.previous || this.legacy)) remove(head);
         this.uncertain = false;

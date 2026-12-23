@@ -2,6 +2,7 @@
 const fs = require('node:fs');
 const { args, execute } = require('./batch.cjs');
 const { check } = require('./policy.cjs');
+const { replaceSync } = require('./replace.cjs');
 const { signal, matches, abstain, policy, defaults, safe } = require('./lens.js');
 const { EVENTS, TOOLS } = require('./hook.cjs');
 const C = require('./criteria.js');
@@ -82,7 +83,7 @@ function preferences(file, cipher) {
     fs.writeFileSync(file + '.tmp', cipher.encryptString(JSON.stringify({ v: 2, ...kept })), {
       mode: 0o600,
     });
-    fs.renameSync(file + '.tmp', file);
+    replaceSync(file + '.tmp', file);
   }
   return {
     read(scope) {

@@ -2,6 +2,7 @@
 'use strict';
 const fs = require('node:fs'),
   { check } = require('./policy.cjs'),
+  { replaceSync } = require('./replace.cjs'),
   { view } = require('./flow.js');
 function save(file, cipher, run) {
   check(cipher.isEncryptionAvailable(), 'Windows 암호화를 사용할 수 없습니다.');
@@ -13,7 +14,7 @@ function save(file, cipher, run) {
   check(Buffer.byteLength(payload) <= 3 * 1024 * 1024, '저장할 데이터가 3 MiB를 넘습니다.');
   const tmp = file + '.tmp';
   fs.writeFileSync(tmp, cipher.encryptString(payload), { mode: 0o600 });
-  fs.renameSync(tmp, file);
+  replaceSync(tmp, file);
 }
 function load(file, cipher) {
   if (!fs.existsSync(file)) return null;

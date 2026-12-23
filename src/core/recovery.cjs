@@ -4,6 +4,7 @@
 const fs = require('node:fs');
 const { createHash } = require('node:crypto');
 const { check } = require('./policy.cjs');
+const { replaceSync } = require('./replace.cjs');
 const { allowed, capture, fingerprint, createPatch, apply, rehearse } = require('./batch.cjs');
 const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
@@ -76,7 +77,7 @@ class Recovery {
     const bytes = this.cipher.encryptString(JSON.stringify(record));
     check(bytes.length < 1024 * 1024, '복구본 크기 초과');
     fs.writeFileSync(this.file + '.tmp', bytes, { mode: 0o600 });
-    fs.renameSync(this.file + '.tmp', this.file);
+    replaceSync(this.file + '.tmp', this.file);
     this.reload();
     check(this.info?.target === target, '복구본 검증에 실패했습니다.');
     this.w.update();

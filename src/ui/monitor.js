@@ -42,6 +42,7 @@ const monitor = (() => {
       Stop: '턴 종료',
       UserPromptSubmit: '작업 요청',
       PermissionRequest: '권한 요청',
+      PermissionDenied: '동작 거부',
       PostToolUseFailure: '도구 실패',
       PostToolUse: '도구 사용',
       StopFailure: '턴 실패',

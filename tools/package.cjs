@@ -39,6 +39,10 @@ for (const name of ['@xterm/xterm', '@xterm/addon-fit', 'node-pty']) {
   copy(dir + 'lib', (f) => !f.endsWith('.map') && !f.endsWith('.test.js'));
 }
 copy('node_modules/@xterm/xterm/css');
+// Only what loads at run time. The installer refuses a package with an empty folder in it.
+for (const file of ['LICENSE.txt', 'package.json', 'index.cjs', 'src/koffi/index.cjs', 'src/koffi/src/static.cjs']) copy('node_modules/koffi/' + file);
+copy('node_modules/@koromix/koffi-win32-x64');
+x64(path.join(root, 'node_modules/@koromix/koffi-win32-x64/win32_x64/koffi.node'));
 for (const file of ['LICENSE.txt', 'ThirdPartyNoticeText.txt', 'package.json', 'lib/typescript.js'])
   copy('node_modules/typescript/' + file);
 for (const item of ['conpty', 'conpty_console_list']) {
@@ -47,8 +51,15 @@ for (const item of ['conpty', 'conpty_console_list']) {
   x64(path.join(root, file));
 }
 for (const f of [
+  'src/app.cjs',
   'src/main.cjs',
   'src/preload.cjs',
+  'src/desk/main.cjs',
+  'src/desk/preload.cjs',
+  'src/desk/ui/index.html',
+  'src/sessions/worker.cjs',
+  'src/desk/console.cjs',
+  'node_modules/@koromix/koffi-win32-x64/win32_x64/koffi.node',
   'src/core/hook.cjs',
   'src/ui/index.html',
   'node_modules/node-pty/lib/worker/conoutSocketWorker.js',

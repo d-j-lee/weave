@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { randomBytes } = require('node:crypto');
 const { check, uuid } = require('./policy.cjs');
+const { replaceSync } = require('./replace.cjs');
 
 function secure(cipher) {
   return (
@@ -43,7 +44,7 @@ function sessionOwner({ provider, required, file, verified, tag, unknown }) {
         try {
           fs.writeFileSync(tmp, bytes, { flag: 'wx', mode: 0o600, flush: true });
           check(verified(w) && tag(w, session, salt) === token, unknown);
-          fs.renameSync(tmp, target);
+          replaceSync(tmp, target);
         } catch (err) {
           if (err.code !== 'EEXIST') {
             try {

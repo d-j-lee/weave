@@ -22,4 +22,8 @@ function asked(argv) {
   return isSid(sid) ? sid : '';
 }
 
-module.exports = { isSid, places, asked };
+// A path on this PC. Windows takes //host/share like \\host\share, and even
+// asking whether such a file exists signs in to that host.
+const onThisPc = (file) => typeof file === 'string' && path.win32.isAbsolute(file) && !/^[\\/]{2}/.test(file);
+
+module.exports = { isSid, places, asked, onThisPc };

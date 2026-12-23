@@ -351,3 +351,9 @@ test('the catalog names sessions by their own words and hides one-shot runs', (t
   assert(catalog.file(a).endsWith(a + '.jsonl'));
   assert.equal(catalog.file('../../secret'), null);
 });
+
+test('only a file on this PC is looked for, never one on another host', () => {
+  const { onThisPc } = require('../src/sessions/paths.cjs');
+  for (const file of ['D:\\ws\\a.cpp', 'D:/ws/a.cpp', 'c:\\x']) assert.equal(onThisPc(file), true, file);
+  for (const file of ['\\\\host\\share\\a', '//host/share/a', '\\/host/share/a', '/\\host\\share\\a', '\\\\?\\UNC\\host\\a', 'a.cpp', '..\\a', '', null, 7]) assert.equal(onThisPc(file), false, String(file));
+});

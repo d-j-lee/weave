@@ -46,7 +46,9 @@ function page(file, have) {
   if (!path.win32.isAbsolute(file) || /^[\\/]{2}/.test(file) || file.indexOf(':', 2) >= 0 || /^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/i.test(base) || /[. ]$/.test(base)) return { away: true };
   let fd;
   try {
-    // The name it really has: a short name or a link can stand for another kind of file.
+    // A link is not followed, not even to look: it leads to a file no tool of this session changed, or to a share.
+    if (fs.lstatSync(file).isSymbolicLink()) return { away: true };
+    // The name it really has: a short name or a linked folder can stand for another kind of file.
     const real = fs.realpathSync.native(file);
     // Another kind of file behind this name is not a page, and it is not gone either.
     if (/^[\\/]{2}/.test(real) || !pages.test(real)) return { away: true };

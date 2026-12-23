@@ -313,6 +313,17 @@ test('a document reads as it is now, only if this session wrote it, and from the
   // A share, a device, a stream behind another file, a name the disk reads otherwise,
   // a place nobody can name: never asked, since one that does not answer would hold up every session.
   for (const file of ['\\\\far\\share\\note.md', at2('CON.md'), at2('x.pem:foo.txt'), 'rel\\note.md']) assert.deepEqual(read(file), { away: true }, file);
+  // A link that took the place of a document leads to a file no tool of this session touched. It is not followed.
+  let link;
+  try {
+    fs.rmSync(at2('wide.txt'));
+    fs.symlinkSync(at2('남의 글.md'), at2('wide.txt'), 'file');
+    link = true;
+  } catch (error) {
+    // Windows lets a person without the right to make links make none.
+    if (process.platform !== 'win32' || error.code !== 'EPERM') throw error;
+  }
+  if (link) assert.deepEqual(read(at2('wide.txt')), { away: true });
   // Only a file is a page. What it first wrote is still in the record.
   assert.deepEqual([read(at2('folder.md')).text, read(at2('folder.md')).kept], ['폴더가 된 이름', true]);
   // Too large to be a page, also when it grows between the look and the reading.

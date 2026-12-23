@@ -14,7 +14,8 @@
   const cells = (l) =>
     l.trim().replace(/^\||\|$/g, '').split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, '|'));
   const isRow = (l) => /\|/.test(l);
-  const isBar = (l) => /^\s*\|?\s*:?-{1,}:?\s*(?:\|\s*:?-{1,}:?\s*)*\|?\s*$/.test(l) && /-/.test(l) && /\|/.test(l);
+  // Cell by cell: one pattern for the whole line walks back over its blanks again and again.
+  const isBar = (l) => isRow(l) && /^[\s|:-]+$/.test(l) && cells(l).every((c) => /^:?-+:?$/.test(c));
 
   const DEEP = 12;
   const WIDE = 2000;
@@ -36,10 +37,12 @@
     }
     return text.slice(0, end);
   }
+  // The lines of a text as they are drawn. The separators Unicode adds end one too.
+  const linesOf = (text) => String(text).replace(/\r\n?|[\u2028\u2029]/g, '\n').split('\n');
   function blocks(text, depth = 0, room = { cells: CELLS }) {
     if (depth > DEEP) return [{ t: 'p', text: String(text) }];
     // The two separators Unicode adds end a line here as well: patterns below stop at them.
-    const lines = String(text).replace(/\r\n?|[\u2028\u2029]/g, '\n').split('\n');
+    const lines = linesOf(text);
     const out = [];
     let i = 0;
     let para = [];
@@ -286,5 +289,5 @@
   }
   // One line of text inside a node that is already there.
   const line = (doc, node, text) => spans(doc, node, inline(text));
-  return { blocks, inline, render, line };
+  return { blocks, inline, render, line, lines: linesOf };
 });

@@ -183,7 +183,7 @@ app.once('browser-window-created', (_event, win) => {
       assert.match(await text('#deep .page'), /기록에서 보입니다[\s\S]*키를 먼저 선점한다/);
       await js(`[...document.querySelectorAll('#deep .deepBar .btn')].find((b) => b.textContent === '고친 곳 보기').click()`);
       await until(`document.querySelector('#deep .diff')?.innerText.includes('# 계획')`, 'what was changed in it');
-      key('Escape');
+      await leave();
       await until(`document.getElementById('deep').hidden`, 'back from the document');
       // Read here: it steps back, and the other one stays to be read.
       assert.deepEqual(await js(`[...document.querySelectorAll('#brief .pages .btn')].map((b) => b.classList.contains('read'))`), [true, false]);

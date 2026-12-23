@@ -24,13 +24,12 @@ function decode(bytes) {
   if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) bytes = bytes.subarray(3);
   if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder('utf-16le').decode(bytes.subarray(2));
   if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder('utf-16be').decode(bytes.subarray(2));
-  // Caught while it is written, the last character can be cut in half.
-  for (let cut = 0; cut <= 3 && cut <= bytes.length; cut++) {
-    try {
-      return new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, bytes.length - cut));
-    } catch {
-      // Not UTF-8 up to here.
-    }
+  try {
+    // As a stream: a last character cut in half, in a file caught while it is
+    // written, is left out. Anything else that is not UTF-8 is an error.
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes, { stream: true });
+  } catch {
+    // Not UTF-8.
   }
   // Older Korean files on Windows. A runtime without that table still shows the Latin part.
   try {
@@ -51,8 +50,8 @@ function page(file, have) {
   try {
     // The name it really has: a short name or a link can stand for another kind of file.
     const real = fs.realpathSync.native(file);
-    if (/^[\\/]{2}/.test(real)) return { away: true };
-    if (!pages.test(real)) return null;
+    // Another kind of file behind this name is not a page, and it is not gone either.
+    if (/^[\\/]{2}/.test(real) || !pages.test(real)) return { away: true };
     fd = fs.openSync(real, 'r');
     const stat = fs.fstatSync(fd);
     if (!stat.isFile()) return null;
@@ -163,6 +162,7 @@ class Service {
     const w = this.watched.get(sid);
     if (!w?.file) return { done: true, files: [], total: 0 };
     w.changes ??= new Changes(w.file);
+    if (file !== undefined && (typeof file !== 'string' || !file || file.length > 1024)) return { more: 0, edits: [] };
     if (file) return w.changes.of(file);
     const done = w.changes.advance(80);
     const files = w.changes.files();
@@ -175,7 +175,7 @@ class Service {
   //   { gone } · { kept, at, text, cut, mark } from the record · and what `page` says
   read(sid, file, have = '') {
     const w = this.watched.get(sid);
-    if (!w?.file || typeof file !== 'string' || !file || file.length > 1024) return null;
+    if (!w?.file || typeof file !== 'string' || !file || file.length > 1024 || file.includes('\0')) return null;
     w.changes ??= new Changes(w.file);
     const done = w.changes.advance(60);
     const fold = (f) => path.win32.normalize(f).toLowerCase();

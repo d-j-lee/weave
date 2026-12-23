@@ -175,5 +175,11 @@ test('a heading or a table never costs more than its length', () => {
   assert.notEqual(Md.blocks('|a|\n|-' + ' '.repeat(100000) + 'x|\n|1|')[0].t, 'table');
   const tall = Md.blocks('|a|b|\n|-|-|\n' + '|1|2|\n'.repeat(5000));
   assert.deepEqual([tall[0].t, tall[0].rows.length], ['table', 2000]);
-  assert(performance.now() - began < 1500, String(performance.now() - began));
+  // The separators Unicode adds end a line. A list line with one is not walked back over.
+  assert.deepEqual(Md.blocks('- ' + ' '.repeat(300000) + 'a\u2028b').map((b) => b.t), ['ul', 'p']);
+  // Every table of one text draws from the same room.
+  const many = Md.blocks(('|a'.repeat(40) + '\n-|\n' + '|\n'.repeat(2000) + '\n').repeat(150));
+  const drawn = many.filter((b) => b.t === 'table').reduce((n, b) => n + b.head.length * (b.rows.length + 1), 0);
+  assert(drawn > 0 && drawn <= 20000, String(drawn));
+  assert(performance.now() - began < 2500, String(performance.now() - began));
 });

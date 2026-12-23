@@ -8,6 +8,7 @@
     if (text !== undefined && text !== '') n.textContent = text;
     return n;
   };
+  const PAGE = 6000;
   const base = (file) => file.split(/[\\/]/).at(-1);
   const folder = (file) => file.slice(0, -base(file).length - 1);
 
@@ -133,7 +134,10 @@
       else if (got.big) page.append(el('p', 'dim', '문서가 커서(' + Math.round(got.big / 1024) + 'KB) 여기서 열지 않습니다. 「폴더에서 보기」로 여세요.'));
       else {
         page.append(el('p', 'dim pageAt', got.kept ? '파일이 지금은 없어, 세션이 처음 쓴 내용을 기록에서 보입니다' + (got.cut ? '(앞부분만 남아 있습니다)' : '') + ' · ' + W.when(got.at) : W.when(got.at) + ' 에 고친 판'));
-        page.append(root.Md.render(document, got.text));
+        // No more than a person reads at a sitting is drawn. The file itself is one step away.
+        const lines = got.text.split('\n');
+        page.append(root.Md.render(document, lines.length > PAGE ? lines.slice(0, PAGE).join('\n') : got.text));
+        if (lines.length > PAGE) page.append(el('p', 'dim', '여기까지 ' + PAGE.toLocaleString() + '줄을 보였습니다. 나머지 ' + (lines.length - PAGE).toLocaleString() + '줄은 「폴더에서 보기」로 여세요.'));
       }
       this.body.replaceChildren(page);
       // Written on while it is read: the place stays.

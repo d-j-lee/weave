@@ -128,6 +128,8 @@ test('a document reads as it is now, only if this session wrote it, and from the
   fs.writeFileSync(at2('흉내.txt'), '도구가 고치지 않은 글');
   // Written long ago in the code page of a Korean Windows, and by a tool that writes two bytes a letter.
   fs.writeFileSync(at2('old.txt'), Buffer.from([0xc7, 0xd1, 0xb1, 0xdb]));
+  // The same code page, ending in a letter and a line end: three bytes that are not half a letter.
+  fs.writeFileSync(at2('old2.txt'), Buffer.from([0x6f, 0x77, 0x6e, 0x65, 0x72, 0x3a, 0x20, 0xb3, 0xa1, 0x0a]));
   fs.writeFileSync(at2('wide.txt'), Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('넓은 글', 'utf16le')]));
   // Caught while it is being written: the last letter is cut in half.
   fs.writeFileSync(at2('half.md'), Buffer.from('쓰는 중', 'utf8').subarray(0, -1));
@@ -139,6 +141,7 @@ test('a document reads as it is now, only if this session wrote it, and from the
     ...Array.from({ length: 205 }, (_, i) => edit(2, plan, ['-처음 쓴 글', '+고친 뒤의 글 ' + i])),
     made(3, at2('a.cjs'), 'x'),
     made(4, at2('old.txt'), '한글'),
+    made(4, at2('old2.txt'), 'owner: 끝\n'),
     made(4, at2('wide.txt'), '넓은 글'),
     made(4, at2('half.md'), '쓰는 중'),
     made(5, '\\\\far\\share\\note.md', '먼 곳의 글'),
@@ -163,17 +166,20 @@ test('a document reads as it is now, only if this session wrote it, and from the
   let got;
   do got = service.changes(sid);
   while (!got.done);
-  assert.deepEqual(got.files.map((f) => path.win32.basename(f.file)).sort(), ['CON.md', 'a.cjs', 'dot.md.', 'folder.md', 'x.pem:foo.txt', 'half.md', 'long.md', 'note.md', 'note.md', 'old.txt', 'wide.txt', '계획.md'].sort());
+  assert.deepEqual(got.files.map((f) => path.win32.basename(f.file)).sort(), ['CON.md', 'a.cjs', 'dot.md.', 'folder.md', 'x.pem:foo.txt', 'half.md', 'long.md', 'note.md', 'note.md', 'old.txt', 'old2.txt', 'wide.txt', '계획.md'].sort());
   assert.deepEqual(got.files.filter((f) => !f.page).map((f) => path.basename(f.file)).sort(), ['a.cjs', 'dot.md.']);
   // As it is on disk now, whatever the case of the path, and nothing twice.
   const now = read(plan.toUpperCase());
   assert.equal(now.text, '# 계획\n\n고친 뒤의 글');
   assert.deepEqual(read(plan, now.mark), { same: true });
   assert.equal(read(at2('old.txt')).text, '한글');
+  assert.equal(read(at2('old2.txt')).text, 'owner: 끝\n');
   assert.equal(read(at2('wide.txt')).text, '넓은 글');
   assert.equal(read(at2('half.md')).text, '쓰는 ');
   // Not a document, not this session's, not left by an editing tool, not a path at all.
-  for (const file of [at2('a.cjs'), at2('dot.md.'), at2('남의 글.md'), at2('흉내.txt'), '', 'C:\\' + 'a\\'.repeat(600)]) assert.equal(read(file), null, file.slice(0, 40));
+  for (const file of [at2('a.cjs'), at2('dot.md.'), at2('남의 글.md'), at2('흉내.txt'), '', plan + '\0', 'C:\\' + 'a\\'.repeat(600)]) assert.equal(read(file), null, file.slice(0, 40));
+  // A question that is no path gets no error either.
+  assert.deepEqual(service.changes(sid, {}), { more: 0, edits: [] });
   assert.equal(service.read('cccccccc-0000-4000-8000-000000000000', plan), null);
   const began = performance.now();
   assert.equal(read('C:\\' + 'a\\'.repeat(2000000)), null);

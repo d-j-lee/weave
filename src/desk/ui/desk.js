@@ -439,7 +439,7 @@
         // Nothing new, or nothing to be had right now: what is on the page stays.
         const got = await api.read(d.sid, d.file, d.mark || '').catch(() => ({ busy: true }));
         const state = got ? got.mark || Object.keys(got).join() : 'none';
-        if (digging !== d || got?.same || state === d.state || ((got?.busy || got?.wait) && d.mark)) return;
+        if (digging !== d || got?.same || state === d.state || ((!got || got.busy || got.wait) && d.mark)) return;
         d.state = state;
         d.mark = got?.mark || '';
         deep.doc(d.file, got, () => dig({ file: d.file, page: true, read: false }));

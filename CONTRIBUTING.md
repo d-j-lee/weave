@@ -84,7 +84,7 @@ If that computer allows more, these help most, in this order: what was run there
 
 **Landing it.**
 
-1. Treat the files as data. Take the branch from the bundle or the patch and keep its commits as they are. If `main` has moved on, merge it in.
+1. Treat the files as data. Take the branch from the bundle and keep its commits as they are. Commit a patch as it arrived before you change anything. If `main` has moved on, merge it in.
 2. Before anything is pushed, look for the same traces again. A pushed commit is public, and a commit on top would leave the trace in the history. If you find one, push nothing and ask the owner whether the commit is made anew there or here.
 3. Write what did not come along. Without a description, write the pull request from the diff and the commits. What the maker reports goes in as reported by them. What nobody ran is named as not verified, never guessed. Raise the version if a build with this number and other content is already installed somewhere. That publishes nothing.
 4. Push the branch, open a draft pull request against `main` and run the checks that fit the change, first those that could not be run where it was made. Have a change of behavior reviewed independently for defects that should block it. As far as the change touches them, look for what reviews of the session desk keep finding.
@@ -93,6 +93,6 @@ If that computer allows more, these help most, in this order: what was run there
    - A key or a word that could reach a prompt nobody has looked at.
    - A new step in a window check. Run it ten times, also with the text box in focus.
 5. Reproduce a finding before fixing it. Fix it in a commit on top, with a check that fails without it, and add to the description what was added and why. Fix small defects that you can reproduce here too, instead of handing them back.
-6. Merge and confirm `main` as the [development notes](AGENTS.md#pull-requests) say. Then tell the owner in a few lines what was added on top and what only the maker's computer can still show. Ask only for what the owner alone can decide.
+6. If something seems to be missing, such as the code that uses what was added, ask before merging. Otherwise merge once the findings are settled, and confirm `main` as the [development notes](AGENTS.md#pull-requests) say. Then tell the owner in a few lines what was added on top and what only the maker's computer can still show. Ask only for what the owner alone can decide.
 
 The project’s [package metadata](package.json) currently says `UNLICENSED`. No redistribution license has been selected for Weave’s own code. See [third-party notices](THIRD-PARTY.md) for bundled dependencies.

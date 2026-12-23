@@ -78,7 +78,10 @@
     short = on;
     save('short', on);
     $('focus').setAttribute('aria-pressed', String(on));
-    const change = () => document.body.classList.toggle('short', on);
+    const change = () => {
+      document.body.classList.toggle('short', on);
+      slim();
+    };
     // The one on screen first: the page changes under it.
     const seen = past || lane;
     seen ? seen.form(on, change) : change();
@@ -89,8 +92,19 @@
     if (face === 'screen') terms.fit();
   }
   $('focus').onclick = () => focusOn(!short);
+  // The rail folds to marks in the short form and in a narrow window.
+  const slim = () => document.body.classList.toggle('slim', short || innerWidth < 860);
+  addEventListener('resize', slim);
   document.body.classList.toggle('short', short);
+  slim();
   $('focus').setAttribute('aria-pressed', String(short));
+  // In a narrow window what is kept beside the work opens over it, and closes with Esc.
+  const panel = (on) => {
+    document.body.classList.toggle('panel', on);
+    $('more').setAttribute('aria-pressed', String(on));
+  };
+  $('more').onclick = () => panel(!document.body.classList.contains('panel'));
+  addEventListener('keydown', (e) => e.key === 'Escape' && document.body.classList.contains('panel') && panel(false));
   $('toEnd').onclick = () => (past ? present() : lane.toEnd());
   // An earlier moment opens over the live conversation, which keeps its place.
   let past = null;
@@ -476,8 +490,33 @@
   }
 
   // --- the left side ---------------------------------------------------------
+  // Where this session stands, from its record alone: my last words, what came
+  // of them, what it asks. The same three as a row of the overview.
+  function drawBrief() {
+    const t = now();
+    const box = $('brief');
+    if (!t) return void (box.hidden = true);
+    const ask = asks[t.sid]?.at(-1);
+    const out = [];
+    if (t.said) {
+      const mine = el('div', 'mineLine');
+      mine.append(el('time', '', W.when(t.said.at)), t.said.text);
+      out.push(mine);
+    }
+    const text = window.over.came(t, ask && (ask.kind === 'question' ? ask.questions?.[0]?.question : [ask.tool, ask.target].filter(Boolean).join(' ')));
+    if (t.now?.state === 'wait') {
+      const next = el('div', 'next', text || W.state(t.now, t.unseen).long);
+      const choices = window.over.picks(ask);
+      if (choices) next.append(el('span', 'dim', choices));
+      out.push(next);
+    } else if (text) out.push(el('div', 'came', text));
+    if (t.hint) out.push(el('div', 'next', t.hint));
+    box.hidden = !out.length;
+    box.replaceChildren(...out);
+  }
   function drawSide() {
     const t = now();
+    drawBrief();
     const s = W.state(t.now, t.unseen);
     const who = $('who');
     const name = el('h1', '', t.name);
@@ -1051,21 +1090,22 @@
     safe(() => api.link(a.href))();
   });
 
-  // --- width of the left side ------------------------------------------------
+  // --- width of what is kept beside the work ---------------------------------
+  // The work keeps at least 480px beside the rail.
   const width = (px) => {
-    if (px) document.documentElement.style.setProperty('--side', Math.max(200, Math.min(px, innerWidth - 480)) + 'px');
+    if (px) document.documentElement.style.setProperty('--side', Math.max(240, Math.min(px, innerWidth - $('bar').offsetWidth - 480)) + 'px');
     else document.documentElement.style.removeProperty('--side');
     save('side', px || 0);
   };
   width(saved('side', 0));
   $('grip').onpointerdown = (e) => {
     $('grip').setPointerCapture(e.pointerId);
-    $('grip').onpointermove = (m) => width(m.clientX);
+    $('grip').onpointermove = (m) => width(innerWidth - m.clientX);
     $('grip').onpointerup = () => ($('grip').onpointermove = null);
   };
   $('grip').ondblclick = () => width(0);
   $('grip').onkeydown = (e) => {
-    const by = { ArrowLeft: -24, ArrowRight: 24 }[e.key];
+    const by = { ArrowLeft: 24, ArrowRight: -24 }[e.key];
     if (by) width($('side').offsetWidth + by);
   };
 
@@ -1186,6 +1226,7 @@
       const t = now();
       if (!t) return;
       drawCard();
+      drawBrief();
       prompt(t);
       hand();
     },
@@ -1213,5 +1254,6 @@
   };
   api.listen((m) => heard[m.type]?.(m));
   drawKinds();
-  safe(api.boot)();
+  // Which build this is stays in sight: a window left open for days is told from a new one.
+  safe(async () => ($('ver').textContent = (await api.boot())?.version || ''))();
 })();

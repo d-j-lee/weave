@@ -143,8 +143,9 @@ app.once('browser-window-created', (_event, win) => {
       // Two of them are running: one has come to its end, one waits for an answer, and that one is in the line of what waits for me.
       await until(`document.getElementById('queue').innerText.includes('설정 화면 문구')`, 'what waits for me');
       assert.match(await text('#queue'), /질문에 답을 기다립니다/);
-      await until(`document.getElementById('meter').innerText.includes('dev')`, 'the account and its limits');
-      assert.match(await text('#meter'), /5h[\s\S]*38%[\s\S]*7d[\s\S]*21%/);
+      // The limits come from what the status line last said. The sign-in is asked
+      // only where Claude Code is installed, so it is not looked for here.
+      await until(`/5h[\\s\\S]*38%[\\s\\S]*7d[\\s\\S]*21%/.test(document.getElementById('meter').innerText)`, 'the limits');
       assert.match(await js('document.title'), /결제 중복 승인 막기 · Weave$/);
       console.log('PASS the rail lists the sessions left open, by name, with the build in sight');
 
@@ -193,14 +194,13 @@ app.once('browser-window-created', (_event, win) => {
       if (process.env.WEAVE_DESK_SHOT) {
         win.setContentSize(1320, 780);
         // A window that has just been resized can refuse a few times.
-        for (let left = 8; ; left--) {
+        let image = null;
+        for (let left = 8; left && !image; left--) {
           await sleep(500);
-          const image = await wc.capturePage().catch((error) => (left ? null : Promise.reject(error)));
-          if (image && !image.isEmpty()) {
-            fs.writeFileSync(process.env.WEAVE_DESK_SHOT, image.toPNG());
-            break;
-          }
+          image = await wc.capturePage().then((got) => (got.isEmpty() ? null : got), () => null);
         }
+        assert(image, 'The window gave no picture');
+        fs.writeFileSync(process.env.WEAVE_DESK_SHOT, image.toPNG());
       }
 
       // Only what matters: the rail folds to marks and the work keeps the room.

@@ -19,23 +19,36 @@ const pages = /\.(?:md|markdown|txt)$/i;
 // Every call of a tool has this. The two shells are told apart behind it, in one pass.
 const CALL = Buffer.from('"name":"');
 const SHELL = /^(?:Bash|PowerShell)"/;
+const ANSWER = Buffer.from('"tool_use_id":"');
 const NAMED = /\.(?:md|markdown|txt)\b/i;
-// A row or a line longer than this does other things than open a document.
-const WIDE = 256 * 1024;
-const LONG = 16000;
-// How far a call's answer is looked for behind it.
-const FAR = 32 * 1024 * 1024;
-// Programs that put a file before a person. A tool of one's own says `open <file>`.
+// A record is what a program wrote, and it can say anything. Each of these keeps
+// the work and the memory for it small whatever a row holds.
+const WIDE = 256 * 1024; // a row that calls a shell
+const LONG = 16000; // a line that opens a document
+const NAME = 1024; // a path, and the folder a line went to
+const PATHS = 8; // documents one call puts before the person
+const PENDING = 64; // calls that wait for their answer
+const SHOWS = 2000; // documents remembered as shown
+const FAR = 32 * 1024 * 1024; // how far behind a call its answer is looked for
+// Programs that put a file before a person.
 const OPENERS = /^(?:code|code-insiders|cursor|subl|notepad|notepad\+\+|start|open|xdg-open|explorer|ii|invoke-item|start-process|saps)$/i;
+// A tool of one's own says `open` right behind its script: `python view.py open plan.md`.
+const SCRIPT = /\.(?:py|js|cjs|mjs|ts|ps1|sh|rb|pl|exe|cmd|bat)$/i;
 
 // The simple commands of a shell line, each as its words. Enough of the two
-// shells' quoting to find a path. A line stranger than that finds nothing.
+// shells' quoting to find a path: a text given with `<<` or `@'` and a comment
+// are not commands. A line stranger than that finds nothing.
 function commands(line, posix) {
   const out = [[]];
   let word = null;
+  let body = ''; // the word that ends a text given with `<<`
   const end = () => {
     if (word !== null) out.at(-1).push(word);
     word = null;
+  };
+  const next = () => {
+    end();
+    if (out.at(-1).length) out.push([]);
   };
   for (let i = 0; i < line.length; i++) {
     const c = line[i];
@@ -46,77 +59,127 @@ function commands(line, posix) {
       const inner = line.slice(i + 1, to);
       word = (word ?? '') + (c === '"' && posix ? inner.replace(/\\(["\\$`])/g, '$1') : inner);
       i = to;
+    } else if (!posix && c === '@' && (line[i + 1] === "'" || line[i + 1] === '"')) {
+      const to = line.indexOf('\n' + line[i + 1] + '@', i + 2);
+      if (to < 0) return [];
+      word ??= '';
+      i = to + 2;
+    } else if (posix && c === '<' && line[i + 1] === '<' && line[i + 2] !== '<') {
+      const mark = line.slice(i, i + 200).match(/^<<-?[ \t]*(?:'([^'\n]+)'|"([^"\n]+)"|\\?([\w.-]+))/);
+      if (!mark) return [];
+      body = mark[1] || mark[2] || mark[3];
+      end();
+      i += mark[0].length - 1;
+    } else if (c === '#' && word === null) {
+      const to = line.indexOf('\n', i);
+      i = (to < 0 ? line.length : to) - 1;
     } else if (posix && c === '\\' && i + 1 < line.length) word = (word ?? '') + line[++i];
     else if (c === ' ' || c === '\t') end();
-    else if (c === '\n' || c === '\r' || c === ';' || c === '|' || c === '&') {
-      end();
-      if (out.at(-1).length) out.push([]);
-    } else word = (word ?? '') + c;
+    else if (c === '\n' && body) {
+      // The text runs to a line that is the mark alone.
+      for (let at = i + 1; ; ) {
+        const nl = line.indexOf('\n', at);
+        if (nl < 0 || line.slice(at, nl).trim() === body) {
+          i = nl < 0 ? line.length : nl;
+          break;
+        }
+        at = nl + 1;
+      }
+      body = '';
+      next();
+    } else if (c === '\n' || c === '\r' || c === ';' || c === '|' || c === '&') next();
+    else word = (word ?? '') + c;
   }
   end();
   return out.filter((words) => words.length);
 }
+const rooted = (p) => /^(?:[a-zA-Z]:|[\\/~])/.test(p);
+function trimmed(p) {
+  let n = p.length;
+  while (n > 1 && (p[n - 1] === '/' || p[n - 1] === '\\')) n--;
+  return p.slice(0, n);
+}
 // The documents a shell line opens for the person, as the line names them.
 function opens(line, posix) {
   const out = [];
-  const rooted = (p) => /^(?:[a-zA-Z]:|[\\/~])/.test(p);
-  // Where the line itself went before it opened something.
+  // Where the line itself went before it opened something, and where it came from.
   let dir = '';
-  for (const words of commands(line, posix)) {
+  const back = [];
+  for (const all of commands(line, posix)) {
+    // `NAME=value` in front of a command is not the command.
+    let skip = 0;
+    while (skip < all.length - 1 && /^\w+=/.test(all[skip])) skip++;
+    const words = skip ? all.slice(skip) : all;
     if (/^(?:cd|chdir|pushd|sl|set-location)$/i.test(words[0])) {
       const to = words.slice(1).find((w) => !/^[-/]\w$/.test(w));
-      if (to) dir = rooted(to) || !dir ? to : dir + '/' + to;
+      // Home, the folder before, or a name no folder has: from here on nobody can say where it is.
+      if (!to || to === '-' || to.length > NAME) return out;
+      if (/^pushd$/i.test(words[0]) && back.push(dir) > PENDING) return out;
+      dir = trimmed(rooted(to) || !dir ? to : dir + '/' + to);
+      if (dir.length > NAME) return out;
       continue;
     }
-    // `open` right behind the program or its script: `view.py open plan.md`
-    const own = words.indexOf('open');
-    const from = OPENERS.test(path.win32.basename(words[0]).replace(/\.(?:exe|cmd|bat)$/i, '')) ? 1 : own === 1 || (own > 1 && /\.\w{1,4}$/.test(words[own - 1])) ? own + 1 : 0;
-    if (!from || /^(?:echo|printf)$/i.test(words[0])) continue;
-    for (const w of words.slice(from)) {
+    if (/^popd$/i.test(words[0])) {
+      dir = back.pop() ?? '';
+      continue;
+    }
+    const own = words.findIndex((w, i) => i > 0 && w === 'open' && SCRIPT.test(words[i - 1]));
+    const from = OPENERS.test(path.win32.basename(words[0]).replace(/\.(?:exe|cmd|bat)$/i, '')) ? 1 : own + 1;
+    if (!from) continue;
+    for (let i = from; i < words.length; i++) {
       // What follows is where the output goes, not what is opened.
-      if (/^\d*[<>]/.test(w)) break;
+      if (/^\d*[<>]/.test(words[i])) break;
+      if (words[i].length > NAME) continue;
       // `code -g plan.md:12` points at a line of it.
-      const file = w.replace(/(\.\w+):\d+(?::\d+)?$/, '$1');
-      if (pages.test(file) && !/[*?$`]/.test(file)) out.push(dir && !rooted(file) ? dir.replace(/[\\/]+$/, '') + '/' + file : file);
+      const file = words[i].replace(/(\.\w+):\d+(?::\d+)?$/, '$1');
+      if (!pages.test(file) || /[*?$`]/.test(file)) continue;
+      out.push(dir && !rooted(file) ? dir + '/' + file : file);
+      if (out.length >= PATHS) return out;
     }
   }
   return out;
 }
-// A path as a shell line has it -> as the record names files: whole, or the end of one.
+// A path as a shell line has it -> as the record names files: whole, or the end
+// of one. A bare name stands for a file only in the folder the call was made in:
+// from anywhere else it could be any file of that name.
 function place(word, cwd) {
   const p = word.replace(/^\/([a-zA-Z])\//, '$1:/');
-  if (/^[a-zA-Z]:[\\/]/.test(p)) return { full: fold(p) };
+  if (/^[a-zA-Z]:[\\/]/.test(p)) return { full: fold(p), tail: '' };
   if (/^[\\/~]/.test(p) || p.includes(':')) return null;
-  const from = typeof cwd === 'string' && /^[a-zA-Z]:[\\/]/.test(cwd) ? fold(path.win32.resolve(cwd, p)) : '';
-  return { full: from, tail: '\\' + fold(p).replace(/^(?:\.{1,2}\\)+/, '') };
+  const full = typeof cwd === 'string' && cwd.length <= NAME && /^[a-zA-Z]:[\\/]/.test(cwd) ? fold(path.win32.resolve(cwd, p)) : '';
+  const rest = fold(p).replace(/^(?:\.{1,2}\\)+/, '');
+  const tail = rest.includes('\\') ? '\\' + rest : '';
+  return full || tail ? { full, tail } : null;
 }
 // The calls of one row that ask for a document to be opened: [{ id, at, paths }]
 function asks(bytes) {
-  let row;
-  try {
-    row = JSON.parse(bytes.toString('utf8'));
-  } catch {
-    return [];
-  }
-  if (row?.type !== 'assistant' || !Array.isArray(row.message?.content)) return [];
-  const out = [];
-  for (const b of row.message.content) {
-    if (b?.type !== 'tool_use' || (b.name !== 'Bash' && b.name !== 'PowerShell') || typeof b.id !== 'string' || !/^[\w-]{1,128}$/.test(b.id)) continue;
-    const line = b.input?.command;
-    if (typeof line !== 'string' || line.length > LONG) continue;
-    const paths = opens(line, b.name === 'Bash').map((w) => place(w, row.cwd)).filter(Boolean);
-    if (paths.length) out.push({ id: b.id, at: Date.parse(row.timestamp) || 0, paths });
-  }
-  return out;
-}
-// The row is the answer to that call, and the call did not fail.
-function answered(bytes, id) {
   try {
     const row = JSON.parse(bytes.toString('utf8'));
-    const got = row?.type === 'user' && Array.isArray(row.message?.content) && row.message.content.find((b) => b?.type === 'tool_result' && b.tool_use_id === id);
-    return !!got && got.is_error !== true;
+    if (row?.type !== 'assistant' || !Array.isArray(row.message?.content)) return [];
+    const at = typeof row.timestamp === 'string' ? Date.parse(row.timestamp) || 0 : 0;
+    const out = [];
+    for (const b of row.message.content) {
+      if (b?.type !== 'tool_use' || (b.name !== 'Bash' && b.name !== 'PowerShell') || typeof b.id !== 'string' || !/^[\w-]{1,128}$/.test(b.id)) continue;
+      const line = b.input?.command;
+      if (typeof line !== 'string' || line.length > LONG) continue;
+      const paths = opens(line, b.name === 'Bash').map((w) => place(w, row.cwd)).filter(Boolean);
+      if (paths.length) out.push({ id: b.id, at, paths });
+    }
+    return out;
   } catch {
-    return false;
+    // A row in a shape not known here asks for nothing.
+    return [];
+  }
+}
+// The answers one row holds: [{ id, ok }]. A call that failed or was stopped showed nothing.
+function answers(bytes) {
+  try {
+    const row = JSON.parse(bytes.toString('utf8'));
+    if (row?.type !== 'user' || !Array.isArray(row.message?.content)) return [];
+    const stopped = row.toolUseResult?.interrupted === true;
+    return row.message.content.filter((b) => b?.type === 'tool_result' && typeof b.tool_use_id === 'string').map((b) => ({ id: b.tool_use_id, ok: b.is_error !== true && !stopped }));
+  } catch {
+    return [];
   }
 }
 // More of a new file than this is not kept for reading.
@@ -150,9 +213,18 @@ function change(bytes, full) {
 
 // One record, read once from the start and then only what was added.
 class Edits {
+  // shows: documents put before the person, by how they were named -> { full, tail, at }
+  // asked: calls for that which wait for their answer, by the call's id
+  // Only a session's own record is read for these. Its agents do not speak to the person.
   constructor(file, by = '') {
-    // shows: documents put before the person · asked: calls for that not yet answered
-    Object.assign(this, { file, by, offset: 0, list: [], shows: [], asked: new Map() });
+    Object.assign(this, { file, by, offset: 0, list: [], shows: new Map(), asked: new Map() });
+  }
+  #show(p, at) {
+    const key = p.full + '\n' + p.tail;
+    // The last time counts, and the newest stay when there are too many.
+    this.shows.delete(key);
+    this.shows.set(key, { ...p, at });
+    if (this.shows.size > SHOWS) this.shows.delete(this.shows.keys().next().value);
   }
   advance(until) {
     let fd;
@@ -164,7 +236,7 @@ class Edits {
     }
     try {
       const { size } = fs.fstatSync(fd);
-      if (size < this.offset) Object.assign(this, { offset: 0, list: [], shows: [], asked: new Map() });
+      if (size < this.offset) Object.assign(this, { offset: 0, list: [], shows: new Map(), asked: new Map() });
       while (this.offset < size) {
         let to = Math.min(size, this.offset + step);
         let buffer = slice(fd, this.offset, to);
@@ -187,27 +259,7 @@ class Edits {
           }
           hit = buffer.indexOf(KEY, nl);
         }
-        // Shell lines are many and few of them name a document.
-        for (let hit = buffer.indexOf(CALL); hit >= 0 && hit < end; ) {
-          if (!SHELL.test(buffer.latin1Slice(hit + CALL.length, hit + CALL.length + 11))) {
-            hit = buffer.indexOf(CALL, hit + CALL.length);
-            continue;
-          }
-          const from = buffer.lastIndexOf(0x0a, hit) + 1;
-          const nl = buffer.indexOf(0x0a, hit);
-          if (nl - from < WIDE && NAMED.test(buffer.latin1Slice(from, nl))) for (const a of asks(buffer.subarray(from, nl))) this.asked.set(a.id, { ...a, off: this.offset + from });
-          hit = buffer.indexOf(CALL, nl);
-        }
-        for (const [id, a] of this.asked) {
-          // An answer comes after its call.
-          const hit = buffer.indexOf('"tool_use_id":"' + id + '"', Math.max(0, a.off - this.offset));
-          if (hit < 0 || hit >= end) {
-            if (this.offset + end - a.off > FAR) this.asked.delete(id);
-            continue;
-          }
-          this.asked.delete(id);
-          if (answered(buffer.subarray(buffer.lastIndexOf(0x0a, hit) + 1, buffer.indexOf(0x0a, hit)), id)) this.shows.push({ at: a.at, paths: a.paths });
-        }
+        if (!this.by) this.#shown(buffer, end);
         this.offset += end;
         if (performance.now() > until && this.offset < size) return false;
       }
@@ -215,6 +267,46 @@ class Edits {
     } finally {
       fs.closeSync(fd);
     }
+  }
+  // Shell lines are many and few of them name a document. One that does waits
+  // for its answer, which comes after it.
+  #shown(buffer, end) {
+    for (let hit = buffer.indexOf(CALL); hit >= 0 && hit < end; ) {
+      if (!SHELL.test(buffer.latin1Slice(hit + CALL.length, Math.min(end, hit + CALL.length + 11)))) {
+        hit = buffer.indexOf(CALL, hit + CALL.length);
+        continue;
+      }
+      const from = buffer.lastIndexOf(0x0a, hit) + 1;
+      const nl = buffer.indexOf(0x0a, hit);
+      if (nl - from < WIDE && NAMED.test(buffer.latin1Slice(from, nl)))
+        for (const a of asks(buffer.subarray(from, nl))) {
+          this.asked.set(a.id, { ...a, off: this.offset + from });
+          if (this.asked.size > PENDING) this.asked.delete(this.asked.keys().next().value);
+        }
+      hit = buffer.indexOf(CALL, nl);
+    }
+    if (!this.asked.size) return;
+    // One pass from the first call that waits, and each row read once.
+    let first = Infinity;
+    for (const a of this.asked.values()) first = Math.min(first, a.off - this.offset);
+    for (let hit = buffer.indexOf(ANSWER, Math.max(0, first)); hit >= 0 && hit < end && this.asked.size; ) {
+      const id = buffer.latin1Slice(hit + ANSWER.length, Math.min(end, hit + ANSWER.length + 129)).split('"')[0];
+      if (!this.asked.has(id)) {
+        hit = buffer.indexOf(ANSWER, hit + ANSWER.length);
+        continue;
+      }
+      const nl = buffer.indexOf(0x0a, hit);
+      for (const got of answers(buffer.subarray(buffer.lastIndexOf(0x0a, hit) + 1, nl))) {
+        const a = this.asked.get(got.id);
+        if (!a) continue;
+        this.asked.delete(got.id);
+        if (got.ok) for (const p of a.paths) this.#show(p, a.at);
+      }
+      // A row that does not read as an answer leaves the call unanswered.
+      this.asked.delete(id);
+      hit = buffer.indexOf(ANSWER, nl);
+    }
+    for (const [id, a] of this.asked) if (this.offset + end - a.off > FAR) this.asked.delete(id);
   }
 }
 
@@ -264,18 +356,21 @@ class Changes {
         if (e.by) f.by.add(e.by);
         out.set(key, f);
       }
-    const docs = [...out].filter(([, f]) => pages.test(f.file));
-    for (const e of this.#all())
-      for (const s of e.shows)
-        for (const p of s.paths) {
-          // Named whole, or from a folder the record does not tell: then only one may end so.
-          let f = p.full && out.get(p.full);
-          if (!f && p.tail) {
-            const ends = docs.filter(([key]) => key.endsWith(p.tail));
-            if (ends.length === 1) f = ends[0][1];
-          }
-          if (f && pages.test(f.file)) f.shown = Math.max(f.shown || 0, s.at);
-        }
+    // Named whole, or from a folder the record does not tell: then only one document may end so.
+    const named = new Map(); // a document's own name -> the documents called so
+    for (const [key, f] of out) {
+      if (!pages.test(f.file)) continue;
+      const name = key.slice(key.lastIndexOf('\\') + 1);
+      named.get(name)?.push(key) ?? named.set(name, [key]);
+    }
+    for (const s of this.main.shows.values()) {
+      let f = s.full && out.get(s.full);
+      if (!f && s.tail) {
+        const ends = (named.get(s.tail.slice(s.tail.lastIndexOf('\\') + 1)) || []).filter((key) => key.endsWith(s.tail));
+        if (ends.length === 1) f = out.get(ends[0]);
+      }
+      if (f && pages.test(f.file)) f.shown = Math.max(f.shown || 0, s.at);
+    }
     return [...out.values()].map((f) => ({ ...f, by: [...f.by] })).sort((a, b) => b.at - a.at);
   }
   #of(name) {

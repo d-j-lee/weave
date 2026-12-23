@@ -483,6 +483,7 @@
     SessionStart: ['세션 연결', '대화 시작', 'term'],
     UserPromptSubmit: ['요청 전달', '새 턴 시작', 'monitor'],
     PermissionRequest: ['권한 요청', '현재 요청 상태 확인', 'term', 'warn'],
+    PermissionDenied: ['동작 거부', '자동 모드가 막은 동작 확인', 'term', 'warn'],
     Interrupt: ['작업 중단', '마지막 응답 확인', 'term', 'warn'],
     SubagentStart: ['하위 에이전트 시작', '병렬 작업', 'monitor'],
     SubagentStop: ['하위 에이전트 종료', '결과 확인', 'monitor'],

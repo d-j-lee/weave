@@ -310,7 +310,7 @@
       if (e.nested || !Number.isInteger(age) || age < 0 || age >= 30) continue;
       const slot = bars[29 - age];
       slot.total++;
-      if (['PostToolUseFailure', 'StopFailure', 'ReviewFailed', 'PermissionRequest'].includes(e.kind))
+      if (['PostToolUseFailure', 'StopFailure', 'ReviewFailed', 'PermissionRequest', 'PermissionDenied'].includes(e.kind))
         slot.risk++;
       else if (
         e.kind === 'PostToolUse' &&

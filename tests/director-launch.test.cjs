@@ -153,15 +153,9 @@ test('Claude receives only an inert launch request, then one privately bound dir
   const { args, exe, opts } = w.pty;
   const nonce = w.flight.grant.initial.nonce;
   assert.equal(exe, 'claude.exe');
-  assert.deepEqual(args.slice(0, 5), [
-    '--session-id',
-    w.pending,
-    '--permission-mode',
-    'default',
-    '--settings',
-  ]);
+  assert.deepEqual(args.slice(0, 3), ['--session-id', w.pending, '--settings']);
   assert.equal(args.at(-1), directorPrompt(nonce));
-  assert.doesNotMatch(JSON.stringify([args, opts.env, fs.readFileSync(args[5], 'utf8')]), /비공개/);
+  assert.doesNotMatch(JSON.stringify([args, opts.env, fs.readFileSync(args[3], 'utf8')]), /비공개/);
   assert.ok(fs.existsSync(path.join(w.inbox, 'relay.active')));
   x.post('SessionStart');
   const raw = await hook(w, 'UserPromptSubmit', { prompt: args.at(-1) });

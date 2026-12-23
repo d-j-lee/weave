@@ -14,6 +14,7 @@ const { Routing } = require('../src/core/routing.cjs');
 const { config, relayBudget, replyWindow, hookTimeout } = require('../src/core/hook.cjs');
 const { suspend } = require('../src/core/projects.cjs');
 const { wakePrompt } = require('../src/core/flight.cjs');
+const { launch } = require('../src/core/policy.cjs');
 const now = () => Date.now();
 const plan = {
   max: 3,
@@ -113,6 +114,154 @@ function setup(t, real = false, meter = new Meter()) {
   return { desk, fl, children, clock, post, arm, fire, begin, advance, construct, id, meter };
 }
 
+test('a repeated status line is not a new usage observation until another API response', (t) => {
+  const x = setup(t);
+  x.post('Meter', { rates: sample(x.clock(), 30), api: 100 });
+  const { at } = x.meter.windows.five_hour;
+  x.advance(60000);
+  x.post('Meter', { rates: sample(x.clock() - 60000, 30), api: 100 });
+  assert.equal(x.meter.windows.five_hour.at, at);
+  x.post('Meter', { rates: sample(x.clock() - 60000, 31), api: 180 });
+  assert.equal(x.meter.windows.five_hour.at, at + 60000);
+  assert.equal(x.meter.windows.five_hour.used, 31);
+  // A cleared conversation restarts the total but still shows the old limits.
+  x.advance(60000);
+  x.post('Meter', { rates: sample(x.clock() - 120000, 31), api: 0 });
+  assert.equal(x.meter.windows.five_hour.at, at + 60000);
+  x.post('Meter', { rates: sample(x.clock() - 120000, 32), api: 40 });
+  assert.equal(x.meter.windows.five_hour.used, 32);
+});
+test('pointer moves and scrolling over a full-screen TUI are not direct input, clicks and keys are', (t) => {
+  const x = setup(t);
+  const sent = [];
+  x.children[0].write = (s) => sent.push(s);
+  const mouse = (button, end = 'M') => '\x1b[<' + button + ';10;3' + end;
+  // Move, move with modifiers, wheel up and down, several in one chunk, focus and a device reply.
+  const quiet = [35, 39, 51, 64, 65, 69].map((b) => mouse(b));
+  quiet.push(mouse(35) + mouse(35) + mouse(65), '\x1b[I', '\x1b[O', '\x1b[?1;2c');
+  x.begin();
+  for (const s of quiet) {
+    x.desk.input(s);
+    assert(x.fl.armed, JSON.stringify(s));
+  }
+  assert.deepEqual(sent, quiet);
+  // Press, drag, release, a mixed chunk, Escape, Ctrl+C and text.
+  for (const s of [mouse(0), mouse(32), mouse(0, 'm'), mouse(35) + 'x', '\x1b', '\x03', 'a', '\r']) {
+    const y = setup(t);
+    y.children[0].write = () => {};
+    y.begin();
+    y.desk.input(s);
+    assert(!y.fl.armed, JSON.stringify(s));
+  }
+});
+test('someone at the terminal keeps it open while a limit wait is about to close it', (t) => {
+  for (const button of [35, 64, 65]) {
+    const x = low(t);
+    x.children[0].write = () => {};
+    x.desk.input('\x1b[<' + button + ';10;3M');
+    assert.equal(x.fl.armed, false);
+    x.advance(8001);
+    assert(!x.children[0].killed);
+  }
+  // A usage sample from a status line timer is not activity.
+  const x = low(t);
+  fs.writeFileSync(
+    path.join(x.desk.inbox, x.clock() + '-' + crypto.randomUUID() + '.json'),
+    JSON.stringify({ kind: 'Meter', session: x.id, rates: sample(x.clock(), 94) })
+  );
+  x.advance(8001);
+  assert.equal(x.fl.status, 'parked');
+});
+test('an automatic return reopens the session in the mode it was approved in', async (t) => {
+  for (const mode of ['auto', 'acceptEdits', '']) {
+    const x = await managed(t);
+    if (mode) x.post('Stop', { mode });
+    x.park();
+    await x.wake();
+    const { args } = x.children[1];
+    assert.equal(args[args.indexOf('--permission-mode') + 1], mode || 'default');
+    assert.equal(args.at(-1), wakePrompt);
+  }
+  assert.throws(() => launch({ claude: 'c' }, crypto.randomUUID(), true, '', false, 'x', 'bypassPermissions'));
+});
+test("Claude Code's own helper after a turn does not interrupt the account check or the grant", (t) => {
+  const x = setup(t, true);
+  const stop = (agent_type) => {
+    const r = spawnSync(process.execPath, [require.resolve('../src/core/hook.cjs'), x.desk.inbox, 'observe'], {
+      input: JSON.stringify({
+        hook_event_name: 'SubagentStop',
+        session_id: x.id,
+        agent_id: 'a29b34b5240eb24ef',
+        agent_type,
+        last_assistant_message: 'PRIVATE suggestion',
+      }),
+      encoding: 'utf8',
+    });
+    assert.equal(r.status, 0);
+    return fs.readdirSync(x.desk.inbox).filter((name) => name.endsWith('.json'));
+  };
+  assert.deepEqual(stop(''), []);
+  assert(!fs.existsSync(path.join(x.desk.inbox, 'observation.gap')));
+  // A named subagent is session work and still arrives.
+  const [name] = stop('Explore');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(x.desk.inbox, name), 'utf8')).kind, 'SubagentStop');
+});
+test('autopilot follows the session mode but never runs where permission checks can be skipped', (t) => {
+  for (const mode of ['bypassPermissions', 'plan']) {
+    const x = setup(t);
+    assert(!x.children[0].args.includes('--permission-mode'));
+    x.arm();
+    assert.equal(x.fire('UserPromptSubmit', { mode }), undefined);
+    assert(!x.fl.armed);
+    assert.match(x.fl.note, /bypassPermissions/);
+    // A mode entered during the turn stops it at the next event too.
+    const y = setup(t);
+    y.begin();
+    assert.equal(y.fire('Stop', { mode }), undefined);
+    assert(!y.fl.armed);
+    x.post('PostToolUse', { tool: 'Read', mode });
+    assert.throws(() => x.arm(), /bypassPermissions/);
+    x.post('PostToolUse', { tool: 'Read', mode: 'auto' });
+    x.arm();
+    assert(x.fl.armed);
+  }
+});
+test('an action refused by auto mode hands back instead of asking for another step', (t) => {
+  const x = setup(t);
+  x.begin();
+  x.post('PermissionDenied', { tool: 'Bash', mode: 'auto' });
+  assert(!x.fl.armed);
+  assert.match(x.fl.note, /거부/);
+  assert.equal(x.fire('Stop', { mode: 'auto' }), undefined);
+  assert.equal(x.desk.journal.data.events.at(-1).kind, 'PermissionDenied');
+});
+test('the real hook reads the mode and stops a request Weave typed itself in an unsafe one', (t) => {
+  const x = setup(t, true);
+  const run = (fields) => {
+    const r = spawnSync(process.execPath, [require.resolve('../src/core/hook.cjs'), x.desk.inbox, 'observe'], {
+      input: JSON.stringify({ hook_event_name: 'UserPromptSubmit', session_id: x.id, ...fields }),
+      encoding: 'utf8',
+    });
+    assert.equal(r.status, 0);
+    const [name] = fs.readdirSync(x.desk.inbox).filter((f) => f.endsWith('.json'));
+    const file = path.join(x.desk.inbox, name);
+    const event = JSON.parse(fs.readFileSync(file, 'utf8'));
+    fs.unlinkSync(file);
+    return { out: r.stdout && JSON.parse(r.stdout), mode: event.mode };
+  };
+  const { directorPrompt } = require('../src/core/hook.cjs');
+  for (const prompt of [wakePrompt, directorPrompt(crypto.randomUUID())]) {
+    for (const mode of ['bypassPermissions', 'plan']) {
+      const { out, mode: seen } = run({ prompt, permission_mode: mode });
+      assert.equal(out.decision, 'block');
+      assert.equal(seen, mode);
+    }
+    assert.deepEqual(run({ prompt, permission_mode: 'auto' }), { out: '', mode: 'auto' });
+  }
+  // The user's own request is never blocked, and an unknown mode is not invented.
+  assert.equal(run({ prompt: '직접 요청', permission_mode: 'bypassPermissions' }).out, '');
+  assert.equal(run({ prompt: '직접 요청', permission_mode: 'future' }).mode, undefined);
+});
 test('reject malformed, expired, milliseconds, impossible or absent rate windows without extrapolation', () => {
   const t = now();
   for (const v of [

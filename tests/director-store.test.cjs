@@ -81,6 +81,26 @@ test('director restores bounded newest-first decisions without restoring runtime
   assert.deepEqual(fs.readdirSync(dir), [path.basename(store.file)]);
 });
 
+// A real-time scanner can briefly hold a just-written record on Windows,
+// and a failed rename here used to disarm the autopilot.
+test('director saves through a transient Windows sharing error on the published record', (t) => {
+  const { store } = setup(t);
+  store.save(record);
+  const original = fs.renameSync;
+  let held = 1;
+  const trap = t.mock.method(fs, 'renameSync', (src, dst) => {
+    if (dst === store.file && held-- > 0) throw Object.assign(Error('held'), { code: 'EPERM' });
+    return original(src, dst);
+  });
+  try {
+    store.save({ ...record, revision: 2 });
+  } finally {
+    trap.mock.restore();
+  }
+  assert.equal(held, -1);
+  assert.deepEqual(store.load(), { ...record, revision: 2 });
+});
+
 test('director refuses stale scopes and replay across projects, providers, profiles and domains', (t) => {
   const { ws, store } = setup(t);
   store.save(record);

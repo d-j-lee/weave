@@ -649,7 +649,7 @@
                 !start &&
                   '브리핑은 방향·목표·개입 단계, 업무와 완료 기준 각 앞 8개 제목·상태와 개수, 세션·검증 상태, 최근 이벤트 24개 종류와 도구명을 제한 모드 Claude에 보냅니다. 터미널 본문과 소스는 제외합니다. 브리핑마다 CLI 예산 상한 $1을 요청합니다. 실제 과금과 구독 사용량은 다를 수 있습니다.',
                 (start || (arm && this.policy.level >= 3)) &&
-                  '실행 시 핵심 Claude 세션은 현재 권한으로 파일을 읽고 변경하거나 명령을 실행할 수 있습니다. 방향과 목표가 세션에 전달됩니다. 권한 요청은 직접 판단하세요.',
+                  '실행 시 핵심 Claude 세션은 사용자의 Claude Code 권한 모드로 파일을 읽고 변경하거나 명령을 실행할 수 있습니다. 방향과 목표가 세션에 전달됩니다. 권한 요청은 직접 판단하세요.',
                 arm &&
                   '브리핑과 실행을 합산합니다. 목표·방향 변경, 중지, 프로젝트 종료 시 위임을 해제합니다. 이미 시작한 턴은 유지됩니다.',
               ]
@@ -1170,6 +1170,7 @@
             'SessionStart',
             'SessionEnd',
             'PermissionRequest',
+            'PermissionDenied',
             'StopFailure',
           ].includes(e.kind)
         ) {
@@ -1320,7 +1321,11 @@
             flight.delivery
           )
             g.monitor.delivered = true;
-          if (['PermissionRequest', 'StopFailure', 'Interrupt', 'SessionEnd'].includes(e.kind))
+          if (
+            ['PermissionRequest', 'PermissionDenied', 'StopFailure', 'Interrupt', 'SessionEnd'].includes(
+              e.kind
+            )
+          )
             g.monitor.interrupted = e.kind;
         }
         if (g?.attached && !this.w.flight.grant?.directed) {

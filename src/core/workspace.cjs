@@ -6,6 +6,7 @@ const { spawn } = require('node:child_process');
 const { check, size, uuid, launch, reviewPrompt, reviewArgs } = require('./policy.cjs');
 const { ReviewWindow, Journal } = require('./journal.cjs');
 const { config } = require('./hook.cjs');
+const { inherited, gitBash } = require('./statusline.cjs');
 const Inbox = require('./hook-inbox.cjs');
 const git = require('./git.cjs');
 const work = require('./worklist.js');
@@ -15,6 +16,21 @@ const C = require('./criteria.js');
 const O = require('./oversight.js');
 const { Validation } = require('./validation.cjs');
 const { capture, allowed, revisions } = require('./batch.cjs');
+// Focus changes, device replies while the TUI restores its screen, and, once a
+// full-screen TUI tracks the mouse, a report for every pointer move and wheel
+// step. Reading is not an instruction. A click or any key still is. Before the
+// terminal is closed to wait for a limit, a moving mouse means someone is there.
+function passive(str, leaving) {
+  const rest = str.replace(
+    /\x1b\[[IO]|\x1b\[[?>]?[\d;]+[Rc]|\x1b\][^\x07]*?(?:\x07|\x1b\\)|\x1b\[<(\d+);\d+;\d+[Mm]/g,
+    (all, button) => {
+      if (button === undefined) return '';
+      const moved = button & 32 && (button & 3) === 3;
+      return !leaving && (moved || button & 64) ? '' : all;
+    }
+  );
+  return !rest;
+}
 const roleNames = { map: '구조 탐색', review: '코드 검토', test: '테스트 설계' };
 function resumeIssue(ws) {
   return ws.provider === 'codex' ? require('./codex-owner.cjs').issue(ws) : claudeOwner.issue(ws);
@@ -147,6 +163,7 @@ class Workspace {
     this.coach.end();
     this.coach.since = this.journal.data.seq + 1;
     this.problem = '';
+    this.mode = '';
     this.seen = false;
     this.closing = false;
     this.observerMuted = false;
@@ -611,6 +628,11 @@ class Workspace {
             this.flight.enabled &&
             e.session === (this.seen ? this.journal.data.session : this.pending)
           ) {
+            // The total only grows within a conversation. A smaller one is a
+            // cleared or switched conversation still carrying the old limits.
+            const before = this.meterApi;
+            this.meterApi = e.api;
+            if (e.api !== undefined && before !== undefined && e.api <= before) continue;
             const now = this.flight.clock();
             const readAt = e.at ?? now;
             if (!Number.isSafeInteger(readAt) || readAt > now || now - readAt >= 600000) continue;
@@ -650,6 +672,7 @@ class Workspace {
             this.generation++;
             this.auto.set(false);
           }
+          if (e.mode) this.mode = e.mode;
           if (!blocked) {
             if (e.kind === 'SessionStart' && uuid(e.session)) this.rememberSession(e.session);
             else if (!this.seen && this.pending) this.rememberSession(this.pending);
@@ -778,7 +801,7 @@ class Workspace {
     return this.start(options, undefined, grant);
   }
   start(
-    { resume = false, powershell = false, observer = true, protect = false, cols, rows },
+    { resume = false, powershell = false, observer = true, protect = false, cols, rows, mode },
     wakePrompt,
     authority,
     preparedId
@@ -805,6 +828,8 @@ class Workspace {
     this.seen = false;
     this.problem = '';
     this.closing = false;
+    this.mode = '';
+    this.meterApi = undefined;
     this.observerMuted = !this.cap.hooks || !observer;
     try {
       if (this.cap.hooks && observer) {
@@ -815,14 +840,22 @@ class Workspace {
         settings = path.join(this.dir, 'observer.json');
         fs.writeFileSync(
           settings,
-          JSON.stringify(config(this.bin.node, this.inbox, this.flight.enabled))
+          JSON.stringify(config(this.bin.node, this.inbox, this.flight.enabled, this.ownStatusLine()))
         );
         if (this.flight.grant?.initial) {
           this.flight.signal();
           check(this.flight.armed, this.flight.note);
         }
       }
-      const { exe, args, env } = launch(this.bin, id, resume, settings, powershell, wakePrompt);
+      const { exe, args, env } = launch(
+        this.bin,
+        id,
+        resume,
+        settings,
+        powershell,
+        wakePrompt,
+        mode
+      );
       this.pty = this.ptyFactory(exe, args, {
         env: this.routing?.env(env) ?? env,
         cwd: this.cwd,
@@ -879,6 +912,14 @@ class Workspace {
       throw err;
     }
   }
+  // The status line this session would show without Weave.
+  ownStatusLine() {
+    const home =
+      this.routing?.configDir ||
+      process.env.CLAUDE_CONFIG_DIR ||
+      path.join(require('node:os').homedir(), '.claude');
+    return { own: inherited(this.cwd, home), bash: gitBash(this.bin.git) };
+  }
   kill() {
     this.director.cancel('직접 종료');
     this.flight.cancel('직접 종료');
@@ -904,12 +945,12 @@ class Workspace {
   }
   input(str) {
     check(typeof str === 'string' && str.length <= 1048576);
-    // Ignore terminal-generated device replies while the TUI restores its screen.
+    // Ignore what the terminal sends without an instruction from the user.
     if (
       this.flight.armed &&
       (this.flight.status !== 'armed' || (/[\x03\x1b]/.test(str) && !str.startsWith('\x1b['))) &&
       str &&
-      !/^(?:\x1b\[[IO]|\x1b\[[?>]?[\d;]+[Rc]|\x1b\][^\x07]*?(?:\x07|\x1b\\))+$/.test(str)
+      !passive(str, this.flight.status === 'cooldown')
     ) {
       this.director.cancel('직접 입력');
       this.flight.cancel('직접 입력 · 자동 진행과 복귀 취소');

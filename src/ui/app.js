@@ -600,6 +600,7 @@ function describe(e) {
     SessionStart: ['세션 연결', 'terminal'],
     UserPromptSubmit: ['요청 전달', 'arrow'],
     PermissionRequest: ['권한 요청', 'review', 'note'],
+    PermissionDenied: ['동작 거부', 'review', 'note'],
     PostToolUse: [
       {
         Edit: '코드 편집',
@@ -1228,7 +1229,7 @@ function updateConnection(s, last) {
   show($('resume'), !!s.session && info.claude);
   $('runTitle').textContent = info.claude ? 'Claude Code' : 'Claude Code 연결 필요';
   $('runText').textContent = info.claude
-    ? '기본 권한으로 시작합니다. Claude Code의 요청은 터미널에서 확인하세요.'
+    ? 'Claude Code 설정의 권한 모드로 시작합니다. 권한 요청은 터미널에서 확인하세요.'
     : 'Windows 네이티브 claude.exe를 설치한 뒤 앱을 다시 여세요.';
   $('ptyDot').className = 'dot' + (s.active ? ' on' : '');
   $('signalText').textContent = example

@@ -29,15 +29,33 @@ function versions() {
   console.log('PASS consistent application and documentation version ' + version);
 }
 
+// Paths git ignores (a contributor's notes, local runtimes) are not published,
+// so they can neither satisfy nor break a public link. Without git, as in an
+// unpacked archive, every file counts.
+function ignored() {
+  try {
+    const out = require('node:child_process').execFileSync(
+      'git',
+      ['ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z'],
+      { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }
+    );
+    return new Set(out.split('\0').filter(Boolean).map((p) => p.replace(/\/$/, '')));
+  } catch {
+    return new Set();
+  }
+}
+
 // Enumerate actual names instead of relying on Windows' case-insensitive existsSync.
 // Symlinks, build products and private metadata cannot satisfy a public link.
 function documentation() {
   const paths = new Set(['.']);
   const pages = [];
+  const skip = ignored();
   function visit(dir) {
     for (const entry of fs.readdirSync(path.join(root, dir), { withFileTypes: true })) {
       if (['.git', '.claude', 'node_modules', 'dist'].includes(entry.name)) continue;
       const key = path.posix.join(dir, entry.name);
+      if (skip.has(key)) continue;
       if (entry.isDirectory()) visit(key);
       else if (!entry.isFile()) continue;
       else if (/\.md$/i.test(key)) pages.push(key);

@@ -205,3 +205,11 @@ test('files of the same name are told apart by the folders that differ', () => {
   assert.deepEqual(W.names(['D:\\a\\docs\\plan.md', 'D:\\b\\docs\\plan.md', 'D:\\b\\docs\\plan.md']), ['a/docs/plan.md', 'D:/b/docs/plan.md', 'D:/b/docs/plan.md']);
   assert.deepEqual(W.names([]), []);
 });
+
+test('a model is named by its family and number, not by the date in its id', () => {
+  const names = { 'claude-opus-5-6': 'Opus 5.6', 'claude-opus-5-6-20261001': 'Opus 5.6', 'claude-haiku-5-5[1m]': 'Haiku 5.5', 'claude-sonnet-4-20250514': 'Sonnet 4', 'claude-sonnet-5': 'Sonnet 5' };
+  for (const [id, name] of Object.entries(names)) assert.equal(W.model(id), name);
+  // Named in another way, it keeps its own words.
+  assert.equal(W.model('claude-3-5-sonnet-20241022'), '3-5-sonnet-20241022');
+  assert.equal(W.model('opus'), 'Opus');
+});

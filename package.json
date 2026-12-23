@@ -2,7 +2,7 @@
   "name": "weave-cc-win",
   "productName": "Weave",
   "description": "Windows workspace for Claude Code and ChatGPT-authenticated Codex sessions",
-  "version": "1.0.0-rc.7",
+  "version": "1.0.0-rc.8",
   "private": true,
   "license": "UNLICENSED",
   "main": "src/app.cjs",

@@ -44,6 +44,7 @@ app.setPath('userData', path.join(dir, 'profile'));
 
 const A = '0a1b2c3d-0000-4000-8000-00000000000a';
 const B = '0a1b2c3d-0000-4000-8000-00000000000b';
+const C = '0a1b2c3d-0000-4000-8000-00000000000c';
 const at = (minutes) => new Date(Date.now() - minutes * 60000).toISOString();
 function session(sid, cwd, title, rows) {
   const who = { sessionId: sid, cwd };
@@ -78,17 +79,34 @@ session(B, 'C:\\work\\storefront-web', '설정 화면 문구', [
   [90, 'me', '설정 화면의 문구를 점검해 줘.'],
   [88, 'ai', [{ type: 'text', text: '문구 세 곳을 고쳤습니다.' }], 'end_turn'],
 ]);
+// Two of them are running now. Claude Code keeps one small file for each, by the
+// number of its process: here the two processes of this check, alive while it runs.
+const running = (pid, sid, cwd, more) => fs.writeFileSync(path.join(config, 'sessions', pid + '.json'), JSON.stringify({ pid, procStart: '134100000000000000', sessionId: sid, cwd, kind: 'interactive', startedAt: Date.now() - 30000, statusUpdatedAt: Date.now() - 240000, ...more }));
+fs.mkdirSync(path.join(config, 'sessions'), { recursive: true });
+running(process.pid, A, ledger, { status: 'idle' });
+// This one is in a window the desk cannot reach: it is read here and answered there.
+running(process.ppid, B, 'C:\\work\\storefront-web', { status: 'waiting', waitingFor: 'input needed', procStart: undefined });
+session(C, 'C:\\work\\batch-jobs', '배치 로그 정리', [
+  [200, 'me', '지난달 배치 로그에서 실패한 작업만 추려 줘.'],
+  [190, 'ai', [{ type: 'text', text: '실패한 작업 일곱 건을 날짜순으로 정리했습니다.' }], 'end_turn'],
+]);
 // The tabs a person left open the last time.
 const kept = path.join(dir, 'profile', 'desk', 'sessions', 'desk.json');
 fs.mkdirSync(path.dirname(kept), { recursive: true });
-fs.writeFileSync(kept, JSON.stringify({ tabs: [A, B].map((sid, i) => ({ key: randomUUID(), sid, cwd: i ? 'C:\\work\\storefront-web' : ledger, label: '', held: false })), front: 0, hidden: [] }));
+const folders = { [A]: ledger, [B]: 'C:\\work\\storefront-web', [C]: 'C:\\work\\batch-jobs' };
+fs.writeFileSync(kept, JSON.stringify({ tabs: [A, B, C].map((sid) => ({ key: randomUUID(), sid, cwd: folders[sid], label: '', held: false })), front: 0, hidden: [] }));
+// What the status line last said of the limits.
+fs.writeFileSync(path.join(path.dirname(kept), 'usage.json'), JSON.stringify({ rate_limits: { five_hour: { used_percentage: 38, resets_at: Math.round(Date.now() / 1000) + 7200 }, seven_day: { used_percentage: 21, resets_at: Math.round(Date.now() / 1000) + 4 * 86400 } } }));
 
 // Nothing here may reach a real terminal or a model.
 const { Reach } = require('../src/desk/reach.cjs');
 for (const name of ['look', 'keys', 'step']) Reach.prototype[name] = () => Promise.reject(Object.assign(new Error('test'), { code: 'fault' }));
-require('../src/desk/host.cjs').Host.prototype.think = async () => {
+const { Host } = require('../src/desk/host.cjs');
+Host.prototype.think = async () => {
   throw new Error('test');
 };
+// The sign-in is asked of Claude Code itself. Here nobody is asked.
+Host.prototype.account = async () => ({ ok: true, name: 'dev@example.com' });
 dialog.showMessageBox = async () => ({ response: 1 });
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -118,10 +136,15 @@ app.once('browser-window-created', (_event, win) => {
       win.setContentSize(1395, 960);
       await until(`!document.body.classList.contains('slim')`, 'the full form');
       // The rail: the sessions left open are there by name, and the build number is in sight.
-      await until(`document.querySelectorAll('#tabs .tab').length === 2`, 'two sessions in the rail');
+      await until(`document.querySelectorAll('#tabs .tab').length === 3`, 'three sessions in the rail');
       assert.equal(await js('typeof window.require'), 'undefined');
       assert.match(await text('#tabs'), /결제 중복 승인 막기[\s\S]*설정 화면 문구/);
-      await until(`document.getElementById('ver').textContent !== ''`, 'the build number');
+      await until(`document.getElementById('ver').textContent === ${JSON.stringify(require('../package.json').version)}`, 'the build number');
+      // Two of them are running: one has come to its end, one waits for an answer, and that one is in the line of what waits for me.
+      await until(`document.getElementById('queue').innerText.includes('설정 화면 문구')`, 'what waits for me');
+      assert.match(await text('#queue'), /질문에 답을 기다립니다/);
+      await until(`document.getElementById('meter').innerText.includes('dev')`, 'the account and its limits');
+      assert.match(await text('#meter'), /5h[\s\S]*38%[\s\S]*7d[\s\S]*21%/);
       assert.match(await js('document.title'), /결제 중복 승인 막기 · Weave$/);
       console.log('PASS the rail lists the sessions left open, by name, with the build in sight');
 
@@ -166,6 +189,20 @@ app.once('browser-window-created', (_event, win) => {
       assert.deepEqual(await js(`[...document.querySelectorAll('#brief .pages .btn')].map((b) => b.classList.contains('read'))`), [true, false]);
       console.log('PASS a document the session wrote is one step away and reads as a page');
 
+      // The picture the guides show is this window, on these made-up records.
+      if (process.env.WEAVE_DESK_SHOT) {
+        win.setContentSize(1320, 780);
+        // A window that has just been resized can refuse a few times.
+        for (let left = 8; ; left--) {
+          await sleep(500);
+          const image = await wc.capturePage().catch((error) => (left ? null : Promise.reject(error)));
+          if (image && !image.isEmpty()) {
+            fs.writeFileSync(process.env.WEAVE_DESK_SHOT, image.toPNG());
+            break;
+          }
+        }
+      }
+
       // Only what matters: the rail folds to marks and the work keeps the room.
       key('J', 'control');
       await until(`document.body.classList.contains('short') && document.body.classList.contains('slim')`, 'the short form');
@@ -177,7 +214,7 @@ app.once('browser-window-created', (_event, win) => {
 
       // Every session at once, then the other session.
       key('H', 'control');
-      await until(`!document.getElementById('over').hidden && document.querySelectorAll('#over .one').length === 2`, 'the overview');
+      await until(`!document.getElementById('over').hidden && document.querySelectorAll('#over .one').length === 3`, 'the overview');
       assert.match(await text('#over'), /설정 화면의 문구를 점검해 줘[\s\S]*|문구 세 곳을 고쳤습니다/);
       key('H', 'control');
       await until(`document.getElementById('over').hidden`, 'out of the overview');

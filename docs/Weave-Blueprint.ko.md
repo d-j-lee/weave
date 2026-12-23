@@ -1,6 +1,6 @@
 # Weave · 핵심 세션과 위임 작업을 연결하는 설계
 
-**1.0.0-rc.7 · 2026-12-23 · Windows 11 x64 · Claude Code와 ChatGPT 구독 Codex**
+**1.0.0-rc.8 · 2026-12-23 · Windows 11 x64 · Claude Code와 ChatGPT 구독 Codex**
 
 ## 세션 데스크 · 세션이 있는 자리로 간다
 

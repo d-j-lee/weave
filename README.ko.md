@@ -4,7 +4,7 @@
 
 [![Windows 검증](https://github.com/d-j-lee/weave/actions/workflows/windows.yml/badge.svg?branch=main)](https://github.com/d-j-lee/weave/actions/workflows/windows.yml?query=branch%3Amain)
 
-**Windows 네이티브 Claude Code · Codex 작업 환경 · 1.0.0-rc.8 · 2026-12-23**
+**Windows 네이티브 Claude Code · Codex 작업 환경 · 1.0.0-rc.9 · 2026-12-23**
 
 **세션 데스크**가 켜면 여는 화면이다. 이 PC에 떠 있는 Claude Code 세션이 어느 터미널에서 시작했든 왼쪽 레일에 모인다. 가운데에서 대화를 읽고 그 자리에서 말하고 질문에 답하며, 오른쪽에는 그 세션이 어디까지 왔는지가 남는다. 세션을 옮기거나 다시 띄우지 않고 설정도 바꾸지 않는다. Weave는 하나로 간다. 프로젝트별 위임 검토와 오토파일럿이 있는 이전 **작업실**은 이 화면의 원형이고, 살릴 기능을 옮기는 동안 `Weave.exe --classic`으로 열 수 있다.
 

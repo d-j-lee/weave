@@ -1,7 +1,7 @@
 # Weave
 
 [![Windows verification](https://github.com/d-j-lee/weave/actions/workflows/windows.yml/badge.svg?branch=main)](https://github.com/d-j-lee/weave/actions/workflows/windows.yml?query=branch%3Amain)
-**Windows x64 · 1.0.0-rc.8 · 2026-12-23** · [한국어 안내](README.ko.md) · [Windows builds and offline demo](https://github.com/d-j-lee/weave/releases) · [Contribute](CONTRIBUTING.md)
+**Windows x64 · 1.0.0-rc.9 · 2026-12-23** · [한국어 안내](README.ko.md) · [Windows builds and offline demo](https://github.com/d-j-lee/weave/releases) · [Contribute](CONTRIBUTING.md)
 
 **A Windows desk for the Claude Code sessions you already run.** Weave opens on the **session desk**: every session running on this PC is in the rail on the left, whichever terminal started it. Read the conversation in the middle, speak into it and answer its questions without moving, restarting or reconfiguring anything. The right side keeps where that session stands. Weave is becoming one product: the earlier project **workspace**, with delegated reviews and autopilot, is the model for this screen and opens with `Weave.exe --classic` while its capabilities move over.
 

@@ -640,3 +640,20 @@ test('a desk hears about the session on screen in full and about the others in b
   assert.equal(of('live')[0].rows, null);
   assert.notEqual(of('state', a)[0]?.now.state, 'closed');
 });
+
+test('the window opens where it stood only while a screen still shows it there', () => {
+  const { stood } = require('../src/desk/place.cjs');
+  const screens = [{ x: 0, y: 0, width: 1920, height: 1040 }, { x: 1920, y: -200, width: 2560, height: 1400 }];
+  const at = (x, y, more) => stood({ x, y, width: 1395, height: 960, ...more }, screens);
+  assert.deepEqual(at(100, 40), { x: 100, y: 40 });
+  // Snapped to an edge it stands a few pixels outside, and on the second screen its numbers can be below zero.
+  assert.deepEqual(at(-7, 0), { x: -7, y: 0 });
+  assert.deepEqual(at(2400, -200), { x: 2400, y: -200 });
+  // That screen is gone, or too little of the title is left to take hold of.
+  for (const [x, y] of [[5000, 100], [-1395, 0], [-1300, 0], [100, 1035], [100, -500]]) assert.deepEqual(at(x, y), {}, x + ',' + y);
+  assert.deepEqual(stood({ x: 2400, y: 100, width: 1395, height: 960 }, screens.slice(0, 1)), {});
+  // Nothing was kept, or something that is no place.
+  for (const kept of [{}, { x: 10 }, { x: 'a', y: 0 }, { x: 1.5, y: 0 }]) assert.deepEqual(stood(kept, screens), {});
+  // Kept without its size it opens at the usual one.
+  assert.deepEqual(stood({ x: 10, y: 10 }, screens), { x: 10, y: 10 });
+});

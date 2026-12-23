@@ -233,6 +233,12 @@ test('whatever a record says, it is read once and the same edits are never count
   assert(performance.now() - again < 1000, String(performance.now() - again));
 });
 
+test('a row that only names a call does not answer it', (t) => {
+  const s = session(t);
+  write(s.file, [made(1, 'D:\\work\\plan.md', '글\n'), shell(2, 'c1', 'code plan.md'), { type: 'progress', timestamp: at(2), data: { tool_use_id: 'c1' } }, back(3, 'c1')]);
+  assert.equal(all(new Changes(s.file))[0].shown, T + 2 * 60000);
+});
+
 test('calls and their answers are read in the order of their rows, the first time as later', (t) => {
   const s = session(t);
   const rows = Array.from({ length: 200 }, (_, i) => [made(1, 'D:\\work\\d' + i + '.md', '글\n'), shell(2, 'c' + i, 'code D:/work/d' + i + '.md'), back(2, 'c' + i)]).flat();

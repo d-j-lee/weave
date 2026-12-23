@@ -1,5 +1,5 @@
 'use strict';
-const { app, BrowserWindow, clipboard, dialog, ipcMain, protocol, session, shell } = require('electron');
+const { app, BrowserWindow, clipboard, dialog, ipcMain, protocol, screen: monitors, session, shell } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const { Worker } = require('node:worker_threads');
@@ -11,6 +11,7 @@ const { Host } = require('./host.cjs');
 const { Desk } = require('./desk.cjs');
 const { Eye } = require('./eye.cjs');
 const { Reach } = require('./reach.cjs');
+const { stood } = require('./place.cjs');
 const { asked, onThisPc } = require('../sessions/paths.cjs');
 
 const origin = 'weave://desk/';
@@ -140,7 +141,7 @@ function start() {
   win = new BrowserWindow({
     width: saved.width > 600 ? saved.width : 1395,
     height: saved.height > 400 ? saved.height : 960,
-    ...(Number.isInteger(saved.x) && Number.isInteger(saved.y) ? { x: saved.x, y: saved.y } : {}),
+    ...stood(saved, monitors.getAllDisplays().map((d) => d.workArea)),
     minWidth: 720,
     minHeight: 520,
     show: false,

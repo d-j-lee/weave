@@ -115,6 +115,16 @@ app.once('browser-window-created', (_event, win) => {
   const wc = win.webContents;
   const errors = [];
   wc.on('console-message', (event) => event.level === 'error' && errors.push(event.message));
+  // What the desk tells its window goes through here, so that the last step can have a question come in.
+  const send = wc.send.bind(wc);
+  let told = null;
+  let asking = null;
+  wc.send = (channel, message) => {
+    if (message?.type === 'tabs') told = message;
+    if (!asking) return send(channel, message);
+    if (message?.type === 'asks') return;
+    send(channel, message?.type === 'tabs' ? asking(message) : message);
+  };
   const js = (code) => wc.executeJavaScript(code, true);
   const key = (code, ...modifiers) => wc.sendInputEvent({ type: 'keyDown', keyCode: code, modifiers });
   // Escape first leaves the box a person writes in, and the box takes the focus when a session is ready.
@@ -237,6 +247,25 @@ app.once('browser-window-created', (_event, win) => {
       key('Escape');
       await until(`!document.body.classList.contains('panel')`, 'the side closed');
       console.log('PASS sessions are found from the list, and a narrow window keeps everything in reach');
+
+      // A question comes while a document is read. The document stays, and the line
+      // over the box says where the card is and leads to it.
+      win.setContentSize(1395, 960);
+      await js(`document.querySelectorAll('#tabs .tab')[0].click()`);
+      await until(`document.querySelector('#who h1')?.textContent === '결제 중복 승인 막기' && ${shown}`, 'the first session again');
+      await js(`${shown}.click()`);
+      await until(`document.querySelector('#deep .page .h1')?.textContent === '계획'`, 'the document again');
+      const since = Date.now() - 60000;
+      asking = (message) => ({ ...message, tabs: message.tabs.map((t) => (t.sid === A ? { ...t, hands: 'reach', now: { open: [], trail: [], side: [], ...t.now, state: 'wait', waiting: 'question', since } } : t)) });
+      send('desk', { type: 'asks', all: { [A]: [{ id: 'q1', sid: A, at: since, kind: 'question', seen: true, page: 'x', sheet: 's1', steps: { of: 1, done: 0 }, questions: [{ header: '방식', question: '키를 언제 선점할까요?', many: false, options: [{ label: '승인 전에', about: '' }, { label: '승인 뒤에', about: '' }] }] }] } });
+      wc.send('desk', told);
+      await until(`!document.getElementById('card').hidden`, 'the card of the question');
+      await until(`document.getElementById('hand').innerText.includes('이 화면 뒤의 대화')`, 'the word about where the card is');
+      assert.equal(await js(`document.getElementById('deep').hidden`), false);
+      await js(`[...document.querySelectorAll('#hand .btn')].find((b) => b.textContent === '카드 보기').click()`);
+      await until(`document.getElementById('deep').hidden && document.getElementById('hand').innerText.includes('위의 카드에서')`, 'the card itself');
+      assert.match(await text('#card'), /키를 언제 선점할까요/);
+      console.log('PASS a question that comes while a document is read says where its card is');
 
       assert.deepEqual(errors, []);
       clearTimeout(guard);

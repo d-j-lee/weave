@@ -36,7 +36,7 @@ function report(text) {
 function gist(text) {
   const parts = text.split(/\n\s*\n|\n(?=\s*(?:\||```))/).filter((p) => p.trim() && !/^\s*(?:\||```|~~~|[-*_]{3,}\s*$)/.test(p));
   // A heading alone names the reply. What it says comes after it.
-  const said = parts.find((p) => !/^\s*#{1,6}\s+[^\n]*$/.test(p.trim())) || parts[0] || text;
+  const said = parts.find((p) => !/^#{1,6}\s[^\n]*$/.test(p.trim())) || parts[0] || text;
   return line(said.replace(/^\s*(?:#{1,6}|[-*+]|\d+[.)])\s+/gm, '').replace(/[*`]/g, ''), 200);
 }
 

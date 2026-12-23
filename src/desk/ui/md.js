@@ -16,6 +16,23 @@
   const isBar = (l) => /^\s*\|?\s*:?-{1,}:?\s*(?:\|\s*:?-{1,}:?\s*)*\|?\s*$/.test(l) && /-/.test(l) && /\|/.test(l);
 
   const DEEP = 12;
+  const WIDE = 2000;
+  const COLUMNS = 40;
+  const ROWS = 2000;
+  // The words of a heading without the marks that may close it. Walked from the
+  // end by hand: a pattern for this costs the square of a long run of spaces.
+  function title(text) {
+    const blank = (c) => c === ' ' || c === '\t';
+    let end = text.length;
+    while (end && blank(text[end - 1])) end--;
+    let mark = end;
+    while (mark && text[mark - 1] === '#') mark--;
+    if (mark < end && (!mark || blank(text[mark - 1]))) {
+      end = mark;
+      while (end && blank(text[end - 1])) end--;
+    }
+    return text.slice(0, end);
+  }
   function blocks(text, depth = 0) {
     if (depth > DEEP) return [{ t: 'p', text: String(text) }];
     const lines = String(text).replace(/\r\n?/g, '\n').split('\n');
@@ -43,10 +60,10 @@
         i++;
         continue;
       }
-      const head = l.match(/^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/);
+      const head = l.match(/^ {0,3}(#{1,6})[ \t]+(\S.*)$/);
       if (head) {
         flush();
-        out.push({ t: 'h', level: head[1].length, text: head[2] });
+        out.push({ t: 'h', level: head[1].length, text: title(head[2]) });
         i++;
         continue;
       }
@@ -56,10 +73,12 @@
         i++;
         continue;
       }
-      if (isRow(l) && isBar(lines[i + 1] || '')) {
+      // A table is drawn cell by cell: columns times rows. More than a person reads stays text.
+      const top = isRow(l) && (lines[i + 1] || '').length <= WIDE && isBar(lines[i + 1] || '') ? cells(l) : null;
+      if (top && top.length <= COLUMNS) {
         flush();
-        const table = { t: 'table', head: cells(l), rows: [] };
-        for (i += 2; i < lines.length && isRow(lines[i]) && lines[i].trim(); i++) table.rows.push(cells(lines[i]));
+        const table = { t: 'table', head: top, rows: [] };
+        for (i += 2; i < lines.length && table.rows.length < ROWS && isRow(lines[i]) && lines[i].trim(); i++) table.rows.push(cells(lines[i]));
         out.push(table);
         continue;
       }

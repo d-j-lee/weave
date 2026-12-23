@@ -436,10 +436,12 @@
     try {
       if (d.file && d.read) {
         // Read again while it is open: a session often goes on writing it.
-        const got = await api.read(d.sid, d.file);
-        const mark = got ? [got.at, got.text?.length, got.big, got.gone, got.away].join() : 'none';
-        if (digging !== d || d.mark === mark) return;
-        d.mark = mark;
+        // Nothing new, or nothing to be had right now: what is on the page stays.
+        const got = await api.read(d.sid, d.file, d.mark || '').catch(() => ({ busy: true }));
+        const state = got ? got.mark || Object.keys(got).join() : 'none';
+        if (digging !== d || got?.same || state === d.state || ((got?.busy || got?.wait) && d.mark)) return;
+        d.state = state;
+        d.mark = got?.mark || '';
         deep.doc(d.file, got, () => dig({ file: d.file, page: true, read: false }));
       } else if (d.file) {
         const got = await api.changes(d.sid, d.file);
@@ -523,7 +525,8 @@
     } else if (text) out.push(el('div', 'came', text));
     if (t.hint) out.push(el('div', 'next', t.hint));
     // A document it wrote since those words is one step away, and read here.
-    const pages = (changed.get(t.sid)?.files || []).filter((f) => f.page && f.at >= (t.said?.at || 0) && !Files.temp(f)).slice(0, 4);
+    // In the order they were first written, so that one written on again does not jump.
+    const pages = (changed.get(t.sid)?.files || []).filter((f) => f.page && f.at >= (t.said?.at || 0) && !Files.temp(f)).sort((a, b) => a.first - b.first).slice(-4);
     if (pages.length) {
       const row = el('div', 'pages');
       row.append(el('span', 'dim', '쓴 문서'));

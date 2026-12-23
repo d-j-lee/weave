@@ -119,51 +119,89 @@ test('a document reads as it is now, only if this session wrote it, and from the
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'weave-page-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const sid = 'bbbbbbbb-0000-4000-8000-000000000000';
-  const plan = path.join(dir, 'work', '계획.md');
-  const code = path.join(dir, 'work', 'a.cjs');
-  const other = path.join(dir, 'work', '남의 글.md');
-  const old = path.join(dir, 'work', 'old.txt');
+  const at2 = (name) => path.join(dir, 'work', name);
+  const plan = at2('계획.md');
   fs.mkdirSync(path.dirname(plan));
   fs.writeFileSync(plan, '\ufeff# 계획\n\n고친 뒤의 글');
-  fs.writeFileSync(code, 'x');
-  fs.writeFileSync(other, '이 세션이 쓰지 않은 글');
-  // Written long ago in the code page of a Korean Windows.
-  fs.writeFileSync(old, Buffer.from([0xc7, 0xd1, 0xb1, 0xdb]));
-  write(path.join(dir, 'projects', 'D--x', sid + '.jsonl'), [
+  fs.writeFileSync(at2('a.cjs'), 'x');
+  fs.writeFileSync(at2('남의 글.md'), '이 세션이 쓰지 않은 글');
+  fs.writeFileSync(at2('흉내.txt'), '도구가 고치지 않은 글');
+  // Written long ago in the code page of a Korean Windows, and by a tool that writes two bytes a letter.
+  fs.writeFileSync(at2('old.txt'), Buffer.from([0xc7, 0xd1, 0xb1, 0xdb]));
+  fs.writeFileSync(at2('wide.txt'), Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('넓은 글', 'utf16le')]));
+  // Caught while it is being written: the last letter is cut in half.
+  fs.writeFileSync(at2('half.md'), Buffer.from('쓰는 중', 'utf8').subarray(0, -1));
+  fs.mkdirSync(at2('folder.md'));
+  const record = path.join(dir, 'projects', 'D--x', sid + '.jsonl');
+  write(record, [
     { type: 'user', uuid: 'u1', timestamp: at(0), cwd: 'D:\\x', message: { role: 'user', content: '계획을 써 줘' }, promptSource: 'typed' },
     made(1, plan, '# 계획\n\n처음 쓴 글\n'),
-    edit(2, plan, ['-처음 쓴 글', '+고친 뒤의 글']),
-    made(3, code, 'x'),
-    made(4, old, '한글'),
+    ...Array.from({ length: 205 }, (_, i) => edit(2, plan, ['-처음 쓴 글', '+고친 뒤의 글 ' + i])),
+    made(3, at2('a.cjs'), 'x'),
+    made(4, at2('old.txt'), '한글'),
+    made(4, at2('wide.txt'), '넓은 글'),
+    made(4, at2('half.md'), '쓰는 중'),
     made(5, '\\\\far\\share\\note.md', '먼 곳의 글'),
-    made(6, path.join(dir, 'work', 'CON.md'), '장치 이름'),
-    made(7, path.join(dir, 'work', 'folder.md'), '폴더가 된 이름'),
+    made(6, at2('CON.md'), '장치 이름'),
+    made(6, at2('x.pem:foo.txt'), '다른 파일에 붙은 글'),
+    made(6, at2('dot.md.'), '끝에 점'),
+    made(6, 'rel\\note.md', '어디인지 모를 글'),
+    made(7, at2('folder.md'), '폴더가 된 이름'),
+    made(8, at2('long.md'), 'x'.repeat(200001)),
+    // The words of an edit, where no editing tool left them: in a call that was refused, and in what another tool returned.
+    { type: 'assistant', timestamp: at(9), message: { role: 'assistant', content: [{ type: 'tool_use', id: 't9', name: 'Bash', input: { command: 'true', filePath: at2('흉내.txt'), structuredPatch: [] } }] } },
+    { type: 'user', timestamp: at(9), message: { content: [{ type: 'tool_result', tool_use_id: 't9', is_error: true, content: 'denied' }] }, toolUseResult: 'Error: denied' },
+    { type: 'user', timestamp: at(9), message: { content: [] }, mcpMeta: { structuredContent: { filePath: at2('남의 글.md'), structuredPatch: [] } } },
+    { type: 'user', timestamp: at(9), message: { content: [] }, toolUseResult: [{ type: 'text', text: '{"filePath":"x","structuredPatch":[]}' }] },
   ]);
-  fs.mkdirSync(path.join(dir, 'work', 'folder.md'));
   const service = new Service(() => {}, { projects: path.join(dir, 'projects'), running: '' }, () => []);
   service.watch([sid], sid);
-  // Nothing is read before the session's changes are known.
-  assert.equal(service.read(sid, plan), null);
+  const read = (file, have) => service.read(sid, file, have);
+  // Asked before the list was ever opened: it says to wait, or it already knows.
+  const early = read(plan);
+  assert(early.wait || early.text, JSON.stringify(early));
   let got;
   do got = service.changes(sid);
   while (!got.done);
-  assert.deepEqual(got.files.map((f) => [path.win32.basename(f.file), !!f.page]).sort(), [['CON.md', true], ['a.cjs', false], ['folder.md', true], ['note.md', true], ['old.txt', true], ['계획.md', true]]);
-  // A share or a device is never asked: one that does not answer would hold up every session.
-  assert.deepEqual(service.read(sid, '\\\\far\\share\\note.md'), { away: true });
-  assert.deepEqual(service.read(sid, path.join(dir, 'work', 'CON.md')), { away: true });
-  // Only a file is a page.
-  assert.deepEqual(service.read(sid, path.join(dir, 'work', 'folder.md')), { gone: true });
-  // As it is on disk now, whatever the case of the path.
-  assert.equal(service.read(sid, plan.toUpperCase()).text, '# 계획\n\n고친 뒤의 글');
-  assert.equal(service.read(sid, old).text, '한글');
-  // Not a document, and not this session's.
-  assert.equal(service.read(sid, code), null);
-  assert.equal(service.read(sid, other), null);
+  assert.deepEqual(got.files.map((f) => path.win32.basename(f.file)).sort(), ['CON.md', 'a.cjs', 'dot.md.', 'folder.md', 'x.pem:foo.txt', 'half.md', 'long.md', 'note.md', 'note.md', 'old.txt', 'wide.txt', '계획.md'].sort());
+  assert.deepEqual(got.files.filter((f) => !f.page).map((f) => path.basename(f.file)).sort(), ['a.cjs', 'dot.md.']);
+  // As it is on disk now, whatever the case of the path, and nothing twice.
+  const now = read(plan.toUpperCase());
+  assert.equal(now.text, '# 계획\n\n고친 뒤의 글');
+  assert.deepEqual(read(plan, now.mark), { same: true });
+  assert.equal(read(at2('old.txt')).text, '한글');
+  assert.equal(read(at2('wide.txt')).text, '넓은 글');
+  assert.equal(read(at2('half.md')).text, '쓰는 ');
+  // Not a document, not this session's, not left by an editing tool, not a path at all.
+  for (const file of [at2('a.cjs'), at2('dot.md.'), at2('남의 글.md'), at2('흉내.txt'), '', 'C:\\' + 'a\\'.repeat(600)]) assert.equal(read(file), null, file.slice(0, 40));
   assert.equal(service.read('cccccccc-0000-4000-8000-000000000000', plan), null);
-  // Too large to be a page.
+  const began = performance.now();
+  assert.equal(read('C:\\' + 'a\\'.repeat(2000000)), null);
+  assert(performance.now() - began < 200);
+  // A share, a device, a stream behind another file, a name the disk reads otherwise,
+  // a place nobody can name: never asked, since one that does not answer would hold up every session.
+  for (const file of ['\\\\far\\share\\note.md', at2('CON.md'), at2('x.pem:foo.txt'), 'rel\\note.md']) assert.deepEqual(read(file), { away: true }, file);
+  // Only a file is a page. What it first wrote is still in the record.
+  assert.deepEqual([read(at2('folder.md')).text, read(at2('folder.md')).kept], ['폴더가 된 이름', true]);
+  // Too large to be a page, also when it grows between the look and the reading.
   fs.writeFileSync(plan, 'x'.repeat(700 * 1024));
-  assert.deepEqual(Object.keys(service.read(sid, plan)), ['big']);
-  // Gone: what it first wrote is still in the record, and says so.
+  assert.deepEqual(Object.keys(read(plan)), ['big']);
+  const { fstatSync } = fs;
+  // Only the document says it is small. The record is read as it is.
+  fs.fstatSync = (fd) => {
+    const stat = fstatSync(fd);
+    return stat.size === 700 * 1024 ? Object.assign(stat, { size: 5 }) : stat;
+  };
+  t.after(() => (fs.fstatSync = fstatSync));
+  assert.deepEqual(Object.keys(read(plan)), ['big']);
+  fs.fstatSync = fstatSync;
+  // Gone: what it first wrote is in the record, behind however many edits, and says so.
   fs.rmSync(plan);
-  assert.deepEqual([service.read(sid, plan).text, service.read(sid, plan).kept], ['# 계획\n\n처음 쓴 글\n', true]);
+  const kept = read(plan);
+  assert.deepEqual([kept.text, kept.kept, kept.cut], ['# 계획\n\n처음 쓴 글\n', true, false]);
+  assert.deepEqual(read(plan, kept.mark), { same: true });
+  assert.deepEqual([read(at2('long.md')).text.length, read(at2('long.md')).cut], [200000, true]);
+  // The record gone as well: nothing to show, and nothing thrown.
+  fs.rmSync(record);
+  assert.deepEqual(read(plan), { gone: true });
 });

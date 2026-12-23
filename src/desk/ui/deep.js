@@ -116,7 +116,7 @@
       this.#head(base(name), folder(name), ...(other ? [other] : []), this.#button('경로 복사', name, () => this.copy(name)), this.#button('폴더에서 보기', '탐색기에서 이 파일을 가리킵니다', () => this.reveal(name)));
     }
     // A document as it reads now, beside the box the person answers in.
-    // got: { text, at, kept } | { big } | { gone } | null
+    // got: { text, at, kept, cut } | { big } | { gone } | { away } | { wait } | { busy } | null
     doc(name, got, toEdits) {
       const W = root.Words;
       const again = this.page === name;
@@ -125,11 +125,14 @@
       this.page = name;
       this.#about(name, this.#button('고친 곳 보기', '이 세션이 이 파일에서 바꾼 것을 봅니다', toEdits));
       const page = el('article', 'page md');
-      if (!got || got.gone) page.append(el('p', 'dim', '이 파일은 지금 없고, 기록에도 내용이 남아 있지 않습니다.'));
-      else if (got.away) page.append(el('p', 'dim', '네트워크 폴더의 문서는 여기서 열지 않습니다. 「폴더에서 보기」로 여세요.'));
+      if (!got) page.append(el('p', 'dim', '이 세션이 쓴 문서로 기록에 남아 있지 않아 여기서 열지 않습니다.'));
+      else if (got.gone) page.append(el('p', 'dim', '이 파일은 지금 없고, 기록에도 내용이 남아 있지 않습니다.'));
+      else if (got.wait) page.append(el('p', 'dim', '기록을 읽는 중입니다…'));
+      else if (got.busy) page.append(el('p', 'dim', '지금은 이 파일을 읽지 못했습니다. 다른 프로그램이 쓰는 중일 수 있습니다. 곧 다시 읽습니다.'));
+      else if (got.away) page.append(el('p', 'dim', '네트워크 폴더나 장치 이름처럼 여기서 읽지 않는 자리의 문서입니다.'));
       else if (got.big) page.append(el('p', 'dim', '문서가 커서(' + Math.round(got.big / 1024) + 'KB) 여기서 열지 않습니다. 「폴더에서 보기」로 여세요.'));
       else {
-        page.append(el('p', 'dim pageAt', got.kept ? '파일이 지금은 없어, 세션이 처음 쓴 내용을 기록에서 보입니다 · ' + W.when(got.at) : W.when(got.at) + ' 에 고친 판'));
+        page.append(el('p', 'dim pageAt', got.kept ? '파일이 지금은 없어, 세션이 처음 쓴 내용을 기록에서 보입니다' + (got.cut ? '(앞부분만 남아 있습니다)' : '') + ' · ' + W.when(got.at) : W.when(got.at) + ' 에 고친 판'));
         page.append(root.Md.render(document, got.text));
       }
       this.body.replaceChildren(page);

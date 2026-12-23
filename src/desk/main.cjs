@@ -289,11 +289,11 @@ function start() {
     },
     changes: (sid, file) => work.call('changes', { sid, file }),
     // Text of a document the session wrote, never of any other file.
-    read: (sid, file) => work.call('read', { sid, file }),
+    read: (sid, file, have) => work.call('read', { sid, file, have }),
     agent: (sid, id, size) => work.call('agent', { sid, id, size }),
     // Shows where it is. Nothing of a session is ever run or opened from here.
     reveal: (file) => {
-      check(typeof file === 'string' && path.win32.isAbsolute(file) && !/^\\\\/.test(file) && fs.existsSync(file), '그 파일이 지금은 없습니다.');
+      check(typeof file === 'string' && file.length < 1024 && path.win32.isAbsolute(file) && !/^[\\/]{2}/.test(file) && fs.existsSync(file), '그 파일이 지금은 없습니다.');
       shell.showItemInFolder(path.win32.normalize(file));
     },
     older: (sid, end) => work.call('older', { sid, end }),

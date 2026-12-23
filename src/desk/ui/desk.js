@@ -424,6 +424,7 @@
   async function dig(what) {
     digging = what && { sid: now()?.sid, size: -1, ...what };
     $('deep').hidden = !digging;
+    hand();
     files.mark(digging?.file || '');
     deep.clear();
     if (!digging) return lane?.end && lane.toEnd();
@@ -822,8 +823,10 @@
     else if (t.shared) node.append(el('span', '', '다른 창에 붙어 있는 세션입니다. 연결하면 이쪽으로 옮겨 옵니다.'));
     else if (h.text) node.append(el('span', '', h.text));
     else if (t.waking) node.append(el('span', 'dim', '세션이 깨어나는 중입니다. 지금 보낸 말은 준비되는 대로 들어갑니다'));
-    else if (waiting) node.append(el('span', 'warn', W.state(t.now).long + '. ' + (face === 'screen' ? '터미널을 누르거나 Ctrl+` 로 들어가 답하세요.' : card.id ? '위의 카드에서 답하세요.' : '답하기 전에는 보내지 않습니다.')));
+    else if (waiting) node.append(el('span', 'warn', W.state(t.now).long + '. ' + (face === 'screen' ? '터미널을 누르거나 Ctrl+` 로 들어가 답하세요.' : !card.id ? '답하기 전에는 보내지 않습니다.' : digging ? '답할 카드는 이 화면 뒤의 대화에 있습니다.' : '위의 카드에서 답하세요.')));
     else node.append(el('span', 'dim', (t.now?.state === 'work' ? '지금 보내면 작업 중에 끼워 넣습니다' : 'Enter 보내기 · Shift+Enter 줄 바꿈') + (t.hands === 'reach' ? ' · 떠 있는 그 터미널에 그대로 들어갑니다' : '')));
+    // What is read here covers the card. It is one step away.
+    if (waiting && card.id && digging && face !== 'screen') node.append(button('카드 보기', 'Esc', () => dig(null)));
     if (h.act) node.append(button(t.taken ? '다시 가져오기' : h.act, '', () => join()));
     if (faced(t)) {
       const b = button(face === 'screen' ? '대화 보기' : '터미널 보기', 'Ctrl+`', () => turn(face === 'screen' ? 'flow' : 'screen'));

@@ -317,8 +317,7 @@ class Edits {
         this.asked.delete(got.id);
         if (got.ok) for (const p of a.paths) this.#show(p, a.at);
       }
-      // A row that does not read as an answer leaves the call unanswered.
-      this.asked.delete(id);
+      // A row that only names the call is no answer to it. The call goes on waiting.
       answer = this.asked.size ? seek(nl) : -1;
     }
     for (const [id, a] of this.asked) if (this.offset + end - a.off > FAR) this.asked.delete(id);

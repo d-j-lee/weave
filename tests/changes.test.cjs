@@ -126,15 +126,23 @@ test('a document the session opened for the person is marked, once that call cam
   assert.deepEqual(opens("code 'D:\\work\\가 나.md'; Invoke-Item D:\\work\\b.md; & 'C:\\Program Files\\App\\Code.exe' D:\\work\\d.md", false), ['D:\\work\\가 나.md', 'D:\\work\\b.md', 'D:\\work\\d.md']);
   for (const line of ['cat plan.md', 'git commit -m "open plan.md"', 'echo open > plan.md', 'echo open plan.md', 'tool > open plan.md', 'gh issue list --state open plan.md', 'grep -n code plan.md', 'code *.md', 'code "$DOC.md"', 'code "plan.md', 'rm plan.md && codegen open.md', 'code > plan.md']) assert.deepEqual(opens(line, true), [], line);
   // `open` is a word like any other unless a script of one's own stands before it.
-  for (const line of ['grep open plan.md', 'rg open plan.md', 'mytool open plan.md']) assert.deepEqual(opens(line, true), [], line);
+  for (const line of ['grep open plan.md', 'rg open plan.md', 'mytool open plan.md', 'echo python view.py open plan.md']) assert.deepEqual(opens(line, true), [], line);
+  assert.deepEqual(opens('./view open plan.md; bin\\view.exe open notes.md', false), ['plan.md', 'notes.md']);
   // A text handed to a command and a comment are not commands, in either shell.
   assert.deepEqual(opens("cat > notes.sh <<'EOF'\ncode plan.md\nEOF\ncode real.md", true), ['real.md']);
   assert.deepEqual(opens('git commit -F - <<-EOF\n\tfix\n\n\topen.py open plan.md\n\tEOF', true), []);
   assert.deepEqual(opens('ls # not now; code plan.md\ncode real.md # code other.md', true), ['real.md']);
   assert.deepEqual(opens("$t = @'\ncode plan.md\n'@; code real.md", false), ['real.md']);
+  assert.deepEqual(opens('<#\ncode plan.md\n#>\ncode real.md', false), ['real.md']);
+  // The message of a commit is often given so, inside quotes and with quotes of its own.
+  assert.deepEqual(opens('git commit -m "$(cat <<\'EOF\'\nsay "open it"\n\ncode plan.md\nEOF\n)"; code real.md', true), ['real.md']);
+  // Three of them hand over a word, and two in a sum shift a number: neither is such a text.
+  assert.deepEqual(opens('wc -c <<< $v; code a.md\necho $((1<<4))\ncode b.md', true), ['a.md', 'b.md']);
   // Back out of a folder, a setting in front of the command, and a folder nobody can name.
   assert.deepEqual(opens('pushd sub; code in.md; popd; FOO=1 BAR=2 code out.md', true), ['sub/in.md', 'out.md']);
-  for (const line of ['cd; code plan.md', 'cd -; code plan.md', 'cd ' + 'd'.repeat(2000) + '; code plan.md']) assert.deepEqual(opens(line, true), [], line.slice(0, 30));
+  for (const line of ['cd; code plan.md', 'cd -; code plan.md', 'cd ' + 'd'.repeat(2000) + '; code plan.md', 'popd; code plan.md']) assert.deepEqual(opens(line, true), [], line.slice(0, 30));
+  // From there a whole path still says which file, and a whole folder says where the line is again.
+  assert.deepEqual(opens('cd /c && code D:/work/plan.md; code lost.md; cd D:/work; code found.md', true), ['D:/work/plan.md', 'D:/work/found.md']);
   // However long a line is, it is read once, and one call shows a handful at most.
   const began = performance.now();
   assert.equal(opens('code' + ' a.md'.repeat(3000), true).length, 8);
@@ -214,6 +222,19 @@ test('whatever a record says, it is read once and the same edits are never count
   // The last of them is still answered.
   write(s.file, [back(6, 'q2999')]);
   assert.equal(all(c)[0].shown - T, 3 * 60000);
+  // One row that makes thousands of calls, many times over.
+  const wide = { ...shell(7, 'w', ''), cwd: 'D:\\' + 'a'.repeat(1000), message: { role: 'assistant', content: Array.from({ length: 2200 }, (_, i) => ({ type: 'tool_use', id: 'w' + i, name: 'Bash', input: { command: 'code' + ' a.md'.repeat(8) } })) } };
+  write(s.file, Array(16).fill(wide));
+  const again = performance.now();
+  all(c);
+  assert(performance.now() - again < 1000, String(performance.now() - again));
+});
+
+test('calls and their answers are read in the order of their rows, the first time as later', (t) => {
+  const s = session(t);
+  const rows = Array.from({ length: 200 }, (_, i) => [made(1, 'D:\\work\\d' + i + '.md', '글\n'), shell(2, 'c' + i, 'code D:/work/d' + i + '.md'), back(2, 'c' + i)]).flat();
+  write(s.file, rows);
+  assert.equal(all(new Changes(s.file)).filter((f) => f.shown).length, 200);
 });
 
 test('a document reads as it is now, only if this session wrote it, and from the record once it is gone', (t) => {

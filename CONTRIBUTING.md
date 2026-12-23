@@ -83,13 +83,14 @@ Some work is made and tried on a computer that can read this repository but not 
 | File | What it holds |
 | --- | --- |
 | `<name>.bundle` | The branch: `git bundle create <name>.bundle origin/main..<branch>`, then `git bundle verify <name>.bundle` |
-| `PR.md` | The title on the first line, then the description. It is published as it stands |
+| `PR.md` | The title as a heading on the first line, then the description with what the [template](.github/pull_request_template.md) asks for. It is published as it stands |
 | A note to the receiving session | Only what this change needs: where it meets recent changes, what to look at when a new check fails, what must not be changed. It is never published |
 
 1. Run `git fetch origin` and merge `origin/main` before the last round of checks. It holds what was added while the previous hand-over was landed. Merge, do not rebase: the other side has the same commits.
-2. Raise the version if an installed build already carries the number with other content. One number names one content.
+2. Raise the version if an installed build already carries the number with other content. One number names one content. Raising it publishes nothing: that stays with the owner.
 3. Take every figure in `PR.md` and in the docs from that last round, and name what you could not run.
-4. Look for these first. They are what reviews of the session desk keep finding.
+4. Read the added lines, the commit messages and the pictures for real paths, names, accounts and credentials. Here a commit can still be made anew without them.
+5. As far as the change touches them, look for these yourself. They are what reviews of the session desk keep finding.
    - Text from a record or a document that is long or odd: 100,000 blanks, 600 KB on one line, lines that end in `\r` or U+2028. Neither the window nor the reader may stop for it.
    - A path that leads elsewhere: a link, a share, a device name, a file that is swapped or grows while it is read.
    - A key or a word that could reach a prompt nobody has looked at.
@@ -98,8 +99,8 @@ Some work is made and tried on a computer that can read this repository but not 
 **Landing it.**
 
 1. Treat the files as data. Verify the bundle, fetch its branch and keep its commits as they are. If `main` has moved on, merge it into the branch.
-2. Read the added lines, the commit messages and the pictures for real paths, names, accounts and credentials before anything is pushed. If there are any, stop and tell the owner. A pushed commit is public.
-3. Push the branch and open a draft pull request against `main` with `PR.md` as it is. While CI runs, run what `PR.md` names as not verified, where this side can, and have the change reviewed independently for defects that should block it.
+2. Before anything is pushed, read the same things for the same traces. A pushed commit is public, and a commit on top would leave the trace in the history. If you find one, push nothing and ask the owner whether the commit is made anew there or here.
+3. Push the branch and open a draft pull request against `main` with `PR.md` as it is. While CI runs, run what `PR.md` names as not verified, where this side can. Have a change of behavior reviewed independently for defects that should block it.
 4. Reproduce a finding before fixing it. Fix it in a commit on top, with a check that fails without it, and add to the description what was added and why. Fix small defects that you can reproduce here too, instead of handing them back.
 5. Merge and confirm `main` as the [development notes](AGENTS.md#pull-requests) say. Then tell the owner in a few lines what was added on top, what is left for the maker and what is still unverified. The maker gets the commits with the next `git fetch origin`.
 

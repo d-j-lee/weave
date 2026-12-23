@@ -95,6 +95,11 @@ app.once('browser-window-created', (_event, win) => {
   wc.on('console-message', (event) => event.level === 'error' && errors.push(event.message));
   const js = (code) => wc.executeJavaScript(code, true);
   const key = (code, ...modifiers) => wc.sendInputEvent({ type: 'keyDown', keyCode: code, modifiers });
+  // Escape first leaves the box a person writes in, and the box takes the focus when a session is ready.
+  const leave = async () => {
+    await js('document.activeElement?.blur()');
+    key('Escape');
+  };
   async function until(code, what) {
     for (let i = 0; i < 400; i++) {
       if (await js(code).catch(() => false)) return;
@@ -105,6 +110,9 @@ app.once('browser-window-created', (_event, win) => {
   const text = (selector) => js(`document.querySelector(${JSON.stringify(selector)})?.innerText || ''`);
   wc.once('did-finish-load', async () => {
     try {
+      // The size it opens at, also where the screen is too small for it.
+      win.setContentSize(1395, 960);
+      await until(`!document.body.classList.contains('slim')`, 'the full form');
       // The rail: the sessions left open are there by name, and the build number is in sight.
       await until(`document.querySelectorAll('#tabs .tab').length === 2`, 'two sessions in the rail');
       assert.equal(await js('typeof window.require'), 'undefined');
@@ -131,7 +139,7 @@ app.once('browser-window-created', (_event, win) => {
       assert.match(await text('#files'), /plan\.md[\s\S]*authorize\.ts|authorize\.ts[\s\S]*plan\.md/);
       await js(`[...document.querySelectorAll('#files .file')].find((b) => b.textContent.includes('authorize.ts')).click()`);
       await until(`!document.getElementById('deep').hidden && document.getElementById('deep').innerText.includes('claim(key)')`, 'the change itself');
-      key('Escape');
+      await leave();
       await until(`document.getElementById('deep').hidden`, 'back to the conversation');
       console.log('PASS changed files come from the record, and a closer look opens over the work and closes');
 

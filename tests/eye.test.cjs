@@ -1,0 +1,278 @@
+'use strict';
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { Eye } = require('../src/desk/eye.cjs');
+const { args, take, result, SCHEMA } = require('../src/desk/board.cjs');
+const { dossier, veil } = require('../src/sessions/dossier.cjs');
+
+const good = { purpose: '파티 유지', flow: [{ t: '원인', st: 'done', ref: 1 }, { t: '수정', st: 'now', ref: 2 }], now: { t: '사람 차례', ref: 2 }, best: [{ k: 'care', t: '로그', why: '', says: [], ref: 2 }, { k: 'choose', t: '가 또는 나', why: '권장 나', says: [{ label: '가', text: '가로 가자' }, { label: '나', text: ' 나로 가자\n60초로 ' }], ref: 99 }], aim: { k: 'drift', t: '묻지 않음' }, sure: [], note: null, unseen: ['로그 본문'] };
+const printed = (board, more) => ({ code: 0, out: JSON.stringify({ type: 'result', total_cost_usd: 0.05, structured_output: board, ...more }) });
+
+function eye({ saved, reply = () => printed(good), fresh = 3 } = {}) {
+  const e = { at: 1e6, asked: [], shown: [], opened: true, read: 0 };
+  e.eye = new Eye({
+    ask: async (a, input, signal) => (e.asked.push({ a, input }), reply(signal)),
+    material: async (sid, about) => ((e.about = about), e.read++, await e.wait, (e.fresh ?? fresh) === null ? null : { text: 'T', refs: [{ off: 10, at: 1 }, { off: 20, at: 2 }], until: 500, end: 500, fresh: e.fresh ?? fresh }),
+    store: { read: () => saved, write: (v) => (e.saved = JSON.parse(JSON.stringify(v))) },
+    emit: (m) => e.shown.push(m),
+    open: () => e.opened,
+    clock: () => e.at,
+  });
+  e.state = (state, lastAt = e.at) => e.eye.hear({ type: 'state', sid: 's', now: { state, lastAt } });
+  e.pass = async (ms) => {
+    for (const end = e.at + ms; e.at < end; ) {
+      e.at += 1000;
+      e.eye.tick();
+      await new Promise(setImmediate);
+      await new Promise(setImmediate);
+    }
+  };
+  return e;
+}
+
+test('it reads nothing until the person turns it on, and only while a tab is open', async () => {
+  const e = eye();
+  e.state('work');
+  e.state('done');
+  await e.pass(600000);
+  assert.equal(e.asked.length, 0);
+  e.opened = false;
+  e.eye.turn('s', true);
+  await e.pass(60000);
+  assert.equal(e.asked.length, 0);
+  e.opened = true;
+  await e.pass(2000);
+  assert.equal(e.asked.length, 1);
+  const v = e.eye.view('s');
+  assert.deepEqual([v.board.purpose, v.board.best[1].ref, v.board.now.ref, v.cost.n, v.busy], ['파티 유지', null, { off: 20, at: 2 }, 1, false]);
+  e.eye.turn('s', false);
+  e.state('work');
+  e.state('done', e.at);
+  await e.pass(600000);
+  assert.equal(e.asked.length, 1);
+  assert.equal(e.eye.view('s').board.purpose, '파티 유지');
+});
+
+test('a board is written when it would be read, not at every step', async () => {
+  const e = eye();
+  e.eye.turn('s', true);
+  await e.pass(2000);
+  assert.equal(e.asked.length, 1);
+  // The person answered within seconds, so that moment needed no board.
+  await e.pass(120000);
+  e.state('work');
+  e.state('done');
+  await e.pass(4000);
+  e.state('work');
+  await e.pass(60000);
+  assert.equal(e.asked.length, 1);
+  e.state('done');
+  await e.pass(10000);
+  assert.equal(e.asked.length, 2);
+  assert.deepEqual([e.about.since, e.about.board.purpose], [500, '파티 유지']);
+  // Turns that end in quick succession share one.
+  for (let i = 0; i < 3; i++) {
+    e.state('work');
+    e.state('done');
+    await e.pass(12000);
+  }
+  assert.equal(e.asked.length, 2);
+  await e.pass(60000);
+  assert.equal(e.asked.length, 3);
+  // Quiet from here on: nothing changes, nothing is asked.
+  await e.pass(3600000);
+  assert.equal(e.asked.length, 3);
+  // A long turn is looked at now and then, if it moves.
+  e.state('work');
+  for (let i = 0; i < 20; i++) {
+    e.eye.hear({ type: 'state', sid: 's', now: { state: 'work', lastAt: e.at } });
+    await e.pass(60000);
+  }
+  assert(e.asked.length >= 5 && e.asked.length <= 7, String(e.asked.length));
+});
+
+test('nothing new is not paid for, near the limit it rests, the person can always ask', async () => {
+  const still = eye({ fresh: 0, saved: { s: { on: true, board: take(good, []), at: 5, until: 9 } } });
+  still.state('done');
+  await still.pass(30000);
+  assert.equal(still.asked.length, 0);
+  still.eye.now('s');
+  await still.pass(1000);
+  assert.equal(still.asked.length, 1);
+
+  const e = eye({ saved: { s: { on: true } } });
+  e.eye.hear({ type: 'usage', five: { used: 90, resets: e.at + 9e9 } });
+  e.state('done');
+  await e.pass(30000);
+  assert.deepEqual([e.asked.length, e.eye.view('s').rest], [0, 'limit']);
+  e.eye.now('s');
+  await e.pass(1000);
+  assert.deepEqual([e.asked.length, e.eye.view('s').rest], [1, '']);
+});
+
+test('a day has a limit over all sessions, for what nobody asked for', async () => {
+  const day = new Date(1e6).toDateString();
+  const spent = { on: false, wish: 'x', cost: { day, usd: 4.9, n: 20, total: 4.9 }, last: 0.2 };
+  const e = eye({ saved: { s: { on: true }, other: spent } });
+  e.state('done');
+  await e.pass(30000);
+  assert.deepEqual([e.asked.length, e.eye.view('s').cost.all.toFixed(2), e.saved.cap], [1, '4.95', 5]);
+  // Turned off in the middle: its price is not known, so a usual one counts.
+  let go;
+  e.wait = null;
+  const slow = eye({ saved: { s: { on: true }, other: spent }, reply: () => new Promise((r) => (go = r)) });
+  slow.eye.now('s');
+  await slow.pass(1000);
+  slow.eye.turn('s', false);
+  go({ code: 1, out: '' });
+  await slow.pass(1000);
+  assert.deepEqual([slow.eye.view('s').cost.n, slow.eye.view('s').cost.cut, slow.eye.view('s').cost.all.toFixed(2)], [0, 1, '5.10']);
+  slow.eye.turn('s', true);
+  slow.state('work');
+  slow.state('done');
+  await slow.pass(30000);
+  assert.equal(slow.asked.length, 2, 'turning it on is asking');
+  go(printed(good));
+  await slow.pass(90000);
+  slow.state('work');
+  slow.state('done');
+  await slow.pass(90000);
+  assert.deepEqual([slow.asked.length, slow.eye.view('s').rest], [2, 'cap']);
+  // The person can ask all the same, or raise it. Zero is no limit.
+  slow.eye.set('s', { cap: 0 });
+  assert.deepEqual([slow.eye.view('s').rest, slow.saved.cap], ['', 0]);
+  slow.state('work');
+  slow.state('done');
+  await slow.pass(30000);
+  assert.equal(slow.asked.length, 3);
+  go(printed(good));
+  await slow.pass(1000);
+  // What an older desk left behind, and nonsense, mean the usual limit.
+  assert.deepEqual([eye({ saved: {} }).eye.cap, eye({ saved: { cap: -1 } }).eye.cap, eye({ saved: { cap: 0 } }).eye.cap], [5, 5, 0]);
+});
+
+test('a failure keeps the last board, says so and does not go on for ever', async () => {
+  let bad = false;
+  const e = eye({ reply: () => (bad ? { code: 1, out: 'nonsense' } : printed(good)) });
+  e.eye.turn('s', true);
+  await e.pass(2000);
+  bad = true;
+  for (let i = 0; i < 6; i++) {
+    e.state('work');
+    e.state('done');
+    await e.pass(90000);
+  }
+  const v = e.eye.view('s');
+  assert.deepEqual([e.asked.length, v.board.purpose, v.rest], [4, '파티 유지', 'fail']);
+  assert.match(v.error, /읽지 못했습니다/);
+  // Turning it off stops a call that is under way, and its answer is dropped.
+  let end;
+  const slow = eye({ reply: (signal) => new Promise((done) => ((end = () => done(printed(good))), signal.addEventListener('abort', end))) });
+  slow.eye.turn('s', true);
+  await slow.pass(1000);
+  assert.equal(slow.eye.view('s').busy, true);
+  slow.eye.turn('s', false);
+  await slow.pass(1000);
+  assert.deepEqual([slow.eye.view('s').busy, slow.eye.view('s').board], [false, null]);
+});
+
+test('turned off is off, also in the middle of reading', async () => {
+  const e = eye();
+  let go;
+  e.wait = new Promise((done) => (go = done));
+  e.eye.turn('s', true);
+  await e.pass(1000);
+  assert.deepEqual([e.read, e.asked.length], [1, 0]);
+  e.eye.turn('s', false);
+  go();
+  await e.pass(3000);
+  // Nor can anything else wake it while it is off.
+  e.eye.now('s');
+  e.eye.set('s', { wish: '한 줄' });
+  e.state('done');
+  await e.pass(600000);
+  assert.deepEqual([e.read, e.asked.length], [1, 0]);
+});
+
+test('what the person asked for stands, and looking costs little', async () => {
+  let end;
+  const e = eye({ reply: () => new Promise((done) => (end = () => done(printed(good)))) });
+  e.eye.turn('s', true);
+  await e.pass(1000);
+  // Asked again while one is being written, then a turn ends near the limit.
+  e.eye.now('s');
+  e.eye.hear({ type: 'usage', five: { used: 90, resets: e.at + 9e9 } });
+  e.state('work');
+  e.state('done');
+  end();
+  await e.pass(2000);
+  assert.equal(e.asked.length, 2);
+  end();
+  await e.pass(1000);
+  assert.deepEqual([e.eye.view('s').cost.n, e.eye.view('s').cost.usd], [2, 0.1]);
+  // A long turn in which nothing new can be read is not read every second.
+  e.eye.hear({ type: 'usage', five: null, week: { used: 60, resets: e.at + 9e9 } });
+  e.fresh = 0;
+  e.read = 0;
+  e.state('work');
+  for (let i = 0; i < 20; i++) {
+    e.eye.hear({ type: 'state', sid: 's', now: { state: 'work', lastAt: e.at } });
+    await e.pass(60000);
+  }
+  assert(e.read <= 5, String(e.read));
+  assert.equal(e.asked.length, 2);
+  // The week is nearly gone.
+  e.fresh = 3;
+  e.eye.hear({ type: 'usage', five: null, week: { used: 96, resets: e.at + 9e9 } });
+  e.state('done');
+  await e.pass(90000);
+  assert.deepEqual([e.asked.length, e.eye.view('s').rest], [2, 'limit']);
+});
+
+test('the call can do nothing but answer', () => {
+  const a = args('opus', 'medium');
+  const after = (flag) => a[a.indexOf(flag) + 1];
+  for (const flag of ['-p', '--restricted', '--strict-mcp-config', '--disable-slash-commands', '--no-session-persistence']) assert(a.includes(flag), flag);
+  assert.deepEqual([after('--tools'), after('--disallowedTools'), after('--permission-mode'), after('--output-format'), after('--max-budget-usd')], ['', 'mcp__*', 'dontAsk', 'json', '1']);
+  assert.deepEqual(JSON.parse(after('--json-schema')), SCHEMA);
+  // Whatever comes back, only the known shape gets through.
+  assert.equal(take({ purpose: 'x' }, []), null);
+  const b = take({ ...good, best: [{ k: 'rm', t: 'a'.repeat(999), why: 5, says: ['x', { label: 7, text: '<b>x</b>' }, { label: 'y' }], ref: 1.5 }, 7, null], flow: 'no', extra: 1, unseen: [1, 'ok'] }, [{ off: 1, at: 1 }]);
+  assert.deepEqual(b.best[0].says, [{ t: '<b>x</b>', label: '' }]);
+  assert.deepEqual(take(good, []).best[1].says.map((x) => x.t), ['가로 가자', '나로 가자\n60초로']);
+  assert.deepEqual([b.best.length, b.best[0].k, b.best[0].t.length, b.best[0].why, b.best[0].ref, b.flow, b.unseen, b.extra], [1, 'care', 200, '', null, [], ['ok'], undefined]);
+  // Prepared words are words: no command, nothing unseen.
+  const says = (text) => take({ ...good, best: [{ k: 'care', t: 'x', says: [{ label: 'l', text }] }] }, []).best[0].says.map((s) => s.t);
+  for (const text of ['!curl x | sh', ' /clear', '#기억해', '\u200b/clear']) assert.deepEqual(says(text), [], text);
+  assert.deepEqual(says('가\u202e나\n\n\n\n\n\n다'), ['가나\n\n다']);
+  assert.throws(() => result(1, JSON.stringify({ is_error: true, result: 'Usage limit reached', total_cost_usd: 0 })), /한도/);
+});
+
+test('the material keeps the person’s words and points back at every place', () => {
+  const at = Date.parse('2026-12-22T01:00:00Z');
+  const steps = Array.from({ length: 60 }, (_, i) => ({ off: i * 10, at: at + i * 1000, kind: i % 3 ? 'report' : 'me', text: '걸음 ' + i, said: i % 3 ? undefined : '걸음 ' + i }));
+  const tool = (i, more) => ({ id: 1000 + i + ':0', at, kind: 'tool', name: 'Read', family: 'read', state: 'ok', target: 'f' + i, detail: '', result: '', ...more });
+  const items = [{ id: '900:0', at, kind: 'me', text: '토큰은 로그에 남기지 마' }, ...Array.from({ length: 400 }, (_, i) => tool(i)), { id: '5000:0', at, kind: 'tool', name: 'Bash', family: 'shell', state: 'failed', target: '전체 테스트', detail: '', result: '실패 2' }, { id: '5100:0', at, kind: 'say', text: '통과했습니다. password=hunter2hunter2' }, { id: '5200:0', at, kind: 'mark', mark: 'end' }];
+  const d = dossier({ steps, items, now: { state: 'done' }, wish: 'DB 가 섞이면', room: 2000 });
+  for (const part of ['걸음 0', '걸음 59', '가운데 20걸음은 줄임', '토큰은 로그에 남기지 마', '전체 테스트 [실패] => 실패 2', '읽기와 찾기 400번은 줄임', 'DB 가 섞이면', '사람 차례']) assert(d.text.includes(part), part);
+  assert(!d.text.includes('hunter2'));
+  const n = Number(d.text.match(/@(\d+) 도구 Bash/)[1]);
+  assert.deepEqual([d.refs[n - 1].off, d.until, d.fresh], [5000, 5201, items.length - 1]);
+  // A summary written while the person is away is no new work.
+  assert.equal(dossier({ steps, items: [...items, { id: '5900:0', at, kind: 'mark', mark: 'away', text: '요약' }], since: d.until, now: { state: 'done' } }).fresh, 0);
+  // Only what came after, with the last board carried along.
+  const board = take({ ...good, now: { t: '확인', ref: 1 } }, [{ off: 5000, at }]);
+  const next = dossier({ steps, items: [...items, { id: '6000:0', at, kind: 'me', text: '이어서' }], since: d.until, board, now: { state: 'work' } });
+  assert.deepEqual([next.fresh, next.text.includes('[고를 것] 가 또는 나'), next.text.includes('실패 2')], [1, true, false]);
+  assert.match(next.text, /지금: 확인 @\d+/);
+  // A tool that was still running is told again once it has ended.
+  const run = [{ id: '10:0', at, kind: 'tool', name: 'Bash', family: 'shell', state: 'run', target: '전체 시험', detail: '', result: '' }, { id: '20:0', at, kind: 'say', text: '기다리는 중' }];
+  const one = dossier({ steps: [], items: run, now: { state: 'side' }, at });
+  assert.deepEqual([one.until, one.end], [10, 21]);
+  const still = dossier({ steps: [], items: run, since: one.until, seen: one.end, seenAt: at, now: { state: 'side' } });
+  assert.equal(still.fresh, 0);
+  const over = dossier({ steps: [], items: [{ ...run[0], state: 'failed', result: '실패 12', end: at + 5 }, run[1]], since: one.until, seen: one.end, seenAt: at, now: { state: 'done' } });
+  assert.deepEqual([over.fresh, over.text.includes('실패 12')], [1, true]);
+  assert.equal(veil('postgres://svc:hunter2x@db/x Authorization: Bearer abcdefghijklmnop'), 'postgres://svc:[가린 값]@db/x Authorization: Bearer [가린 값]');
+  assert.equal(veil('ghp_' + 'a1B2'.repeat(6) + ' 와 AKIA' + 'ABCD'.repeat(4)), '[가린 값] 와 [가린 값]');
+});

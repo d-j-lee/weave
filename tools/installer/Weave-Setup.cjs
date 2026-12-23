@@ -4,6 +4,19 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
+// A scanner can briefly hold a just-written file on Windows. Retry only
+// sharing errors, for a fraction of a second, before giving up.
+function move(from, to, ready = () => {}) {
+  for (const ms of [10, 20, 40, 80, 160, 0]) {
+    ready();
+    try {
+      return fs.renameSync(from, to);
+    } catch (err) {
+      if (!ms || !['EPERM', 'EBUSY', 'EACCES'].includes(err.code)) throw err;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+    }
+  }
+}
 const inventory = 'Weave-Package.json';
 const packagePath = 'resources/app/package.json';
 const required = [
@@ -126,7 +139,8 @@ function scan(root) {
   const info = path.join(root, packagePath);
   fileStat(info, 65536);
   const { name, version, main } = JSON.parse(fs.readFileSync(info, 'utf8'));
-  fail(name === 'weave-cc-win' && main === 'src/main.cjs', 'Weave Windows 패키지를 선택하세요.');
+  // 1.0.0-rc.5 opens through src/app.cjs. Earlier builds must stay verifiable for a rollback.
+  fail(name === 'weave-cc-win' && ['src/app.cjs', 'src/main.cjs'].includes(main), 'Weave Windows 패키지를 선택하세요.');
   parse(version);
   return { schema: 1, name, version, files };
 }
@@ -274,7 +288,7 @@ function stage(root, source) {
     }
     const staged = verify(tmp, source.id);
     const created = fs.lstatSync(tmp, { bigint: true });
-    fs.renameSync(tmp, dest);
+    move(tmp, dest);
     return { ...staged, root: dest, created };
   } finally {
     if (stat(tmp)) fs.rmSync(tmp, { recursive: true, force: true });
@@ -390,11 +404,12 @@ function change(host, sourceDir, action, selection) {
     // before the existing entry can move to a different target.
     verify(next.root, next.id);
     host.idle();
-    fail(
-      prior ? stat(link)?.isFile() && digest(link) === prior.checksum : !stat(link),
-      '설치 도중 바로 가기가 변경됐습니다.'
+    move(temp, link, () =>
+      fail(
+        prior ? stat(link)?.isFile() && digest(link) === prior.checksum : !stat(link),
+        '설치 도중 바로 가기가 변경됐습니다.'
+      )
     );
-    fs.renameSync(temp, link);
   } catch (error) {
     // Only a directory promoted by this attempt can be abandoned here. A
     // replaced shortcut or directory means another owner may have claimed it.

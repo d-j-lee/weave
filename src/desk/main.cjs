@@ -1,0 +1,347 @@
+'use strict';
+const { app, BrowserWindow, clipboard, dialog, ipcMain, protocol, session, shell } = require('electron');
+const fs = require('node:fs');
+const path = require('node:path');
+const { Worker } = require('node:worker_threads');
+const { binaries, check } = require('../core/policy.cjs');
+const { replaceSync } = require('../core/replace.cjs');
+const { channel } = require('../core/output.cjs');
+const { gitBash } = require('../core/statusline.cjs');
+const { Host } = require('./host.cjs');
+const { Desk } = require('./desk.cjs');
+const { Eye } = require('./eye.cjs');
+const { Reach } = require('./reach.cjs');
+const { asked } = require('../sessions/paths.cjs');
+
+const origin = 'weave://desk/';
+const ui = (name) => path.join(__dirname, 'ui', name);
+// Found the way any module is, so a checkout without its own copy also runs.
+const vendor = (name) => {
+  const [pack, ...rest] = name.split('/');
+  return path.join(path.dirname(require.resolve('@xterm/' + pack + '/package.json')), ...rest);
+};
+// Bundled files only. Nothing of a project or a conversation is served.
+const assets = {
+  '/': [ui('index.html'), 'text/html'],
+  '/desk.css': [ui('desk.css'), 'text/css'],
+  '/md.js': [ui('md.js'), 'text/javascript'],
+  '/words.js': [ui('words.js'), 'text/javascript'],
+  '/group.js': [ui('group.js'), 'text/javascript'],
+  '/since.js': [ui('since.js'), 'text/javascript'],
+  '/lane.js': [ui('lane.js'), 'text/javascript'],
+  '/deep.js': [ui('deep.js'), 'text/javascript'],
+  '/over.js': [ui('over.js'), 'text/javascript'],
+  '/later.js': [ui('later.js'), 'text/javascript'],
+  '/board.js': [ui('board.js'), 'text/javascript'],
+  '/prompt.js': [ui('prompt.js'), 'text/javascript'],
+  '/card.js': [ui('card.js'), 'text/javascript'],
+  '/term.js': [ui('term.js'), 'text/javascript'],
+  '/desk.js': [ui('desk.js'), 'text/javascript'],
+  '/xterm.js': [vendor('xterm/lib/xterm.js'), 'text/javascript'],
+  '/xterm.css': [vendor('xterm/css/xterm.css'), 'text/css'],
+  '/fit.js': [vendor('addon-fit/lib/addon-fit.js'), 'text/javascript'],
+};
+protocol.registerSchemesAsPrivileged([{ scheme: 'weave', privileges: { standard: true, secure: true } }]);
+app.enableSandbox();
+
+let win;
+let desk;
+let first = asked(process.argv);
+if (!app.requestSingleInstanceLock()) app.quit();
+else {
+  app.on('second-instance', (_event, argv) => {
+    if (!win) return;
+    const sid = asked(argv);
+    if (sid) desk.open(sid).then(() => win.webContents.send('desk', { type: 'opened' }), (error) => win.webContents.send('desk', { type: 'fault', why: error.message }));
+    if (win.isMinimized()) win.restore();
+    win.focus();
+  });
+  app.whenReady().then(start);
+}
+
+// Reading runs beside the window. If it stops, say so, forget what it knew and
+// start it again: an old state must not pass for the current one.
+function reader(hear, workerData, again) {
+  const waiting = new Map();
+  let id = 0;
+  let worker;
+  let closed = false;
+  function begin() {
+    worker = new Worker(path.join(__dirname, '..', 'sessions', 'worker.cjs'), { workerData });
+    worker.on('message', (m) => {
+      if (!m.id) return hear(m);
+      const w = waiting.get(m.id);
+      waiting.delete(m.id);
+      if (m.error) w?.reject(new Error(m.error));
+      else w?.resolve(m.value);
+    });
+    let why = '';
+    worker.on('error', (error) => (why = error.message));
+    worker.on('exit', () => {
+      for (const w of waiting.values()) w.reject(new Error('기록을 읽는 작업이 멈췄습니다. 잠시 뒤 다시 시도하세요.'));
+      waiting.clear();
+      if (closed) return;
+      hear({ type: 'live', rows: null });
+      hear({ type: 'fault', why: '기록을 읽는 작업이 멈춰 다시 시작합니다. ' + why });
+      setTimeout(() => {
+        if (closed) return;
+        begin();
+        again();
+      }, 1000);
+    });
+  }
+  begin();
+  const call = (name, arg) =>
+    new Promise((resolve, reject) => {
+      waiting.set(++id, { resolve, reject });
+      worker.postMessage({ id, call: name, arg });
+    });
+  return {
+    call,
+    stop: () => {
+      closed = true;
+      return worker.terminate();
+    },
+  };
+}
+
+function store(file) {
+  return {
+    read() {
+      try {
+        return JSON.parse(fs.readFileSync(file, 'utf8'));
+      } catch {
+        return null;
+      }
+    },
+    write(value) {
+      fs.writeFileSync(file + '.tmp', JSON.stringify(value));
+      replaceSync(file + '.tmp', file);
+    },
+  };
+}
+
+function start() {
+  const dir = path.join(app.getPath('userData'), 'sessions');
+  fs.mkdirSync(dir, { recursive: true });
+  protocol.handle('weave', async (req) => {
+    const u = new URL(req.url);
+    if (u.host !== 'desk' || !Object.hasOwn(assets, u.pathname)) return new Response('Missing', { status: 404 });
+    const [file, type] = assets[u.pathname];
+    return new Response(await fs.promises.readFile(file), {
+      headers: { 'Content-Type': type + '; charset=utf-8', 'X-Content-Type-Options': 'nosniff' },
+    });
+  });
+  session.defaultSession.setPermissionRequestHandler((_wc, _permission, cb) => cb(false));
+  session.defaultSession.setPermissionCheckHandler(() => false);
+
+  const layout = store(path.join(dir, 'window.json'));
+  const saved = layout.read() || {};
+  win = new BrowserWindow({
+    width: saved.width > 600 ? saved.width : 1395,
+    height: saved.height > 400 ? saved.height : 960,
+    ...(Number.isInteger(saved.x) && Number.isInteger(saved.y) ? { x: saved.x, y: saved.y } : {}),
+    minWidth: 720,
+    minHeight: 520,
+    show: false,
+    autoHideMenuBar: true,
+    backgroundColor: '#f5f6f8',
+    title: 'Weave',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      webSecurity: true,
+      devTools: !app.isPackaged,
+      navigateOnDragDrop: false,
+      spellcheck: false,
+    },
+  });
+  win.removeMenu();
+  if (saved.max) win.maximize();
+  const wire = channel((name, value) => post(name === 'data' ? { type: 'terms', data: JSON.parse('[' + value.slice(0, -1) + ']') } : value));
+  const post = (message) => {
+    if (!win.isDestroyed()) win.webContents.send('desk', message);
+  };
+  // A burst from a terminal is many small writes. Send one turn of it at once.
+  const emit = (message) => (message.type === 'term' ? wire.send('data', JSON.stringify(message) + ',') : post(message));
+
+  // What a terminal shows right now, read from the terminal itself.
+  const looks = new Map();
+  let look = 0;
+  const screen = (key) =>
+    new Promise((resolve) => {
+      const id = ++look;
+      looks.set(id, resolve);
+      setTimeout(() => looks.delete(id) && resolve(null), 1500);
+      // Behind the terminal output that is already on its way.
+      wire.send('look', { type: 'look', id, key });
+    });
+  const bin = binaries();
+  const pty = require('node-pty');
+  const hear = (message) => {
+    desk.hear(message);
+    eye.hear(message);
+  };
+  const work = reader(hear, { usage: path.join(dir, 'usage.json'), asks: path.join(dir, 'asks') }, () => desk.rewatch().catch(() => {}));
+  const host = new Host({ claude: bin.claude, dir, ptyFactory: (...args) => pty.spawn(...args), bash: gitBash(bin.git) });
+  const tabOf = (sid) => desk.tabs.find((t) => t.sid === sid);
+  const eye = new Eye({
+    ask: (args, input, signal) => host.think(args, input, signal),
+    material: (sid, about) => work.call('dossier', { sid, about }),
+    store: store(path.join(dir, 'eyes.json')),
+    emit: (message) => {
+      post(message);
+      desk.show();
+    },
+    open: (sid) => !!tabOf(sid),
+    name: (sid) => (tabOf(sid) ? desk.view(tabOf(sid)).name : ''),
+  });
+  const beat = setInterval(() => {
+    eye.tick();
+    void desk.peek();
+  }, 1000);
+  // How many instructions a day left from here. Numbers only, no words.
+  const days = store(path.join(dir, 'days.json'));
+  const count = (what) => {
+    try {
+      const all = days.read() || {};
+      const today = new Date().toLocaleDateString('sv');
+      (all[today] ??= {})[what] = (all[today][what] || 0) + 1;
+      days.write(Object.fromEntries(Object.entries(all).sort().slice(-400)));
+    } catch {
+      // A number that could not be written must not look like words that were not sent.
+    }
+  };
+  desk = new Desk({
+    count,
+    service: work.call,
+    hint: (sid, since) => eye.hint(sid, since),
+    host,
+    reach: process.platform === 'win32' ? new Reach() : null,
+    store: store(path.join(dir, 'desk.json')),
+    emit,
+    focused: () => win.isFocused(),
+    nudge: () => win.isFocused() || win.flashFrame(true),
+    screen,
+  });
+
+  // The sign-in can change in any terminal. Ask again when the person returns.
+  let askedAt = 0;
+  async function account() {
+    if (!bin.claude || Date.now() - askedAt < 300000) return;
+    askedAt = Date.now();
+    const who = await host.account().catch(() => null);
+    if (who) post({ type: 'account', ...who });
+  }
+  const calls = {
+    boot: async () => {
+      await desk.boot();
+      await desk.replay();
+      for (const tab of desk.tabs) eye.show(tab.sid);
+      const sid = first;
+      first = '';
+      if (sid) await desk.open(sid).catch((error) => post({ type: 'fault', why: error.message }));
+      void account();
+      return { version: app.getVersion(), claude: !!bin.claude };
+    },
+    list: () => desk.list(),
+    open: (sid) => desk.open(sid),
+    select: (key) => desk.select(key),
+    close: (key) => desk.close(key),
+    move: (key, to) => desk.move(key, to),
+    rename: (key, label) => desk.rename(key, label),
+    connect: (key) => desk.connect(key),
+    detach: (key) => desk.detach(key),
+    stop: async (key) => {
+      const { name } = desk.view(desk.tab(key));
+      const { response } = await dialog.showMessageBox(win, {
+        type: 'question',
+        message: '「' + name + '」 세션을 끝낼까요?',
+        detail: '하던 일이 멈춥니다. 대화는 남아 있어 나중에 이어서 할 수 있습니다.\n탭만 닫으려면 × 를 누르세요. 세션은 계속 돕니다.',
+        buttons: ['그대로 두기', '세션 끝내기'],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true,
+      });
+      if (response === 1) await desk.stop(key);
+      return response === 1;
+    },
+    pick: async () => {
+      const { filePaths } = await dialog.showOpenDialog(win, { properties: ['openDirectory'], title: '새 세션을 시작할 폴더' });
+      return filePaths[0] || '';
+    },
+    create: (cwd, name) => desk.create(cwd, name),
+    say: (key, text, sid) => desk.say(key, text, sid),
+    keep: (key) => desk.keep(key),
+    mirror: (key, on) => void desk.mirror(key, on === true).catch(() => {}),
+    reply: (key, id, reply) => desk.reply(key, id, reply),
+    // The reader beside a session, by the tab the person sees it in.
+    eye: (key, what, value) => {
+      const { sid } = desk.tab(key);
+      check(sid, '아직 읽을 대화가 없습니다.');
+      desk.keep(key);
+      if (what === 'on') eye.turn(sid, value === true);
+      else if (what === 'set') eye.set(sid, value && typeof value === 'object' ? value : {});
+      else if (what === 'now') eye.now(sid);
+      return eye.view(sid);
+    },
+    changes: (sid, file) => work.call('changes', { sid, file }),
+    agent: (sid, id, size) => work.call('agent', { sid, id, size }),
+    // Shows where it is. Nothing of a session is ever run or opened from here.
+    reveal: (file) => {
+      check(typeof file === 'string' && path.win32.isAbsolute(file) && !/^\\\\/.test(file) && fs.existsSync(file), '그 파일이 지금은 없습니다.');
+      shell.showItemInFolder(path.win32.normalize(file));
+    },
+    older: (sid, end) => work.call('older', { sid, end }),
+    from: (sid, start) => work.call('from', { sid, start }),
+    // Conversation text can hold any link. Only a web address the person clicked opens.
+    link: async (url) => {
+      const u = new URL(url);
+      check(['http:', 'https:'].includes(u.protocol), '웹 주소만 엽니다.');
+      await shell.openExternal(u.href);
+    },
+    copy: (text) => clipboard.writeText(String(text).slice(0, 2000000)),
+  };
+  const local = (e) => e.senderFrame === win.webContents.mainFrame && e.senderFrame?.url === origin;
+  ipcMain.handle('desk', async (e, name, args) => {
+    try {
+      check(local(e) && Object.hasOwn(calls, name) && Array.isArray(args), '알 수 없는 요청입니다.');
+      return { value: await calls[name](...args) };
+    } catch (error) {
+      return { error: error.message };
+    }
+  });
+  ipcMain.on('desk:type', (e, key, data) => local(e) && desk.type(key, data));
+  ipcMain.on('desk:screen', (e, id, lines) => {
+    const done = local(e) && looks.get(id);
+    if (!done) return;
+    looks.delete(id);
+    done(Array.isArray(lines) ? lines.slice(-300).map((l) => String(l).slice(0, 1000)) : null);
+  });
+  ipcMain.on('desk:size', (e, key, cols, rows) => local(e) && desk.size(key, cols, rows));
+
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', (e) => e.preventDefault());
+  win.webContents.on('render-process-gone', () => win.loadURL(origin));
+  win.on('focus', () => {
+    win.flashFrame(false);
+    desk.seen();
+    void account();
+  });
+  win.on('close', () => layout.write({ ...win.getNormalBounds(), max: win.isMaximized() }));
+  // Sessions live on without the window. Only the views end here.
+  win.on('closed', () => {
+    clearInterval(beat);
+    eye.dispose();
+    desk.dispose();
+    work.stop();
+    host.dispose();
+  });
+  win.once('ready-to-show', () => win.show());
+  win.loadURL(origin);
+}
+app.on('window-all-closed', () => app.quit());
+
+module.exports = { origin };

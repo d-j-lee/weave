@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'"
+    />
+    <title>Weave · 세션 데스크</title>
+    <link rel="stylesheet" href="xterm.css" />
+    <link rel="stylesheet" href="desk.css" />
+  </head>
+  <body>
+    <header id="bar">
+      <button id="overall" class="btn" type="button" aria-pressed="false" title="떠 있는 세션을 한 화면에서 보고 바로 말합니다 (Ctrl+H)">한눈에</button>
+      <button id="focus" class="btn" type="button" aria-pressed="false" title="내 말과 결론, 지금 하는 일만 남깁니다. 한 번 더 누르면 돌아옵니다 (Ctrl+J)">핵심만</button>
+      <nav id="tabs" role="tablist" aria-label="열어 둔 세션"></nav>
+      <div id="meter" aria-label="계정과 사용 한도"></div>
+      <button id="add" class="btn" type="button" title="이 PC 의 세션을 고르거나 새로 시작합니다 (Ctrl+T)">+ 세션</button>
+    </header>
+    <nav id="queue" aria-label="나를 기다리는 것" hidden></nav>
+    <div id="notice" role="status" hidden></div>
+    <main id="room" hidden>
+      <aside id="side">
+        <div id="who"></div>
+        <section id="away" class="box" hidden></section>
+        <div id="leaves" role="tablist" aria-label="곁에 둘 것"></div>
+        <section id="board" class="leaf" role="tabpanel" aria-label="현황판" hidden></section>
+        <section id="steps" class="leaf" role="tabpanel" aria-label="흐름">
+          <div id="stepKinds" role="group" aria-label="흐름에 보일 것"></div>
+          <ol id="stepList"></ol>
+        </section>
+        <section id="files" class="leaf" role="tabpanel" aria-label="고친 파일" hidden></section>
+      </aside>
+      <div id="grip" role="separator" aria-orientation="vertical" tabindex="0" title="끌어서 폭을 바꿉니다. 두 번 누르면 처음 폭"></div>
+      <section id="stage">
+        <div id="views">
+          <div id="flow">
+            <div id="backBar" hidden></div>
+            <div id="pastBar" hidden></div>
+            <div id="lanes"></div>
+            <section id="deep" aria-label="자세히" hidden></section>
+            <button id="toEnd" class="btn" type="button" hidden></button>
+            <section id="card" class="card open" aria-label="지금 답할 것" hidden></section>
+            <div id="nowBox" aria-live="off"></div>
+          </div>
+          <div id="screens" aria-hidden="true"></div>
+        </div>
+        <form id="say">
+          <div id="hand"></div>
+          <div id="kept" aria-label="적어 둔 말" hidden></div>
+          <div id="line">
+            <textarea id="words" rows="1" aria-label="이 세션에 보낼 말"></textarea>
+            <button id="keep" class="btn" type="button" title="지금 보내지 않고 이 세션에 적어 둡니다 (Ctrl+S)">적어 두기</button>
+            <button id="send" class="btn main" type="submit">보내기</button>
+          </div>
+        </form>
+      </section>
+    </main>
+    <main id="over" aria-label="한눈에" hidden></main>
+    <section id="empty" hidden></section>
+    <dialog id="picker" aria-label="세션 고르기">
+      <div class="pickHead">
+        <input id="find" type="search" placeholder="세션 이름 · 폴더 · 마지막으로 한 말" autocomplete="off" />
+        <button id="fresh" class="btn main" type="button">폴더에서 새로 시작</button>
+      </div>
+      <div id="found" role="listbox" aria-label="세션"></div>
+    </dialog>
+    <script src="xterm.js"></script>
+    <script src="fit.js"></script>
+    <script src="md.js"></script>
+    <script src="words.js"></script>
+    <script src="group.js"></script>
+    <script src="since.js"></script>
+    <script src="lane.js"></script>
+    <script src="prompt.js"></script>
+    <script src="card.js"></script>
+    <script src="board.js"></script>
+    <script src="later.js"></script>
+    <script src="over.js"></script>
+    <script src="deep.js"></script>
+    <script src="term.js"></script>
+    <script src="desk.js"></script>
+  </body>
+</html>

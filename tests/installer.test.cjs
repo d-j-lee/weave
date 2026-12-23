@@ -35,7 +35,7 @@ function fixture(t) {
   const profile = path.join(host.roaming, 'Weave');
   fs.mkdirSync(profile);
   fs.writeFileSync(path.join(profile, 'user.txt'), '작업 유지');
-  function pack(version = '1.0.0-rc.1', suffix = '') {
+  function pack(version = '1.0.0-rc.1', suffix = '', main = 'src/main.cjs') {
     const dir = fs.mkdtempSync(path.join(base, 'release '));
     for (const name of required) {
       const file = path.join(dir, name);
@@ -44,7 +44,7 @@ function fixture(t) {
     }
     fs.writeFileSync(
       path.join(dir, 'resources/app/package.json'),
-      JSON.stringify({ name: 'weave-cc-win', main: 'src/main.cjs', version })
+      JSON.stringify({ name: 'weave-cc-win', main, version })
     );
     build(dir);
     return dir;
@@ -154,6 +154,16 @@ test('per-user upgrade, idempotent install, explicit rollback, removal preserve 
   assert(!fs.existsSync(root));
   assert.equal(fs.readFileSync(path.join(profile, 'user.txt'), 'utf8'), '작업 유지');
 });
+test('a build that opens through src/app.cjs installs over an earlier one and can return to it', (t) => {
+  const { pack, apply } = fixture(t);
+  const earlier = pack('1.0.0-rc.4');
+  const desk = pack('1.0.0-rc.5', '', 'src/app.cjs');
+  apply(earlier);
+  assert.deepEqual([apply(desk).active, apply(desk).previous], ['1.0.0-rc.5', '1.0.0-rc.4']);
+  assert.equal(apply(desk, 'rollback').active, '1.0.0-rc.4');
+  assert.throws(() => pack('1.0.0-rc.6', '', 'src/other.cjs'), /Weave Windows 패키지/);
+});
+
 test('active app and failed or competing shortcut replacement leave the old link active', (t) => {
   const { pack, apply, link, host } = fixture(t);
   const a = pack(),

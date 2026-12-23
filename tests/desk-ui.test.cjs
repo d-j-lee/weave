@@ -183,3 +183,19 @@ test('a heading or a table never costs more than its length', () => {
   assert(drawn > 0 && drawn <= 20000, String(drawn));
   assert(performance.now() - began < 2500, String(performance.now() - began));
 });
+
+test('a line under a table heading is judged at the cost of its length', () => {
+  const began = performance.now();
+  const wide = ' '.repeat(660) + ':-' + ' '.repeat(1330) + 'x|';
+  assert.notEqual(Md.blocks('a|b\n' + (wide + '\n').repeat(20))[0].t, 'table');
+  assert(performance.now() - began < 1500, String(performance.now() - began));
+  const under = (bar) => Md.blocks('|a|b|\n' + bar + '\n|1|2|')[0].t === 'table';
+  for (const bar of ['|-|-|', '---|---', '| :-- | --: |', '  |:-:|-|  ', '-|', '|-']) assert(under(bar), bar);
+  for (const bar of ['---', '|', '||', '|-||', '|- -|', '|:|-|', '|-x|', '| |', '::-|-']) assert(!under(bar), bar);
+});
+
+test('the lines of a text are counted where they are drawn, whatever ends them', () => {
+  assert.deepEqual(Md.lines('a\nb\r\nc\rd\u2028e\u2029f'), ['a', 'b', 'c', 'd', 'e', 'f']);
+  // The limit of a page is a number of these lines.
+  assert.match(fs.readFileSync(path.join(__dirname, '../src/desk/ui/deep.js'), 'utf8'), /Md\.lines\(got\.text\)/);
+});

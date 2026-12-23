@@ -8,11 +8,14 @@
     if (text !== undefined && text !== '') n.textContent = text;
     return n;
   };
+  const PAGE = 6000;
   const base = (file) => file.split(/[\\/]/).at(-1);
   const folder = (file) => file.slice(0, -base(file).length - 1);
 
   class Files {
-    // read() -> { done, files, total }, open(file)
+    // Scratch files outnumber the work and are gone tomorrow.
+    static temp = (f) => /[\\/]AppData[\\/]Local[\\/]Temp[\\/]/i.test(f.file);
+    // read() -> { done, files, total }, open(file, page)
     constructor(node, { open }) {
       this.node = node;
       this.open = open;
@@ -48,8 +51,7 @@
       const W = root.Words;
       const out = [];
       let day = 0;
-      // Scratch files outnumber the work and are gone tomorrow.
-      const temp = (f) => /[\\/]AppData[\\/]Local[\\/]Temp[\\/]/i.test(f.file);
+      const { temp } = Files;
       const hits = files.filter((f) => !want || f.file.toLowerCase().includes(want));
       const kept = hits.filter((f) => this.all || !temp(f));
       const rest = hits.length - kept.length;
@@ -66,7 +68,8 @@
         if (f.made) top.append(el('span', 'tag', '새 파일'));
         if (f.by.length) top.append(el('span', 'tag', '에이전트'));
         b.append(top, el('span', 'fileDir', folder(f.file)));
-        b.onclick = () => this.open(f.file);
+        // A document opens as it reads, anything else as what was changed in it.
+        b.onclick = () => this.open(f.file, !!f.page);
         out.push(b);
       }
       if (!out.length) out.push(el('p', 'dim', !done ? '기록을 읽는 중입니다…' : want ? '맞는 파일이 없습니다.' : rest ? '임시 파일만 고쳤습니다.' : '이 세션이 고친 파일이 아직 없습니다.'));
@@ -110,10 +113,41 @@
       this.#head('에이전트 · ' + (got.title || '하위 작업'), [got.type, got.model && W.model(got.model), state].filter(Boolean).join(' · '));
       this.lane.apply({ items: got.items });
     }
-    file(name, got) {
+    #about(name, other) {
+      this.#head(base(name), folder(name), ...(other ? [other] : []), this.#button('경로 복사', name, () => this.copy(name)), this.#button('폴더에서 보기', '탐색기에서 이 파일을 가리킵니다', () => this.reveal(name)));
+    }
+    // A document as it reads now, beside the box the person answers in.
+    // got: { text, at, kept, cut } | { big } | { gone } | { away } | { wait } | { busy } | null
+    doc(name, got, toEdits) {
+      const W = root.Words;
+      const again = this.page === name;
+      const { scrollTop } = this.body;
+      this.lane = null;
+      this.page = name;
+      this.#about(name, this.#button('고친 곳 보기', '이 세션이 이 파일에서 바꾼 것을 봅니다', toEdits));
+      const page = el('article', 'page md');
+      if (!got) page.append(el('p', 'dim', '이 세션이 쓴 문서로 기록에 남아 있지 않아 여기서 열지 않습니다.'));
+      else if (got.gone) page.append(el('p', 'dim', '이 파일은 지금 없고, 기록에도 내용이 남아 있지 않습니다.'));
+      else if (got.wait) page.append(el('p', 'dim', '기록을 읽는 중입니다…'));
+      else if (got.busy) page.append(el('p', 'dim', '지금은 이 파일을 읽지 못했습니다. 다른 프로그램이 쓰는 중일 수 있습니다. 곧 다시 읽습니다.'));
+      else if (got.away) page.append(el('p', 'dim', '네트워크 폴더나 장치 이름, 다른 파일로 이어지는 링크처럼 여기서 읽지 않는 자리의 문서입니다.'));
+      else if (got.big) page.append(el('p', 'dim', '문서가 커서(' + Math.round(got.big / 1024) + 'KB) 여기서 열지 않습니다. 「폴더에서 보기」로 여세요.'));
+      else {
+        page.append(el('p', 'dim pageAt', got.kept ? '파일이 지금은 없어, 세션이 처음 쓴 내용을 기록에서 보입니다' + (got.cut ? '(앞부분만 남아 있습니다)' : '') + ' · ' + W.when(got.at) : W.when(got.at) + ' 에 고친 판'));
+        // No more than a person reads at a sitting is drawn. The file itself is one step away.
+        const lines = root.Md.lines(got.text);
+        page.append(root.Md.render(document, lines.length > PAGE ? lines.slice(0, PAGE).join('\n') : got.text));
+        if (lines.length > PAGE) page.append(el('p', 'dim', '여기까지 ' + PAGE.toLocaleString() + '줄을 보였습니다. 나머지 ' + (lines.length - PAGE).toLocaleString() + '줄은 「폴더에서 보기」로 여세요.'));
+      }
+      this.body.replaceChildren(page);
+      // Written on while it is read: the place stays.
+      this.body.scrollTop = again ? scrollTop : 0;
+    }
+    file(name, got, toDoc) {
       const W = root.Words;
       this.lane = null;
-      this.#head(base(name), folder(name), this.#button('경로 복사', name, () => this.copy(name)), this.#button('폴더에서 보기', '탐색기에서 이 파일을 가리킵니다', () => this.reveal(name)));
+      this.page = '';
+      this.#about(name, toDoc && this.#button('문서로 읽기', '지금의 내용을 읽기 좋게 보입니다', toDoc));
       const out = [];
       if (got.more) out.push(el('p', 'dim', '먼저 고친 ' + got.more + '번은 줄였습니다.'));
       for (const e of got.edits.toReversed()) {
@@ -157,6 +191,7 @@
     }
     clear() {
       this.lane = null;
+      this.page = '';
       this.body.replaceChildren();
     }
   }

@@ -16,6 +16,63 @@ const path = require('node:path');
 
 const batch = 400;
 
+// What a person reads as it is: plain text and Markdown.
+const pages = /\.(?:md|markdown|txt)$/i;
+const pageLimit = 600 * 1024;
+const room = Buffer.allocUnsafe(pageLimit + 1);
+function decode(bytes) {
+  if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) bytes = bytes.subarray(3);
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder('utf-16le').decode(bytes.subarray(2));
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder('utf-16be').decode(bytes.subarray(2));
+  try {
+    // As a stream: a last character cut in half, in a file caught while it is
+    // written, is left out. Anything else that is not UTF-8 is an error.
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes, { stream: true });
+  } catch {
+    // Not UTF-8.
+  }
+  // Older Korean files on Windows. A runtime without that table still shows the Latin part.
+  try {
+    return new TextDecoder('euc-kr').decode(bytes);
+  } catch {
+    return bytes.toString('latin1');
+  }
+}
+// One document from this PC, as a name says it and as the disk has it.
+//   { at, text, mark } · { same } nothing new since `have` · { big } · { away } not a place to read from
+//   { busy } held by someone right now · `null` it is not there
+function page(file, have) {
+  // A share that does not answer, or a device or a stream behind a file name,
+  // would hold up or mislead every session read here.
+  const base = path.win32.basename(file);
+  if (!path.win32.isAbsolute(file) || /^[\\/]{2}/.test(file) || file.indexOf(':', 2) >= 0 || /^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/i.test(base) || /[. ]$/.test(base)) return { away: true };
+  let fd;
+  try {
+    // A link is not followed, not even to look: it leads to a file no tool of this session changed, or to a share.
+    if (fs.lstatSync(file).isSymbolicLink()) return { away: true };
+    // The name it really has: a short name or a linked folder can stand for another kind of file.
+    const real = fs.realpathSync.native(file);
+    // Another kind of file behind this name is not a page, and it is not gone either.
+    if (/^[\\/]{2}/.test(real) || !pages.test(real)) return { away: true };
+    fd = fs.openSync(real, 'r');
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile()) return null;
+    const mark = stat.mtimeMs + ':' + stat.size;
+    if (mark === have) return { same: true };
+    if (stat.size > pageLimit) return { big: stat.size };
+    // From this one handle and no further than the limit, whatever it grows to meanwhile.
+    let n = 0;
+    for (let got; n < room.length && (got = fs.readSync(fd, room, n, room.length - n, n)) > 0; ) n += got;
+    if (n > pageLimit) return { big: n };
+    return { at: stat.mtimeMs, text: decode(room.subarray(0, n)), mark };
+  } catch (error) {
+    // Not there, or there as a folder: no page. Anything else is someone holding it right now.
+    return ['ENOENT', 'ENOTDIR', 'EISDIR'].includes(error.code) ? null : { busy: true };
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+}
+
 class Watched {
   constructor(sid) {
     this.sid = sid;
@@ -107,10 +164,33 @@ class Service {
     const w = this.watched.get(sid);
     if (!w?.file) return { done: true, files: [], total: 0 };
     w.changes ??= new Changes(w.file);
+    if (file !== undefined && (typeof file !== 'string' || !file || file.length > 1024)) return { more: 0, edits: [] };
     if (file) return w.changes.of(file);
     const done = w.changes.advance(80);
     const files = w.changes.files();
-    return { done, files: files.slice(0, 1500), total: files.length };
+    return { done, files: files.slice(0, 1500).map((f) => (pages.test(f.file) ? { ...f, page: true } : f)), total: files.length };
+  }
+  // A document as it reads now. Only a file this session is known to have
+  // changed with its editing tools is read, and only text. When the file is
+  // gone, what the session first wrote stands in from the record.
+  //   `null` not a document of this session · { wait } its changes are still being read
+  //   { gone } · { kept, at, text, cut, mark } from the record · and what `page` says
+  read(sid, file, have = '') {
+    const w = this.watched.get(sid);
+    if (!w?.file || typeof file !== 'string' || !file || file.length > 1024 || file.includes('\0')) return null;
+    w.changes ??= new Changes(w.file);
+    const done = w.changes.advance(60);
+    const fold = (f) => path.win32.normalize(f).toLowerCase();
+    const want = fold(file);
+    const known = w.changes.files().find((f) => fold(f.file) === want);
+    if (!known) return done ? null : { wait: true };
+    if (!pages.test(known.file)) return null;
+    const now = page(known.file, typeof have === 'string' ? have : '');
+    if (now) return now;
+    const made = w.changes.made(known.file);
+    if (!made) return { gone: true };
+    const mark = 'kept:' + made.at;
+    return mark === have ? { same: true } : { ...made, kept: true, mark };
   }
   // The work of one agent, by the call that started it or by its own number.
   // `size` is what the asker already has.

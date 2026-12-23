@@ -143,6 +143,18 @@ app.once('browser-window-created', (_event, win) => {
       await until(`document.getElementById('deep').hidden`, 'back to the conversation');
       console.log('PASS changed files come from the record, and a closer look opens over the work and closes');
 
+      // A document it wrote since my words is one step away and reads as a page. This
+      // one is not on this PC, so it reads from the record and says so.
+      await until(`[...document.querySelectorAll('#brief .pages .btn')].some((b) => b.textContent === 'plan.md')`, 'the document beside the work');
+      await js(`[...document.querySelectorAll('#brief .pages .btn')].find((b) => b.textContent === 'plan.md').click()`);
+      await until(`document.querySelector('#deep .page .h1')?.textContent === '계획'`, 'the document as a page');
+      assert.match(await text('#deep .page'), /기록에서 보입니다[\s\S]*키를 먼저 선점한다/);
+      await js(`[...document.querySelectorAll('#deep .deepBar .btn')].find((b) => b.textContent === '고친 곳 보기').click()`);
+      await until(`document.querySelector('#deep .diff')?.innerText.includes('# 계획')`, 'what was changed in it');
+      key('Escape');
+      await until(`document.getElementById('deep').hidden`, 'back from the document');
+      console.log('PASS a document the session wrote is one step away and reads as a page');
+
       // Only what matters: the rail folds to marks and the work keeps the room.
       key('J', 'control');
       await until(`document.body.classList.contains('short') && document.body.classList.contains('slim')`, 'the short form');

@@ -162,3 +162,40 @@ test('words kept for later never get lost', () => {
   assert.equal(move(all, 'x', 't'), all);
   assert.deepEqual(all.s.length, 2);
 });
+
+test('a heading or a table never costs more than its length', () => {
+  const began = performance.now();
+  assert.equal(Md.blocks('# a' + ' '.repeat(200000) + 'b')[0].t, 'h');
+  assert.equal(Md.blocks('#' + ' '.repeat(200000))[0].t, 'p');
+  // The marks that close a heading go, a mark that belongs to its words stays.
+  assert.equal(Md.blocks('## 제목 ##   ')[0].text, '제목');
+  assert.equal(Md.blocks('# C# 과 F#')[0].text, 'C# 과 F#');
+  // A table is drawn columns times rows. Past what a person reads it stays text.
+  assert.notEqual(Md.blocks('|' + 'a|'.repeat(5000) + '\n|' + '-|'.repeat(5000) + '\n' + '|\n'.repeat(5000))[0].t, 'table');
+  assert.notEqual(Md.blocks('|a|\n|-' + ' '.repeat(100000) + 'x|\n|1|')[0].t, 'table');
+  const tall = Md.blocks('|a|b|\n|-|-|\n' + '|1|2|\n'.repeat(5000));
+  assert.deepEqual([tall[0].t, tall[0].rows.length], ['table', 2000]);
+  // The separators Unicode adds end a line. A list line with one is not walked back over.
+  assert.deepEqual(Md.blocks('- ' + ' '.repeat(300000) + 'a\u2028b').map((b) => b.t), ['ul', 'p']);
+  // Every table of one text draws from the same room.
+  const many = Md.blocks(('|a'.repeat(40) + '\n-|\n' + '|\n'.repeat(2000) + '\n').repeat(150));
+  const drawn = many.filter((b) => b.t === 'table').reduce((n, b) => n + b.head.length * (b.rows.length + 1), 0);
+  assert(drawn > 0 && drawn <= 20000, String(drawn));
+  assert(performance.now() - began < 2500, String(performance.now() - began));
+});
+
+test('a line under a table heading is judged at the cost of its length', () => {
+  const began = performance.now();
+  const wide = ' '.repeat(660) + ':-' + ' '.repeat(1330) + 'x|';
+  assert.notEqual(Md.blocks('a|b\n' + (wide + '\n').repeat(20))[0].t, 'table');
+  assert(performance.now() - began < 1500, String(performance.now() - began));
+  const under = (bar) => Md.blocks('|a|b|\n' + bar + '\n|1|2|')[0].t === 'table';
+  for (const bar of ['|-|-|', '---|---', '| :-- | --: |', '  |:-:|-|  ', '-|', '|-']) assert(under(bar), bar);
+  for (const bar of ['---', '|', '||', '|-||', '|- -|', '|:|-|', '|-x|', '| |', '::-|-']) assert(!under(bar), bar);
+});
+
+test('the lines of a text are counted where they are drawn, whatever ends them', () => {
+  assert.deepEqual(Md.lines('a\nb\r\nc\rd\u2028e\u2029f'), ['a', 'b', 'c', 'd', 'e', 'f']);
+  // The limit of a page is a number of these lines.
+  assert.match(fs.readFileSync(path.join(__dirname, '../src/desk/ui/deep.js'), 'utf8'), /Md\.lines\(got\.text\)/);
+});

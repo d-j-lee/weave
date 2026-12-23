@@ -8,17 +8,41 @@
   else root.Md = api;
 })(this, function () {
   const FENCE = /^(\s*)(`{3,}|~{3,})\s*([^\s`]*)/;
-  const ITEM = /^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$/;
+  // Blanks and the rest of the line by name: a pattern with `.` or `\s` walks back over a long line.
+  const ITEM = /^([ \t]*)([-*+]|\d{1,9}[.)])[ \t]+([^\n]*)$/;
   const RULE = /^\s*(?:(?:-\s*){3,}|(?:\*\s*){3,}|(?:_\s*){3,})$/;
   const cells = (l) =>
     l.trim().replace(/^\||\|$/g, '').split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, '|'));
   const isRow = (l) => /\|/.test(l);
-  const isBar = (l) => /^\s*\|?\s*:?-{1,}:?\s*(?:\|\s*:?-{1,}:?\s*)*\|?\s*$/.test(l) && /-/.test(l) && /\|/.test(l);
+  // Cell by cell: one pattern for the whole line walks back over its blanks again and again.
+  const isBar = (l) => isRow(l) && /^[\s|:-]+$/.test(l) && cells(l).every((c) => /^:?-+:?$/.test(c));
 
   const DEEP = 12;
-  function blocks(text, depth = 0) {
+  const WIDE = 2000;
+  const COLUMNS = 40;
+  const ROWS = 2000;
+  // Every cell of every table in one text. Past it a table stays text.
+  const CELLS = 20000;
+  // The words of a heading without the marks that may close it. Walked from the
+  // end by hand: a pattern for this costs the square of a long run of spaces.
+  function title(text) {
+    const blank = (c) => c === ' ' || c === '\t';
+    let end = text.length;
+    while (end && blank(text[end - 1])) end--;
+    let mark = end;
+    while (mark && text[mark - 1] === '#') mark--;
+    if (mark < end && (!mark || blank(text[mark - 1]))) {
+      end = mark;
+      while (end && blank(text[end - 1])) end--;
+    }
+    return text.slice(0, end);
+  }
+  // The lines of a text as they are drawn. The separators Unicode adds end one too.
+  const linesOf = (text) => String(text).replace(/\r\n?|[\u2028\u2029]/g, '\n').split('\n');
+  function blocks(text, depth = 0, room = { cells: CELLS }) {
     if (depth > DEEP) return [{ t: 'p', text: String(text) }];
-    const lines = String(text).replace(/\r\n?/g, '\n').split('\n');
+    // The two separators Unicode adds end a line here as well: patterns below stop at them.
+    const lines = linesOf(text);
     const out = [];
     let i = 0;
     let para = [];
@@ -43,10 +67,10 @@
         i++;
         continue;
       }
-      const head = l.match(/^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/);
+      const head = l.match(/^ {0,3}(#{1,6})[ \t]+(\S.*)$/);
       if (head) {
         flush();
-        out.push({ t: 'h', level: head[1].length, text: head[2] });
+        out.push({ t: 'h', level: head[1].length, text: title(head[2]) });
         i++;
         continue;
       }
@@ -56,10 +80,14 @@
         i++;
         continue;
       }
-      if (isRow(l) && isBar(lines[i + 1] || '')) {
+      // A table is drawn cell by cell: columns times rows. More than a person reads stays text.
+      const top = isRow(l) && (lines[i + 1] || '').length <= WIDE && isBar(lines[i + 1] || '') ? cells(l) : null;
+      const most = top ? Math.min(ROWS, Math.floor(room.cells / top.length) - 1) : 0;
+      if (top && top.length <= COLUMNS && most >= 1) {
         flush();
-        const table = { t: 'table', head: cells(l), rows: [] };
-        for (i += 2; i < lines.length && isRow(lines[i]) && lines[i].trim(); i++) table.rows.push(cells(lines[i]));
+        const table = { t: 'table', head: top, rows: [] };
+        for (i += 2; i < lines.length && table.rows.length < most && isRow(lines[i]) && lines[i].trim(); i++) table.rows.push(cells(lines[i]));
+        room.cells -= top.length * (table.rows.length + 1);
         out.push(table);
         continue;
       }
@@ -67,12 +95,12 @@
         flush();
         const inner = [];
         for (; i < lines.length && /^\s*>/.test(lines[i]); i++) inner.push(lines[i].replace(/^\s*> ?/, ''));
-        out.push({ t: 'quote', blocks: blocks(inner.join('\n'), depth + 1) });
+        out.push({ t: 'quote', blocks: blocks(inner.join('\n'), depth + 1, room) });
         continue;
       }
       if (ITEM.test(l)) {
         flush();
-        const [list, next] = items(lines, i, depth + 1);
+        const [list, next] = items(lines, i, depth + 1, room);
         out.push(list);
         i = next;
         continue;
@@ -83,7 +111,7 @@
     flush();
     return out;
   }
-  function items(lines, from, depth) {
+  function items(lines, from, depth, room) {
     const base = lines[from].match(ITEM)[1].length;
     const ordered = /\d/.test(lines[from].match(ITEM)[2]);
     const list = { t: ordered ? 'ol' : 'ul', start: ordered ? parseInt(lines[from].trim(), 10) : undefined, items: [] };
@@ -105,7 +133,7 @@
       }
       const task = inner[0].match(/^\[([ xX])\]\s+/);
       if (task) inner[0] = inner[0].slice(task[0].length);
-      list.items.push({ ...(task ? { done: task[1] !== ' ' } : {}), blocks: blocks(inner.join('\n'), depth) });
+      list.items.push({ ...(task ? { done: task[1] !== ' ' } : {}), blocks: blocks(inner.join('\n'), depth, room) });
       while (i < lines.length && !lines[i].trim() && ITEM.test(lines[i + 1] || '') && lines[i + 1].match(ITEM)[1].length === base) i++;
     }
     return [list, Math.max(i, from + 1)];
@@ -261,5 +289,5 @@
   }
   // One line of text inside a node that is already there.
   const line = (doc, node, text) => spans(doc, node, inline(text));
-  return { blocks, inline, render, line };
+  return { blocks, inline, render, line, lines: linesOf };
 });

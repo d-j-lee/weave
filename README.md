@@ -1,9 +1,33 @@
 # Weave
 
 [![Windows verification](https://github.com/d-j-lee/weave/actions/workflows/windows.yml/badge.svg?branch=main)](https://github.com/d-j-lee/weave/actions/workflows/windows.yml?query=branch%3Amain)
-**Windows x64 · 1.0.0-rc.4 · 2026-12-21** · [한국어 안내](README.ko.md) · [Windows builds and offline demo](https://github.com/d-j-lee/weave/releases) · [Contribute](CONTRIBUTING.md)
+**Windows x64 · 1.0.0-rc.5 · 2026-12-23** · [한국어 안내](README.ko.md) · [Windows builds and offline demo](https://github.com/d-j-lee/weave/releases) · [Contribute](CONTRIBUTING.md)
 
-**A Windows workspace for Claude Code and Codex.** Run two sessions side by side, follow a failed test back to its output, and review a proposed patch before it reaches your working tree.
+**A Windows desk for the Claude Code sessions you already run.** Weave opens on the **session desk**: every session running on this PC is there as a tab, whichever terminal started it. Read the conversation, speak into it and answer its questions without moving, restarting or reconfiguring anything. The earlier project **workspace**, with delegated reviews and autopilot, opens with `Weave.exe --classic`.
+
+## The session desk
+
+| To | Do this |
+| --- | --- |
+| See what runs | Running sessions are tabs from the start. Find a closed one under **+ 세션** (Ctrl+T) and carry it on. Ctrl+1–9 switches tabs |
+| Speak | Type in the box and press Enter. During a turn your words are inserted. `/commands` and `!shell` work the same. Ctrl+S keeps words for later |
+| Look over all of them | **한눈에** (Ctrl+H) shows for each session your last words, what it is doing and what it asks, and sends from there. Ctrl+0 goes to the next one that waits for you |
+| Answer a question | The question and its choices stand as a card. Several questions are answered page by page, and you send them yourself at the end |
+| Read only what matters | **핵심만** (Ctrl+J) keeps your words, the answers, questions and the work going on. Everything between folds into one line |
+| Come back after a while | One line says what came meanwhile, and a mark shows where you stopped reading |
+| Look closer | Open what a delegated agent does and the diff of every file a session changed. Ctrl+` shows the terminal itself |
+| Get one page of status | Turn on **현황판** for a session. Part of the conversation goes to Claude under the same login and comes back as purpose, steps and what to decide. Off by default, with a daily limit |
+
+- **Needs** Windows 11 x64 and a signed-in Claude Code 2.1.355 or later. Reaching a session in another terminal uses the Windows console API. A terminal started as administrator is out of reach and can only be read.
+- **Never** approves a permission prompt for you. A permission prompt in your own terminal is answered in the mirrored terminal (Ctrl+`). It sends nothing by itself. Codex sessions are not handled yet.
+- **Keeps** the tab list and window place, unsent words, one status page per session that has it on, and how many instructions left the desk each day. Conversations are read from Claude Code's own records and not stored again.
+- If you type in that terminal in the same moment the desk sends, within about 0.3 seconds, the words can mix. Words that could not be confirmed are reported as such. See [what is promised and what was checked](docs/STATUS.md).
+
+## The earlier workspace
+
+Everything below describes the workspace that `Weave.exe --classic` opens. It keeps its own profile, so both can be open.
+
+**A workspace for Claude Code and Codex.** Run two sessions side by side, follow a failed test back to its output, and review a proposed patch before it reaches your working tree.
 
 상단에서 현재 작업의 단서와 전체 프로젝트의 권한 요청을 나눠 보고, 터미널 원문과 검증 근거를 따라 변경 여부를 결정하세요.
 

@@ -201,6 +201,12 @@ test('a document the session opened for the person is marked, once that call cam
   assert.equal(shown()['deep\\lone.md'], 0);
 });
 
+// What this process has worked, in ms. The clock on the wall also counts the time
+// a busy computer gave to others, and that says nothing about the reading.
+const cost = () => {
+  const { user, system } = process.cpuUsage();
+  return (user + system) / 1000;
+};
 test('whatever a record says, it is read once and the same edits are never counted twice', (t) => {
   const s = session(t);
   // A time that is no time made the reading stop half way, and every look counted the edit again.
@@ -212,15 +218,15 @@ test('whatever a record says, it is read once and the same edits are never count
     s.file,
     Array.from({ length: 3000 }, (_, i) => shell(3, 'q' + i, 'code D:/work/a.md', { pad: 'x'.repeat(1200) })),
   );
-  const first = performance.now();
+  const first = cost();
   all(c);
-  assert(performance.now() - first < 700, String(performance.now() - first));
+  assert(cost() - first < 700, String(cost() - first));
   write(s.file, [{ type: 'user', timestamp: at(4), message: { role: 'user', content: Array.from({ length: 3000 }, (_, i) => ({ tool_use_id: 'x' + i, type: 'tool_result', content: '' })) } }]);
   // Many folders named in one call, in many calls.
   write(s.file, Array.from({ length: 40 }, (_, i) => [shell(5, 'm' + i, 'cd ' + 'd'.repeat(900) + i + '; code' + ' a.md'.repeat(1500)), back(5, 'm' + i)]).flat());
-  const began = performance.now();
+  const began = cost();
   assert.deepEqual(all(c).map((f) => [f.n, f.shown]), [[1, 0]]);
-  assert(performance.now() - began < 1500, String(performance.now() - began));
+  assert(cost() - began < 1500, String(cost() - began));
   assert(c.main.asked.size <= 64 && c.main.shows.size <= 40 * 8, [c.main.asked.size, c.main.shows.size].join());
   // The last of them is still answered.
   write(s.file, [back(6, 'q2999')]);
@@ -228,9 +234,9 @@ test('whatever a record says, it is read once and the same edits are never count
   // One row that makes thousands of calls, many times over.
   const wide = { ...shell(7, 'w', ''), cwd: 'D:\\' + 'a'.repeat(1000), message: { role: 'assistant', content: Array.from({ length: 2200 }, (_, i) => ({ type: 'tool_use', id: 'w' + i, name: 'Bash', input: { command: 'code' + ' a.md'.repeat(8) } })) } };
   write(s.file, Array(16).fill(wide));
-  const again = performance.now();
+  const again = cost();
   all(c);
-  assert(performance.now() - again < 1000, String(performance.now() - again));
+  assert(cost() - again < 1000, String(cost() - again));
 });
 
 test('a row that only names a call does not answer it', (t) => {

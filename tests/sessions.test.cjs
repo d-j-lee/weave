@@ -234,6 +234,25 @@ test('a report that quotes a notice stays the reporter’s and closes nothing', 
   assert.deepEqual([side(), now(lane, { status: 'busy' }).state, lane.turn.woken], [['ok'], 'work', true]);
 });
 
+test('a report delivered to a busy session that quotes a notice closes nothing either', () => {
+  const notice = '<task-notification><task-id>bg1</task-id><status>completed</status><summary>인용된 요약</summary></task-notification>';
+  const report = '<agent-message from="helper">\n보고합니다. 로그에 이렇게 남았습니다:\n' + notice + '\n</agent-message>';
+  const typed = (s, prompt, a = {}) => ({ type: 'attachment', timestamp: iso(s), attachment: { type: 'queued_command', prompt, ...a } });
+  const handback = typed(5, report, { origin: { kind: 'peer' } });
+  assert.deepEqual([queued(handback).who, queued(handback).from], ['agent', 'helper']);
+  assert.deepEqual(queued(typed(5, '이 알림은 무슨 뜻인가요?\n' + notice, { origin: { kind: 'human' } })), { who: 'me', via: 'inserted', text: '이 알림은 무슨 뜻인가요?\n' + notice, parts: [{ text: '이 알림은 무슨 뜻인가요?\n' + notice }] });
+  assert.equal(queued(typed(5, notice + '\n이건 왜 끝났나요?', { origin: { kind: 'human' } })).who, 'me');
+  assert.deepEqual([queued(typed(5, notice, { origin: { kind: 'task-notification' } })).who, queued(typed(5, notice)).task], ['notice', 'bg1']);
+
+  const lane = new Lane();
+  const side = () => [...lane.side.values()].map((s) => s.state);
+  feed(lane, me(0, '돌려줘'), ai(1, 'm', use('s', 'Bash', { command: 'long', description: '긴 시험' })), back(2, 's', '', { toolUseResult: { backgroundTaskId: 'bg1' } }), done(3, 'e', '돌리는 중입니다'));
+  feed(lane, handback);
+  assert.deepEqual([side(), now(lane, { status: 'idle' }).state, lane.items.at(-1).kind], [['run'], 'side', 'peer']);
+  feed(lane, typed(60, notice, { origin: { kind: 'task-notification' } }));
+  assert.deepEqual([side(), now(lane, { status: 'busy' }).state], [['ok'], 'work']);
+});
+
 test('another program can point at a session and at nothing else', () => {
   const { asked } = require('../src/sessions/paths.cjs');
   const sid = 'aaaaaaaa-0000-4000-8000-000000000000';

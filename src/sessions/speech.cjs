@@ -122,9 +122,9 @@ function queued(row) {
   const a = row?.attachment;
   if (row?.isSidechain || a?.type !== 'queued_command') return null;
   const text = (typeof a.prompt === 'string' ? a.prompt : textOf(a.prompt)).trim();
-  if (text.includes('<task-notification>')) return { who: 'notice', ...notice(text) };
-  const human = a.humanTurn === true || a.origin?.kind === 'human' || row.origin?.kind === 'human';
   if (a.origin?.kind === 'peer' || row.origin?.kind === 'peer') return peer(text);
+  if (notified(a.origin?.kind || row.origin?.kind, text)) return { who: 'notice', ...notice(text) };
+  const human = a.humanTurn === true || a.origin?.kind === 'human' || row.origin?.kind === 'human';
   if (!human && (a.origin || row.isMeta || INJECTED.some((p) => text.startsWith(p)))) return null;
   if (text.startsWith(NOTE)) return { who: 'note', text: text.replace(/^[^\n]*\n?/, '').replace(/^> ?/gm, '').trim() };
   return text ? { who: 'me', via: 'inserted', text, parts: parts(text) } : null;

@@ -64,9 +64,8 @@ function speech(row) {
   if (text.startsWith(STOPPED)) return { who: 'stop', tool: text.includes('for tool use') };
 
   const origin = row.origin?.kind;
-  if (text.includes('<task-notification>') && (origin === 'task-notification' || origin !== 'human'))
-    return { who: 'notice', ...notice(text) };
   if (origin === 'peer' || /^(?:Another Claude session|<agent-message)/.test(text)) return peer(text);
+  if (notified(origin, text)) return { who: 'notice', ...notice(text) };
 
   const command = tag(text, 'command-name');
   if (command) return { who: 'me', via: 'command', text: (command + ' ' + tag(text, 'command-args')).trim() };
@@ -100,8 +99,17 @@ function peer(text) {
   const body = (text.match(/<agent-message[^>]*>([\s\S]*?)<\/agent-message>/)?.[1] || text)
     .replace(/^[\s\S]*?The report follows:\n?/, '')
     .replace(/^\s*\[harness:[^\n]*\n/, '');
-  const pad = Math.min(...body.split('\n').filter((l) => l.trim()).map((l) => l.match(/^ */)[0].length));
+  // A loop, not Math.min(...lines): a long report must not overflow the stack.
+  let pad = Infinity;
+  for (const l of body.split('\n')) if (l.trim()) pad = Math.min(pad, l.match(/^ */)[0].length);
   return { who: 'agent', from, text: plain(body.split('\n').map((l) => l.slice(Number.isFinite(pad) ? pad : 0)).join('\n')) };
+}
+
+// A notice is Claude Code's own: its origin says so, or in an older row without
+// one it starts the text. A report or a person that quotes one is not a notice.
+function notified(origin, text) {
+  if (origin === 'task-notification') return text.includes('<task-notification>');
+  return !origin && text.startsWith('<task-notification>');
 }
 
 function notice(text) {
@@ -119,9 +127,9 @@ function queued(row) {
   const a = row?.attachment;
   if (row?.isSidechain || a?.type !== 'queued_command') return null;
   const text = (typeof a.prompt === 'string' ? a.prompt : textOf(a.prompt)).trim();
-  if (text.includes('<task-notification>')) return { who: 'notice', ...notice(text) };
-  const human = a.humanTurn === true || a.origin?.kind === 'human' || row.origin?.kind === 'human';
   if (a.origin?.kind === 'peer' || row.origin?.kind === 'peer') return peer(text);
+  if (notified(a.origin?.kind || row.origin?.kind, text)) return { who: 'notice', ...notice(text) };
+  const human = a.humanTurn === true || a.origin?.kind === 'human' || row.origin?.kind === 'human';
   if (!human && (a.origin || row.isMeta || INJECTED.some((p) => text.startsWith(p)))) return null;
   if (text.startsWith(NOTE)) return { who: 'note', text: text.replace(/^[^\n]*\n?/, '').replace(/^> ?/gm, '').trim() };
   return text ? { who: 'me', via: 'inserted', text, parts: parts(text) } : null;

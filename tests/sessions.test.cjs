@@ -11,6 +11,7 @@ const { Lane } = require('../src/sessions/lane.cjs');
 const { now } = require('../src/sessions/now.cjs');
 const live = require('../src/sessions/live.cjs');
 const { Catalog } = require('../src/sessions/catalog.cjs');
+const { Outline } = require('../src/sessions/outline.cjs');
 
 const T0 = Date.parse('2026-12-22T01:00:00Z');
 const iso = (s) => new Date(T0 + s * 1000).toISOString();
@@ -211,6 +212,51 @@ test('background work keeps a finished turn from looking like the person’s mov
   assert.equal(now(lane, { status: 'waiting', waitingFor: 'permission prompt' }).state, 'wait');
 });
 
+test('a report that quotes a notice stays the reporter’s and closes nothing', () => {
+  const notice = '<task-notification><task-id>bg1</task-id><status>completed</status><summary>인용된 요약</summary></task-notification>';
+  const report = '<agent-message from="helper">\n보고합니다. 로그에 이렇게 남았습니다:\n' + notice + '\n</agent-message>';
+  const handback = me(5, report, { origin: { kind: 'peer' } });
+  const said = speech(handback);
+  assert.deepEqual([said.who, said.from, said.text.endsWith(notice)], ['agent', 'helper', true]);
+  // Older rows without an origin: the wording decides, and a notice is one only when it starts the row.
+  assert.equal(speech({ message: { content: 'Another Claude session sent a message:\n' + report } }).who, 'agent');
+  assert.equal(speech({ message: { content: '이 알림은 무슨 뜻인가요?\n' + notice } }).who, 'me');
+  assert.notEqual(speech(me(5, notice, { origin: { kind: 'auto-continuation' } }))?.who, 'notice');
+  // Claude Code's own notices are still notices.
+  assert.deepEqual([speech(me(5, notice, { origin: { kind: 'task-notification' } })).who, speech({ message: { content: notice } }).task], ['notice', 'bg1']);
+  // A report of any length is read, not dropped: 200,000 lines once overflowed the stack.
+  const long = speech(me(5, '<agent-message from="helper">\n' + '  줄\n'.repeat(200000) + notice + '\n</agent-message>', { origin: { kind: 'peer' } }));
+  assert.deepEqual([long.who, long.text.split('\n').length, long.text.endsWith(notice)], ['agent', 200001, true]);
+
+  const lane = new Lane();
+  const side = () => [...lane.side.values()].map((s) => s.state);
+  feed(lane, me(0, '돌려줘'), ai(1, 'm', use('s', 'Bash', { command: 'long', description: '긴 시험' })), back(2, 's', '', { toolUseResult: { backgroundTaskId: 'bg1' } }), done(3, 'e', '돌리는 중입니다'));
+  feed(lane, handback);
+  assert.deepEqual([side(), now(lane, { status: 'idle' }).state, lane.turn.woken], [['run'], 'side', undefined]);
+  assert.deepEqual([lane.items.at(-1).kind, lane.items.at(-1).from, lane.items.find((i) => i.name === 'Bash').state], ['peer', 'helper', 'run']);
+  feed(lane, me(60, notice, { origin: { kind: 'task-notification' } }));
+  assert.deepEqual([side(), now(lane, { status: 'busy' }).state, lane.turn.woken], [['ok'], 'work', true]);
+});
+
+test('a report delivered to a busy session that quotes a notice closes nothing either', () => {
+  const notice = '<task-notification><task-id>bg1</task-id><status>completed</status><summary>인용된 요약</summary></task-notification>';
+  const report = '<agent-message from="helper">\n보고합니다. 로그에 이렇게 남았습니다:\n' + notice + '\n</agent-message>';
+  const typed = (s, prompt, a = {}) => ({ type: 'attachment', timestamp: iso(s), attachment: { type: 'queued_command', prompt, ...a } });
+  const handback = typed(5, report, { origin: { kind: 'peer' } });
+  assert.deepEqual([queued(handback).who, queued(handback).from], ['agent', 'helper']);
+  assert.deepEqual(queued(typed(5, '이 알림은 무슨 뜻인가요?\n' + notice, { origin: { kind: 'human' } })), { who: 'me', via: 'inserted', text: '이 알림은 무슨 뜻인가요?\n' + notice, parts: [{ text: '이 알림은 무슨 뜻인가요?\n' + notice }] });
+  assert.equal(queued(typed(5, notice + '\n이건 왜 끝났나요?', { origin: { kind: 'human' } })).who, 'me');
+  assert.deepEqual([queued(typed(5, notice, { origin: { kind: 'task-notification' } })).who, queued(typed(5, notice)).task], ['notice', 'bg1']);
+
+  const lane = new Lane();
+  const side = () => [...lane.side.values()].map((s) => s.state);
+  feed(lane, me(0, '돌려줘'), ai(1, 'm', use('s', 'Bash', { command: 'long', description: '긴 시험' })), back(2, 's', '', { toolUseResult: { backgroundTaskId: 'bg1' } }), done(3, 'e', '돌리는 중입니다'));
+  feed(lane, handback);
+  assert.deepEqual([side(), now(lane, { status: 'idle' }).state, lane.items.at(-1).kind], [['run'], 'side', 'peer']);
+  feed(lane, typed(60, notice, { origin: { kind: 'task-notification' } }));
+  assert.deepEqual([side(), now(lane, { status: 'busy' }).state], [['ok'], 'work']);
+});
+
 // What TaskStop ended reports nothing afterwards (Claude Code cloud records). Its result names the task.
 const stopTold = { message: 'Successfully stopped task: bg1 (long)', task_id: 'bg1', task_type: 'local_bash', command: 'long' };
 
@@ -403,6 +449,37 @@ test('the catalog names sessions by their own words and hides one-shot runs', (t
   assert.deepEqual([sid, name, title, first, last, start, cwd], [a, '내 이름', '자동 제목', '첫 요청입니다', '마지막 요청', 'D:\\ws\\서버', 'D:\\ws\\서버\\하위']);
   assert(catalog.file(a).endsWith(a + '.jsonl'));
   assert.equal(catalog.file('../../secret'), null);
+});
+
+test('a person who types through the SDK is the person, a headless run still only starts', (t) => {
+  // Cloud sessions write what a person typed with promptSource "sdk" beside
+  // origin "human" (seen on 2.1.337 to 2.1.357). `claude -p` has no origin.
+  const typed = (s, text, more) => me(s, text, { promptSource: 'sdk', turnOrigin: 'human', entrypoint: 'remote', cwd: 'D:\\ws\\서버', ...more });
+  const headless = (s, text, more) => me(s, text, { promptSource: 'sdk', turnOrigin: 'sdk', origin: undefined, entrypoint: 'remote', cwd: 'D:\\ws\\서버', ...more });
+  assert.deepEqual(speech(typed(0, '로그인 오류를 고쳐줘')), { who: 'me', via: 'typed', text: '로그인 오류를 고쳐줘', parts: [{ text: '로그인 오류를 고쳐줘' }] });
+  assert.deepEqual(speech(headless(0, '시험을 돌려')), { who: 'start', text: '시험을 돌려' });
+  assert.deepEqual(speech(me(0, '옛 헤드리스 시작', { promptSource: 'sdk', origin: undefined })), { who: 'start', text: '옛 헤드리스 시작' });
+
+  const dir = temp(t);
+  const add = (rows) => {
+    const sid = randomUUID();
+    const file = path.join(dir, 'D--ws', sid + '.jsonl');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, rows.map((r) => JSON.stringify(r) + '\n').join(''));
+    return { sid, file };
+  };
+  // No name of its own: only the person's words can list it.
+  const cloud = add([typed(0, '첫 요청입니다'), done(5, 'm1', '고쳤습니다'), typed(60, '<pasted_content id="1">\n붙인 로그\n</pasted_content id="1">\n이것도 봐줘'), done(70, 'm2', '봤습니다')]);
+  add([headless(0, '한 번 실행'), done(5, 'm3', '끝')]);
+  assert.deepEqual(new Catalog(dir).list().map((s) => [s.sid, s.first, s.last]), [[cloud.sid, '첫 요청입니다', '이것도 봐줘']]);
+
+  const outline = new Outline(cloud.file);
+  while (!outline.advance(1000));
+  assert.deepEqual(outline.items.filter((i) => i.kind === 'me').map((i) => [i.text, i.via]), [['첫 요청입니다', 'typed'], ['[붙인 글] 붙인 로그 이것도 봐줘', 'typed']]);
+
+  const lane = new Lane();
+  feed(lane, typed(0, '첫 요청입니다'), headless(10, '시험을 돌려'));
+  assert.deepEqual(lane.items.filter((i) => i.kind === 'me').map((i) => i.via), ['typed', 'start']);
 });
 
 test('only a file on this PC is looked for, never one on another host', () => {

@@ -211,6 +211,29 @@ test('background work keeps a finished turn from looking like the person’s mov
   assert.equal(now(lane, { status: 'waiting', waitingFor: 'permission prompt' }).state, 'wait');
 });
 
+test('a report that quotes a notice stays the reporter’s and closes nothing', () => {
+  const notice = '<task-notification><task-id>bg1</task-id><status>completed</status><summary>인용된 요약</summary></task-notification>';
+  const report = '<agent-message from="helper">\n보고합니다. 로그에 이렇게 남았습니다:\n' + notice + '\n</agent-message>';
+  const handback = me(5, report, { origin: { kind: 'peer' } });
+  const said = speech(handback);
+  assert.deepEqual([said.who, said.from, said.text.endsWith(notice)], ['agent', 'helper', true]);
+  // Older rows without an origin: the wording decides, and a notice is one only when it starts the row.
+  assert.equal(speech({ message: { content: 'Another Claude session sent a message:\n' + report } }).who, 'agent');
+  assert.equal(speech({ message: { content: '이 알림은 무슨 뜻인가요?\n' + notice } }).who, 'me');
+  assert.notEqual(speech(me(5, notice, { origin: { kind: 'auto-continuation' } }))?.who, 'notice');
+  // Claude Code's own notices are still notices.
+  assert.deepEqual([speech(me(5, notice, { origin: { kind: 'task-notification' } })).who, speech({ message: { content: notice } }).task], ['notice', 'bg1']);
+
+  const lane = new Lane();
+  const side = () => [...lane.side.values()].map((s) => s.state);
+  feed(lane, me(0, '돌려줘'), ai(1, 'm', use('s', 'Bash', { command: 'long', description: '긴 시험' })), back(2, 's', '', { toolUseResult: { backgroundTaskId: 'bg1' } }), done(3, 'e', '돌리는 중입니다'));
+  feed(lane, handback);
+  assert.deepEqual([side(), now(lane, { status: 'idle' }).state, lane.turn.woken], [['run'], 'side', undefined]);
+  assert.deepEqual([lane.items.at(-1).kind, lane.items.at(-1).from, lane.items.find((i) => i.name === 'Bash').state], ['peer', 'helper', 'run']);
+  feed(lane, me(60, notice, { origin: { kind: 'task-notification' } }));
+  assert.deepEqual([side(), now(lane, { status: 'busy' }).state, lane.turn.woken], [['ok'], 'work', true]);
+});
+
 test('another program can point at a session and at nothing else', () => {
   const { asked } = require('../src/sessions/paths.cjs');
   const sid = 'aaaaaaaa-0000-4000-8000-000000000000';

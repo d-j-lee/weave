@@ -223,6 +223,9 @@ test('a report that quotes a notice stays the reporter’s and closes nothing', 
   assert.notEqual(speech(me(5, notice, { origin: { kind: 'auto-continuation' } }))?.who, 'notice');
   // Claude Code's own notices are still notices.
   assert.deepEqual([speech(me(5, notice, { origin: { kind: 'task-notification' } })).who, speech({ message: { content: notice } }).task], ['notice', 'bg1']);
+  // A report of any length is read, not dropped: 200,000 lines once overflowed the stack.
+  const long = speech(me(5, '<agent-message from="helper">\n' + '  줄\n'.repeat(200000) + notice + '\n</agent-message>', { origin: { kind: 'peer' } }));
+  assert.deepEqual([long.who, long.text.split('\n').length, long.text.endsWith(notice)], ['agent', 200001, true]);
 
   const lane = new Lane();
   const side = () => [...lane.side.values()].map((s) => s.state);

@@ -96,7 +96,9 @@ function peer(text) {
   const body = (text.match(/<agent-message[^>]*>([\s\S]*?)<\/agent-message>/)?.[1] || text)
     .replace(/^[\s\S]*?The report follows:\n?/, '')
     .replace(/^\s*\[harness:[^\n]*\n/, '');
-  const pad = Math.min(...body.split('\n').filter((l) => l.trim()).map((l) => l.match(/^ */)[0].length));
+  // A loop, not Math.min(...lines): a long report must not overflow the stack.
+  let pad = Infinity;
+  for (const l of body.split('\n')) if (l.trim()) pad = Math.min(pad, l.match(/^ */)[0].length);
   return { who: 'agent', from, text: plain(body.split('\n').map((l) => l.slice(Number.isFinite(pad) ? pad : 0)).join('\n')) };
 }
 

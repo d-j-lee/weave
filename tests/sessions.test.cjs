@@ -257,6 +257,52 @@ test('a report delivered to a busy session that quotes a notice closes nothing e
   assert.deepEqual([side(), now(lane, { status: 'busy' }).state], [['ok'], 'work']);
 });
 
+// What TaskStop ended reports nothing afterwards (Claude Code cloud records). Its result names the task.
+const stopTold = { message: 'Successfully stopped task: bg1 (long)', task_id: 'bg1', task_type: 'local_bash', command: 'long' };
+
+test('background work the session stopped is over, though no report follows', () => {
+  const { waiting } = require('../src/desk/waiting.cjs');
+  const lane = new Lane();
+  feed(lane, me(0, '돌려줘'), ai(1, 'm', use('s', 'Bash', { command: 'long', description: '긴 시험' })), back(2, 's', 'Command running in background with ID: bg1.', { toolUseResult: { stdout: '', backgroundTaskId: 'bg1' } }));
+  feed(lane, ai(3, 'n', use('k', 'TaskStop', { task_id: 'bg1' })), back(4, 'k', JSON.stringify(stopTold), { toolUseResult: stopTold }), done(5, 'e', '멈췄습니다'));
+  let n = now(lane, { status: 'idle' });
+  assert.deepEqual([n.state, n.side.length], ['done', 0]);
+  const row = lane.items.find((i) => i.name === 'Bash');
+  assert.deepEqual([row.state, row.background], ['stopped', true]);
+  // So the finished turn waits for the person like any other.
+  const tab = { sid: 's1', key: 'k1', name: '서버', unseen: true, now: n };
+  assert.deepEqual(waiting({ tabs: [tab], front: '', rows: [] }).map((i) => [i.sid, i.kind]), [['s1', 'done']]);
+  // A report that comes late all the same leaves it stopped.
+  feed(lane, me(60, '<task-notification><task-id>bg1</task-id><status>killed</status><summary>멈춤</summary></task-notification>', { origin: { kind: 'task-notification' } }), done(61, 'f', '확인했습니다'));
+  n = now(lane, { status: 'idle' });
+  assert.deepEqual([n.state, n.side.length, row.state, lane.side.get('bg1').state], ['done', 0, 'stopped', 'stopped']);
+});
+
+test('a stop ends the task its call, its result or its words name, and only when it worked', () => {
+  const text = JSON.stringify(stopTold);
+  const stop = (input, result) => {
+    const lane = new Lane();
+    feed(lane, me(0, '돌려줘'), ai(1, 'm', use('s', 'Bash', { command: 'long' })), back(2, 's', '', { toolUseResult: { backgroundTaskId: 'bg1' } }));
+    feed(lane, ai(3, 'n', use('k', 'TaskStop', input)), result, done(5, 'e', '끝'));
+    return [now(lane, { status: 'idle' }).state, lane.side.get('bg1').state];
+  };
+  const over = ['done', 'stopped'];
+  const running = ['side', 'run'];
+  assert.deepEqual(stop({ task_id: 'bg1' }, back(4, 'k', 'stopped')), over);
+  assert.deepEqual(stop({ shell_id: 'bg1' }, back(4, 'k', 'stopped')), over);
+  assert.deepEqual(stop({}, back(4, 'k', '', { toolUseResult: stopTold })), over);
+  // An agent's record has only the words of the result.
+  assert.deepEqual(stop({}, back(4, 'k', text)), over);
+  assert.deepEqual(stop({}, back(4, 'k', [{ type: 'text', text }])), over);
+  // Words that only quote a stop or say something else, a stop of another task, and a stop that failed or was refused leave it running.
+  assert.deepEqual(stop({}, back(4, 'k', 'Earlier: ' + text)), running);
+  assert.deepEqual(stop({}, back(4, 'k', JSON.stringify({ ...stopTold, message: 'Task bg1 was not running' }))), running);
+  assert.deepEqual(stop({ task_id: 'bg2' }, back(4, 'k', text.replaceAll('bg1', 'bg2'))), running);
+  const failed = { type: 'user', timestamp: iso(4), message: { content: [{ type: 'tool_result', tool_use_id: 'k', is_error: true, content: '<tool_use_error>No task found with ID: bg1</tool_use_error>' }] } };
+  assert.deepEqual(stop({ task_id: 'bg1' }, failed), running);
+  assert.deepEqual(stop({ task_id: 'bg1' }, back(4, 'k', 'Permission to use TaskStop has been denied.', { permissionDecision: { decision: 'reject', source: 'config' } })), running);
+});
+
 test('another program can point at a session and at nothing else', () => {
   const { asked } = require('../src/sessions/paths.cjs');
   const sid = 'aaaaaaaa-0000-4000-8000-000000000000';

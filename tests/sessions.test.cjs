@@ -11,6 +11,7 @@ const { Lane } = require('../src/sessions/lane.cjs');
 const { now } = require('../src/sessions/now.cjs');
 const live = require('../src/sessions/live.cjs');
 const { Catalog } = require('../src/sessions/catalog.cjs');
+const { Outline } = require('../src/sessions/outline.cjs');
 
 const T0 = Date.parse('2026-12-22T01:00:00Z');
 const iso = (s) => new Date(T0 + s * 1000).toISOString();
@@ -357,6 +358,37 @@ test('the catalog names sessions by their own words and hides one-shot runs', (t
   assert.deepEqual([sid, name, title, first, last, start, cwd], [a, '내 이름', '자동 제목', '첫 요청입니다', '마지막 요청', 'D:\\ws\\서버', 'D:\\ws\\서버\\하위']);
   assert(catalog.file(a).endsWith(a + '.jsonl'));
   assert.equal(catalog.file('../../secret'), null);
+});
+
+test('a person who types through the SDK is the person, a headless run still only starts', (t) => {
+  // Cloud sessions write what a person typed with promptSource "sdk" beside
+  // origin "human" (seen on 2.1.337 to 2.1.357). `claude -p` has no origin.
+  const typed = (s, text, more) => me(s, text, { promptSource: 'sdk', turnOrigin: 'human', entrypoint: 'remote', cwd: 'D:\\ws\\서버', ...more });
+  const headless = (s, text, more) => me(s, text, { promptSource: 'sdk', turnOrigin: 'sdk', origin: undefined, entrypoint: 'remote', cwd: 'D:\\ws\\서버', ...more });
+  assert.deepEqual(speech(typed(0, '로그인 오류를 고쳐줘')), { who: 'me', via: 'typed', text: '로그인 오류를 고쳐줘', parts: [{ text: '로그인 오류를 고쳐줘' }] });
+  assert.deepEqual(speech(headless(0, '시험을 돌려')), { who: 'start', text: '시험을 돌려' });
+  assert.deepEqual(speech(me(0, '옛 헤드리스 시작', { promptSource: 'sdk', origin: undefined })), { who: 'start', text: '옛 헤드리스 시작' });
+
+  const dir = temp(t);
+  const add = (rows) => {
+    const sid = randomUUID();
+    const file = path.join(dir, 'D--ws', sid + '.jsonl');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, rows.map((r) => JSON.stringify(r) + '\n').join(''));
+    return { sid, file };
+  };
+  // No name of its own: only the person's words can list it.
+  const cloud = add([typed(0, '첫 요청입니다'), done(5, 'm1', '고쳤습니다'), typed(60, '<pasted_content id="1">\n붙인 로그\n</pasted_content id="1">\n이것도 봐줘'), done(70, 'm2', '봤습니다')]);
+  add([headless(0, '한 번 실행'), done(5, 'm3', '끝')]);
+  assert.deepEqual(new Catalog(dir).list().map((s) => [s.sid, s.first, s.last]), [[cloud.sid, '첫 요청입니다', '이것도 봐줘']]);
+
+  const outline = new Outline(cloud.file);
+  while (!outline.advance(1000));
+  assert.deepEqual(outline.items.filter((i) => i.kind === 'me').map((i) => [i.text, i.via]), [['첫 요청입니다', 'typed'], ['[붙인 글] 붙인 로그 이것도 봐줘', 'typed']]);
+
+  const lane = new Lane();
+  feed(lane, typed(0, '첫 요청입니다'), headless(10, '시험을 돌려'));
+  assert.deepEqual(lane.items.filter((i) => i.kind === 'me').map((i) => i.via), ['typed', 'start']);
 });
 
 test('only a file on this PC is looked for, never one on another host', () => {

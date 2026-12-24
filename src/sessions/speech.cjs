@@ -77,7 +77,10 @@ function speech(row) {
 
   if (row.isMeta) return null;
   if (text.startsWith(NOTE)) return { who: 'note', text: text.replace(/^[^\n]*\n?/, '').replace(/^> ?/gm, '').trim() };
-  if (row.promptSource === 'sdk' || (row.turnOrigin === 'sdk' && !origin)) return text ? { who: 'start', text } : null;
+  // A person typing through the SDK, as cloud sessions do, is still the person:
+  // promptSource says "sdk" there, but origin says "human". `claude -p` has no origin.
+  if (origin !== 'human' && (row.promptSource === 'sdk' || (row.turnOrigin === 'sdk' && !origin)))
+    return text ? { who: 'start', text } : null;
   if (origin && origin !== 'human') return null;
   if (row.promptSource === 'system' || INJECTED.some((p) => text.startsWith(p))) return null;
   if (!text && !image(content)) return null;

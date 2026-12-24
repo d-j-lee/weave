@@ -3,10 +3,13 @@
 // replies, reports, questions, decisions and folded tool work. Pure: rows in,
 // items out. A row of an unexpected shape is counted and never stops the rest.
 const { speech, queued, plain } = require('./speech.cjs');
-const { call, outcome, line } = require('./tools.cjs');
+const { call, outcome, resultText, line } = require('./tools.cjs');
 
 const ASK = 'AskUserQuestion';
 const AGENT = new Set(['Agent', 'Task']);
+const STOP = 'TaskStop';
+// What a TaskStop result's words start with: the same object its structured side holds.
+const STOP_TOLD = '{"message":"Successfully stopped task: ';
 // Written for Claude Code itself. Known here so an unknown kind stands out.
 const QUIET = new Set([
   'mode', 'atis-latch', 'tools-used', 'session-owner', 'last-prompt', 'file-history-snapshot',
@@ -61,6 +64,7 @@ class Lane {
     this.replies = new Map(); // message id -> what it already produced
     this.serving = new Set(); // server tools the current reply waits for
     this.side = new Map(); // background shells, agents and monitors
+    this.stops = new Map(); // TaskStop call id -> the task its input names
     this.children = new Map(); // parent uuid -> first item index after it
     this.turn = { at: 0, tools: 0, known: false };
     this.unread = 0;
@@ -193,7 +197,7 @@ class Lane {
     this.meta.lastAsk = at;
   }
   // Calls that can no longer finish must not look like running work.
-  // What runs in the background outlives the turn. Its own report ends it.
+  // What runs in the background outlives the turn. Its own report or a stop ends it.
   #settle(state) {
     for (const item of this.calls.values()) if (item.state === 'run' && !item.background) this.#touch(item, { state });
     this.early.clear();
@@ -332,6 +336,7 @@ class Lane {
       });
     else item = this.#add('tool', at, { state: 'run', ...call(b.name, b.input) });
     this.calls.set(b.id, item);
+    if (b.name === STOP) this.stops.set(b.id, named(b.input?.task_id) || named(b.input?.shell_id));
   }
 
   #result(row, block, at) {
@@ -364,6 +369,11 @@ class Lane {
       this.#touch(item, { state: 'run', background: true, result: '' });
       this.#started(task, item.name === 'Monitor' ? 'monitor' : 'shell', item, at);
     }
+    if (this.stops.has(id)) {
+      const task = this.stops.get(id) || stopped(r, block);
+      this.stops.delete(id);
+      if (o.state === 'ok' && task) this.#stop(task, at);
+    }
     if (o.state === 'denied' && o.by === 'user') {
       this.#settle('stopped');
       this.turn.over = true;
@@ -373,11 +383,22 @@ class Lane {
   #started(id, kind, item, at) {
     this.side.set(id, { id, kind, item: item.id, title: item.title || item.target || item.name, at, state: 'run' });
   }
+  // No report followed what TaskStop ended in the cloud records measured
+  // (Windows unconfirmed), so the stop ends it.
+  #stop(task, at) {
+    const side = this.side.get(task);
+    if (side?.state !== 'run') return;
+    side.state = 'stopped';
+    side.end = at;
+    const item = this.items.find((i) => i.id === side.item);
+    if (item) this.#touch(item, { state: 'stopped', end: at });
+  }
 
   #notice(n, at) {
     const side = this.side.get(n.task);
     const ended = /^(?:completed|failed|killed|stopped|expired|error)/.test(n.status);
-    if (side && ended) {
+    // A report that comes after the stop all the same changes nothing.
+    if (side && ended && side.state !== 'stopped') {
       side.state = /^completed/.test(n.status) ? 'ok' : 'failed';
       side.end = at;
       const item = this.items.find((i) => i.id === side.item);
@@ -449,6 +470,20 @@ class Lane {
   // Everything that changed after `rev`, oldest change first.
   since(rev) {
     return this.items.filter((i) => i.rev > rev).sort((a, b) => a.rev - b.rev);
+  }
+}
+
+const named = (id) => (typeof id === 'string' ? id : '');
+// The task a TaskStop result names: its structured side, or the same object as
+// its words, which is all an agent's record keeps.
+function stopped(r, block) {
+  if (named(r?.task_id)) return r.task_id;
+  const text = resultText(block).trim();
+  if (!text.startsWith(STOP_TOLD)) return '';
+  try {
+    return named(JSON.parse(text)?.task_id);
+  } catch {
+    return '';
   }
 }
 

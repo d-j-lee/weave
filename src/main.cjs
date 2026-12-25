@@ -131,6 +131,8 @@ let win,
   under = 61, // where the header of the page behind it ends
   offer, // the folder of a session, on its way to be opened as a project
   dark = false,
+  later = false, // the sessions were asked for while a project was being opened
+  early, // how a second start was called before the sessions were there
   front,
   companion,
   root,
@@ -266,6 +268,12 @@ function sit(on) {
     return;
   }
   if (!seated) {
+    // The page in front still waits for the project it asked for.
+    if (opening) {
+      later = true;
+      return send(front, 'fault', '프로젝트를 여는 중입니다. 끝나면 세션으로 갑니다.');
+    }
+    wear();
     visits.leave(front);
     front.reader.hide();
     seated = true;
@@ -279,6 +287,33 @@ function sit(on) {
   if (!win.isFocused()) win.focus();
   guest.view.webContents.focus();
 }
+// A project has been opened, or not. Now the sessions can come.
+function opened() {
+  opening = false;
+  if (later) setImmediate(() => sit(true));
+  later = false;
+}
+// A page that loads again, or whose empty places are clicked, takes the keys.
+// They go back to where the person types: to the sessions while these are on
+// screen, or to the window that was in use when the page broke down.
+function hold(slot) {
+  if (quitting || slot === companion) return;
+  const aside = slot?.aside;
+  if (slot) slot.aside = null;
+  if (aside && aside === companion && !companion.closed) present(companion);
+  else if (seated && win.isFocused()) guest.view.webContents.focus();
+}
+// The sessions wear the theme of the project behind them.
+function wear() {
+  if (typeof front?.dark !== 'boolean' || front.dark === dark) return;
+  dark = front.dark;
+  guest?.theme(dark);
+}
+// Something to say to the person in the main window, on whichever page is on screen.
+function say(message) {
+  if (seated) guest.say(message);
+  else send(front, 'fault', message);
+}
 function stand() {
   if (!seated) return;
   seated = false;
@@ -289,7 +324,11 @@ function stand() {
 function told(slot) {
   const news = { here: !!guest, shown: seated, waiting: guest?.waiting() || 0 };
   for (const s of slot ? [slot] : slots.values())
-    send(s, 'seat', { ...news, near: (s.ws && guest?.near(s.ws.cwd)) || 0 });
+    send(s, 'seat', {
+      ...news,
+      front: s === front,
+      near: (s.ws && guest?.near(s.ws.cwd)) || 0,
+    });
 }
 // The project that runs a session. It takes words and answers there, where its
 // limits, its autopilot and its confirmations are.
@@ -316,11 +355,10 @@ function toWork({ row, cwd }) {
 function seating(slot, arg = {}) {
   check(arg && typeof arg === 'object' && !Array.isArray(arg), '화면 위치를 확인하지 못했습니다.');
   const { show, top, theme } = arg;
-  if (Number.isInteger(top) && top >= 0 && top <= 240) under = top;
-  if (['dark', 'light'].includes(theme)) {
-    dark = theme === 'dark';
-    guest?.theme(dark);
-  }
+  // A window of its own can be lower, and its header with it.
+  if (slot === front && Number.isInteger(top) && top >= 0 && top <= 240) under = top;
+  if (['dark', 'light'].includes(theme)) slot.dark = theme === 'dark';
+  wear();
   if (arg.near === true && slot.ws) guest?.look(slot.ws.cwd);
   else if (show === true) sit(true);
   else if (show === false && slot === front) sit(false);
@@ -434,6 +472,7 @@ function bring(s) {
   front = s;
   if (s.view) win.contentView.addChildView(s.view);
   if (seated) win.contentView.addChildView(guest.view);
+  wear();
   fitFront();
 }
 // One project took the place of another by itself. A person who is typing to a
@@ -454,13 +493,15 @@ function activate(s, target, signal) {
   if (arrival) send(s, 'arrival', signal ? { ...arrival, signal } : arrival);
 }
 function detach(s, crashed = false) {
+  // The person was in the window that goes now: its project comes to the front.
+  const go = companion?.window.isFocused() ? activate : follow;
   if (companion && (companion === s || (front === s && projects().length === 2))) {
     const side = companion.window;
     dock(companion, false);
     if (!side.isDestroyed()) side.destroy();
   }
   const other = projects().find((o) => o !== s && o !== companion);
-  if (front === s && other) follow(other);
+  if (front === s && other) go(other);
   s.closed = true;
   s.channel.close();
   slots.delete(s.wc);
@@ -476,7 +517,8 @@ function detach(s, crashed = false) {
     root.wc.loadURL(origin).catch(() => {});
   }
   broadcast();
-  if (crashed) send(front, 'fault', '한 프로젝트의 화면이 중단되어 해당 세션을 닫았습니다.');
+  hold();
+  if (crashed) say('한 프로젝트의 화면이 중단되어 해당 세션을 닫았습니다.');
 }
 // A terminal and a Chromium view have different lifetimes. Keep the existing
 // project host for one renderer recovery. Never replay input or grant authority.
@@ -525,6 +567,7 @@ function rendererLost(slot) {
   const previous = incidents.get(wc);
   incidents.set(wc, performance.now());
   slot.recovering = true;
+  slot.aside = companion !== slot && companion?.window.isFocused() ? companion : null;
   visits.leave(slot);
   slot.lastRoster = null;
   slot.channel.close();
@@ -584,6 +627,7 @@ function register(wc, view = null) {
       e.preventDefault();
     seatKey(e, k, slots.get(wc));
   });
+  wc.on('focus', () => setImmediate(() => hold(slots.get(wc))));
   wc.on('render-process-gone', () => rendererLost(slots.get(wc)));
   return slot;
 }
@@ -888,6 +932,7 @@ async function handle(slot, key, arg) {
     ws?.update();
     visits.sync(slot);
     broadcast();
+    told(slot);
     return true;
   }
   // Leaving for another project does not touch a save in progress here.
@@ -972,7 +1017,7 @@ async function handle(slot, key, arg) {
         );
       }
     } finally {
-      opening = false;
+      opened();
     }
   }
   if (key === 'switchWork') {
@@ -1099,7 +1144,7 @@ async function handle(slot, key, arg) {
         recovered: projects().filter((s) => s.restoredJournal).length,
       };
     } finally {
-      opening = false;
+      opened();
     }
   }
   if (['open', 'pilot', 'openRecent', 'openFolder'].includes(key)) {
@@ -1117,7 +1162,7 @@ async function handle(slot, key, arg) {
       }
       return await open(slot, key === 'pilot', item);
     } finally {
-      opening = false;
+      opened();
     }
   }
   check(ws, '먼저 프로젝트를 여세요.');
@@ -1807,11 +1852,14 @@ async function handle(slot, key, arg) {
   }
 }
 app.on('second-instance', (_event, argv) => {
+  if (quitting) return;
   if (win && !win.isDestroyed()) {
-    win.restore();
+    if (win.isMinimized()) win.restore();
     win.focus();
-    guest?.asked(argv);
   }
+  // What it asked for waits until the sessions are there.
+  if (guest) guest.asked(argv);
+  else early = argv;
 });
 app
   .whenReady()
@@ -1920,17 +1968,17 @@ app
       closeApproved = new Set();
       if (opening && projects().length) {
         e.preventDefault();
-        send(front, 'fault', '세션 준비가 끝난 뒤 닫으세요.');
+        say('세션 준비가 끝난 뒤 닫으세요.');
         return;
       }
       if (saving) {
         e.preventDefault();
-        send(front, 'fault', '계정 설정 저장이 끝난 뒤 닫으세요.');
+        say('계정 설정 저장이 끝난 뒤 닫으세요.');
         return;
       }
       if (projects().some((s) => s.ws.batch.locked)) {
         e.preventDefault();
-        send(front, 'fault', '패치 적용 중입니다.');
+        say('패치 적용 중입니다.');
         return;
       }
       // The answer arrives after this handler returns. Close again only for the
@@ -1985,7 +2033,7 @@ app
         guest = part.begin({
           win,
           dir: path.join(app.getPath('userData'), 'desk'),
-          argv: process.argv,
+          argv: early || process.argv,
           shown: () => seated,
           show: () => sit(true),
           tell: () => told(),
@@ -1993,7 +2041,7 @@ app
           work: toWork,
         });
         guest.view.webContents.on('before-input-event', (e, k) => seatKey(e, k));
-        guest.theme(dark);
+        wear();
         told();
       } catch (error) {
         send(front, 'fault', '이 PC의 세션을 읽지 못합니다. ' + error.message);

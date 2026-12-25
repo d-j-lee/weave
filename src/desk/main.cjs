@@ -53,6 +53,8 @@ function reader(hear, workerData, again) {
   function begin() {
     worker = new Worker(path.join(__dirname, '..', 'sessions', 'worker.cjs'), { workerData });
     worker.on('message', (m) => {
+      // What it had already sent when the app closed.
+      if (closed) return;
       if (!m.id) return hear(m);
       const w = waiting.get(m.id);
       waiting.delete(m.id);
@@ -150,7 +152,7 @@ function begin({ win, dir: base, argv, shown, show, tell, ours, work: toWork }) 
     }
     if (!wc.isDestroyed()) wc.send('desk', message);
   };
-  const looking = () => shown() && win.isFocused();
+  const looking = () => !win.isDestroyed() && shown() && win.isFocused();
   // A burst from a terminal is many small writes. Send one turn of it at once.
   const emit = (message) => (message.type === 'term' ? wire.send('data', JSON.stringify(message) + ',') : post(message));
 
@@ -365,6 +367,7 @@ function begin({ win, dir: base, argv, shown, show, tell, ours, work: toWork }) 
       const sid = asked(argv);
       if (sid) void point(sid);
     },
+    say: (why) => post({ type: 'fault', why }),
     theme(on) {
       dark = on;
       post({ type: 'theme', dark });

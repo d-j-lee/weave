@@ -19,6 +19,13 @@ app.setPath('userData', path.join(temp, 'profile'));
 if (process.platform === 'linux') app.requestSingleInstanceLock = () => true;
 require('../src/core/policy.cjs').binaries = () => ({ claude: null, codex: null, git: null });
 const hosts = [];
+// What a page asks by itself can hide that nobody told it.
+let deaf = false;
+const bind = ipcMain.handle.bind(ipcMain);
+ipcMain.handle = (channel, handler) =>
+  bind(channel, (event, key, arg) =>
+    deaf && key === 'seat' ? { ok: true } : handler(event, key, arg)
+  );
 const workspace = require('../src/core/workspace.cjs');
 workspace.Workspace = class extends workspace.Workspace {
   constructor(opts) {
@@ -37,7 +44,8 @@ workspace.Workspace = class extends workspace.Workspace {
   }
 };
 function fail(error) {
-  console.error(error);
+  // Also while the expected crashes keep the console quiet.
+  process.stderr.write((error?.stack || error) + '\n');
   app.exit(1);
 }
 let done = false;
@@ -48,8 +56,10 @@ dialog.showErrorBox = (title, message) => fail(title + ' / ' + message);
 dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [projects[hosts.length]] });
 const questions = [];
 let answer = 2;
+let pause = null;
 dialog.showMessageBox = async (_window, options) => {
   questions.push(options);
+  await pause;
   return { response: answer, checkboxChecked: false };
 };
 app.once('quit', () => {
@@ -81,7 +91,7 @@ async function reached(check, what) {
 }
 
 // What src/app.cjs seats, reduced to what the window asks of it.
-const part = { waiting: 0, near: {}, looked: [], turned: [], themes: [], asked: [], ended: 0 };
+const part = { waiting: 0, near: {}, looked: [], turned: [], themes: [], asked: [], said: [], ended: 0 };
 const guest = {
   begin(given) {
     part.given = given;
@@ -97,6 +107,7 @@ const guest = {
       },
       turned: () => part.turned.push(given.shown()),
       asked: (argv) => part.asked.push(argv),
+      say: (why) => part.said.push(why),
       theme: (dark) => part.themes.push(dark),
       end: () => part.ended++,
     };
@@ -114,6 +125,8 @@ async function run(win) {
   await until(root, "document.querySelector('#welcome')?.offsetWidth > 0");
   await until(root, "!$('openSeat').hidden");
   assert.equal(part.given.dir, path.join(temp, 'profile', 'desk'));
+  // A second start that came before they were there is not lost.
+  assert.deepEqual(part.given.argv, ['Weave.exe', '--open=early']);
   assert.equal(on(), false);
 
   await js(root, "document.querySelector('#choose').click()");
@@ -137,6 +150,14 @@ async function run(win) {
   assert.equal(first.isCurrent(), false);
   assert.equal(first.isForeground(), false);
   await js(root, "desk.input('behind')");
+  // The page behind can take the focus, by a click on an empty place of the
+  // header or by loading again. The keys go back to where the person types.
+  const given = [];
+  const guestPage = part.view.webContents;
+  const take = guestPage.focus.bind(guestPage);
+  guestPage.focus = () => (given.push('focus'), take());
+  root.emit('focus');
+  await reached(() => given.length === 1, 'the keys back at the sessions');
   for (const key of ['open', 'start', 'goal', 'autopilot', 'delegate', 'reveal'])
     await assert.rejects(call(root, key, {}), /현재 프로젝트에서 다시 요청하세요/, key);
   first.record('PostToolUse', { tool: 'Edit' });
@@ -162,6 +183,12 @@ async function run(win) {
   await until(root, seated + " && $('seatCount').hidden");
   // The rest of the header belongs to the project and goes back to it first.
   await js(root, "$('workMenu').click()");
+  await until(root, '!' + seated + " && $('dialog').open");
+  // Left open, that dialog makes the header deaf. A press on it still leads back.
+  part.given.show();
+  await until(root, seated);
+  for (const type of ['mouseDown', 'mouseUp'])
+    root.sendInputEvent({ type, x: 500, y: 12, button: 'left', clickCount: 1 });
   await until(root, '!' + seated + " && $('dialog').open");
   await js(root, "$('dialog').close()");
   await js(root, "$('theme').click()");
@@ -210,9 +237,19 @@ async function run(win) {
   console.log('PASS a session of a project is spoken to there, and the folder of another opens only with consent');
 
   // Another project comes in front of the sessions when the person picks it.
+  // Until it is open the window stays with it. The sessions come after.
+  let go;
+  pause = new Promise((resolve) => (go = resolve));
   part.given.work({ row: null, cwd: projects[1] });
-  await reached(() => hosts.length === 2, 'the folder of a session as a second project');
+  await reached(() => questions.length === 2, 'the question about the second folder');
+  part.given.show();
+  await wait(100);
+  assert.equal(on(), false);
+  pause = null;
+  go();
+  await reached(() => hosts.length === 2 && on(), 'the folder of a session as a second project, and then the sessions');
   const second = hosts[1];
+  part.given.work({ row: null, cwd: projects[1] });
   await reached(() => second.isForeground(), 'the second project in front');
   const beside = win.contentView.children.at(-1).webContents;
   await until(beside, "!$('openSeat').hidden && document.documentElement.dataset.theme === 'dark'");
@@ -227,16 +264,23 @@ async function run(win) {
   const errors = console.error;
   console.error = () => {};
   const id = beside.id;
+  given.length = 0;
+  deaf = true;
   for (let i = 0; i < 2 && !beside.isDestroyed(); i++) {
     const loaded = new Promise((resolve) => beside.once('did-finish-load', resolve));
     beside.forcefullyCrashRenderer();
     await Promise.race([loaded, reached(() => second.disposed, 'the project closed')]);
+    // After the first time it is back, and its header knows about the sessions.
+    if (!i) await until(beside, "typeof $ === 'function' && !$('openSeat').hidden && " + seated);
     await wait(100);
   }
   await reached(() => second.disposed, 'the project closed after a second crash');
+  deaf = false;
   console.error = errors;
   assert(beside.isDestroyed() || beside.id === id);
   assert.equal(top(), part.view);
+  assert(given.length > 0, 'The keys were given back to the sessions');
+  assert.match(part.said.at(-1), /화면이 중단되어/);
   assert.equal(first.isForeground(), false);
   await js(root, "desk.input('late')");
   await wait(50);
@@ -266,6 +310,12 @@ async function run(win) {
   await js(aside, "$('openSeat').click()");
   await wait(50);
   assert(on(), 'Its button shows the sessions and never puts them away');
+  // Its header is its own, and its theme too.
+  const { y } = part.view.getBounds();
+  const worn = part.themes.at(-1);
+  await call(aside, 'seat', { top: y - 9, theme: worn ? 'light' : 'dark' });
+  assert.equal(part.view.getBounds().y, y);
+  assert.equal(part.themes.at(-1), worn);
   console.log('PASS a project in its own window stays in use while the sessions are on screen');
 
   // A second start of the app hands over what it was asked for.
@@ -284,6 +334,7 @@ async function run(win) {
   app.quit();
 }
 app.once('browser-window-created', (_event, win) => {
+  app.emit('second-instance', {}, ['Weave.exe', '--open=early']);
   win.webContents.once('did-finish-load', () => run(win).catch(fail));
 });
 require('../src/main.cjs').seat(guest);

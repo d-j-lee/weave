@@ -297,6 +297,8 @@ test('a session that a project of the workspace runs is only read here', async (
   ]);
   const { key } = d.view().find((t) => t.sid === own);
   assert.deepEqual(d.view().map((t) => t.hands), ['work', 'reach', 'reach', 'reach']);
+  // Nor is it one of those that wait here: the workspace says so itself.
+  assert.deepEqual(d.shown.at(-1).queue.map((q) => q.sid), [wait]);
   // Words, keys and answers have no way in, and its console is left alone.
   await assert.rejects(d.desk.say(key, '이어서 해 줘'), /먼저 세션을 연결하세요/);
   await assert.rejects(d.desk.connect(key), /다른 터미널/);

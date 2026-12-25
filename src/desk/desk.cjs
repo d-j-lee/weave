@@ -117,7 +117,8 @@ class Desk {
     const tabs = this.tabs.map((t) => this.view(t));
     const nameOf = (row) => this.known.get(row.sid)?.name || (row.named && row.name) || this.known.get(row.sid)?.title || row.name || path.win32.basename(row.cwd || '');
     // Away from this screen, the session in front waits like any other.
-    const queue = waiting({ tabs, front: this.shown() ? this.front : '', rows: this.live, asks: this.#known(), nameOf, hint: this.hint, reach: !!this.reach });
+    // A project of the workspace says itself what it waits for.
+    const queue = waiting({ tabs: tabs.filter((t) => t.hands !== 'work'), front: this.shown() ? this.front : '', rows: this.live?.filter((r) => !this.ours(r)), asks: this.#known(), nameOf, hint: this.hint, reach: !!this.reach });
     const message = { type: 'tabs', front: this.front, tabs, queue, live: this.live !== null };
     const key = JSON.stringify(message);
     if (key === this.key) return;

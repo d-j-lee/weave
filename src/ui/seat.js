@@ -29,7 +29,7 @@ const seat = (() => {
     show($('nearby'), next.near > 0);
     putText($('nearby').children[1], '이 폴더에 떠 있는 세션 ' + next.near);
     // The built-in browser is a view of its own and was put away.
-    if (back && state && tab === 'web' && !workspace.hidden && !main.hidden && !$('dialog').open)
+    if (back && next.front && state && tab === 'web' && !workspace.hidden && !main.hidden && !$('dialog').open)
       safe(() => host.reveal(bounds()))();
   }
   if (host?.seat) {
@@ -42,6 +42,15 @@ const seat = (() => {
       (e) => {
         if (news.shown && e.target.closest('button') && !e.target.closest('#openSeat'))
           void ask({ show: false });
+      },
+      true
+    );
+    // An open dialog makes the header deaf. Under the sessions nobody sees it, so
+    // a press on the header leads back to it.
+    document.addEventListener(
+      'pointerdown',
+      (e) => {
+        if (news.shown && $('dialog').open && e.clientY < end()) void ask({ show: false });
       },
       true
     );

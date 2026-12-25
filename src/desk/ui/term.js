@@ -42,7 +42,7 @@
       term.open(box);
       term.onData((data) => this.type(key, data));
       term.attachCustomKeyEventHandler((e) => {
-        if (e.ctrlKey && !e.altKey && (e.code === 'Backquote' || /^Digit[1-9]$/.test(e.code) || e.code === 'KeyT' || e.code === 'KeyH')) return false;
+        if (e.ctrlKey && !e.altKey && (e.code === 'Backquote' || /^Digit[1-9]$/.test(e.code) || e.code === 'KeyT' || e.code === 'KeyH' || e.code === 'KeyJ')) return false;
         if (e.type === 'keydown' && e.ctrlKey && e.shiftKey && e.code === 'KeyC') {
           this.copy(term.getSelection());
           return false;

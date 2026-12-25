@@ -6,7 +6,7 @@ const { tmpdir } = require('node:os');
 const path = require('node:path');
 const { check } = require('../core/policy.cjs');
 const { isSid } = require('../sessions/paths.cjs');
-const { submit, follow, clean } = require('./typing.cjs');
+const { submit, follow, clean, REPORT } = require('./typing.cjs');
 const { answer, decide } = require('./answer.cjs');
 const { turn } = require('./pages.cjs');
 const { waiting } = require('./waiting.cjs');
@@ -535,6 +535,8 @@ class Desk {
     if (!tab?.pty || typeof data !== 'string' || data.length > 1048576) return;
     // For this moment the card holds the prompt.
     if (tab.answering) return;
+    // The desk is typing words. A key between them would be sent along with them.
+    if (tab.midway && !REPORT.test(data)) return lost('앞의 글을 치는 중입니다.');
     const twice = data === '\x1b' && tab.escaped > Date.now() - 1000;
     tab.escaped = data === '\x1b' ? Date.now() : 0;
     this.#line(tab, follow(tab.line, twice ? '\x1b\x1b' : data, this.#row(tab)?.status === 'waiting'));
@@ -598,11 +600,13 @@ class Desk {
       await this.#ready(tab, pty);
       // Keys typed into a prompt look like a line left behind. The screen knows.
       if (tab.line !== '' && draft(await this.screen(key)) === '') this.#line(tab, '');
+      tab.midway = true;
       const result = await submit(text, {
         write: (data) => {
           check(tab.pty === pty, '보내는 중에 연결이 끊겼습니다.');
           // From the first piece on, the line holds something until it is sent.
           if (data !== '\r') this.#line(tab, null);
+          else tab.midway = false;
           pty.write(data);
         },
         mark: () => tab.total,
@@ -622,7 +626,7 @@ class Desk {
       if (result.sent) this.#line(tab, '');
       return result;
     } finally {
-      tab.sending = false;
+      tab.sending = tab.midway = false;
     }
   }
   // The process and the conversation are settled now. Whatever moves meanwhile,

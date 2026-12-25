@@ -26,7 +26,7 @@ if (!process.versions.electron) {
   }
   return;
 }
-const { app, dialog } = require('electron');
+const { app, dialog, ipcMain } = require('electron');
 function fail(reason) {
   console.error(reason);
   app.exit(1);
@@ -266,6 +266,23 @@ app.once('browser-window-created', (_event, win) => {
       await until(`document.getElementById('deep').hidden && document.getElementById('hand').innerText.includes('위의 카드에서')`, 'the card itself');
       assert.match(await text('#card'), /키를 언제 선점할까요/);
       console.log('PASS a question that comes while a document is read says where its card is');
+
+      // A key of the desk stays with the desk, also when it is pressed in the terminal.
+      const typed = [];
+      ipcMain.on('desk:type', (_event, _key, data) => typed.push(data));
+      const front = told.tabs.find((t) => t.sid === A).key;
+      send('desk', { type: 'mirror', key: front, cols: 80, rows: 24, data: '> ' });
+      await js(`[...document.querySelectorAll('#hand .btn')].find((b) => b.textContent === '터미널 보기').click()`);
+      await until(`document.querySelector('.screen.front .xterm-helper-textarea')`, 'the terminal');
+      await js(`document.querySelector('.screen.front .xterm-helper-textarea').focus()`);
+      wc.sendInputEvent({ type: 'char', keyCode: 'a' });
+      for (let i = 0; i < 100 && !typed.length; i++) await sleep(20);
+      assert.deepEqual(typed, ['a']);
+      for (const name of ['J', 'J', 'H', 'H', '0']) key(name, 'control');
+      await until(`!document.body.classList.contains('short') && document.getElementById('over').hidden`, 'the desk as it was');
+      await sleep(200);
+      assert.deepEqual(typed, ['a']);
+      console.log('PASS a key of the desk does not go into the terminal it is pressed in');
 
       assert.deepEqual(errors, []);
       clearTimeout(guard);

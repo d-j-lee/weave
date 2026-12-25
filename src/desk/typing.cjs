@@ -223,6 +223,10 @@ async function submit(text, port, { echo = 12000, confirm = 15000, again = 3000 
   return { ...result, reason: '세션이 받았는지 아직 확인하지 못했습니다. 확인되면 입력 칸에서 지웁니다.' };
 }
 
+// The mouse, the focus and the terminal's answers to questions come the way of
+// the keys and are none.
+const REPORT = /^\x1b\[(?:<|I$|O$|\?|>|\d+;\d+R)/;
+
 // What is written but not sent on the terminal's own input line, followed from
 // the keys that go there. '' is empty, null is something we cannot name.
 function follow(line, data, waiting) {
@@ -233,9 +237,9 @@ function follow(line, data, waiting) {
   if (/^\x1b(?:\[|O)[AB]$/.test(data) || /^[\x12\x13\x19]$/.test(data)) return null;
   if (data === '\x15') return line === null || line.includes('\n') ? null : '';
   if (data === '\x7f' || data === '\b') return line === null ? null : Array.from(line).slice(0, -1).join('');
-  if (data.startsWith('\x1b') || /^[\x00-\x1f]$/.test(data)) return line && !/^\x1b\[(?:<|I$|O$|\?|>|\d+;\d+R)/.test(data) ? null : line;
+  if (data.startsWith('\x1b') || /^[\x00-\x1f]$/.test(data)) return line && !REPORT.test(data) ? null : line;
   if (data.includes('\r')) return data.endsWith('\r') ? '' : null;
   return line === null ? null : line + data;
 }
 
-module.exports = { submit, pieces, hold, clean, bare, follow };
+module.exports = { submit, pieces, hold, clean, bare, follow, REPORT };

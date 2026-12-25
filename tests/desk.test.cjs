@@ -330,6 +330,31 @@ test('words wait for a waking session and never join a half-written line', async
   assert.equal((await d.desk.say(tab.key, '또')).sent, true);
 });
 
+test('a key of the person never goes in between the words the desk is typing', async () => {
+  const sid = randomUUID();
+  const d = desk({ rows: [running(sid)], saved: { tabs: [{ sid, cwd: 'D:\\ws', held: true }], front: 0 } });
+  d.desk.hear({ type: 'live', rows: d.rows });
+  await d.desk.boot();
+  const { key } = d.view()[0];
+  d.hear([running(sid, { watched: true })]);
+  const words = '같은 키로 중복 승인이 나지 않게 막아 주세요. '.repeat(12).trim();
+  const faults = () => d.shown.filter((m) => m.type === 'fault').length;
+  const sent = d.desk.say(key, words);
+  await new Promise((r) => setTimeout(r, 40));
+  assert(d.last.out.length > 0 && !d.last.out.includes('\r'));
+  for (const data of ['X', '\r', '\x7f', '\x1b']) d.desk.type(key, data);
+  // What was not taken is said. The mouse and the focus are no keys and go through.
+  assert.equal(faults(), 4);
+  d.desk.type(key, '\x1b[<35;10;3M');
+  assert.equal(faults(), 4);
+  assert.equal((await sent).sent, true);
+  assert.equal(d.last.out.filter((x) => !x.startsWith('\x1b[<')).join(''), words + '\r');
+  // Once the words are gone the terminal is the person's again.
+  d.desk.type(key, 'X');
+  assert.equal(d.last.out.at(-1), 'X');
+  assert.equal(faults(), 4);
+});
+
 test('a prompt the state does not know of yet gets neither the words nor the Enter', async () => {
   const [sid, choices] = [randomUUID(), [' Do you want to proceed?', ' ❯ 1. Yes', "   2. Yes, and don't ask again for rm commands", '   3. No']];
   const asks = ['─'.repeat(80), ' Bash command', '╌'.repeat(80), ' rm -rf build', '╌'.repeat(80), ...choices];

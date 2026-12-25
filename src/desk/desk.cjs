@@ -81,7 +81,8 @@ class Desk {
     if (tab.link) return tab.link; // starting | trust
     if (this.live === null) return 'unknown';
     const row = this.row(tab);
-    if (!row) return tab.sid ? 'closed' : 'unknown';
+    // The workspace may be opening it right now, before it says that it runs.
+    if (!row) return !tab.sid ? 'unknown' : this.ours({ sid: tab.sid }) ? 'work' : 'closed';
     if (this.ours(row)) return 'work';
     if (row.kind === 'background') return 'attach';
     return this.reach && row.born && tab.far !== row.born ? 'reach' : 'elsewhere';

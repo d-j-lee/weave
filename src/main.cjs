@@ -27,6 +27,7 @@ const { catalog } = require('./core/batch.cjs');
 const { selfTest } = require('./core/selftest.cjs');
 const { replaceSync } = require('./core/replace.cjs');
 const { stood } = require('./desk/place.cjs');
+const { asked, onThisPc } = require('./sessions/paths.cjs');
 let recents,
   diagnosing = false,
   opening = false,
@@ -295,13 +296,15 @@ function opened() {
 }
 // A page that loads again, or whose empty places are clicked, takes the keys.
 // They go back to where the person types: to the sessions while these are on
-// screen, or to the window that was in use when the page broke down.
+// screen, to the window in use when the page broke down, or to the project over it.
 function hold(slot) {
   if (quitting || slot === companion) return;
   const aside = slot?.aside;
   if (slot) slot.aside = null;
-  if (aside && aside === companion && !companion.closed) present(companion);
-  else if (seated && win.isFocused()) guest.view.webContents.focus();
+  if (aside && aside === companion && !companion.closed) return present(companion);
+  if (!win.isFocused()) return;
+  if (seated) guest.view.webContents.focus();
+  else if (slot && slot !== front && !front.wc.isDestroyed()) front.wc.focus();
 }
 // The sessions wear the theme of the project behind them.
 function wear() {
@@ -333,19 +336,25 @@ function told(slot) {
 // The project that runs a session. It takes words and answers there, where its
 // limits, its autopilot and its confirmations are.
 function holder(row) {
-  return projects().find(
-    ({ ws }) =>
-      ws.provider === 'claude' &&
-      ws.pty &&
-      (row.pid === ws.pty.pid || row.sid === (ws.seen ? ws.journal.data.session : ws.pending))
-  );
+  return projects().find((s) => {
+    const { ws } = s;
+    if (ws.provider !== 'claude' || !ws.pty) return false;
+    const mine =
+      row.pid === ws.pty.pid || row.sid === (ws.seen ? ws.journal.data.session : ws.pending);
+    // Under a shell its process is known only by the conversation, and /clear
+    // starts another one. Once known, it stays known.
+    if (mine && row.pid) s.runs = { pty: ws.pty, pid: row.pid };
+    return mine || (!!row.pid && s.runs?.pty === ws.pty && s.runs.pid === row.pid);
+  });
 }
 // A folder that comes with a session is opened like any other: by the page in
 // front, with the same question to the person. The ticket is good for one try.
 function toWork({ row, cwd }) {
   const held = row && holder(row);
   if (held) return activate(held, 'term');
-  check(typeof cwd === 'string' && path.isAbsolute(cwd) && !/^\\\\/.test(cwd), '이 PC의 폴더가 아닙니다.');
+  // Asking whether a folder of another machine exists already signs in there.
+  check(typeof cwd === 'string' && onThisPc(cwd), '이 PC의 폴더가 아닙니다.');
+  check(!front.recovering, '작업실 화면을 다시 여는 중입니다. 잠시 뒤 다시 누르세요.');
   check(fs.existsSync(cwd), '그 폴더가 지금은 없습니다.');
   offer = { id: randomUUID(), cwd };
   activate(front);
@@ -493,9 +502,10 @@ function activate(s, target, signal) {
   if (arrival) send(s, 'arrival', signal ? { ...arrival, signal } : arrival);
 }
 function detach(s, crashed = false) {
-  // The person was in the window that goes now: its project comes to the front.
-  const go = companion?.window.isFocused() ? activate : follow;
-  if (companion && (companion === s || (front === s && projects().length === 2))) {
+  // Only a window that goes now hands its person over: its project comes to the front.
+  const goes = !!companion && (companion === s || (front === s && projects().length === 2));
+  const go = goes && companion.window.isFocused() ? activate : follow;
+  if (goes) {
     const side = companion.window;
     dock(companion, false);
     if (!side.isDestroyed()) side.destroy();
@@ -1859,7 +1869,7 @@ app.on('second-instance', (_event, argv) => {
   }
   // What it asked for waits until the sessions are there.
   if (guest) guest.asked(argv);
-  else early = argv;
+  else if (asked(argv)) early = argv;
 });
 app
   .whenReady()
@@ -2042,6 +2052,7 @@ app
         });
         guest.view.webContents.on('before-input-event', (e, k) => seatKey(e, k));
         wear();
+        guest.theme(dark);
         told();
       } catch (error) {
         send(front, 'fault', '이 PC의 세션을 읽지 못합니다. ' + error.message);

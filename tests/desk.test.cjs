@@ -308,6 +308,9 @@ test('a session that a project of the workspace runs is only read here', async (
   await d.desk.mirror(key, true);
   assert.deepEqual(touched.filter(([, sid]) => sid === own), []);
   assert(touched.some(([, sid]) => sid === wait), 'A question in any other terminal is still read');
+  // Not on the list yet, as while it is being opened: nobody else opens it.
+  d.hear(d.rows.filter((r) => r.sid !== own));
+  assert.equal(d.desk.hands(d.desk.tab(key)), 'work');
   // What runs beside a project: in its folder or below it, who waits first.
   assert.deepEqual(d.desk.near('D:\\work\\app').map((r) => r.sid), [wait, other]);
 });

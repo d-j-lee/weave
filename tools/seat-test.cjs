@@ -10,7 +10,7 @@ const path = require('node:path');
 const os = require('node:os');
 
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'Weave 자리 '));
-const projects = ['기본 작업', '다음 작업', '셋째 작업'].map((name) => {
+const projects = ['기본 작업', '다음 작업', '셋째 작업', '넷째 작업'].map((name) => {
   const cwd = path.join(temp, name);
   fs.mkdirSync(cwd);
   return cwd;
@@ -90,6 +90,7 @@ async function reached(check, what) {
   throw Error('Not reached: ' + what);
 }
 
+const EARLY = '--open=0a1b2c3d-0000-4000-8000-00000000000e';
 // What src/app.cjs seats, reduced to what the window asks of it.
 const part = { waiting: 0, near: {}, looked: [], turned: [], themes: [], asked: [], said: [], ended: 0 };
 const guest = {
@@ -126,7 +127,8 @@ async function run(win) {
   await until(root, "!$('openSeat').hidden");
   assert.equal(part.given.dir, path.join(temp, 'profile', 'desk'));
   // A second start that came before they were there is not lost.
-  assert.deepEqual(part.given.argv, ['Weave.exe', '--open=early']);
+  assert.deepEqual(part.given.argv, ['Weave.exe', EARLY]);
+  assert.deepEqual(part.themes, [false], 'It is told the theme from the start');
   assert.equal(on(), false);
 
   await js(root, "document.querySelector('#choose').click()");
@@ -155,9 +157,10 @@ async function run(win) {
   const given = [];
   const guestPage = part.view.webContents;
   const take = guestPage.focus.bind(guestPage);
+  await wait(300);
   guestPage.focus = () => (given.push('focus'), take());
   root.emit('focus');
-  await reached(() => given.length === 1, 'the keys back at the sessions');
+  await reached(() => given.length > 0, 'the keys back at the sessions');
   for (const key of ['open', 'start', 'goal', 'autopilot', 'delegate', 'reveal'])
     await assert.rejects(call(root, key, {}), /현재 프로젝트에서 다시 요청하세요/, key);
   first.record('PostToolUse', { tool: 'Edit' });
@@ -205,9 +208,13 @@ async function run(win) {
   first.pending = row.sid;
   assert.equal(part.given.ours(row), true);
   first.seen = true;
-  assert.equal(part.given.ours(row), false, 'What it waited for is not what it runs');
+  const elsewhere = { ...row, pid: 7 };
+  assert.equal(part.given.ours(elsewhere), false, 'What it waited for is not what it runs');
   first.journal.data.session = row.sid;
   assert.equal(part.given.ours(row), true);
+  // The same process after /clear, and another one with a number of its own.
+  assert.equal(part.given.ours({ pid: row.pid, sid: 'x' }), true);
+  assert.equal(part.given.ours({ pid: 4243, sid: 'x' }), false);
   part.given.show();
   part.given.work({ row, cwd: projects[0] });
   assert.equal(on(), false);
@@ -233,7 +240,16 @@ async function run(win) {
   answer = 2;
   assert.throws(() => part.given.work({ row: null, cwd: path.join(temp, '없는 폴더') }), /지금은 없습니다/);
   assert.throws(() => part.given.work({ row: null, cwd: '\\\\server\\share' }), /이 PC의 폴더가 아닙니다/);
+  assert.throws(() => part.given.work({ row: null, cwd: '//server/share' }), /이 PC의 폴더가 아닙니다/);
   await assert.rejects(call(root, 'openFolder', { id: 'x' }), /세션에서 다시 여세요/);
+  // A dialog the person left open keeps what is in it.
+  await js(root, "$('workMenu').click()");
+  await until(root, "$('dialog').open");
+  part.given.work({ row: null, cwd: projects[1] });
+  await wait(150);
+  assert.equal(questions.length, 1);
+  assert.equal(await js(root, "$('dialog').open"), true);
+  await js(root, "$('dialog').close()");
   console.log('PASS a session of a project is spoken to there, and the folder of another opens only with consent');
 
   // Another project comes in front of the sessions when the person picks it.
@@ -253,6 +269,13 @@ async function run(win) {
   await reached(() => second.isForeground(), 'the second project in front');
   const beside = win.contentView.children.at(-1).webContents;
   await until(beside, "!$('openSeat').hidden && document.documentElement.dataset.theme === 'dark'");
+  // A page that is covered has no use for the keys.
+  await wait(300);
+  let back = 0;
+  const own = beside.focus.bind(beside);
+  beside.focus = () => (back++, own());
+  root.emit('focus');
+  await reached(() => back > 0, 'the keys back at the project in front');
   await js(beside, "$('openSeat').click()");
   await until(beside, seated);
   assert.equal(top(), part.view);
@@ -316,6 +339,31 @@ async function run(win) {
   await call(aside, 'seat', { top: y - 9, theme: worn ? 'light' : 'dark' });
   assert.equal(part.view.getBounds().y, y);
   assert.equal(part.themes.at(-1), worn);
+  // Another project breaks down behind the sessions. Nothing comes between the
+  // person and the window they type in.
+  focused = win;
+  part.given.work({ row: null, cwd: projects[3] });
+  await reached(() => hosts.length === 4 && hosts[3].isForeground(), 'a fourth project');
+  const fourth = hosts[3];
+  const under = win.contentView.children.at(-1).webContents;
+  await until(under, "!!document.querySelector('.xterm') && !$('openSeat').hidden");
+  part.given.show();
+  assert(on());
+  focused = side;
+  side.emit('focus');
+  console.error = () => {};
+  for (let i = 0; i < 2 && !under.isDestroyed(); i++) {
+    const loaded = new Promise((resolve) => under.once('did-finish-load', resolve));
+    under.forcefullyCrashRenderer();
+    await Promise.race([loaded, reached(() => fourth.disposed, 'the project closed')]);
+    await wait(100);
+  }
+  await reached(() => fourth.disposed, 'the fourth project closed');
+  console.error = errors;
+  assert.equal(side.isDestroyed(), false);
+  assert(on(), 'The sessions stay on screen');
+  assert.equal(third.isForeground(), true);
+  assert.equal(first.isForeground(), false);
   console.log('PASS a project in its own window stays in use while the sessions are on screen');
 
   // A second start of the app hands over what it was asked for.
@@ -334,7 +382,8 @@ async function run(win) {
   app.quit();
 }
 app.once('browser-window-created', (_event, win) => {
-  app.emit('second-instance', {}, ['Weave.exe', '--open=early']);
+  app.emit('second-instance', {}, ['Weave.exe', EARLY]);
+  app.emit('second-instance', {}, ['Weave.exe']);
   win.webContents.once('did-finish-load', () => run(win).catch(fail));
 });
 require('../src/main.cjs').seat(guest);

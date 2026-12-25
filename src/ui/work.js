@@ -1463,7 +1463,11 @@ const workUI = (() => {
   document.addEventListener('focusin', keyHint);
   document.addEventListener('focusout', () => requestAnimationFrame(keyHint));
   return {
-    openFolder: (id) => reopen(id, 'openFolder'),
+    openFolder(id) {
+      // What is being written there is not thrown away for it.
+      if ($('dialog').open) throw Error('열어 둔 창을 닫은 뒤 세션에서 다시 여세요.');
+      return reopen(id, 'openFolder');
+    },
     cancelJump,
     clearShelf,
     loadShelf,

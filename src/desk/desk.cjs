@@ -26,8 +26,8 @@ const theirs = new Set(['wait', 'done', 'halt', 'stopped']);
 class Desk {
   // service(call, arg) -> promise · store { read(), write(value) }
   // emit(message) to the screen · nudge(tab) when a session needs the person
-  constructor({ service, host, store, emit, nudge = () => {}, focused = () => true, patience = 20000, grace = 5000, confirm = 15000, screen = async () => null, hint = () => '', reach = null, count = () => {} }) {
-    Object.assign(this, { count, reach, service, host, store, emit, nudge, focused, patience, grace, confirm, screen, hint });
+  constructor({ service, host, store, emit, nudge = () => {}, focused = () => true, shown = () => true, patience = 20000, grace = 5000, confirm = 15000, screen = async () => null, hint = () => '', reach = null, count = () => {} }) {
+    Object.assign(this, { count, reach, service, host, store, emit, nudge, focused, shown, patience, grace, confirm, screen, hint });
     this.asks = {}; // sid -> prompts open now, oldest first
     this.spent = new Set(); // prompts that got their Enter
     this.facing = new Map(); // birth of a process -> the prompt its window shows
@@ -107,7 +107,8 @@ class Desk {
   show() {
     const tabs = this.tabs.map((t) => this.view(t));
     const nameOf = (row) => this.known.get(row.sid)?.name || (row.named && row.name) || this.known.get(row.sid)?.title || row.name || path.win32.basename(row.cwd || '');
-    const queue = waiting({ tabs, front: this.front, rows: this.live, asks: this.#known(), nameOf, hint: this.hint, reach: !!this.reach });
+    // Away from this screen, the session in front waits like any other.
+    const queue = waiting({ tabs, front: this.shown() ? this.front : '', rows: this.live, asks: this.#known(), nameOf, hint: this.hint, reach: !!this.reach });
     const message = { type: 'tabs', front: this.front, tabs, queue, live: this.live !== null };
     const key = JSON.stringify(message);
     if (key === this.key) return;

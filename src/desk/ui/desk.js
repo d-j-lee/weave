@@ -1272,6 +1272,8 @@
     },
     terms: (m) => m.data.forEach((d) => terms.write(d)),
     mirror: (m) => terms.paint(m),
+    // The app wears one theme, and this page follows it.
+    theme: (m) => (document.documentElement.style.colorScheme = m.dark ? 'dark' : 'light'),
     // Another program pointed at a session.
     opened: () => overall && look(false),
     asks: (m) => {

@@ -9,6 +9,7 @@ const {
   ipcMain,
   powerMonitor,
   protocol,
+  screen,
   session,
 } = require('electron');
 const fs = require('node:fs'),
@@ -24,6 +25,8 @@ const parallel = require('./core/parallel.cjs');
 const recall = require('./core/recall.cjs');
 const { catalog } = require('./core/batch.cjs');
 const { selfTest } = require('./core/selftest.cjs');
+const { replaceSync } = require('./core/replace.cjs');
+const { stood } = require('./desk/place.cjs');
 let recents,
   diagnosing = false,
   opening = false,
@@ -92,6 +95,7 @@ const assets = {
   '/work.css': ['ui/work.css', 'text/css'],
   '/sessions.css': ['ui/sessions.css', 'text/css'],
   '/sessions.js': ['ui/sessions.js', 'text/javascript'],
+  '/seat.js': ['ui/seat.js', 'text/javascript'],
   '/work.js': ['ui/work.js', 'text/javascript'],
   '/worklist.js': ['core/worklist.js', 'text/javascript'],
   '/return-window.js': ['core/return-window.js', 'text/javascript'],
@@ -121,6 +125,11 @@ const primary = app.requestSingleInstanceLock();
 if (!primary) app.quit();
 let win,
   info,
+  part, // what src/app.cjs gives a place in the main window
+  guest, // the same, running
+  seated = false, // on screen now, over the project in front
+  under = 61, // where the header of the page behind it ends
+  dark = false,
   front,
   companion,
   root,
@@ -232,17 +241,75 @@ function owner(s) {
   return s?.window || win;
 }
 // Placement without focus. An open native question takes focus from its owner.
+// Behind the sessions a project is away, as if another one were in front.
 function placed(s) {
-  return !!s && !s.closed && !s.recovering && !quitting && (s === front || s === companion);
+  return (
+    !!s && !s.closed && !s.recovering && !quitting && (s === companion || (s === front && !seated))
+  );
 }
 function foreground(s) {
   return placed(s) && (!companion || owner(s).isFocused());
 }
 function fitFront() {
-  if (front?.view) {
-    const [width, height] = win.getContentSize();
-    front.view.setBounds({ x: 0, y: 0, width, height });
+  const [width, height] = win.getContentSize();
+  front?.view?.setBounds({ x: 0, y: 0, width, height });
+  if (seated) guest.view.setBounds({ x: 0, y: under, width, height: Math.max(0, height - under) });
+}
+// The sessions of this PC sit under the header that every project draws. They
+// have a page, storage and a bridge of their own. While they are on screen no
+// project gets input or can ask for anything, and coming back is a return.
+function sit(on) {
+  if (!guest || quitting) return;
+  if (!on) {
+    if (seated) activate(front);
+    return;
   }
+  if (!seated) {
+    visits.leave(front);
+    front.reader.hide();
+    seated = true;
+    win.contentView.addChildView(guest.view);
+    fitFront();
+    broadcast();
+    told();
+    guest.turned();
+  }
+  if (win.isMinimized()) win.restore();
+  if (!win.isFocused()) win.focus();
+  guest.view.webContents.focus();
+}
+function stand() {
+  if (!seated) return;
+  seated = false;
+  win.contentView.removeChildView(guest.view);
+  told();
+  guest.turned();
+}
+function told(slot) {
+  const news = { here: !!guest, shown: seated, waiting: guest?.waiting() || 0 };
+  for (const s of slot ? [slot] : slots.values()) send(s, 'seat', news);
+}
+// The page that draws the header says where it ends and which theme it wears.
+function seating(slot, arg = {}) {
+  check(arg && typeof arg === 'object' && !Array.isArray(arg), '화면 위치를 확인하지 못했습니다.');
+  const { show, top, theme } = arg;
+  if (Number.isInteger(top) && top >= 0 && top <= 240) under = top;
+  if (['dark', 'light'].includes(theme)) {
+    dark = theme === 'dark';
+    guest?.theme(dark);
+  }
+  if (show === true) sit(true);
+  else if (show === false && slot === front) sit(false);
+  else if (seated) fitFront();
+  told(slot);
+}
+// Alt+9 goes to the sessions and back, Alt+5 to the project, from any page.
+function seatKey(e, k, slot) {
+  if (!guest || k.type !== 'keyDown' || !k.alt || k.control || k.shift || k.meta) return;
+  const aside = !!slot && slot === companion;
+  if (k.code !== 'Digit9' && !(k.code === 'Digit5' && seated && !aside)) return;
+  e.preventDefault();
+  if (!k.isAutoRepeat) sit(k.code === 'Digit9' && (aside || !seated));
 }
 function refreshChecks(s) {
   const ws = s?.ws;
@@ -331,20 +398,32 @@ function revive(s) {
   root.wc.loadURL(origin).catch(() => {});
   return root;
 }
+// Which project the main window holds. Nothing takes the focus here.
+function bring(s) {
+  const prev = front;
+  if (prev === s || s === companion) return;
+  if (prev) {
+    visits.leave(prev);
+    prev.reader.hide();
+    if (prev.view) win.contentView.removeChildView(prev.view);
+  }
+  front = s;
+  if (s.view) win.contentView.addChildView(s.view);
+  if (seated) win.contentView.addChildView(guest.view);
+  fitFront();
+}
+// One project took the place of another by itself. A person who is typing to a
+// session stays there: the rest of the words must not land in a project.
+function follow(s) {
+  if (!seated || s === companion) return activate(s);
+  bring(revive(s));
+  broadcast();
+}
 function activate(s, target, signal) {
   s = revive(s);
   check(s && !s.closed && !s.wc.isDestroyed(), '프로젝트가 닫혔습니다.');
-  const prev = front;
-  if (prev !== s && s !== companion) {
-    if (prev) {
-      visits.leave(prev);
-      prev.reader.hide();
-      if (prev.view) win.contentView.removeChildView(prev.view);
-    }
-    front = s;
-    if (s.view) win.contentView.addChildView(s.view);
-    fitFront();
-  }
+  bring(s);
+  if (s !== companion) stand();
   present(s);
   const arrival = visits.select(owner(s), s, target);
   broadcast();
@@ -357,7 +436,7 @@ function detach(s, crashed = false) {
     if (!side.isDestroyed()) side.destroy();
   }
   const other = projects().find((o) => o !== s && o !== companion);
-  if (front === s && other) activate(other);
+  if (front === s && other) follow(other);
   s.closed = true;
   s.channel.close();
   slots.delete(s.wc);
@@ -365,7 +444,7 @@ function detach(s, crashed = false) {
   if (s.ws) assistant.release(s.ws);
   s.ws?.dispose();
   if (s.view) {
-    if (front === s) activate(root);
+    if (front === s) follow(root);
     if (!s.wc.isDestroyed()) s.wc.close();
   } else {
     root = register(win.webContents);
@@ -412,7 +491,7 @@ function rendererLost(slot) {
           // Leave the launcher closed. It loads again only when it is needed.
           slot.dormant = true;
           const other = projects().find((o) => o !== companion);
-          if (front === slot && other) activate(other);
+          if (front === slot && other) follow(other);
         })
         .catch(() => {});
       return;
@@ -479,6 +558,7 @@ function register(wc, view = null) {
       ['F5', 'F11'].includes(k.key)
     )
       e.preventDefault();
+    seatKey(e, k, slots.get(wc));
   });
   wc.on('render-process-gone', () => rendererLost(slots.get(wc)));
   return slot;
@@ -1694,10 +1774,11 @@ async function handle(slot, key, arg) {
       throw Error('허용되지 않은 요청입니다.');
   }
 }
-app.on('second-instance', () => {
+app.on('second-instance', (_event, argv) => {
   if (win && !win.isDestroyed()) {
     win.restore();
     win.focus();
+    guest?.asked(argv);
   }
 });
 app
@@ -1748,25 +1829,34 @@ app
       ...Object.fromEntries(Object.keys(bin).map((k) => [k, !!bin[k]])),
       ...(await capabilities(bin)),
     };
+    const kept = path.join(app.getPath('userData'), 'window.json');
+    const last = await place(kept);
     win = new BrowserWindow({
       title: 'Weave',
       backgroundColor: '#101317',
-      width: 1480,
-      height: 944,
+      width: last.width >= 1030 ? last.width : 1480,
+      height: last.height >= 700 ? last.height : 944,
+      ...stood(
+        last,
+        screen.getAllDisplays().map((d) => d.workArea)
+      ),
       minWidth: 1030,
       minHeight: 700,
       autoHideMenuBar: true,
       webPreferences: prefs(),
     });
     win.removeMenu();
+    if (last.max === true) win.maximize();
     root = front = register(win.webContents);
     win.on('resize', fitFront);
-    visits.watch(win, () => front, refreshChecks);
+    visits.watch(win, () => (seated ? null : front), refreshChecks);
     visits.monitor(powerMonitor);
     ipcMain.handle('weave', async (e, key, arg) => {
       try {
         const slot = local(e);
         check(slot);
+        // Where the sessions show is not a request to a project.
+        if (key === 'seat') return { ok: true, value: seating(slot, arg) };
         return { ok: true, value: await handle(slot, key, arg) };
       } catch (err) {
         return {
@@ -1836,6 +1926,8 @@ app
         return;
       }
       quitting = true;
+      keep(kept, { ...win.getNormalBounds(), max: win.isMaximized() });
+      guest?.end();
       attentionCue.dispose();
       clearTimeout(rosterTimer);
       if (companion) {
@@ -1854,6 +1946,24 @@ app
       slots.clear();
     });
     await win.loadURL(origin);
+    // After the first page, so that the app opens as fast as without it. If the
+    // sessions cannot start, the projects still work and the reason is said.
+    if (part && !quitting)
+      try {
+        guest = part.begin({
+          win,
+          dir: path.join(app.getPath('userData'), 'desk'),
+          argv: process.argv,
+          shown: () => seated,
+          show: () => sit(true),
+          tell: () => told(),
+        });
+        guest.view.webContents.on('before-input-event', (e, k) => seatKey(e, k));
+        guest.theme(dark);
+        told();
+      } catch (error) {
+        send(front, 'fault', '이 PC의 세션을 읽지 못합니다. ' + error.message);
+      }
   })
   .catch((error) => {
     // A confirmed close cancels the initial navigation. A modal error here would block exit.
@@ -1862,3 +1972,25 @@ app
     app.quit();
   });
 app.on('window-all-closed', () => app.quit());
+
+// The window opens where it was left, as far as a screen still shows it there.
+async function place(file) {
+  try {
+    return JSON.parse(await fs.promises.readFile(file, 'utf8')) || {};
+  } catch {
+    return {};
+  }
+}
+function keep(file, value) {
+  try {
+    fs.writeFileSync(file + '.tmp', JSON.stringify(value));
+    replaceSync(file + '.tmp', file);
+  } catch {
+    // A place that could not be kept must not stop the window from closing.
+  }
+}
+module.exports = {
+  seat(what) {
+    part = what;
+  },
+};

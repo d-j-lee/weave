@@ -24,8 +24,8 @@ try {
     if (-not [IO.File]::Exists($exe)) { throw 'The verified installed executable is missing.' }
     Write-Output 'PASS isolated user installation, Start Menu shortcut, upgrade, rollback and package verification.'
     # Wait for the document title, not Electron's initial window caption.
-    # The session desk is what opens. With a session running on this PC its name leads the title.
-    $page = Join-Path $extract 'Weave\resources\app\src\desk\ui\index.html'
+    # The workspace is what opens, also with sessions running on this PC.
+    $page = Join-Path $extract 'Weave\resources\app\src\ui\index.html'
     $markup = [IO.File]::ReadAllText($page, [Text.Encoding]::UTF8)
     $titleMatch = [regex]::Match($markup, '(?i)<title>([^<]+)</title>')
     $expectedTitle = [Net.WebUtility]::HtmlDecode($titleMatch.Groups[1].Value).Trim()
@@ -41,7 +41,7 @@ try {
         $child.Refresh()
         if ($child.HasExited) { throw "Closed during startup with code $($child.ExitCode)" }
         if ([DateTime]::UtcNow -gt $deadline) { throw "Expected document title did not appear: $expectedTitle" }
-    } until ($child.MainWindowHandle -ne [IntPtr]::Zero -and ($child.MainWindowTitle -ceq $expectedTitle -or $child.MainWindowTitle -clike '* · Weave'))
+    } until ($child.MainWindowHandle -ne [IntPtr]::Zero -and $child.MainWindowTitle -ceq $expectedTitle)
     if (-not $child.Responding) { throw 'The packaged window is unresponsive.' }
     & node.exe $test busy $root
     if ($LASTEXITCODE -ne 0) { throw 'Running instance protection failed.' }

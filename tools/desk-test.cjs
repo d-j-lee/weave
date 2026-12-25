@@ -1,5 +1,5 @@
-// Opens the session desk on made-up session records and walks what a person does first:
-// finds their sessions in the rail, reads one, sees where it stands, looks at what it changed,
+// Opens the app on made-up session records and walks what a person does first with the
+// sessions of this PC: goes to them from the project workspace, finds them in the rail, reads one, sees where it stands, looks at what it changed,
 // looks over all of them and folds the screen to what matters. No Claude Code is started, no
 // model is called and no console of another process is touched.
 'use strict';
@@ -26,7 +26,7 @@ if (!process.versions.electron) {
   }
   return;
 }
-const { app, dialog, ipcMain } = require('electron');
+const { app, dialog, ipcMain, nativeImage, session: stores } = require('electron');
 function fail(reason) {
   console.error(reason);
   app.exit(1);
@@ -111,10 +111,18 @@ dialog.showMessageBox = async () => ({ response: 1 });
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const guard = setTimeout(() => fail('Desk scenario timed out'), 150000);
-app.once('browser-window-created', (_event, win) => {
-  const wc = win.webContents;
+// The app draws its projects in the window itself. The sessions are a page of
+// their own in it, with their own storage.
+let win = null;
+let page = null;
+app.once('browser-window-created', (_event, window) => {
+  win = window;
+  page = win.webContents;
+});
+app.on('web-contents-created', (_event, wc) => {
+  if (wc.session === stores.defaultSession) return;
   const errors = [];
-  wc.on('console-message', (event) => event.level === 'error' && errors.push(event.message));
+  for (const one of [wc, page]) one.on('console-message', (event) => event.level === 'error' && errors.push(event.message));
   // What the desk tells its window goes through here, so that the last step can have a question come in.
   const send = wc.send.bind(wc);
   let told = null;
@@ -126,15 +134,16 @@ app.once('browser-window-created', (_event, win) => {
     send(channel, message?.type === 'tabs' ? asking(message) : message);
   };
   const js = (code) => wc.executeJavaScript(code, true);
+  const above = (code) => page.executeJavaScript(code, true);
   const key = (code, ...modifiers) => wc.sendInputEvent({ type: 'keyDown', keyCode: code, modifiers });
   // Escape first leaves the box a person writes in, and the box takes the focus when a session is ready.
   const leave = async () => {
     await js('document.activeElement?.blur()');
     key('Escape');
   };
-  async function until(code, what) {
+  async function until(code, what, where = js) {
     for (let i = 0; i < 400; i++) {
-      if (await js(code).catch(() => false)) return;
+      if (await where(code).catch(() => false)) return;
       await sleep(50);
     }
     throw new Error('Not reached: ' + (what || code));
@@ -144,6 +153,20 @@ app.once('browser-window-created', (_event, win) => {
     try {
       // The size it opens at, also where the screen is too small for it.
       win.setContentSize(1395, 960);
+      // The projects open first. Their header has the way to the sessions, and says how many of them wait.
+      await until(`!document.getElementById('openSeat').hidden && document.getElementById('seatCount').textContent === '1'`, 'the way to the sessions', above);
+      const place = () => win.contentView.children.find((v) => v.webContents === wc)?.getBounds();
+      assert.equal(place(), undefined);
+      await above(`document.getElementById('openSeat').click()`);
+      await until(`document.body.classList.contains('seated')`, 'the sessions on screen', above);
+      const head = await above(`Math.round(document.querySelector('body > header').getBoundingClientRect().bottom)`);
+      const [wide, high] = win.getContentSize();
+      assert.deepEqual(place(), { x: 0, y: head, width: wide, height: high - head });
+      // Behind them a project gets nothing: no input, and no question to the person.
+      await assert.rejects(above(`desk.open({})`), /현재 프로젝트에서 다시 요청하세요/);
+      assert.equal(await js('typeof window.desk.open + typeof window.desk.input'), 'functionundefined');
+      console.log('PASS the sessions open under the header of the workspace, and the project behind them is away');
+
       await until(`!document.body.classList.contains('slim')`, 'the full form');
       // The rail: the sessions left open are there by name, and the build number is in sight.
       await until(`document.querySelectorAll('#tabs .tab').length === 3`, 'three sessions in the rail');
@@ -204,12 +227,20 @@ app.once('browser-window-created', (_event, win) => {
       if (process.env.WEAVE_DESK_SHOT) {
         win.setContentSize(1320, 780);
         // A window that has just been resized can refuse a few times.
-        let image = null;
-        for (let left = 8; left && !image; left--) {
-          await sleep(500);
-          image = await wc.capturePage().then((got) => (got.isEmpty() ? null : got), () => null);
-        }
-        assert(image, 'The window gave no picture');
+        const shoot = async (one) => {
+          for (let left = 8; left; left--) {
+            await sleep(500);
+            const image = await one.capturePage().then((got) => (got.isEmpty() ? null : got), () => null);
+            if (image) return image;
+          }
+          throw new Error('The window gave no picture');
+        };
+        // Two pages make this window: the sessions lie over the workspace, under its header.
+        const [below, over] = [await shoot(page), await shoot(wc)];
+        const { width, height } = below.getSize();
+        const all = below.toBitmap();
+        over.toBitmap().copy(all, (height - over.getSize().height) * width * 4);
+        const image = nativeImage.createFromBitmap(all, { width, height });
         fs.writeFileSync(process.env.WEAVE_DESK_SHOT, image.toPNG());
       }
 
@@ -239,7 +270,8 @@ app.once('browser-window-created', (_event, win) => {
       key('Escape');
       await until(`!document.getElementById('picker').open`, 'the list closed');
 
-      // A narrow window: marks in the rail, and what is kept beside the work opens over it.
+      // A window narrower than the app allows, for a small screen: marks in the rail, and what is kept beside the work opens over it.
+      win.setMinimumSize(600, 400);
       win.setContentSize(820, 700);
       await until(`document.body.classList.contains('slim') && getComputedStyle(document.getElementById('more')).display !== 'none'`, 'the narrow form');
       await js(`document.getElementById('more').click()`);
@@ -283,6 +315,20 @@ app.once('browser-window-created', (_event, win) => {
       await sleep(200);
       assert.deepEqual(typed, ['a']);
       console.log('PASS a key of the desk does not go into the terminal it is pressed in');
+
+      // To the project and back, by key and from the header. What was open here is as it was.
+      const here = await text('#who h1');
+      key('5', 'alt');
+      await until(`!document.body.classList.contains('seated')`, 'the project', above);
+      assert.equal(place(), undefined);
+      page.sendInputEvent({ type: 'keyDown', keyCode: '9', modifiers: ['alt'] });
+      await until(`document.body.classList.contains('seated')`, 'the sessions again', above);
+      assert.equal(await text('#who h1'), here);
+      await above(`document.getElementById('display').click()`);
+      await until(`!document.body.classList.contains('seated') && document.getElementById('dialog').open`, 'what the header asked of the workspace', above);
+      await above(`document.getElementById('dialog').close(); document.getElementById('theme').click()`);
+      await until(`document.documentElement.style.colorScheme === 'dark'`, 'one theme for both');
+      console.log('PASS the way to the project and back keeps the place and wears one theme');
 
       assert.deepEqual(errors, []);
       clearTimeout(guard);

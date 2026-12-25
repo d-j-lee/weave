@@ -1,5 +1,7 @@
 'use strict';
-const { app, BrowserWindow, clipboard, dialog, ipcMain, protocol, screen: monitors, session, shell } = require('electron');
+// The sessions that run on this PC, as one part of the app. The app gives it a
+// place in its window. The page, its storage and its bridge are its own.
+const { app, WebContentsView, clipboard, dialog, ipcMain, session, shell } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const { Worker } = require('node:worker_threads');
@@ -11,7 +13,6 @@ const { Host } = require('./host.cjs');
 const { Desk } = require('./desk.cjs');
 const { Eye } = require('./eye.cjs');
 const { Reach } = require('./reach.cjs');
-const { stood } = require('./place.cjs');
 const { asked, onThisPc } = require('../sessions/paths.cjs');
 
 const origin = 'weave://desk/';
@@ -42,24 +43,6 @@ const assets = {
   '/xterm.css': [vendor('xterm/css/xterm.css'), 'text/css'],
   '/fit.js': [vendor('addon-fit/lib/addon-fit.js'), 'text/javascript'],
 };
-protocol.registerSchemesAsPrivileged([{ scheme: 'weave', privileges: { standard: true, secure: true } }]);
-app.enableSandbox();
-
-let win;
-let desk;
-let first = asked(process.argv);
-if (!app.requestSingleInstanceLock()) app.quit();
-else {
-  app.on('second-instance', (_event, argv) => {
-    if (!win) return;
-    const sid = asked(argv);
-    if (sid) desk.open(sid).then(() => win.webContents.send('desk', { type: 'opened' }), (error) => win.webContents.send('desk', { type: 'fault', why: error.message }));
-    if (win.isMinimized()) win.restore();
-    win.focus();
-  });
-  app.whenReady().then(start);
-}
-
 // Reading runs beside the window. If it stops, say so, forget what it knew and
 // start it again: an old state must not pass for the current one.
 function reader(hear, workerData, again) {
@@ -122,10 +105,19 @@ function store(file) {
   };
 }
 
-function start() {
-  const dir = path.join(app.getPath('userData'), 'sessions');
+// win: the window it has a place in. dir: where it keeps its things. argv: how the app was started.
+// shown() -> is it on screen now. show(): put it there. tell(): the number of those who wait has changed.
+function begin({ win, dir: base, argv, shown, show, tell }) {
+  let first = asked(argv);
+  let desk;
+  let dark = false;
+  let waits = 0;
+  const dir = path.join(base, 'sessions');
   fs.mkdirSync(dir, { recursive: true });
-  protocol.handle('weave', async (req) => {
+  // Drafts, words kept for later and what was read live in the page's own
+  // storage. It is the one of the builds in which this was the whole app.
+  const own = session.fromPath(base);
+  own.protocol.handle('weave', async (req) => {
     const u = new URL(req.url);
     if (u.host !== 'desk' || !Object.hasOwn(assets, u.pathname)) return new Response('Missing', { status: 404 });
     const [file, type] = assets[u.pathname];
@@ -133,22 +125,11 @@ function start() {
       headers: { 'Content-Type': type + '; charset=utf-8', 'X-Content-Type-Options': 'nosniff' },
     });
   });
-  session.defaultSession.setPermissionRequestHandler((_wc, _permission, cb) => cb(false));
-  session.defaultSession.setPermissionCheckHandler(() => false);
-
-  const layout = store(path.join(dir, 'window.json'));
-  const saved = layout.read() || {};
-  win = new BrowserWindow({
-    width: saved.width > 600 ? saved.width : 1395,
-    height: saved.height > 400 ? saved.height : 960,
-    ...stood(saved, monitors.getAllDisplays().map((d) => d.workArea)),
-    minWidth: 720,
-    minHeight: 520,
-    show: false,
-    autoHideMenuBar: true,
-    backgroundColor: '#f5f6f8',
-    title: 'Weave',
+  own.setPermissionRequestHandler((_wc, _permission, cb) => cb(false));
+  own.setPermissionCheckHandler(() => false);
+  const view = new WebContentsView({
     webPreferences: {
+      session: own,
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
@@ -159,12 +140,16 @@ function start() {
       spellcheck: false,
     },
   });
-  win.removeMenu();
-  if (saved.max) win.maximize();
+  const wc = view.webContents;
   const wire = channel((name, value) => post(name === 'data' ? { type: 'terms', data: JSON.parse('[' + value.slice(0, -1) + ']') } : value));
   const post = (message) => {
-    if (!win.isDestroyed()) win.webContents.send('desk', message);
+    if (message.type === 'tabs' && waits !== message.queue.length) {
+      waits = message.queue.length;
+      tell();
+    }
+    if (!wc.isDestroyed()) wc.send('desk', message);
   };
+  const looking = () => shown() && win.isFocused();
   // A burst from a terminal is many small writes. Send one turn of it at once.
   const emit = (message) => (message.type === 'term' ? wire.send('data', JSON.stringify(message) + ',') : post(message));
 
@@ -223,7 +208,8 @@ function start() {
     reach: process.platform === 'win32' ? new Reach() : null,
     store: store(path.join(dir, 'desk.json')),
     emit,
-    focused: () => win.isFocused(),
+    shown,
+    focused: looking,
     nudge: () => win.isFocused() || win.flashFrame(true),
     screen,
   });
@@ -241,9 +227,10 @@ function start() {
       await desk.boot();
       await desk.replay();
       for (const tab of desk.tabs) eye.show(tab.sid);
+      post({ type: 'theme', dark });
       const sid = first;
       first = '';
-      if (sid) await desk.open(sid).catch((error) => post({ type: 'fault', why: error.message }));
+      if (sid) await point(sid);
       void account();
       // The product's own number. Started from a script, the app would give Electron's.
       return { version: require('../../package.json').version, claude: !!bin.claude };
@@ -308,7 +295,17 @@ function start() {
     },
     copy: (text) => clipboard.writeText(String(text).slice(0, 2000000)),
   };
-  const local = (e) => e.senderFrame === win.webContents.mainFrame && e.senderFrame?.url === origin;
+  // Another program, or the way the app was started, names a session to show.
+  async function point(sid) {
+    show();
+    try {
+      await desk.open(sid);
+      post({ type: 'opened' });
+    } catch (error) {
+      post({ type: 'fault', why: error.message });
+    }
+  }
+  const local = (e) => e.senderFrame === wc.mainFrame && e.senderFrame?.url === origin;
   ipcMain.handle('desk', async (e, name, args) => {
     try {
       check(local(e) && Object.hasOwn(calls, name) && Array.isArray(args), '알 수 없는 요청입니다.');
@@ -326,26 +323,42 @@ function start() {
   });
   ipcMain.on('desk:size', (e, key, cols, rows) => local(e) && desk.size(key, cols, rows));
 
-  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  win.webContents.on('will-navigate', (e) => e.preventDefault());
-  win.webContents.on('render-process-gone', () => win.loadURL(origin));
+  wc.setWindowOpenHandler(() => ({ action: 'deny' }));
+  wc.on('will-navigate', (e) => e.preventDefault());
+  wc.on('render-process-gone', () => wc.loadURL(origin));
   win.on('focus', () => {
     win.flashFrame(false);
+    if (!shown()) return;
     desk.seen();
     void account();
   });
-  win.on('close', () => layout.write({ ...win.getNormalBounds(), max: win.isMaximized() }));
-  // Sessions live on without the window. Only the views end here.
-  win.on('closed', () => {
-    clearInterval(beat);
-    eye.dispose();
-    desk.dispose();
-    work.stop();
-    host.dispose();
-  });
-  win.once('ready-to-show', () => win.show());
-  win.loadURL(origin);
+  wc.loadURL(origin);
+  return {
+    view,
+    waiting: () => waits,
+    // It came on screen or left it. The session in front is seen, or waits like the others.
+    turned() {
+      desk.seen();
+      if (shown()) void account();
+    },
+    asked(argv) {
+      const sid = asked(argv);
+      if (sid) void point(sid);
+    },
+    theme(on) {
+      dark = on;
+      post({ type: 'theme', dark });
+    },
+    // Sessions live on without the app. Only the views end here.
+    end() {
+      clearInterval(beat);
+      eye.dispose();
+      desk.dispose();
+      work.stop();
+      host.dispose();
+      if (!wc.isDestroyed()) wc.close();
+    },
+  };
 }
-app.on('window-all-closed', () => app.quit());
 
-module.exports = { origin };
+module.exports = { origin, begin };

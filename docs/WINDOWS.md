@@ -568,7 +568,7 @@ Get-Command node.exe, git.exe, pwsh.exe -ErrorAction SilentlyContinue
 
 ## 가장 먼저 확인할 Windows 항목
 
-아래 항목은 현재 미검증이다. 실제 결과를 기록한 뒤 다음 단계로 넘어간다.
+새 PC에서 차례로 확인할 항목이다. 이미 실기에서 본 것과 남은 것은 [검증 기록](https://github.com/d-j-lee/weave/blob/main/docs/STATUS.md)에 있다. 실제 결과를 기록한 뒤 다음 단계로 넘어간다.
 
 | 시험 | 기대 결과 |
 | --- | --- |

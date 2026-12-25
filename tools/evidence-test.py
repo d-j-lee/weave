@@ -188,7 +188,7 @@ with sync_playwright() as pw:
         assert snapshot() == before
 
     # The default workspace keeps one terminal, an editable draft and the existing navigation.
-    expect(loc("#modes button")).to_have_count(3)
+    expect(loc("#modes button")).to_have_count(4)
     expect(loc("#journey button")).to_have_count(5)
     expect(loc("#console .xterm")).to_have_count(1)
     assert js("""$('demoInput').getBoundingClientRect().bottom <=

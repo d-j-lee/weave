@@ -22,7 +22,9 @@ with sync_playwright() as pw:
     def press(s, t):
         p.locator(s).get_by_text(t, exact=False).first.click()
     contains('#lensStream', '기대 1 / 실제 4')
-    assert p.locator('#modes button').count()==3
+    assert p.locator('#modes button').count()==4
+    # The sessions of a PC are there only in the desktop app.
+    assert p.locator('#openSeat').is_hidden() and p.locator('#nearby').count()==0
     assert p.locator('#openHandbook').is_visible()
     # The first page has a single live terminal and sequential sections, without any click.
     order=['#lensStream','#term','#git','#worker','#log']

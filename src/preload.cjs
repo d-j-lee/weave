@@ -52,6 +52,7 @@ for (const method of [
   'open',
   'recents',
   'openRecent',
+  'openFolder',
   'openSet',
   'removeRecent',
   'clearRecents',

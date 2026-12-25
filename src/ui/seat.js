@@ -7,11 +7,13 @@ const seat = (() => {
   const root = document.documentElement;
   const header = document.querySelector('body > header');
   const button = $('openSeat');
-  let news = { here: false, shown: false, waiting: 0 };
+  let news = { here: false, shown: false, waiting: 0, near: 0 };
   const ask = (arg) => host.seat(arg).catch((error) => tell(error.message));
   const end = () => Math.round(header.getBoundingClientRect().bottom);
 
   function draw(next) {
+    // The folder of a session, to be opened as a project from here.
+    if (next.folder) return void safe(() => workUI.openFolder(next.folder))();
     const back = news.shown && !next.shown;
     news = next;
     show(button, next.here);
@@ -24,6 +26,8 @@ const seat = (() => {
       'aria-label',
       '세션' + (next.waiting ? ' · 나를 기다리는 것 ' + next.waiting : '')
     );
+    show($('nearby'), next.near > 0);
+    putText($('nearby').children[1], '이 폴더에 떠 있는 세션 ' + next.near);
     // The built-in browser is a view of its own and was put away.
     if (back && state && tab === 'web' && !workspace.hidden && !main.hidden && !$('dialog').open)
       safe(() => host.reveal(bounds()))();
@@ -31,6 +35,7 @@ const seat = (() => {
   if (host?.seat) {
     host.onseat(draw);
     button.onclick = () => ask({ show: !news.shown, top: end() });
+    $('nearby').onclick = () => ask({ near: true, top: end() });
     // Everything else in the header belongs to the project. Go back to it first.
     header.addEventListener(
       'click',

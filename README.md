@@ -25,6 +25,7 @@ Run two sessions side by side, follow a failed test back to its output, and revi
 | See where one stands | The first box on the right always holds your last words, what came of them and what is asked now. It comes from the record and calls no model |
 | Speak | Type in the box and press Enter. During a turn your words are inserted. `/commands` and `!shell` work the same. Ctrl+S keeps words for later |
 | Look over all of them | **한눈에** (Ctrl+H) shows for each session your last words, what it is doing and what it asks, and sends from there. Ctrl+0 goes to the next one that waits for you |
+| Work on it as a project | **작업실에서 열기** at the head of a session opens its folder in the workspace. **이 폴더에 떠 있는 세션** in the workspace leads the other way. A session that the workspace runs is only read here and spoken to there |
 | Answer a question | The question and its choices stand as a card. Several questions are answered page by page, and you send them yourself at the end |
 | Read only what matters | **핵심만** (Ctrl+J) keeps your words, the answers, questions and the work going on. Everything between folds into one line |
 | Come back after a while | One line says what came meanwhile, and a mark shows where you stopped reading |

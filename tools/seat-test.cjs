@@ -46,7 +46,12 @@ process.on('unhandledRejection', fail);
 const timeout = setTimeout(() => fail(Error('Seat test timed out')), 60000);
 dialog.showErrorBox = (title, message) => fail(title + ' / ' + message);
 dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [projects[hosts.length]] });
-dialog.showMessageBox = async () => ({ response: 2, checkboxChecked: false });
+const questions = [];
+let answer = 2;
+dialog.showMessageBox = async (_window, options) => {
+  questions.push(options);
+  return { response: answer, checkboxChecked: false };
+};
 app.once('quit', () => {
   if (!done) process.exitCode = 1;
   try {
@@ -76,7 +81,7 @@ async function reached(check, what) {
 }
 
 // What src/app.cjs seats, reduced to what the window asks of it.
-const part = { waiting: 0, turned: [], themes: [], asked: [], ended: 0 };
+const part = { waiting: 0, near: {}, looked: [], turned: [], themes: [], asked: [], ended: 0 };
 const guest = {
   begin(given) {
     part.given = given;
@@ -85,6 +90,11 @@ const guest = {
     return {
       view: part.view,
       waiting: () => part.waiting,
+      near: (folder) => part.near[folder] || 0,
+      look: (folder) => {
+        part.looked.push(folder);
+        given.show();
+      },
       turned: () => part.turned.push(given.shown()),
       asked: (argv) => part.asked.push(argv),
       theme: (dark) => part.themes.push(dark),
@@ -158,9 +168,50 @@ async function run(win) {
   await reached(() => part.themes.at(-1) === true, 'one theme');
   console.log('PASS the header counts who waits, leads back to the project for its own things and passes the theme on');
 
+  // A session the project itself runs belongs to it: known by its process, or by the
+  // conversation. The way there leads to its terminal.
+  const row = { pid: 4242, sid: '0a1b2c3d-0000-4000-8000-00000000000a' };
+  assert.equal(part.given.ours(row), false);
+  first.pty = { pid: 4242 };
+  assert.equal(part.given.ours(row), true);
+  first.pty = { pid: 1 };
+  first.pending = row.sid;
+  assert.equal(part.given.ours(row), true);
+  first.seen = true;
+  assert.equal(part.given.ours(row), false, 'What it waited for is not what it runs');
+  first.journal.data.session = row.sid;
+  assert.equal(part.given.ours(row), true);
+  part.given.show();
+  part.given.work({ row, cwd: projects[0] });
+  assert.equal(on(), false);
+  assert.equal(first.isForeground(), true);
+  first.pty = null;
+  first.seen = false;
+  first.pending = first.journal.data.session = null;
+  // Others that run in its folder are one step away.
+  part.near[projects[0]] = 2;
+  part.given.tell();
+  await until(root, "!$('nearby').hidden && $('nearby').textContent.includes('세션 2')");
+  await js(root, "$('nearby').click()");
+  await until(root, seated);
+  assert.deepEqual(part.looked, [projects[0]]);
+  // The folder of a session opens as a project only when the person says so.
+  answer = 0;
+  questions.length = 0;
+  part.given.work({ row: null, cwd: projects[1] });
+  await reached(() => questions.length === 1, 'the question about the folder');
+  assert.match(questions[0].message + questions[0].detail, new RegExp('신뢰하나요[\\s\\S]*' + path.basename(projects[1])));
+  await wait(150);
+  assert.equal(hosts.length, 1);
+  answer = 2;
+  assert.throws(() => part.given.work({ row: null, cwd: path.join(temp, '없는 폴더') }), /지금은 없습니다/);
+  assert.throws(() => part.given.work({ row: null, cwd: '\\\\server\\share' }), /이 PC의 폴더가 아닙니다/);
+  await assert.rejects(call(root, 'openFolder', { id: 'x' }), /세션에서 다시 여세요/);
+  console.log('PASS a session of a project is spoken to there, and the folder of another opens only with consent');
+
   // Another project comes in front of the sessions when the person picks it.
-  await js(root, 'safe(() => desk.open())()');
-  await reached(() => hosts.length === 2, 'a second project');
+  part.given.work({ row: null, cwd: projects[1] });
+  await reached(() => hosts.length === 2, 'the folder of a session as a second project');
   const second = hosts[1];
   await reached(() => second.isForeground(), 'the second project in front');
   const beside = win.contentView.children.at(-1).webContents;

@@ -106,8 +106,9 @@ function store(file) {
 }
 
 // win: the window it has a place in. dir: where it keeps its things. argv: how the app was started.
-// shown() -> is it on screen now. show(): put it there. tell(): the number of those who wait has changed.
-function begin({ win, dir: base, argv, shown, show, tell }) {
+// shown() -> is it on screen now. show(): put it there. tell(): who waits or who runs has changed.
+// ours(row) -> does a project of the workspace run this session. work({ row, cwd }): go to it there, or open its folder.
+function begin({ win, dir: base, argv, shown, show, tell, ours, work: toWork }) {
   let first = asked(argv);
   let desk;
   let dark = false;
@@ -166,8 +167,16 @@ function begin({ win, dir: base, argv, shown, show, tell }) {
     });
   const bin = binaries();
   const pty = require('node-pty');
+  let running = '';
   const hear = (message) => {
     desk.hear(message);
+    if (message.type === 'live') {
+      const now = JSON.stringify((message.rows || []).map((r) => [r.pid, r.sid, r.cwd]));
+      if (now !== running) {
+        running = now;
+        tell();
+      }
+    }
     eye.hear(message);
   };
   const work = reader(hear, { usage: path.join(dir, 'usage.json'), asks: path.join(dir, 'asks') }, () => desk.rewatch().catch(() => {}));
@@ -208,6 +217,7 @@ function begin({ win, dir: base, argv, shown, show, tell }) {
     reach: process.platform === 'win32' ? new Reach() : null,
     store: store(path.join(dir, 'desk.json')),
     emit,
+    ours,
     shown,
     focused: looking,
     nudge: () => win.isFocused() || win.flashFrame(true),
@@ -241,7 +251,12 @@ function begin({ win, dir: base, argv, shown, show, tell }) {
     close: (key) => desk.close(key),
     move: (key, to) => desk.move(key, to),
     rename: (key, label) => desk.rename(key, label),
-    connect: (key) => desk.connect(key),
+    connect: (key) => (desk.hands(desk.tab(key)) === 'work' ? calls.work(key) : desk.connect(key)),
+    // The same folder as a project, where a task is planned, checked and handed over.
+    work: (key) => {
+      const tab = desk.tab(key);
+      return toWork({ row: desk.row(tab), cwd: tab.cwd });
+    },
     detach: (key) => desk.detach(key),
     stop: async (key) => {
       const { name } = desk.view(desk.tab(key));
@@ -336,6 +351,11 @@ function begin({ win, dir: base, argv, shown, show, tell }) {
   return {
     view,
     waiting: () => waits,
+    near: (folder) => desk.near(folder).length,
+    look(folder) {
+      const [row] = desk.near(folder);
+      if (row) void point(row.sid);
+    },
     // It came on screen or left it. The session in front is seen, or waits like the others.
     turned() {
       desk.seen();

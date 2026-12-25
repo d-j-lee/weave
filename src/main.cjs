@@ -129,6 +129,7 @@ let win,
   guest, // the same, running
   seated = false, // on screen now, over the project in front
   under = 61, // where the header of the page behind it ends
+  offer, // the folder of a session, on its way to be opened as a project
   dark = false,
   front,
   companion,
@@ -287,7 +288,29 @@ function stand() {
 }
 function told(slot) {
   const news = { here: !!guest, shown: seated, waiting: guest?.waiting() || 0 };
-  for (const s of slot ? [slot] : slots.values()) send(s, 'seat', news);
+  for (const s of slot ? [slot] : slots.values())
+    send(s, 'seat', { ...news, near: (s.ws && guest?.near(s.ws.cwd)) || 0 });
+}
+// The project that runs a session. It takes words and answers there, where its
+// limits, its autopilot and its confirmations are.
+function holder(row) {
+  return projects().find(
+    ({ ws }) =>
+      ws.provider === 'claude' &&
+      ws.pty &&
+      (row.pid === ws.pty.pid || row.sid === (ws.seen ? ws.journal.data.session : ws.pending))
+  );
+}
+// A folder that comes with a session is opened like any other: by the page in
+// front, with the same question to the person. The ticket is good for one try.
+function toWork({ row, cwd }) {
+  const held = row && holder(row);
+  if (held) return activate(held, 'term');
+  check(typeof cwd === 'string' && path.isAbsolute(cwd) && !/^\\\\/.test(cwd), '이 PC의 폴더가 아닙니다.');
+  check(fs.existsSync(cwd), '그 폴더가 지금은 없습니다.');
+  offer = { id: randomUUID(), cwd };
+  activate(front);
+  send(front, 'seat', { folder: offer.id });
 }
 // The page that draws the header says where it ends and which theme it wears.
 function seating(slot, arg = {}) {
@@ -298,7 +321,8 @@ function seating(slot, arg = {}) {
     dark = theme === 'dark';
     guest?.theme(dark);
   }
-  if (show === true) sit(true);
+  if (arg.near === true && slot.ws) guest?.look(slot.ws.cwd);
+  else if (show === true) sit(true);
   else if (show === false && slot === front) sit(false);
   else if (seated) fitFront();
   told(slot);
@@ -646,7 +670,7 @@ async function recentById(arg) {
   check(entry, '최근 목록에서 제거된 프로젝트입니다.');
   return entry;
 }
-async function open(slot, pilot, saved, fork, group) {
+async function open(slot, pilot, saved, fork, group, chosen) {
   const epoch = slot.epoch;
   const { ws } = slot;
   const live = () => epoch === slot.epoch && placed(slot);
@@ -668,11 +692,13 @@ async function open(slot, pilot, saved, fork, group) {
     }
     remember = !group;
   } else {
-    const picked = await pickFolder(
-      owner(slot),
-      pilot ? '새 실습 폴더를 만들 로컬 위치 선택' : '신뢰하는 로컬 프로젝트 폴더 선택',
-      live
-    );
+    const picked =
+      chosen ||
+      (await pickFolder(
+        owner(slot),
+        pilot ? '새 실습 폴더를 만들 로컬 위치 선택' : '신뢰하는 로컬 프로젝트 폴더 선택',
+        live
+      ));
     if (!picked) return null;
     check(!/^\\\\/.test(picked), '로컬 프로젝트 폴더를 선택하세요.');
     cwd = fs.realpathSync(picked);
@@ -1076,13 +1102,19 @@ async function handle(slot, key, arg) {
       opening = false;
     }
   }
-  if (['open', 'pilot', 'openRecent'].includes(key)) {
+  if (['open', 'pilot', 'openRecent', 'openFolder'].includes(key)) {
     check(!opening, '프로젝트를 여는 중입니다.');
     check(!saving, '계정 설정 저장이 끝난 뒤 프로젝트를 여세요.');
     opening = true;
     try {
       const item = key === 'openRecent' ? await recentById(arg) : null;
       check(isFront());
+      if (key === 'openFolder') {
+        const { id, cwd } = offer || {};
+        offer = null;
+        check(id && arg?.id === id, '세션에서 다시 여세요.');
+        return await open(slot, false, null, null, null, cwd);
+      }
       return await open(slot, key === 'pilot', item);
     } finally {
       opening = false;
@@ -1957,6 +1989,8 @@ app
           shown: () => seated,
           show: () => sit(true),
           tell: () => told(),
+          ours: (row) => !!holder(row),
+          work: toWork,
         });
         guest.view.webContents.on('before-input-event', (e, k) => seatKey(e, k));
         guest.theme(dark);

@@ -16,3 +16,9 @@ Use a work branch and a pull request for every change to main. Keep the target b
 When this computer cannot push, a hand-over takes the place of the pull request. To make one, or when you are given one, follow [the hand-over steps](CONTRIBUTING.md#hand-over-work-from-a-computer-that-cannot-push).
 
 Exercise the affected user journey and add a regression check for a bug. For performance work, use the same harness and data on both revisions and verify output, isolation and input preservation alongside timing. See [the review protocol](CONTRIBUTING.md#review-and-merge) for automated checks, remaining manual evidence and recovery.
+
+## Code Review Rules
+
+- Check project switches, account changes and restart recovery. A pending approval or checkpoint must still match the active project, account and task before use.
+- Trace quota exhaustion and retries. Flag a silent switch of provider or billing mode, or reuse of an exhausted allowance after recovery.
+- Keep remote content away from the desktop bridge. When a helper cannot start in its restricted mode, surface the failure without granting it broader access.

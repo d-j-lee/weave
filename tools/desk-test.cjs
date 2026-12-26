@@ -484,6 +484,23 @@ app.on('web-contents-created', (_event, wc) => {
       })()`);
       assert(jumped.more > 100, 'More was loaded below: ' + jumped.more);
       assert.equal(jumped.by, 0, 'An earlier time stays where it is read');
+      // It is read from its moment, also when the page went away and came back while it was fetched.
+      const fetched = await js(`(async () => {
+        let give;
+        const { view, box, node } = alone({ onNewer: () => new Promise((done) => (give = done)) });
+        const opening = view.open(100, 1e12);
+        for (const on of [false, true]) {
+          view.show(on);
+          await beat();
+        }
+        give({ start: 100, end: 200, more: true, items: Array.from({ length: 9 }, (_, i) => item(100 + i, 'say', { closes: true, text: long(i, 60) })) });
+        await opening;
+        await beat();
+        const at = view.drawn.get('100:0').node.getBoundingClientRect().top - node.getBoundingClientRect().top;
+        box.remove();
+        return Math.round(at);
+      })()`);
+      assert(Math.abs(fetched - 12) <= 1, 'The moment asked for is at the top, not at ' + fetched);
       // Who has just gone up from the end stays there, also when something new comes
       // before the scroll is told.
       const went = await js(`(async () => {
@@ -531,23 +548,95 @@ app.on('web-contents-created', (_event, wc) => {
         view.apply({ items: [say(1, 160, 4)] });
         await beat();
         by.push(Math.round(down() - stood));
+        // The words are broken anew as well, so the letter at the top is what counts.
+        const letter = () => { const r = document.createRange(); r.setStart(words.querySelector('.mine').firstChild, 600); r.setEnd(words.querySelector('.mine').firstChild, 601); return r.getBoundingClientRect().top - node.getBoundingClientRect().top; };
+        node.scrollTop += letter() - 4;
+        await beat();
+        box.style.width = '330px';
+        await beat();
+        by.push(Math.abs(letter() - 4) <= 24 ? 0 : Math.round(letter() - 4));
+        box.style.width = '400px';
+        await beat();
+        // A mark comes above who is at the end.
+        view.waiting([]);
+        view.toEnd();
+        await beat();
+        view.mark(1e12 + 3500);
+        await beat();
+        by.push(Math.round(node.scrollHeight - node.scrollTop - node.clientHeight));
+        view.mark(0);
+        await beat();
         // Gone in the frame in which something was opened, and back.
         node.scrollTop = 200;
         await beat();
-        view.apply({ items: [item(5, 'agent', { state: 'ok', call: 'x', title: '하위 작업', answer: long(9, 600) })] });
+        view.apply({ items: [item(5, 'agent', { state: 'ok', call: 'x', title: '하위 작업', answer: long(9, 600) }), say(6, 160), say(7, 160)] });
         const line = node.querySelector('summary');
         node.scrollTop += line.getBoundingClientRect().top - node.getBoundingClientRect().top - 20;
         await beat();
+        const place = line.getBoundingClientRect().top;
         line.click();
         view.show(false);
         await beat();
         view.show(true);
         await beat();
-        by.push(Math.round(line.getBoundingClientRect().top - node.getBoundingClientRect().top - 20));
+        by.push(Math.round(line.getBoundingClientRect().top - place));
+        // Words that are gone leave the page where it is.
+        const parts = (n, rev) => ({ ...say(6, 1, rev), text: Array.from({ length: n }, (_, i) => long(60 + i, 60)).join('\\n\\n') });
+        view.apply({ items: [parts(4, 2)] });
+        await beat();
+        const third = view.drawn.get('6:0').node.querySelectorAll('p')[2];
+        node.scrollTop += third.getBoundingClientRect().top - node.getBoundingClientRect().top - 2;
+        await beat();
+        const left = node.scrollTop;
+        view.apply({ items: [parts(1, 3)] });
+        await beat();
+        by.push(Math.round(node.scrollTop - left));
+        // The first of three that wait was read by now, and the person is at the second.
+        const wait = (n) => ({ at: 1e12 + n, text: long(70 + n, 300) });
+        view.waiting([wait(1), wait(2), wait(3)]);
+        await beat();
+        const second = () => view.ghosts.childNodes[1].getBoundingClientRect().top - node.getBoundingClientRect().top;
+        node.scrollTop += second() + 100;
+        await beat();
+        view.waiting([wait(2), wait(3)]);
+        await beat();
+        const waits = node.scrollTop;
+        view.apply({ items: [say(1, 160, 9)] });
+        view.apply({ items: [say(1, 160, 10)] });
+        await beat();
+        by.push(Math.round(node.scrollTop - waits));
         box.remove();
         return by;
       })()`);
       assert(steady.every((one) => Math.abs(one) <= 1), 'What changes above the line does not move it: ' + steady.join(' '));
+      // A stretch of work that stands open is drawn anew with every tool that starts or
+      // ends, and its summary has other words each time. Who reads in it, or below, stays.
+      const working = await js(`(async () => {
+        const tool = (n, state, rev) => ({ ...item(n, 'tool', { name: 'Bash', family: 'shell', state, target: long(n, 1 + (n % 5) * 6), command: 'npm test ' + n, call: 'c' + n }), rev });
+        const by = [];
+        for (const below of [false, true]) {
+          const { view, box, node } = alone();
+          const first = [item(1, 'say', { closes: true, text: long(1) }), ...Array.from({ length: 30 }, (_, i) => tool(10 + i, 'ok', 1))];
+          view.apply({ reset: true, start: 0, items: below ? [...first, item(90, 'say', { closes: true, text: long(90) }), item(91, 'say', { closes: true, text: long(91) })] : first });
+          await beat();
+          node.querySelector('.b.run > details > summary').click();
+          await beat();
+          const line = () => (below ? view.drawn.get('91:0').node : node.querySelector('.b.run .tools').children[20]).getBoundingClientRect().top - node.getBoundingClientRect().top;
+          node.scrollTop += line() - 30;
+          await beat();
+          const from = line();
+          for (let n = 0; n < 6; n++) {
+            view.apply({ items: below ? [tool(12 + n, 'failed', 2 + n)] : [tool(50 + n, 'run', 1)] });
+            await beat();
+            if (!below) view.apply({ items: [tool(50 + n, 'ok', 2)] });
+            await beat();
+            by.push(Math.round(line() - from));
+          }
+          box.remove();
+        }
+        return by;
+      })()`);
+      assert(working.every((one) => Math.abs(one) <= 1), 'Who reads in open work stays while it goes on: ' + working.join(' '));
       // Details that a person opens are what they read next, also when their first line was cut.
       const opened = await js(`(async () => {
         const { view, box, node } = alone();

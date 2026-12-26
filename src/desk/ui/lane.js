@@ -73,7 +73,7 @@
     // Long details are only built when someone opens them.
     const fill = () => d.childElementCount === 1 && d.append(body());
     if (open) fill();
-    else d.addEventListener('toggle', fill, { once: true });
+    else d.addEventListener('toggle', (d.fill = fill), { once: true });
     return d;
   }
   // The agent's own work, opened by whoever holds the lane.
@@ -353,18 +353,19 @@
       const { left, top } = node.getBoundingClientRect();
       for (let y = 2; y < Math.min(node.clientHeight, 120); y += 8) {
         const at = document.caretPositionFromPoint(left + 60, top + y);
-        const block = at?.offsetNode.nodeType === Node.TEXT_NODE && at.offsetNode.parentElement.closest('.lane > .b');
+        const text = at?.offsetNode;
+        const block = text?.nodeType === Node.TEXT_NODE && text.parentElement.closest('.lane > .b, .lane > .ghosts');
         if (!block || block.parentNode !== node) continue;
         if (block.classList.contains('work')) {
           if (this.#y(block) + block.offsetHeight > node.scrollTop + 14) return this.#block(block);
           continue;
         }
-        const before = document.createRange();
-        before.selectNodeContents(block);
-        before.setEnd(at.offsetNode, Math.max(0, Math.min(at.offset, at.offsetNode.length - 1)));
-        const letter = before.toString().length;
-        const down = this.#y(block, letter) - node.scrollTop;
-        if (down >= 0) return { key: block.dataset.key, letter, down };
+        // By the way to it from the block: what stands before it can get other words.
+        const path = [];
+        for (let n = text; n !== block; n = n.parentNode) path.unshift(Array.prototype.indexOf.call(n.parentNode.childNodes, n));
+        const held = { key: block.dataset.key, path, letter: Math.max(0, Math.min(at.offset, text.length - 1)) };
+        held.down = this.#y(block, held) - node.scrollTop;
+        if (held.down >= 0) return held;
       }
       return null;
     }
@@ -373,23 +374,21 @@
     #block(one) {
       const all = [...this.drawn];
       const { scrollTop } = this.node;
-      let from = all.findIndex(([, d]) => (one ? d.node === one : !d.node.hidden && this.#y(d.node) + d.node.offsetHeight > scrollTop + 14));
+      const from = all.findIndex(([, d]) => (one ? d.node === one : !d.node.hidden && this.#y(d.node) + d.node.offsetHeight > scrollTop + 14));
       // Below them all are the words that wait to be read.
-      if (from < 0) from = all.findLastIndex(([, d]) => !d.node.hidden);
-      if (from < 0) return null;
+      if (from < 0) return this.ghosts.firstChild && { key: 'ghosts', down: this.#y(this.ghosts) - scrollTop };
       const [key, d] = all[from];
-      return { key, letter: -1, down: this.#y(d.node) - scrollTop, for: d.kind === 'work' ? all[from + 1]?.[0] : '' };
+      return { key, down: this.#y(d.node) - scrollTop, for: d.kind === 'work' ? all[from + 1]?.[0] : '' };
     }
     #release() {
       const { node, held } = this;
       if (!node.clientHeight) return;
       if (!held) return this.end ? this.toEnd() : undefined;
-      const block = (this.drawn.get(held.key) || this.drawn.get(held.for))?.node;
-      const seen = this.#near(block);
+      const itself = held.key === 'ghosts' ? this.ghosts : this.drawn.get(held.key)?.node;
+      const seen = this.#near(itself || this.drawn.get(held.for)?.node);
       if (!seen) return;
-      // Another line stands in for one that is out of sight.
-      const itself = seen === this.drawn.get(held.key)?.node;
-      const to = itself ? this.#y(seen, held.letter) - held.down : this.#y(seen) - 12;
+      // Another line stands in for one that is out of sight. One that is gone moves nothing.
+      const to = seen === itself ? this.#y(seen, held) - held.down : this.#y(seen) - 12;
       if (Math.abs(to - node.scrollTop) >= 1) node.scrollTop = to;
       this.top = node.scrollTop;
       this.#ended();
@@ -399,20 +398,17 @@
       while (node?.hidden) node = node.previousElementSibling;
       return node;
     }
-    // Where a block begins, or a letter in it.
-    #y(node, letter = -1) {
-      let box = node.getBoundingClientRect();
-      if (letter >= 0) {
-        const all = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
-        for (let left = letter, text; (text = all.nextNode()); left -= text.length)
-          if (left < text.length) {
-            const range = document.createRange();
-            range.setStart(text, left);
-            range.setEnd(text, left + 1);
-            const line = range.getBoundingClientRect();
-            if (line.height) box = line;
-            break;
-          }
+    // Where a block begins, or a letter in it. Not a number when the letter is gone.
+    #y(block, { path, letter } = {}) {
+      let box = block.getBoundingClientRect();
+      if (path) {
+        const text = path.reduce((n, i) => n?.childNodes[i], block);
+        if (text?.nodeType !== Node.TEXT_NODE || !text.length) return NaN;
+        const range = document.createRange();
+        range.setStart(text, Math.min(letter, text.length - 1));
+        range.setEnd(text, Math.min(letter, text.length - 1) + 1);
+        box = range.getBoundingClientRect();
+        if (!box.height) return NaN;
       }
       return box.top - this.node.getBoundingClientRect().top + this.node.scrollTop;
     }
@@ -430,10 +426,12 @@
         })
       );
       if (this.end) this.toEnd();
+      else if (this.held?.key === 'ghosts') this.#anew();
     }
     clear() {
       this.queued = '[]';
       this.ghosts = el('div', 'ghosts');
+      this.ghosts.dataset.key = 'ghosts';
       this.items = new Map();
       this.drawn = new Map();
       this.start = 0;
@@ -459,8 +457,9 @@
     mark(seen) {
       this.seen = seen;
       this.#hold();
+      const was = this.lined;
       this.#line();
-      if (this.held) this.#release();
+      if (this.held || this.lined !== was) this.#release();
     }
     #line() {
       const was = this.lined;
@@ -558,7 +557,7 @@
       hit.classList.remove('flash');
       void hit.offsetWidth;
       hit.classList.add('flash');
-      this.#hold();
+      this.#anew();
       return true;
     }
     #draw() {
@@ -581,7 +580,11 @@
           }
           if (open) {
             const d = node.querySelector(':scope > details');
-            if (d) d.open = true;
+            // Filled now, not when it is told: the line that is read can be in it.
+            if (d) {
+              d.open = true;
+              d.fill?.();
+            }
           }
           had?.node.replaceWith(node);
           if (had && at === had.node) at = node;

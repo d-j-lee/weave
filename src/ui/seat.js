@@ -100,6 +100,10 @@ const seat = (() => {
     opener.onclick = () => ask({ show: !news.shown, top: end() });
     $('besideAll').onclick = () => ask({ show: true, top: end() });
     $('readTalk').onclick = () => ask({ talk: true, top: end() });
+    // A press on a way to the other screen leaves the keys where the person writes.
+    // Otherwise the next space, after coming back, would press it again.
+    for (const way of [opener, $('beside'), $('readTalk')])
+      way.addEventListener('mousedown', (e) => e.preventDefault());
     // Everything else in the header belongs to the project. Go back to it first.
     header.addEventListener(
       'click',

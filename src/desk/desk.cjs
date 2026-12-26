@@ -311,9 +311,10 @@ class Desk {
   }
   async open(sid) {
     check(isSid(sid), '세션 번호가 올바르지 않습니다.');
-    if (!this.known.has(sid)) await this.list();
-    const had = this.tabs.find((t) => t.sid === sid);
-    if (had) return this.select(had.key);
+    const tabbed = () => this.tabs.find((t) => t.sid === sid);
+    // The records are read only for a session that is not on the desk yet.
+    if (!tabbed() && !this.known.has(sid)) await this.list();
+    if (tabbed()) return this.select(tabbed().key);
     for (const r of this.live || []) if (r.sid === sid) this.hidden.delete(r.born);
     const about = this.known.get(sid);
     check(about, '세션 기록을 찾지 못했습니다.');

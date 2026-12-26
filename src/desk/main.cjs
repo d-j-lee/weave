@@ -336,15 +336,18 @@ function begin({ win, dir: base, argv, shown, show, tell, ours, work: toWork, pr
     },
     copy: (text) => clipboard.writeText(String(text).slice(0, 2000000)),
   };
-  // Another program, or the way the app was started, names a session to show.
+  // The rail of the workspace, another program or the way the app was started
+  // names a session to show. The page goes to it first and comes on screen then:
+  // what is typed on arrival is never for the session that was in front before.
   async function point(sid) {
-    show();
     try {
       await desk.open(sid);
       post({ type: 'opened' });
+      await screen(desk.front);
     } catch (error) {
       post({ type: 'fault', why: error.message });
     }
+    show();
   }
   const local = (e) => e.senderFrame === wc.mainFrame && e.senderFrame?.url === origin;
   ipcMain.handle('desk', async (e, name, args) => {

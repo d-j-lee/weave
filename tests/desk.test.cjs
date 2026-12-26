@@ -323,6 +323,13 @@ test('several sessions of one folder open side by side, each with the right way 
   d.list = [a, b, c].map((sid, i) => ({ sid, start: 'D:\\work', cwd: 'D:\\work', name: '세션 ' + i }));
   await d.desk.boot();
   for (const sid of [a, b, c]) await d.desk.open(sid);
+  // One that is on the desk is there at once. Its records are not looked for again.
+  d.desk.known.clear();
+  d.desk.list = () => assert.fail('The records were read');
+  await d.desk.open(b);
+  assert.equal(d.desk.tabs.find((t) => t.key === d.desk.front).sid, b);
+  await d.desk.open(c);
+  delete d.desk.list;
   d.hear([running(a, { kind: 'terminal', job: '' }), running(b)]);
   assert.deepEqual(d.view().map((t) => [t.name, t.hands]), [['세션 0', 'elsewhere'], ['세션 1', 'attach'], ['세션 2', 'closed']]);
 

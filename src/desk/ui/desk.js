@@ -314,6 +314,10 @@
   }
   // --- the projects of the workspace ---------------------------------------------
   // The rail is the same on both screens. A project is drawn in full there.
+  // A press on a way to the other screen leaves the keys where the person writes.
+  // Otherwise the next space, after coming back, would press it again.
+  const stay = (e) => e.preventDefault();
+  $('works').addEventListener('mousedown', stay);
   let works = '';
   function drawWorks({ projects }) {
     const next = JSON.stringify(projects);
@@ -606,7 +610,11 @@
       acts.append(button('연결 놓기', '이 창의 연결만 놓습니다. 세션은 계속 돌고 다른 터미널에서도 붙을 수 있습니다', () => api.detach(t.key)));
       acts.append(button('세션 끝내기', '하던 일을 멈추고 세션을 닫습니다', () => api.stop(t.key)));
     }
-    if (t.hands !== 'work' && t.cwd) acts.append(button('작업실에서 열기', '이 폴더를 작업실의 프로젝트로 엽니다. 세션은 그대로 돕니다', () => api.work(t.key)));
+    if (t.hands !== 'work' && t.cwd) {
+      const way = button('작업실에서 열기', '이 폴더를 작업실의 프로젝트로 엽니다. 세션은 그대로 돕니다', () => api.work(t.key));
+      way.onmousedown = stay;
+      acts.append(way);
+    }
     who.replaceChildren(name, st, place, facts, acts);
     if (t.unread || Object.keys(t.unknown).length) {
       const odd = el('div', 'dim', '읽지 못한 기록 ' + (t.unread + Object.values(t.unknown).reduce((a, b) => a + b, 0)) + '줄');
@@ -851,7 +859,11 @@
     else node.append(el('span', 'dim', (t.now?.state === 'work' ? '지금 보내면 작업 중에 끼워 넣습니다' : 'Enter 보내기 · Shift+Enter 줄 바꿈') + (t.hands === 'reach' ? ' · 떠 있는 그 터미널에 그대로 들어갑니다' : '')));
     // What is read here covers the card. It is one step away.
     if (waiting && card.id && digging && face !== 'screen') node.append(button('카드 보기', 'Esc', () => dig(null)));
-    if (h.act) node.append(button(t.taken ? '다시 가져오기' : h.act, '', () => join()));
+    if (h.act) {
+      const way = button(t.taken ? '다시 가져오기' : h.act, '', () => join());
+      if (t.hands === 'work') way.onmousedown = stay;
+      node.append(way);
+    }
     if (faced(t)) {
       const b = button(face === 'screen' ? '대화 보기' : '터미널 보기', 'Ctrl+`', () => turn(face === 'screen' ? 'flow' : 'screen'));
       b.classList.toggle('main', face !== 'screen' && (waiting || t.hands === 'trust'));

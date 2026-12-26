@@ -317,6 +317,18 @@ test('a session that a project of the workspace runs is only read here', async (
   assert.equal(d.desk.hands(d.desk.tab(key)), 'work');
 });
 
+test('a session that another program names is put among the tabs, behind the one in front', async () => {
+  const [here, named] = [randomUUID(), randomUUID()];
+  const d = desk();
+  d.list = [here, named].map((sid) => ({ sid, start: 'D:\\work', cwd: 'D:\\work', name: sid.slice(0, 4) }));
+  await d.desk.boot();
+  await d.desk.open(here);
+  const front = d.desk.front;
+  for (let i = 0; i < 2; i++) assert.equal((await d.desk.open(named, true)).sid, named);
+  assert.deepEqual([d.view().map((t) => t.sid), d.desk.front], [[here, named], front]);
+  await assert.rejects(d.desk.open(randomUUID(), true), /기록을 찾지 못했습니다/);
+});
+
 test('the workspace lists what runs beside its projects, and nothing that ended', async () => {
   const [mine, open, ended, back, shut, asks] = Array.from({ length: 6 }, () => randomUUID());
   const d = desk();

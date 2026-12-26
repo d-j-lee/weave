@@ -325,21 +325,26 @@ class Desk {
       return { ...e, temporary: inside(e.start, tmpdir()), open: open.has(e.sid), running: row ? row.kind : '', status: row?.status || '' };
     });
   }
-  async open(sid) {
+  // behind: put it among the tabs and leave the one in front where it is.
+  async open(sid, behind = false) {
     check(isSid(sid), '세션 번호가 올바르지 않습니다.');
     const tabbed = () => this.tabs.find((t) => t.sid === sid);
     // One that runs says itself where. The records are looked through only for
     // the others, and only the last ones are.
     const row = this.live?.find((r) => r.sid === sid && r.cwd);
     if (!tabbed() && !this.known.has(sid) && !row) await this.list();
-    if (tabbed()) return this.select(tabbed().key);
+    if (tabbed()) return behind ? tabbed() : this.select(tabbed().key);
     for (const r of this.live || []) if (r.sid === sid) this.hidden.delete(r.born);
     const about = this.known.get(sid) || row;
     check(about, '세션 기록을 찾지 못했습니다. 첫 말을 하기 전에는 아직 기록이 없습니다.');
     // `--resume` looks a conversation up by the folder it was started in.
     const tab = this.#tab(sid, about.start || about.cwd);
     this.tabs.push(tab);
-    await this.select(tab.key);
+    if (!behind) return this.select(tab.key);
+    this.#save();
+    await this.#watch();
+    this.show();
+    return tab;
   }
   async select(key) {
     this.#face(this.tab(key));

@@ -51,8 +51,9 @@ const assets = {
 function reader(hear, workerData, again) {
   const waiting = new Map();
   let id = 0;
-  let worker;
+  let worker; // none for the second between its end and the next one
   let closed = false;
+  const stopped = () => new Error('기록을 읽는 작업이 멈췄습니다. 잠시 뒤 다시 시도하세요.');
   function begin() {
     worker = new Worker(path.join(__dirname, '..', 'sessions', 'worker.cjs'), { workerData });
     worker.on('message', (m) => {
@@ -67,7 +68,8 @@ function reader(hear, workerData, again) {
     let why = '';
     worker.on('error', (error) => (why = error.message));
     worker.on('exit', () => {
-      for (const w of waiting.values()) w.reject(new Error('기록을 읽는 작업이 멈췄습니다. 잠시 뒤 다시 시도하세요.'));
+      worker = null;
+      for (const w of waiting.values()) w.reject(stopped());
       waiting.clear();
       if (closed) return;
       hear({ type: 'live', rows: null });
@@ -82,6 +84,7 @@ function reader(hear, workerData, again) {
   begin();
   const call = (name, arg) =>
     new Promise((resolve, reject) => {
+      if (!worker) return reject(stopped());
       waiting.set(++id, { resolve, reject });
       worker.postMessage({ id, call: name, arg });
     });
@@ -89,7 +92,7 @@ function reader(hear, workerData, again) {
     call,
     stop: () => {
       closed = true;
-      return worker.terminate();
+      return worker?.terminate();
     },
   };
 }
@@ -115,10 +118,11 @@ function store(file) {
 }
 
 // win: the window it has a place in. dir: where it keeps its things. argv: how the app was started.
-// shown() -> is it on screen now. show(): put it there. tell(): what its rail says has changed.
+// shown() -> is it on screen now. bring(ready): put it there once ready ends, or say why it fails.
+// tell(): what its rail says has changed.
 // ours(row) -> does a project of the workspace run this session. work({ row, cwd }): go to it there, or open its folder.
 // project(id): go to that project.
-function begin({ win, dir: base, argv, shown, show, tell, ours, work: toWork, project }) {
+function begin({ win, dir: base, argv, shown, bring, tell, ours, work: toWork, project }) {
   let first = asked(argv);
   let desk;
   let look = null; // the theme and the size of the letters
@@ -178,6 +182,15 @@ function begin({ win, dir: base, argv, shown, show, tell, ours, work: toWork, pr
       // Behind the terminal output that is already on its way.
       wire.send('look', { type: 'look', id, key });
     });
+  // Has the page taken in all that it was told so far. One that is busy with a
+  // long conversation takes its time, one that loads again has to be asked again.
+  function arrived() {
+    const id = ++turn;
+    const ask = () => wire.send('look', { type: 'look', id, key: desk.front });
+    const again = setInterval(ask, 1000);
+    const stop = () => (clearInterval(again), looks.delete(id));
+    return { stop, yes: new Promise((resolve) => (looks.set(id, resolve), ask())) };
+  }
   const bin = binaries();
   const pty = require('node-pty');
   // The sessions as the rail of the workspace names them, in the same order.
@@ -342,20 +355,35 @@ function begin({ win, dir: base, argv, shown, show, tell, ours, work: toWork, pr
     copy: (text) => clipboard.writeText(String(text).slice(0, 2000000)),
   };
   // The rail of the workspace, another program or the way the app was started
-  // names a session to show. The page goes to it first and comes on screen then:
+  // names a session to show. It can come on screen once the page has gone to it:
   // what is typed on arrival is never for the session that was in front before.
-  // wanted() -> does the person still wait for it.
-  async function go(sid, wanted = () => true) {
-    await desk.open(sid);
-    post({ type: 'opened' });
-    await screen(desk.front);
-    if (wanted()) show();
-  }
-  const point = (sid) =>
-    go(sid).catch((error) => {
-      show();
-      post({ type: 'fault', why: error.message });
+  // A way always ends, whatever it waits for. Every other one waits behind it.
+  let roads = 0;
+  let road = Promise.resolve();
+  function go(sid) {
+    roads++;
+    let page;
+    let late;
+    const there = async () => {
+      await desk.open(sid);
+      post({ type: 'opened' });
+      if (late) await (page = arrived()).yes;
+    };
+    const way = Promise.race([
+      new Promise((_, reject) => {
+        late = setTimeout(() => reject(new Error('세션 화면이 답하지 않습니다. 잠시 뒤 다시 여세요.')), 20000);
+      }),
+      there(),
+    ]).finally(() => {
+      clearTimeout(late);
+      late = null;
+      page?.stop();
+      roads--;
     });
+    road = Promise.allSettled([road, way]).then(() => {});
+    return way;
+  }
+  const point = (sid) => bring(go(sid));
   const local = (e) => e.senderFrame === wc.mainFrame && e.senderFrame?.url === origin;
   ipcMain.handle('desk', async (e, name, args) => {
     try {
@@ -389,8 +417,9 @@ function begin({ win, dir: base, argv, shown, show, tell, ours, work: toWork, pr
     waiting: () => waits,
     rail,
     usage: () => (usage?.rows.length ? usage : null),
-    // Fails to the page that asked, which stays on screen then.
+    // Both end when the page is there. read fails to the page that asked for it.
     read: go,
+    road: () => (roads ? road : null),
     share(next) {
       if (JSON.stringify(next) === JSON.stringify(beside)) return;
       beside = next;
@@ -401,6 +430,8 @@ function begin({ win, dir: base, argv, shown, show, tell, ours, work: toWork, pr
       desk.seen();
       if (shown()) void account();
     },
+    // Among the tabs, and nobody goes there. Gives its name.
+    put: async (sid) => desk.view(await desk.open(sid, true)).name,
     asked(argv) {
       const sid = asked(argv);
       if (sid) void point(sid);

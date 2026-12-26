@@ -2,9 +2,12 @@
 const { WebContentsView, session, Menu } = require('electron');
 const { url, check } = require('./policy.cjs');
 class Reader {
-  constructor(win, send) {
+  // typed and pressed hear of the keys and the mouse before the page does.
+  constructor(win, send, { typed, pressed }) {
     this.win = win;
     this.send = send;
+    this.typed = typed;
+    this.pressed = pressed;
     this.visible = false;
   }
   create() {
@@ -90,7 +93,9 @@ class Reader {
     });
     wc.on('before-input-event', (e, k) => {
       if (k.type === 'keyDown' && k.key === 'F11') e.preventDefault();
+      this.typed(e, k);
     });
+    wc.on('before-mouse-event', this.pressed);
     wc.on('enter-html-full-screen', () => {
       wc.executeJavaScript('document.exitFullscreen()').catch(() => {});
     });

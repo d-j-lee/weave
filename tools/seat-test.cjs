@@ -105,7 +105,7 @@ async function breakDown(page, host) {
   console.error = say;
 }
 // What src/app.cjs seats, reduced to what the window asks of it.
-const part = { waiting: 0, rows: [], usage: null, shared: [], read: [], turned: [], themes: [], letters: [], asked: [], said: [], ended: 0 };
+const part = { waiting: 0, rows: [], usage: null, shared: [], read: [], turned: [], themes: [], letters: [], asked: [], put: [], said: [], ended: 0 };
 const guest = {
   begin(given) {
     part.given = given;
@@ -117,14 +117,18 @@ const guest = {
       rail: (folder) => part.rows.map((r) => ({ ...r, near: r.at === folder })),
       usage: () => part.usage,
       share: (next) => part.shared.push(next),
-      async read(sid, wanted) {
+      async read(sid) {
         if (sid === 'sgone') throw Error('세션 기록을 찾지 못했습니다.');
         if (sid === 'slong') await new Promise((resolve) => (part.opened = resolve));
         part.read.push(sid);
-        if (wanted()) given.show();
       },
+      road: () => part.road || null,
       turned: () => part.turned.push(given.shown()),
       asked: (argv) => part.asked.push(argv),
+      async put(sid) {
+        part.put.push(sid);
+        return '부른 세션';
+      },
       say: (why) => part.said.push(why),
       wear({ dark, font }) {
         part.themes.push(dark);
@@ -210,7 +214,7 @@ async function run(win) {
   await js(root, "$('workMenu').click()");
   await until(root, '!' + seated + " && $('dialog').open");
   // Left open, that dialog makes the header deaf. A press on it still leads back.
-  part.given.show();
+  await part.given.bring();
   await until(root, seated);
   for (const type of ['mouseDown', 'mouseUp'])
     root.sendInputEvent({ type, x: 500, y: 12, button: 'left', clickCount: 1 });
@@ -256,7 +260,7 @@ async function run(win) {
   await js(root, "$('readTalk').click()");
   await until(root, seated);
   assert.deepEqual(part.read.splice(0), [row.sid]);
-  part.given.show();
+  await part.given.bring();
   part.given.work({ row, cwd: projects[0] });
   assert.equal(on(), false);
   assert.equal(first.isForeground(), true);
@@ -315,6 +319,78 @@ async function run(win) {
   part.opened();
   await reached(() => part.read.includes('slong'), 'the session opened');
   assert.equal(await js(root, seated), false);
+  // The site answers from here, without a network.
+  const { Reader } = require('../src/core/browser.cjs');
+  const make = Reader.prototype.create;
+  Reader.prototype.create = function () {
+    make.call(this);
+    const page = () =>
+      new Response('<input autofocus>', { headers: { 'content-type': 'text/html' } });
+    this.view.webContents.session.protocol.handle('https', page);
+  };
+  await call(root, 'browse', {
+    address: 'https://example.com/',
+    bounds: { x: 300, y: 300, width: 200, height: 200 },
+  });
+  const site = win.contentView.children.at(-1);
+  assert.equal(site.webContents.getURL(), 'https://example.com/');
+  // Nor one who began to type where they are. A key that goes there waits with
+  // the page, and the other one gives the wait up.
+  const press = (keyCode, ...modifiers) => {
+    if (keyCode === 'web') site.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'a' });
+    else if (keyCode === 'mouse')
+      for (const type of ['mouseDown', 'mouseUp'])
+        root.sendInputEvent({ type, x: 700, y: 400, button: 'left', clickCount: 1 });
+    else if (keyCode === 'HangulMode')
+      root.emit('before-input-event', {}, { type: 'keyDown', key: keyCode, code: 'Lang1' });
+    else
+    for (const type of ['keyDown', 'keyUp']) root.sendInputEvent({ type, keyCode, modifiers });
+    return wait(60);
+  };
+  // The key that gives up means nothing to the project, whose own Alt+5 moves the focus.
+  await js(root, "globalThis.heard = []; addEventListener('keydown', (e) => heard.push(e.code), true); 0");
+  for (const [keys, comes] of [
+    [[['a']], false],
+    [[['9', 'alt']], true],
+    [[['9', 'alt'], ['9', 'alt']], true],
+    [[['5', 'alt']], false],
+    [[['9', 'alt'], ['b']], false],
+    [[['mouse']], false],
+    // The page in the built-in browser is a view of its own.
+    [[['web']], false],
+    // The keyboard is only made ready for what comes.
+    [[['HangulMode']], true],
+  ]) {
+    let there;
+    part.opened = null;
+    part.road = new Promise((resolve) => (there = resolve));
+    await js(root, "$('besideList').firstChild.click()");
+    await reached(() => part.opened, 'the session on its way');
+    for (const key of keys) await press(...key);
+    assert.equal(on(), false, 'Nothing comes before the page is there');
+    part.opened();
+    part.road = null;
+    there();
+    await wait(60);
+    assert.equal(on(), comes, JSON.stringify(keys));
+    if (comes) part.given.project(part.shared.at(-1).projects[0].id);
+  }
+  assert.deepEqual(await js(root, 'heard.filter((code) => /^Digit/.test(code))'), []);
+  await call(root, 'hide');
+  // Another program that names a session waits like a press, and a failure is
+  // told where the person is.
+  for (const typed of [false, true]) {
+    let there;
+    const brought = part.given.bring(new Promise((resolve) => (there = resolve)));
+    if (typed) await press('c');
+    there();
+    await brought;
+    assert.equal(on(), !typed);
+    if (!typed) part.given.project(part.shared.at(-1).projects[0].id);
+  }
+  await part.given.bring(Promise.reject(Error('없는 세션입니다.')));
+  assert.equal(on(), false);
+  await until(root, "document.body.innerText.includes('없는 세션입니다')");
   part.read.length = 0;
   // One session in two processes is one row, however often it is drawn.
   for (const state of ['a', 'b', 'c']) {
@@ -336,7 +412,7 @@ async function run(win) {
   assert.equal(first.isForeground(), true);
   assert.throws(() => part.given.project('x'), /닫힌 프로젝트/);
   root.setZoomFactor(1);
-  part.given.show();
+  await part.given.bring();
   console.log('PASS both screens list the projects, the sessions beside them and what is left, and lead to each');
   // The folder of a session opens as a project only when the person says so.
   answer = 0;
@@ -367,7 +443,7 @@ async function run(win) {
   pause = new Promise((resolve) => (go = resolve));
   part.given.work({ row: null, cwd: projects[1] });
   await reached(() => questions.length === 2, 'the question about the second folder');
-  part.given.show();
+  await part.given.bring();
   await wait(100);
   assert.equal(on(), false);
   pause = null;
@@ -433,7 +509,7 @@ async function run(win) {
   const side = BaseWindow.getAllWindows().find((w) => w !== win);
   assert(side, 'The project has a window of its own');
   Object.defineProperty(side, 'isFocused', { value: () => focused === side });
-  part.given.show();
+  await part.given.bring();
   assert(on());
   focused = side;
   side.emit('focus');
@@ -467,7 +543,7 @@ async function run(win) {
   const fourth = hosts[3];
   const under = win.contentView.children.at(-1).webContents;
   await until(under, "!!document.querySelector('.xterm') && !$('openSeat').hidden");
-  part.given.show();
+  await part.given.bring();
   assert(on());
   focused = side;
   side.emit('focus');
@@ -521,14 +597,25 @@ async function run(win) {
   side.emit('blur');
   win.emit('focus');
   assert.equal(last.isForeground(), true);
-  part.given.show();
+  await part.given.bring();
   focused = side;
   side.emit('focus');
   console.log('PASS a project in its own window stays in use while the sessions are on screen');
 
-  // A second start of the app hands over what it was asked for.
-  app.emit('second-instance', {}, ['Weave.exe', '--open=x']);
-  assert.deepEqual(part.asked, [['Weave.exe', '--open=x']]);
+  // A second start of the app does not move who works in one of its windows, and
+  // says there what it was asked for. From elsewhere it hands it over.
+  const named = EARLY.replace(/e$/, 'f');
+  const real = BaseWindow.getFocusedWindow;
+  const moved = [];
+  win.focus = () => moved.push('focus');
+  BaseWindow.getFocusedWindow = () => side;
+  app.emit('second-instance', {}, ['Weave.exe', named]);
+  await until(aside, "document.body.innerText.includes('「부른 세션」')");
+  assert.deepEqual([part.put, part.asked, moved], [[named.slice(7)], [], []]);
+  BaseWindow.getFocusedWindow = () => null;
+  app.emit('second-instance', {}, ['Weave.exe', named]);
+  assert.deepEqual([part.put.length, part.asked, moved], [1, [['Weave.exe', named]], ['focus']]);
+  BaseWindow.getFocusedWindow = real;
   clearTimeout(timeout);
   await new Promise((resolve) => {
     win.once('closed', resolve);

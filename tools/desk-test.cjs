@@ -463,6 +463,8 @@ app.on('web-contents-created', (_event, wc) => {
           view.show(true);
           return { view, box, node: view.node };
         };
+        // Where the block with these words stands.
+        window.stands = (view, words) => [...view.drawn.values()].find((d) => !d.node.hidden && d.node.textContent.includes(words)).node.getBoundingClientRect().top - view.node.getBoundingClientRect().top;
         window.item = (n, kind, more) => ({ id: n + ':0', at: 1e12 + n * 1000, rev: 1, kind, ...more });
         window.long = (n, words = 160) => Array.from({ length: words }, (_, i) => '말' + (n * 1000 + i)).join(' ');
       })()`);
@@ -484,6 +486,29 @@ app.on('web-contents-created', (_event, wc) => {
       })()`);
       assert(jumped.more > 100, 'More was loaded below: ' + jumped.more);
       assert.equal(jumped.by, 0, 'An earlier time stays where it is read');
+      // The short form can be so short that earlier words come by themselves. The line that
+      // was read in the long one is still the one to go back to.
+      const earlier = await js(`(async () => {
+        let asked = 0;
+        const before = { start: 0, items: Array.from({ length: 12 }, (_, i) => item(1 + i, 'say', { closes: true, text: long(1 + i, 60) })) };
+        const { view, box, node } = alone({ onOlder: async () => (asked++ ? null : before) });
+        const work = Array.from({ length: 5 }, (_, i) => [item(100 + 2 * i, 'say', { text: long(100 + i) }), item(101 + 2 * i, 'tool', { name: 'Bash', state: 'ok', target: 'a', call: 'c' + i })]).flat();
+        view.apply({ reset: true, start: 100, items: [item(90, 'me', { text: '해 줘' }), ...work, ...Array.from({ length: 4 }, (_, i) => item(120 + i, 'say', { closes: true, text: long(120 + i, 60) }))] });
+        await beat();
+        const line = () => stands(view, '말104000');
+        node.scrollTop += line() + 40;
+        await beat();
+        const from = line();
+        view.form(true);
+        await beat();
+        await beat();
+        view.form(false);
+        await beat();
+        const by = line() - from;
+        box.remove();
+        return { asked, by: Math.round(by) };
+      })()`);
+      assert(earlier.asked > 0 && Math.abs(earlier.by) <= 1, 'Earlier words do not take the line away: ' + JSON.stringify(earlier));
       // It is read from its moment, also when the page went away and came back while it was fetched.
       const fetched = await js(`(async () => {
         let give;
@@ -496,11 +521,21 @@ app.on('web-contents-created', (_event, wc) => {
         give({ start: 100, end: 200, more: true, items: Array.from({ length: 9 }, (_, i) => item(100 + i, 'say', { closes: true, text: long(i, 60) })) });
         await opening;
         await beat();
-        const at = view.drawn.get('100:0').node.getBoundingClientRect().top - node.getBoundingClientRect().top;
+        const at = () => view.drawn.get('100:0').node.getBoundingClientRect().top - node.getBoundingClientRect().top;
+        const back = at();
+        // And when it came while the page was away.
+        const again = view.open(100, 1e12);
+        view.show(false);
+        give({ start: 100, end: 200, more: true, items: Array.from({ length: 9 }, (_, i) => item(100 + i, 'say', { closes: true, text: long(i, 60) })) });
+        await again;
+        await beat();
+        view.show(true);
+        await beat();
+        const away = at();
         box.remove();
-        return Math.round(at);
+        return [back, away].map(Math.round);
       })()`);
-      assert(Math.abs(fetched - 12) <= 1, 'The moment asked for is at the top, not at ' + fetched);
+      assert(fetched.every((one) => Math.abs(one - 12) <= 1), 'The moment asked for is at the top, not at ' + fetched.join(' '));
       // Who has just gone up from the end stays there, also when something new comes
       // before the scroll is told.
       const went = await js(`(async () => {
@@ -591,6 +626,22 @@ app.on('web-contents-created', (_event, wc) => {
         view.apply({ items: [parts(1, 3)] });
         await beat();
         by.push(Math.round(node.scrollTop - left));
+        // A block that takes another shape takes the letter with it. What stands there is
+        // the line from then on.
+        view.waiting([{ at: 1e12, text: long(75, 400) }]);
+        view.apply({ items: [item(8, 'notice', { status: 'completed', text: long(76, 3) })] });
+        await beat();
+        node.scrollTop += stands(view, '말76000') - 2;
+        await beat();
+        view.apply({ items: [item(9, 'tool', { name: 'Bash', state: 'run', target: 'a', call: 'z' })] });
+        await beat();
+        const under = () => view.ghosts.getBoundingClientRect().top - node.getBoundingClientRect().top;
+        const shape = under();
+        view.apply({ items: [say(1, 10, 7)] });
+        await beat();
+        by.push(Math.round(under() - shape));
+        view.apply({ items: [say(1, 160, 8)] });
+        await beat();
         // The first of three that wait was read by now, and the person is at the second.
         const wait = (n) => ({ at: 1e12 + n, text: long(70 + n, 300) });
         view.waiting([wait(1), wait(2), wait(3)]);

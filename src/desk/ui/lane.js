@@ -387,8 +387,10 @@
       const itself = held.key === 'ghosts' ? this.ghosts : this.drawn.get(held.key)?.node;
       const seen = this.#near(itself || this.drawn.get(held.for)?.node);
       if (!seen) return;
-      // Another line stands in for one that is out of sight. One that is gone moves nothing.
+      // Another line stands in for one that is out of sight. One that is gone moves
+      // nothing, and what stands there now is read.
       const to = seen === itself ? this.#y(seen, held) - held.down : this.#y(seen) - 12;
+      if (Number.isNaN(to)) return this.#anew();
       if (Math.abs(to - node.scrollTop) >= 1) node.scrollTop = to;
       this.top = node.scrollTop;
       this.#ended();
@@ -497,9 +499,14 @@
           i.seq = this.items.size - 1e6;
           this.items.set(i.id, i);
         }
+        this.#hold();
         const { scrollHeight, scrollTop } = this.node;
         this.#draw();
         this.node.scrollTop = scrollTop + this.node.scrollHeight - scrollHeight;
+        // Not the person's doing, so what they read stays the same. Only the line of a
+        // day has gone up, to the first words of it.
+        const { key } = this.held || {};
+        if (this.node.clientHeight && this.drawn.has(key) && !key.startsWith('day')) this.top = this.node.scrollTop;
       } finally {
         this.busy = false;
       }
@@ -558,6 +565,8 @@
       void hit.offsetWidth;
       hit.classList.add('flash');
       this.#anew();
+      // Out of sight nothing scrolls. It is there when the page comes back.
+      if (!this.node.clientHeight) this.held = { key: hit.dataset.key, down: 12 };
       return true;
     }
     #draw() {

@@ -321,6 +321,8 @@ async function run(win) {
     for (const type of ['keyDown', 'keyUp']) root.sendInputEvent({ type, keyCode, modifiers });
     return wait(60);
   };
+  // The key that gives up means nothing to the project, whose own Alt+5 moves the focus.
+  await js(root, "globalThis.heard = []; addEventListener('keydown', (e) => heard.push(e.code), true); 0");
   for (const [keys, comes] of [
     [[['a']], false],
     [[['9', 'alt']], true],
@@ -342,6 +344,7 @@ async function run(win) {
     assert.equal(on(), comes, JSON.stringify(keys));
     if (comes) part.given.project(part.shared.at(-1).projects[0].id);
   }
+  assert.deepEqual(await js(root, 'heard.filter((code) => /^Digit/.test(code))'), []);
   part.read.length = 0;
   // One session in two processes is one row, however often it is drawn.
   for (const state of ['a', 'b', 'c']) {

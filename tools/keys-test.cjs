@@ -25,6 +25,9 @@ const walks = {
   swap: 'Alt+9 and Alt+5 between two boxes and two terminals',
   opening: 'Alt+9 while a project is being opened',
   ordinary: 'a second project opened, changed to and closed',
+  button: 'to the sessions by their button and back with Alt+5',
+  railsession: 'from the rail of a project to another session',
+  railproject: 'from the rail of the sessions to a project',
 };
 
 // Every walk gets an app, a profile and an X server of its own. A key can never reach the
@@ -243,16 +246,23 @@ for (const dir of [
   path.join(root, 'profile/desk/sessions'),
 ])
   fs.mkdirSync(dir, { recursive: true });
-fs.writeFileSync(
-  history,
-  JSON.stringify({
-    ...record,
-    type: 'user',
-    uuid: randomUUID(),
-    timestamp: new Date().toISOString(),
-    message: { role: 'user', content: 'made up' },
-  }) + '\n'
-);
+const past = (id, content) =>
+  fs.writeFileSync(
+    path.join(path.dirname(history), id + '.jsonl'),
+    JSON.stringify({
+      ...record,
+      sessionId: id,
+      type: 'user',
+      uuid: randomUUID(),
+      timestamp: new Date().toISOString(),
+      message: { role: 'user', content },
+    }) + '\n'
+  );
+past(sid, 'made up');
+// Another one left open beside it, which does not run, and what months leave behind.
+const other = { key: randomUUID(), sid: randomUUID(), cwd: root };
+past(other.sid, 'the other');
+for (let i = 0; i < 300; i++) past(randomUUID(), 'long ago');
 function running(unwatched) {
   fs.writeFileSync(
     path.join(config, 'sessions', process.pid + '.json'),
@@ -271,7 +281,7 @@ function running(unwatched) {
 running(true);
 fs.writeFileSync(
   path.join(root, 'profile/desk/sessions/desk.json'),
-  JSON.stringify({ tabs: [{ key: randomUUID(), sid, cwd: root, held: true }], front: 0 })
+  JSON.stringify({ tabs: [{ key: randomUUID(), sid, cwd: root, held: true }, other], front: 0 })
 );
 
 // The answers of a person to the native questions. A walk can hold one open.
@@ -357,12 +367,20 @@ const over = (wc) =>
   BaseWindow.getAllWindows().find(
     (w) => w.webContents === wc || w.contentView.children.some((v) => v.webContents === wc)
   );
-// The middle of something on a page, where it is on the screen.
+// The middle of something on a page, once it has stopped moving and nothing covers it.
 async function press(wc, what) {
-  const at = await js(
-    wc,
-    `(() => { const r = ${what}.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`
-  );
+  const spot = `(() => {
+    const it = ${what};
+    const r = it.getBoundingClientRect();
+    const at = [r.x + r.width / 2, r.y + r.height / 2];
+    return it.contains(document.elementFromPoint(...at)) ? at : null;
+  })()`;
+  let at = null;
+  await reached(async () => {
+    const was = at;
+    at = await tried(wc, spot);
+    return at && String(at) === String(was);
+  }, 'a place to press ' + what);
   const window = over(wc);
   const inner = window.getContentBounds();
   const view = window.contentView.children.find((v) => v.webContents === wc)?.getBounds() || {
@@ -699,6 +717,71 @@ const walked = {
       [only(one.host.end.typed), only(two.host.end.typed), await place.box()],
       ['onefirstlast', 'twosecond', 'aside']
     );
+  },
+
+  async button() {
+    const { page, host } = await project();
+    await press(page, `$('openSeat')`);
+    await reached(seated, 'the sessions by their button');
+    keyboard.alt('5');
+    await reached(() => !seated(), 'the project');
+    await until(page, 'document.hasFocus()');
+    // The button was the last thing in use there, and a blank presses a button.
+    await type('ab cd');
+    await wait(200);
+    assert.deepEqual([seated(), await place.box(), await place.session()], [false, '', '']);
+    return only(host.end.typed).length + ' of 5 characters in the terminal';
+  },
+
+  // From here on it takes the rail that both screens share.
+  async railsession() {
+    const { page } = await project();
+    const row = (id) => `document.querySelector('#besideList [data-sid="${id}"]')`;
+    // The session in front has its terminal in use. That one runs.
+    await sessions();
+    keyboard.control('`');
+    await until(desk, `!!document.activeElement.closest('.screen')`, 'the terminal of the session');
+    keyboard.alt('5');
+    await reached(() => !seated(), 'the project');
+    await until(page, `!!${row(other.sid)}`, 'the other session in the rail');
+    await press(page, row(other.sid));
+    await reached(seated, 'the sessions');
+    await type('otherwords');
+    await wait(400);
+    const drafts = async () => JSON.parse(await js(desk, `localStorage.drafts || '{}'`));
+    const { [other.key]: there = '', ...elsewhere } = await drafts();
+    assert.deepEqual(
+      { there, elsewhere, terminal: await place.session() },
+      { there: 'otherwords', elsewhere: {}, terminal: '' }
+    );
+    await nowhere();
+  },
+
+  async railproject() {
+    const one = await project();
+    const two = await project();
+    const ids = [];
+    for (const { page } of [one, two]) ids.push((await js(page, 'desk.worklist()')).self);
+    const go = async (to, id, text) => {
+      await press(desk, `document.querySelector('#works [data-work="${id}"]')`);
+      await reached(() => !seated() && to.host.isForeground(), 'the project of the row');
+      await until(to.page, 'document.hasFocus()');
+      await type(text);
+      await wait(200);
+      assert.deepEqual(
+        [seated(), only(to.host.end.typed), await place.box(), await place.session()],
+        [false, text, '', '']
+      );
+    };
+    // One was left with its terminal in use, the other by a row of its own rail.
+    const row = `document.querySelector('#besideList [data-sid="${other.sid}"]')`;
+    await until(two.page, `!!${row}`, 'the other session in the rail');
+    await press(two.page, row);
+    await reached(seated, 'the sessions');
+    await until(desk, `document.querySelectorAll('#works [data-work]').length === 2`, 'both projects');
+    await go(one, ids[0], 'ab cd');
+    await sessions();
+    await go(two, ids[1], 'ef gh');
   },
 };
 // The last of the projects goes to a window of its own, and the person types there.

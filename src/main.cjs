@@ -687,7 +687,7 @@ function rendererLost(slot) {
   slot.channel.close();
   try {
     slot.reader.close();
-    slot.reader = new Reader(owner(slot), slot.emit);
+    slot.reader = new Reader(owner(slot), slot.emit, busy);
     if (ws) {
       assistant.release(ws);
       suspend([slot]);
@@ -727,7 +727,7 @@ function register(wc, view = null) {
     send(slot, name, data);
     if (name === 'state' || name === 'flow') schedule();
   };
-  slot.reader = new Reader(win, slot.emit);
+  slot.reader = new Reader(win, slot.emit, busy);
   if (!view && root) return slot; // BrowserWindow listeners stay bound to the root WebContents.
   wc.setWindowOpenHandler(() => ({ action: 'deny' }));
   wc.on('will-navigate', (e) => {

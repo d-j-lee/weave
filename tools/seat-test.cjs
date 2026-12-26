@@ -315,10 +315,26 @@ async function run(win) {
   part.opened();
   await reached(() => part.read.includes('slong'), 'the session opened');
   assert.equal(await js(root, seated), false);
+  // The site answers from here, without a network.
+  const { Reader } = require('../src/core/browser.cjs');
+  const make = Reader.prototype.create;
+  Reader.prototype.create = function () {
+    make.call(this);
+    const page = () =>
+      new Response('<input autofocus>', { headers: { 'content-type': 'text/html' } });
+    this.view.webContents.session.protocol.handle('https', page);
+  };
+  await call(root, 'browse', {
+    address: 'https://example.com/',
+    bounds: { x: 300, y: 300, width: 200, height: 200 },
+  });
+  const site = win.contentView.children.at(-1);
+  assert.equal(site.webContents.getURL(), 'https://example.com/');
   // Nor one who began to type where they are. A key that goes there waits with
   // the page, and the other one gives the wait up.
   const press = (keyCode, ...modifiers) => {
-    if (keyCode === 'mouse')
+    if (keyCode === 'web') site.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'a' });
+    else if (keyCode === 'mouse')
       for (const type of ['mouseDown', 'mouseUp'])
         root.sendInputEvent({ type, x: 700, y: 400, button: 'left', clickCount: 1 });
     else if (keyCode === 'HangulMode')
@@ -336,6 +352,8 @@ async function run(win) {
     [[['5', 'alt']], false],
     [[['9', 'alt'], ['b']], false],
     [[['mouse']], false],
+    // The page in the built-in browser is a view of its own.
+    [[['web']], false],
     // The keyboard is only made ready for what comes.
     [[['HangulMode']], true],
   ]) {
@@ -354,6 +372,7 @@ async function run(win) {
     if (comes) part.given.project(part.shared.at(-1).projects[0].id);
   }
   assert.deepEqual(await js(root, 'heard.filter((code) => /^Digit/.test(code))'), []);
+  await call(root, 'hide');
   // Another program that names a session waits like a press, and a failure is
   // told where the person is.
   for (const typed of [false, true]) {

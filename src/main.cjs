@@ -137,6 +137,7 @@ let win,
   later, // the sessions were asked for while a project was being opened
   used, // the window that got the focus last
   steps = 0, // counts every way from one screen to another
+  coming = null, // the step that waits for the page of the sessions
   early, // how a second start was called before the sessions were there
   front,
   companion,
@@ -280,6 +281,9 @@ function sit(on) {
       later = stays();
       return send(front, 'fault', '프로젝트를 여는 중입니다. 끝나면 세션으로 갑니다.');
     }
+    // Their page is on its way to another session.
+    const road = guest.road?.();
+    if (road) return void come(road, inUse() === companion?.window ? companion : front, stays());
     wear();
     visits.leave(front);
     front.reader.hide();
@@ -293,6 +297,24 @@ function sit(on) {
   if (win.isMinimized()) win.restore();
   if (!win.isFocused()) win.focus();
   guest.view.webContents.focus();
+}
+// The way to the sessions can take a moment. Their page goes to the session in
+// front before it comes on screen, so that no word is for the one that was there
+// before. Who goes on to something else meanwhile, or begins to type, stays there:
+// a sentence never ends on another screen than it began.
+async function come(ready, slot, here) {
+  const step = (coming = ++steps);
+  const wanted = () => step === steps && here();
+  const slow = setTimeout(() => {
+    if (wanted()) send(slot, 'fault', '세션을 여는 중입니다. 다른 일을 시작하면 넘어가지 않습니다.');
+  }, 500);
+  try {
+    await ready;
+  } finally {
+    clearTimeout(slow);
+    if (coming === step) coming = null;
+  }
+  if (wanted()) sit(true);
 }
 // Is the person in this window later on? For a moment two windows can both say
 // that they have the focus. The one that got it last is the one in use, whatever
@@ -430,23 +452,30 @@ async function seating(slot, arg = {}) {
   wear();
   // One session: of those beside the projects, or the one this project runs.
   const sid = arg.talk === true ? talk(slot.ws) : arg.session;
-  if (sid) {
-    // Opening it takes a moment. Whoever went on meanwhile is not fetched back.
-    const step = ++steps;
-    const here = stays(owner(slot));
-    await guest?.read(sid, () => step === steps && here());
-  } else if (show === true) sit(true);
+  if (sid && guest) await come(guest.read(sid), slot, stays(owner(slot)));
+  else if (show === true) sit(true);
   else if (show === false && slot === front) sit(false);
   else if (seated) fitFront();
   told(slot);
 }
-// Alt+9 goes to the sessions and back, Alt+5 to the project, from any page.
+// Alt+9 goes to the sessions and back, Alt+5 to the project, from any page. While
+// the sessions are on their way Alt+5 gives them up.
 function seatKey(e, k, slot) {
   if (!guest || k.type !== 'keyDown' || !k.alt || k.control || k.shift || k.meta) return;
   const aside = !!slot && slot === companion;
-  if (k.code !== 'Digit9' && !(k.code === 'Digit5' && seated && !aside)) return;
+  const waits = coming !== null && coming === steps && !seated;
+  if (k.code !== 'Digit9' && !(k.code === 'Digit5' && (seated || waits) && !aside)) return;
   e.preventDefault();
   if (!k.isAutoRepeat) sit(k.code === 'Digit9' && (aside || !seated));
+}
+// Who types or presses something while the sessions are on their way is where
+// they want to be. Keys that only change what the next ones mean say nothing yet.
+const quiet =
+  /^(?:Shift|Control|Alt|AltGraph|Meta|CapsLock|NumLock|HangulMode|HanjaMode|Lang[12])(?:Left|Right)?$/;
+function busy(e, k) {
+  if (coming !== steps || e.defaultPrevented || k.isAutoRepeat) return;
+  if (k.type === 'mouseDown' || (k.type === 'keyDown' && !quiet.test(k.key) && !quiet.test(k.code)))
+    steps++;
 }
 function refreshChecks(s) {
   const ws = s?.ws;
@@ -711,7 +740,9 @@ function register(wc, view = null) {
     )
       e.preventDefault();
     seatKey(e, k, slots.get(wc));
+    busy(e, k);
   });
+  wc.on('before-mouse-event', busy);
   wc.on('focus', () => setImmediate(() => hold(slots.get(wc))));
   // From here on it takes the keys only when the person goes there.
   wc.on('did-stop-loading', () => {
@@ -2126,7 +2157,9 @@ app
           dir: path.join(app.getPath('userData'), 'desk'),
           argv: early || process.argv,
           shown: () => seated,
-          show: () => sit(true),
+          // Another program calls. The window may not have the focus yet.
+          bring: (ready) =>
+            come(ready, front, () => true).catch((error) => say(error.message)),
           tell: () => told(),
           ours: (row) => !!holder(row),
           work: toWork,

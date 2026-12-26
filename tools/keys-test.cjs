@@ -33,7 +33,7 @@ const walks = {
   raillate: 'a session asked for in the rail while the page is busy for long',
   railhaste: 'the ways to the sessions, pressed while one of them is on its way',
   railback: 'Alt+5 while a session is on its way',
-  railstay: 'words for the project while a session is on its way',
+  railstays: 'words for the project while a session is on its way',
 };
 
 // Every walk gets an app, a profile and an X server of its own. A key can never reach the
@@ -927,7 +927,7 @@ const walked = {
   },
 
   // Whoever goes on writing where they are has not gone. A sentence is never cut in two.
-  async railstay() {
+  async railstays() {
     const one = await project();
     const had = await ask(one, other.sid, 1100);
     const sent = await type(letters.repeat(3));

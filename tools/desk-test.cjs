@@ -326,6 +326,33 @@ app.on('web-contents-created', (_event, wc) => {
       assert.deepEqual(typed, ['a']);
       console.log('PASS a key of the desk does not go into the terminal it is pressed in');
 
+      // Who reads the newest line keeps it in view when the width changes, also when
+      // the scrolling of a moment ago is only told now.
+      key('5', 'alt');
+      page.sendInputEvent({ type: 'keyDown', keyCode: '9', modifiers: ['alt'] });
+      const gap = `(() => { const l = document.querySelector('.lane.front'); return Math.round(l.scrollHeight - l.scrollTop - l.clientHeight); })()`;
+      await js(`[...document.querySelectorAll('#hand .btn')].find((b) => b.textContent === '대화 보기')?.click()`);
+      await js(`document.getElementById('views').style.height = '160px'; document.getElementById('views').style.flex = 'none'; document.querySelector('.lane.front').scrollTop = 1e9`);
+      await sleep(100);
+      const long = await js(`document.querySelector('.lane.front').scrollHeight`);
+      await js(`document.getElementById('views').style.width = '130px'; document.querySelector('.lane.front').dispatchEvent(new Event('scroll'))`);
+      await sleep(100);
+      const longer = await js(`document.querySelector('.lane.front').scrollHeight`);
+      assert(longer > long + 40, 'The lines got longer: ' + long + ' to ' + longer);
+      assert.equal(await js(gap), 0, 'The end is in view');
+      // Who scrolls up in the moment it changes has left it.
+      await js(`document.getElementById('views').style.height = '120px'; document.querySelector('.lane.front').scrollTop -= 60`);
+      await sleep(100);
+      assert(await js(gap) >= 60, 'The person stays where they went');
+      // And who goes there in the moment it changes has arrived.
+      await js(`document.querySelector('.lane.front').scrollTop = 0`);
+      await until(`!document.getElementById('toEnd').hidden`, 'the way to the end');
+      await js(`document.getElementById('views').style.height = '190px'; document.querySelector('.lane.front').scrollTop = 1e9`);
+      await until(`document.getElementById('toEnd').hidden`, 'nothing more to go to');
+      await js(`document.getElementById('views').removeAttribute('style')`);
+      await sleep(100);
+      console.log('PASS the newest line stays in view when the width changes');
+
       // To the project and back, by key and from the header. What was open here is as it was.
       const here = await text('#who h1');
       key('5', 'alt');

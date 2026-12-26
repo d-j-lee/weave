@@ -213,3 +213,14 @@ test('a model is named by its family and number, not by the date in its id', () 
   assert.equal(W.model('claude-3-5-sonnet-20241022'), '3-5-sonnet-20241022');
   assert.equal(W.model('opus'), 'Opus');
 });
+
+test('no grid around the conversation asks how tall all of it would be', () => {
+  // A track that is sized by its content lays every line out again with each letter
+  // typed below. tools/words-performance.cjs measures it.
+  const css = fs.readFileSync(path.join(__dirname, '../src/desk/ui/desk.css'), 'utf8');
+  for (const id of ['room', 'views', 'lanes']) {
+    const rule = new RegExp('^#' + id + ' \\{([^}]*)\\}', 'm').exec(css)[1];
+    assert.match(rule, /display: grid/);
+    assert.match(rule, /grid-template(?:-rows)?: minmax\(0, 1fr\)/, '#' + id);
+  }
+});

@@ -135,6 +135,7 @@ let win,
   offer, // the folder of a session, on its way to be opened as a project
   worn = { dark: false, font: 14 }, // the theme and the letter size of the sessions
   later = false, // the sessions were asked for while a project was being opened
+  steps = 0, // counts every way from one screen to another
   early, // how a second start was called before the sessions were there
   front,
   companion,
@@ -267,6 +268,7 @@ function fitFront() {
 // project gets input or can ask for anything, and coming back is a return.
 function sit(on) {
   if (!guest || quitting) return;
+  steps++;
   if (!on) {
     if (seated) activate(front);
     return;
@@ -419,8 +421,12 @@ async function seating(slot, arg = {}) {
   wear();
   // One session: of those beside the projects, or the one this project runs.
   const sid = arg.talk === true ? talk(slot.ws) : arg.session;
-  if (sid) await guest?.read(sid);
-  else if (show === true) sit(true);
+  if (sid) {
+    // Opening it takes a moment. Whoever went on meanwhile is not fetched back.
+    const step = ++steps;
+    const at = BaseWindow.getFocusedWindow();
+    await guest?.read(sid, () => step === steps && at === BaseWindow.getFocusedWindow());
+  } else if (show === true) sit(true);
   else if (show === false && slot === front) sit(false);
   else if (seated) fitFront();
   told(slot);
@@ -545,6 +551,7 @@ function follow(s) {
   broadcast();
 }
 function activate(s, target, signal) {
+  steps++;
   s = revive(s);
   check(s && !s.closed && !s.wc.isDestroyed(), '프로젝트가 닫혔습니다.');
   bring(s);

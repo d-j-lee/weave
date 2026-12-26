@@ -14,10 +14,12 @@
   // A press on a way to the other screen leaves the keys where the person writes.
   // Otherwise the next space, after coming back, would press it again.
   const way = (node) => node.addEventListener('mousedown', (e) => e.preventDefault());
-  // items: { id, tone, mark, name, note, title } in their order. go(id): one was pressed.
+  // items: { id, tone, mark, name, note, title } in their order, an id once.
+  // go(id): one was pressed.
   function draw(box, items, go) {
     const had = new Map([...box.children].map((row) => [row.dataset.row, row]));
-    const rows = items.map(({ id, tone, mark, name, note, title }) => {
+    const once = new Map(items.map((item) => [item.id, item]));
+    const rows = [...once.values()].map(({ id, tone, mark, name, note, title }) => {
       const row = had.get(id) || document.createElement('button');
       if (!had.delete(id)) {
         row.type = 'button';

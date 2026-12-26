@@ -331,6 +331,7 @@ test('the workspace lists what runs beside its projects, and nothing that ended'
     at(mine, { kind: 'terminal', job: '', born: '1' }),
     at(open, { kind: 'terminal', job: '', born: '2' }),
     at(back, { status: 'busy' }),
+    at(back, { status: 'busy', pid: 10 }),
     at(shut, { status: 'idle', born: 'put away' }),
     at(asks, { status: 'waiting', born: 'put away' }),
   ]);

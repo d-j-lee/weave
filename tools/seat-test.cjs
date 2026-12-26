@@ -117,10 +117,11 @@ const guest = {
       rail: (folder) => part.rows.map((r) => ({ ...r, near: r.at === folder })),
       usage: () => part.usage,
       share: (next) => part.shared.push(next),
-      async read(sid) {
+      async read(sid, wanted) {
         if (sid === 'sgone') throw Error('세션 기록을 찾지 못했습니다.');
+        if (sid === 'slong') await new Promise((resolve) => (part.opened = resolve));
         part.read.push(sid);
-        given.show();
+        if (wanted()) given.show();
       },
       turned: () => part.turned.push(given.shown()),
       asked: (argv) => part.asked.push(argv),
@@ -304,6 +305,24 @@ async function run(win) {
   await js(root, "$('besideList').firstChild.click()");
   await until(root, "document.body.innerText.includes('세션 기록을 찾지 못했습니다')");
   assert.equal(await js(root, seated), false);
+  // One that takes long to open does not fetch back a person who went on.
+  part.rows = [other('long')];
+  part.given.tell();
+  await until(root, "$('besideList').firstChild.dataset.row === 'slong'");
+  await js(root, "$('besideList').firstChild.click()");
+  await reached(() => part.opened, 'the session on its way');
+  part.given.project(part.shared.at(-1).projects[0].id);
+  part.opened();
+  await reached(() => part.read.includes('slong'), 'the session opened');
+  assert.equal(await js(root, seated), false);
+  part.read.length = 0;
+  // One session in two processes is one row, however often it is drawn.
+  for (const state of ['a', 'b', 'c']) {
+    part.rows = [other(1, { state }), other(1, { state }), other(3, { state })];
+    part.given.tell();
+    await until(root, `$('besideList').lastChild.title.includes('\\n${state}\\n')`);
+    assert.equal(await js(root, "$('besideList').children.length"), 2);
+  }
   // More than the rail holds: those who wait and those of this folder stay.
   part.rows = [...Array(12)].map((_, i) => other(i, i === 10 ? { tone: 'wait' } : i === 11 ? { at: projects[0] } : {}));
   part.given.tell();

@@ -344,11 +344,12 @@ function begin({ win, dir: base, argv, shown, show, tell, ours, work: toWork, pr
   // The rail of the workspace, another program or the way the app was started
   // names a session to show. The page goes to it first and comes on screen then:
   // what is typed on arrival is never for the session that was in front before.
-  async function go(sid) {
+  // wanted() -> does the person still wait for it.
+  async function go(sid, wanted = () => true) {
     await desk.open(sid);
     post({ type: 'opened' });
     await screen(desk.front);
-    show();
+    if (wanted()) show();
   }
   const point = (sid) =>
     go(sid).catch((error) => {

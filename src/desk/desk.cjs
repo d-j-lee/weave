@@ -118,8 +118,9 @@ class Desk {
     const kept = (r) => r.status === 'waiting' || (!this.hidden.has(r.born) && !inside(r.cwd || '', tmpdir()));
     return [
       ...this.tabs.map((t) => this.view(t)).filter((v) => v.sid && !['work', 'closed'].includes(v.hands)),
+      // One conversation in two processes is one session.
       ...this.live
-        .filter((r) => r.sid && !has.has(r.sid) && !this.ours(r) && kept(r))
+        .filter((r) => r.sid && !this.ours(r) && kept(r) && !has.has(r.sid) && has.add(r.sid))
         .map((r) => ({ sid: r.sid, name: this.#nameOf(r), cwd: r.cwd || '', unseen: false, now: { state: { waiting: 'wait', busy: 'work' }[r.status] || 'done' } })),
     ];
   }
@@ -327,11 +328,13 @@ class Desk {
   async open(sid) {
     check(isSid(sid), '세션 번호가 올바르지 않습니다.');
     const tabbed = () => this.tabs.find((t) => t.sid === sid);
-    // The records are read only for a session that is not on the desk yet.
-    if (!tabbed() && !this.known.has(sid)) await this.list();
+    // One that runs says itself where. The records are looked through only for
+    // the others, and only the last ones are.
+    const row = this.live?.find((r) => r.sid === sid && r.cwd);
+    if (!tabbed() && !this.known.has(sid) && !row) await this.list();
     if (tabbed()) return this.select(tabbed().key);
     for (const r of this.live || []) if (r.sid === sid) this.hidden.delete(r.born);
-    const about = this.known.get(sid);
+    const about = this.known.get(sid) || row;
     check(about, '세션 기록을 찾지 못했습니다. 첫 말을 하기 전에는 아직 기록이 없습니다.');
     // `--resume` looks a conversation up by the folder it was started in.
     const tab = this.#tab(sid, about.start || about.cwd);

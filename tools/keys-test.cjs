@@ -28,6 +28,7 @@ const walks = {
   button: 'to the sessions by their button and back with Alt+5',
   railsession: 'from the rail of a project to another session',
   railproject: 'from the rail of the sessions to a project',
+  railaway: 'a session asked for in the rail, and given up for another project',
 };
 
 // Every walk gets an app, a profile and an X server of its own. A key can never reach the
@@ -801,6 +802,27 @@ const walked = {
     await go(one, ids[0], 'ab cd');
     await sessions();
     await go(two, ids[1], 'ef gh');
+  },
+
+  // Opening one takes a moment when its records are long. Whoever went on meanwhile
+  // is not fetched back in the middle of a word.
+  async railaway() {
+    const one = await project();
+    const two = await project();
+    const row = `document.querySelector('#besideList [data-row="${other.sid}"]')`;
+    await until(two.page, `!!${row}`, 'the other session in the rail');
+    void js(desk, 'for (const end = performance.now() + 1100; performance.now() < end; );');
+    await press(two.page, row);
+    await press(two.page, `document.querySelectorAll('#workList button')[0]`);
+    await reached(() => one.host.isForeground(), 'the project gone to');
+    await until(one.page, 'document.hasFocus()');
+    one.host.end.typed.length = 0;
+    const sent = await type(letters + letters);
+    await wait(400);
+    assert.deepEqual(
+      [seated(), only(one.host.end.typed), await place.box(), await place.session()],
+      [false, sent, '', '']
+    );
   },
 };
 // The last of the projects goes to a window of its own, and the person types there.

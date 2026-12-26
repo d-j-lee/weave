@@ -339,6 +339,14 @@ app.on('web-contents-created', (_event, wc) => {
       const alive = require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, stdio: 'ignore' });
       running(alive.pid, D, 'C:\\work\\nightly', { kind: 'bg', jobId: 'dddddddd', status: 'busy' });
       await until(`${listed}.includes('${D}')`, 'a session behind the scenes in the list of the workspace', above);
+      // Its records are not among the last ones. It opens all the same, and the keys
+      // are in its box before the first of them is pressed: an input method needs that.
+      await above(`document.querySelector('#besideList [data-row="${D}"]').click()`);
+      await until(`document.body.classList.contains('seated')`, 'the session of the row', above);
+      assert.equal(await js(`document.querySelector('#who .btn') && document.activeElement.id`), 'words');
+      assert.equal(await js(`document.querySelector('#tabs .front').getBoundingClientRect().bottom <= document.getElementById('tabs').getBoundingClientRect().bottom + 1`), true);
+      key('5', 'alt');
+      await until(`!document.body.classList.contains('seated')`, 'the project again', above);
       fs.rmSync(path.join(config, 'sessions', alive.pid + '.json'));
       alive.kill();
       await until(`!${listed}.includes('${D}')`, 'the end of it', above);

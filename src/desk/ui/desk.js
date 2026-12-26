@@ -277,6 +277,7 @@
   }
 
   // --- tabs ------------------------------------------------------------------
+  let sighted = '';
   function drawTabs() {
     const nodes = tabs.map((t, i) => {
       const s = W.state(t.now, t.unseen);
@@ -311,6 +312,9 @@
       return n;
     });
     $('tabs').replaceChildren(...nodes);
+    // Another session in front is in sight, also in a low window.
+    if (front !== sighted) nodes.find((n) => n.classList.contains('front'))?.scrollIntoView({ block: 'nearest' });
+    sighted = front;
   }
   // --- the projects of the workspace ---------------------------------------------
   // The rail is the same on both screens. A project is drawn in full there.
@@ -1297,8 +1301,13 @@
       document.documentElement.style.colorScheme = m.dark ? 'dark' : 'light';
       terms.letter(m.font);
     },
-    // Another program pointed at a session.
-    opened: () => overall && look(false),
+    // The rail of the workspace or another program pointed at a session. The page
+    // may not be on screen yet, but the keys already have their place: an input
+    // method needs it before the first of them.
+    opened: () => {
+      if (overall) look(false);
+      if (!$('picker').open && now()?.now?.state !== 'wait') turn(face);
+    },
     asks: (m) => {
       asks = m.all;
       const t = now();

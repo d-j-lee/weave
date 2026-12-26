@@ -105,7 +105,7 @@ async function breakDown(page, host) {
   console.error = say;
 }
 // What src/app.cjs seats, reduced to what the window asks of it.
-const part = { waiting: 0, rows: [], usage: null, shared: [], read: [], turned: [], themes: [], letters: [], asked: [], said: [], ended: 0 };
+const part = { waiting: 0, rows: [], usage: null, shared: [], read: [], turned: [], themes: [], letters: [], asked: [], put: [], said: [], ended: 0 };
 const guest = {
   begin(given) {
     part.given = given;
@@ -125,6 +125,10 @@ const guest = {
       road: () => part.road || null,
       turned: () => part.turned.push(given.shown()),
       asked: (argv) => part.asked.push(argv),
+      async put(sid) {
+        part.put.push(sid);
+        return '부른 세션';
+      },
       say: (why) => part.said.push(why),
       wear({ dark, font }) {
         part.themes.push(dark);
@@ -598,9 +602,20 @@ async function run(win) {
   side.emit('focus');
   console.log('PASS a project in its own window stays in use while the sessions are on screen');
 
-  // A second start of the app hands over what it was asked for.
-  app.emit('second-instance', {}, ['Weave.exe', '--open=x']);
-  assert.deepEqual(part.asked, [['Weave.exe', '--open=x']]);
+  // A second start of the app does not move who works in one of its windows, and
+  // says there what it was asked for. From elsewhere it hands it over.
+  const named = EARLY.replace(/e$/, 'f');
+  const real = BaseWindow.getFocusedWindow;
+  const moved = [];
+  win.focus = () => moved.push('focus');
+  BaseWindow.getFocusedWindow = () => side;
+  app.emit('second-instance', {}, ['Weave.exe', named]);
+  await until(aside, "document.body.innerText.includes('「부른 세션」')");
+  assert.deepEqual([part.put, part.asked, moved], [[named.slice(7)], [], []]);
+  BaseWindow.getFocusedWindow = () => null;
+  app.emit('second-instance', {}, ['Weave.exe', named]);
+  assert.deepEqual([part.put.length, part.asked, moved], [1, [['Weave.exe', named]], ['focus']]);
+  BaseWindow.getFocusedWindow = real;
   clearTimeout(timeout);
   await new Promise((resolve) => {
     win.once('closed', resolve);

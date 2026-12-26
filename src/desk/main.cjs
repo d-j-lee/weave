@@ -430,6 +430,8 @@ function begin({ win, dir: base, argv, shown, bring, tell, ours, work: toWork, p
       desk.seen();
       if (shown()) void account();
     },
+    // Among the tabs, and nobody goes there. Gives its name.
+    put: async (sid) => desk.view(await desk.open(sid, true)).name,
     asked(argv) {
       const sid = asked(argv);
       if (sid) void point(sid);

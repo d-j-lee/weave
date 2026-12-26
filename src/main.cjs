@@ -354,6 +354,11 @@ function say(message) {
   if (seated) guest.say(message);
   else send(front, 'fault', message);
 }
+// The same, in the window the person uses.
+function sayHere(message) {
+  if (companion && inUse() === companion.window) send(companion, 'fault', message);
+  else say(message);
+}
 function stand() {
   if (!seated) return;
   seated = false;
@@ -467,6 +472,14 @@ function seatKey(e, k, slot) {
   if (k.code !== 'Digit9' && !(k.code === 'Digit5' && (seated || waits) && !aside)) return;
   e.preventDefault();
   if (!k.isAutoRepeat) sit(k.code === 'Digit9' && (aside || !seated));
+}
+// Words that go on after their project broke down are not for the next one. It
+// takes the keys after a second without any, or once the person presses in it.
+function stray(s, k) {
+  if (!s?.deaf || k.type === 'keyUp') return false;
+  const goes = Date.now() - s.deaf < 1000;
+  s.deaf = goes ? Date.now() : 0;
+  return goes;
 }
 // Who types or presses something while the sessions are on their way is where
 // they want to be. Keys that only change what the next ones mean say nothing yet.
@@ -605,6 +618,8 @@ function detach(s, crashed = false) {
   const goes = !!companion && (companion === s || (front === s && projects().length === 2));
   const typing = !!companion?.window.isFocused();
   const go = goes && typing ? activate : follow;
+  // The one in the other window comes along with whoever types in it.
+  const along = companion !== s ? companion : null;
   // The start page that loads again below takes the focus, more than once.
   const aside = !goes && typing ? companion : null;
   if (goes) {
@@ -613,7 +628,10 @@ function detach(s, crashed = false) {
     if (!side.isDestroyed()) side.destroy();
   }
   const other = projects().find((o) => o !== s && o !== companion);
-  if (front === s && other) go(other);
+  if (front === s && other) {
+    go(other);
+    if (crashed && front !== along) front.deaf = Date.now();
+  }
   s.closed = true;
   s.channel.close();
   slots.delete(s.wc);
@@ -740,9 +758,14 @@ function register(wc, view = null) {
     )
       e.preventDefault();
     seatKey(e, k, slots.get(wc));
+    if (stray(slots.get(wc), k)) return e.preventDefault();
     busy(e, k);
   });
-  wc.on('before-mouse-event', busy);
+  wc.on('before-mouse-event', (e, k) => {
+    const s = slots.get(wc);
+    if (s && k.type === 'mouseDown') s.deaf = 0;
+    busy(e, k);
+  });
   wc.on('focus', () => setImmediate(() => hold(slots.get(wc))));
   // From here on it takes the keys only when the person goes there.
   wc.on('did-stop-loading', () => {
@@ -1974,13 +1997,25 @@ async function handle(slot, key, arg) {
 }
 app.on('second-instance', (_event, argv) => {
   if (quitting) return;
+  // Who works in a window of the app is not moved by another program. The session
+  // it names is put in the list and told.
+  const sid = asked(argv);
+  if (BaseWindow.getFocusedWindow()) {
+    if (guest && sid)
+      void guest.put(sid).then(
+        (name) => sayHere('다른 프로그램이 「' + name + '」 세션을 열라고 했습니다. 「세션」의 목록에 두었습니다.'),
+        (error) => sayHere(error.message)
+      );
+    else if (sid) early = argv;
+    return;
+  }
   if (win && !win.isDestroyed()) {
     if (win.isMinimized()) win.restore();
     win.focus();
   }
   // What it asked for waits until the sessions are there.
   if (guest) guest.asked(argv);
-  else if (asked(argv)) early = argv;
+  else if (sid) early = argv;
 });
 app
   .whenReady()

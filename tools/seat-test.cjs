@@ -117,12 +117,12 @@ const guest = {
       rail: (folder) => part.rows.map((r) => ({ ...r, near: r.at === folder })),
       usage: () => part.usage,
       share: (next) => part.shared.push(next),
-      async read(sid, wanted) {
+      async read(sid) {
         if (sid === 'sgone') throw Error('세션 기록을 찾지 못했습니다.');
         if (sid === 'slong') await new Promise((resolve) => (part.opened = resolve));
         part.read.push(sid);
-        if (wanted()) given.show();
       },
+      road: () => part.road || null,
       turned: () => part.turned.push(given.shown()),
       asked: (argv) => part.asked.push(argv),
       say: (why) => part.said.push(why),
@@ -315,6 +315,33 @@ async function run(win) {
   part.opened();
   await reached(() => part.read.includes('slong'), 'the session opened');
   assert.equal(await js(root, seated), false);
+  // Nor one who began to type where they are. A key that goes there waits with
+  // the page, and the other one gives the wait up.
+  const press = (keyCode, ...modifiers) => {
+    for (const type of ['keyDown', 'keyUp']) root.sendInputEvent({ type, keyCode, modifiers });
+    return wait(60);
+  };
+  for (const [keys, comes] of [
+    [[['a']], false],
+    [[['9', 'alt']], true],
+    [[['9', 'alt'], ['9', 'alt']], true],
+    [[['5', 'alt']], false],
+    [[['9', 'alt'], ['b']], false],
+  ]) {
+    let there;
+    part.opened = null;
+    part.road = new Promise((resolve) => (there = resolve));
+    await js(root, "$('besideList').firstChild.click()");
+    await reached(() => part.opened, 'the session on its way');
+    for (const key of keys) await press(...key);
+    assert.equal(on(), false, 'Nothing comes before the page is there');
+    part.opened();
+    part.road = null;
+    there();
+    await wait(60);
+    assert.equal(on(), comes, JSON.stringify(keys));
+    if (comes) part.given.project(part.shared.at(-1).projects[0].id);
+  }
   part.read.length = 0;
   // One session in two processes is one row, however often it is drawn.
   for (const state of ['a', 'b', 'c']) {

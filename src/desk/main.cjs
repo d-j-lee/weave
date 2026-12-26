@@ -178,6 +178,23 @@ function begin({ win, dir: base, argv, shown, show, tell, ours, work: toWork, pr
       // Behind the terminal output that is already on its way.
       wire.send('look', { type: 'look', id, key });
     });
+  // Has the page taken in all that it was told so far. One that is busy with a
+  // long conversation takes its time, one that broke down never answers.
+  const arrived = () =>
+    new Promise((resolve) => {
+      const id = ++turn;
+      const done = (yes) => {
+        looks.delete(id);
+        clearTimeout(late);
+        wc.off('render-process-gone', gone);
+        resolve(yes);
+      };
+      const gone = () => done(false);
+      const late = setTimeout(gone, 20000);
+      wc.once('render-process-gone', gone);
+      looks.set(id, () => done(true));
+      wire.send('look', { type: 'look', id, key: desk.front });
+    });
   const bin = binaries();
   const pty = require('node-pty');
   // The sessions as the rail of the workspace names them, in the same order.
@@ -342,17 +359,22 @@ function begin({ win, dir: base, argv, shown, show, tell, ours, work: toWork, pr
     copy: (text) => clipboard.writeText(String(text).slice(0, 2000000)),
   };
   // The rail of the workspace, another program or the way the app was started
-  // names a session to show. The page goes to it first and comes on screen then:
+  // names a session to show. It can come on screen once the page has gone to it:
   // what is typed on arrival is never for the session that was in front before.
-  // wanted() -> does the person still wait for it.
-  async function go(sid, wanted = () => true) {
-    await desk.open(sid);
-    post({ type: 'opened' });
-    await screen(desk.front);
-    if (wanted()) show();
+  let roads = 0;
+  let road = Promise.resolve();
+  function go(sid) {
+    roads++;
+    const way = (async () => {
+      await desk.open(sid);
+      post({ type: 'opened' });
+      check(await arrived(), '세션 화면이 답하지 않습니다. 잠시 뒤 다시 여세요.');
+    })().finally(() => roads--);
+    road = Promise.allSettled([road, way]);
+    return way;
   }
   const point = (sid) =>
-    go(sid).catch((error) => {
+    go(sid).then(show, (error) => {
       show();
       post({ type: 'fault', why: error.message });
     });
@@ -389,8 +411,9 @@ function begin({ win, dir: base, argv, shown, show, tell, ours, work: toWork, pr
     waiting: () => waits,
     rail,
     usage: () => (usage?.rows.length ? usage : null),
-    // Fails to the page that asked, which stays on screen then.
+    // Both end when the page is there. read fails to the page that asked for it.
     read: go,
+    road: () => (roads ? road : null),
     share(next) {
       if (JSON.stringify(next) === JSON.stringify(beside)) return;
       beside = next;

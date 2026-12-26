@@ -138,6 +138,7 @@ let win,
   used, // the window that got the focus last
   steps = 0, // counts every way from one screen to another
   coming = null, // the step that waits for the page of the sessions
+  broken = 0, // when the last key came for a project that broke down while it was typed in
   early, // how a second start was called before the sessions were there
   front,
   companion,
@@ -316,6 +317,21 @@ async function come(ready, slot, here) {
   }
   if (wanted()) sit(true);
 }
+// Every page of the app hands its keys and presses here first. Words that go on
+// after their project broke down for good are not for what comes in its place.
+// That takes the keys after a second without any, or once it is pressed.
+function typed(e, k) {
+  if (broken && k.type !== 'keyUp') {
+    const goes = Date.now() - broken < 1000;
+    broken = goes ? Date.now() : 0;
+    if (goes) return e.preventDefault();
+  }
+  busy(e, k);
+}
+function pressed(e, k) {
+  if (k.type === 'mouseDown') broken = 0;
+  busy(e, k);
+}
 // Is the person in this window later on? For a moment two windows can both say
 // that they have the focus. The one that got it last is the one in use, whatever
 // a press that is still on its way says.
@@ -473,20 +489,14 @@ function seatKey(e, k, slot) {
   e.preventDefault();
   if (!k.isAutoRepeat) sit(k.code === 'Digit9' && (aside || !seated));
 }
-// Words that go on after their project broke down are not for the next one. It
-// takes the keys after a second without any, or once the person presses in it.
-function stray(s, k) {
-  if (!s?.deaf || k.type === 'keyUp') return false;
-  const goes = Date.now() - s.deaf < 1000;
-  s.deaf = goes ? Date.now() : 0;
-  return goes;
-}
 // Who types or presses something while the sessions are on their way is where
 // they want to be. Keys that only change what the next ones mean say nothing yet.
 const quiet =
   /^(?:Shift|Control|Alt|AltGraph|Meta|CapsLock|NumLock|HangulMode|HanjaMode|Lang[12])(?:Left|Right)?$/;
 function busy(e, k) {
-  if (coming !== steps || e.defaultPrevented || k.isAutoRepeat) return;
+  if (coming !== steps || e.defaultPrevented) return;
+  // Enter and Space press the row, and may still be held.
+  if (k.isAutoRepeat && ['Enter', ' '].includes(k.key)) return;
   if (k.type === 'mouseDown' || (k.type === 'keyDown' && !quiet.test(k.key) && !quiet.test(k.code)))
     steps++;
 }
@@ -614,12 +624,11 @@ function activate(s, target, signal) {
   if (arrival) send(s, 'arrival', signal ? { ...arrival, signal } : arrival);
 }
 function detach(s, crashed = false) {
+  if (crashed && inUse() === owner(s) && !(s === front && seated)) broken = Date.now();
   // Only a window that goes now hands its person over: its project comes to the front.
   const goes = !!companion && (companion === s || (front === s && projects().length === 2));
   const typing = !!companion?.window.isFocused();
   const go = goes && typing ? activate : follow;
-  // The one in the other window comes along with whoever types in it.
-  const along = companion !== s ? companion : null;
   // The start page that loads again below takes the focus, more than once.
   const aside = !goes && typing ? companion : null;
   if (goes) {
@@ -628,10 +637,7 @@ function detach(s, crashed = false) {
     if (!side.isDestroyed()) side.destroy();
   }
   const other = projects().find((o) => o !== s && o !== companion);
-  if (front === s && other) {
-    go(other);
-    if (crashed && front !== along) front.deaf = Date.now();
-  }
+  if (front === s && other) go(other);
   s.closed = true;
   s.channel.close();
   slots.delete(s.wc);
@@ -705,7 +711,7 @@ function rendererLost(slot) {
   slot.channel.close();
   try {
     slot.reader.close();
-    slot.reader = new Reader(owner(slot), slot.emit, busy);
+    slot.reader = new Reader(owner(slot), slot.emit, { typed, pressed });
     if (ws) {
       assistant.release(ws);
       suspend([slot]);
@@ -745,7 +751,7 @@ function register(wc, view = null) {
     send(slot, name, data);
     if (name === 'state' || name === 'flow') schedule();
   };
-  slot.reader = new Reader(win, slot.emit, busy);
+  slot.reader = new Reader(win, slot.emit, { typed, pressed });
   if (!view && root) return slot; // BrowserWindow listeners stay bound to the root WebContents.
   wc.setWindowOpenHandler(() => ({ action: 'deny' }));
   wc.on('will-navigate', (e) => {
@@ -758,14 +764,9 @@ function register(wc, view = null) {
     )
       e.preventDefault();
     seatKey(e, k, slots.get(wc));
-    if (stray(slots.get(wc), k)) return e.preventDefault();
-    busy(e, k);
+    typed(e, k);
   });
-  wc.on('before-mouse-event', (e, k) => {
-    const s = slots.get(wc);
-    if (s && k.type === 'mouseDown') s.deaf = 0;
-    busy(e, k);
-  });
+  wc.on('before-mouse-event', pressed);
   wc.on('focus', () => setImmediate(() => hold(slots.get(wc))));
   // From here on it takes the keys only when the person goes there.
   wc.on('did-stop-loading', () => {
@@ -2204,7 +2205,11 @@ app
             activate(s);
           },
         });
-        guest.view.webContents.on('before-input-event', (e, k) => seatKey(e, k));
+        guest.view.webContents.on('before-input-event', (e, k) => {
+          seatKey(e, k);
+          typed(e, k);
+        });
+        guest.view.webContents.on('before-mouse-event', pressed);
         wear();
         guest.wear(worn);
         told();

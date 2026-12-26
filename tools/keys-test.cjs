@@ -30,6 +30,8 @@ const walks = {
   railproject: 'from the rail of the sessions to a project',
   railaway: 'a session asked for in the rail, and given up for another project',
   railaside: 'the same, given up for a project in its own window',
+  raillate: 'a session asked for in the rail while the page is busy for long',
+  railhaste: 'a session asked for in the rail, and Alt+9 before it is there',
 };
 
 // Every walk gets an app, a profile and an X server of its own. A key can never reach the
@@ -502,6 +504,30 @@ async function through({ page, host }, read, but) {
   return report.join(', ');
 }
 
+// What the sessions have: the box of the other one, and the box and the terminal of the first.
+async function written() {
+  const { [other.key]: box = '', ...rest } = JSON.parse(await js(desk, `localStorage.drafts || '{}'`));
+  return { [other.sid]: [box], [sid]: [Object.values(rest).join(''), await place.session()] };
+}
+// Presses the row of a session in the rail of a project, while the page of the sessions is busy.
+async function ask({ page, host }, busy, id = other.sid) {
+  const row = `document.querySelector('#besideList [data-row="${id}"]')`;
+  await until(page, `!!${row}`, 'the session in the rail');
+  await enter({ page, host });
+  void js(desk, `for (const end = performance.now() + ${busy}; performance.now() < end; );`);
+  await press(page, row);
+}
+// Types at the sessions, after the other one was asked for, and says who has it.
+async function tell(text) {
+  await type(text);
+  await wait(300);
+  const all = await written();
+  return {
+    chosen: all[other.sid].join(''),
+    before: all[sid].join(''),
+    project: hosts.map((host) => only(host.end.typed)).join(''),
+  };
+}
 const walked = {
   async behind() {
     const one = await project();
@@ -767,12 +793,6 @@ const walked = {
     await reached(() => !seated(), 'the project');
     // To and fro, and typing from the moment the screen is there. All of it belongs to the
     // session of the row, in its box or in its terminal, and nothing to the one before.
-    const written = async () => {
-      const { [other.key]: box = '', ...rest } = JSON.parse(
-        await js(desk, `localStorage.drafts || '{}'`)
-      );
-      return { [other.sid]: [box], [sid]: [Object.values(rest).join(''), await place.session()] };
-    };
     for (const [id, text] of [
       [other.sid, 'first'],
       [sid, 'second'],
@@ -832,24 +852,57 @@ const walked = {
   async railaway() {
     const one = await project();
     const two = await project();
-    await givenUp(two, one, () =>
-      press(two.page, `document.querySelectorAll('#workList button')[0]`)
-    );
+    await givenUp(two, one, () => press(two.page, `document.querySelectorAll('#workList button')[0]`));
   },
   async railaside() {
     const one = await project();
     const two = await project();
     await press(two.page, `document.querySelectorAll('#workList button')[0]`);
     await reached(() => one.host.isForeground(), 'the first project in front');
-    await js(
-      one.page,
-      `desk.worklist().then(({ items }) => desk.floatWork({ id: items[1].id }))`
-    );
+    await js(one.page, `desk.worklist().then(({ items }) => desk.floatWork({ id: items[1].id }))`);
     await reached(() => over(two.page) !== win && over(two.page).isFocused(), 'a window of its own');
     await enter(two);
     over(one.page).focus();
     await until(one.page, 'document.hasFocus()');
     await givenUp(one, two, () => over(two.page).focus());
+  },
+
+  // Before the page has turned it is still at the session before, however long that takes.
+  async raillate() {
+    const one = await project();
+    await ask(one, 2500);
+    while (!seated()) await wait(1);
+    const got = await tell(letters);
+    assert.deepEqual(got, { chosen: letters, before: '', project: '' });
+  },
+
+  // Whoever does not wait and goes there by the key may come to either session, but a sentence
+  // stays whole. With Alt+5 behind it the person is back at the project.
+  async railhaste() {
+    const one = await project();
+    await ask(one, 600);
+    await wait(100);
+    keyboard.alt('9');
+    while (!seated()) await wait(1);
+    const { chosen, before, project: left } = await tell(letters);
+    assert(!chosen || !before, 'In two sessions: ' + JSON.stringify({ before, chosen }));
+    assert.deepEqual([before + chosen, left], [letters, '']);
+
+    keyboard.alt('5');
+    await reached(() => !seated(), 'the project');
+    // Another way round, so that the page has to turn again.
+    const back = chosen ? sid : other.sid;
+    const had = await written();
+    await ask(one, 600, back);
+    await wait(100);
+    keyboard.alt('9');
+    await wait(50);
+    keyboard.alt('5');
+    await reached(() => !seated(), 'the project again');
+    await type(letters);
+    await wait(900);
+    assert.deepEqual([seated(), only(one.host.end.typed)], [false, letters]);
+    assert.deepEqual(await written(), had);
   },
 };
 // Asks for the other session, goes on to a project and types there for longer than the

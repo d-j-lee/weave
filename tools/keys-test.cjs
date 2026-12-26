@@ -744,17 +744,34 @@ const walked = {
     await until(desk, `!!document.activeElement.closest('.screen')`, 'the terminal of the session');
     keyboard.alt('5');
     await reached(() => !seated(), 'the project');
-    await until(page, `!!${row(other.sid)}`, 'the other session in the rail');
-    await press(page, row(other.sid));
-    await reached(seated, 'the sessions');
-    await type('otherwords');
-    await wait(400);
-    const drafts = async () => JSON.parse(await js(desk, `localStorage.drafts || '{}'`));
-    const { [other.key]: there = '', ...elsewhere } = await drafts();
-    assert.deepEqual(
-      { there, elsewhere, terminal: await place.session() },
-      { there: 'otherwords', elsewhere: {}, terminal: '' }
-    );
+    // To and fro, and typing from the moment the screen is there. All of it belongs to the
+    // session of the row, in its box or in its terminal, and nothing to the one before.
+    const written = async () => {
+      const { [other.key]: box = '', ...rest } = JSON.parse(
+        await js(desk, `localStorage.drafts || '{}'`)
+      );
+      return { [other.sid]: [box], [sid]: [Object.values(rest).join(''), await place.session()] };
+    };
+    for (const [id, text] of [
+      [other.sid, 'first'],
+      [sid, 'second'],
+      [other.sid, 'third'],
+      [sid, 'last'],
+    ]) {
+      const had = await written();
+      await press(page, row(id));
+      while (!seated()) await wait(1);
+      await type(text);
+      await wait(300);
+      const now = await written();
+      const gained = (one) => now[one].map((t, at) => t.slice(had[one][at].length)).filter(Boolean);
+      assert.deepEqual(
+        { chosen: gained(id), before: gained(id === sid ? other.sid : sid) },
+        { chosen: [text], before: [] }
+      );
+      keyboard.alt('5');
+      await reached(() => !seated(), 'the project again');
+    }
     await nowhere();
   },
 

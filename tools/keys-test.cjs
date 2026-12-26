@@ -24,6 +24,7 @@ const walks = {
   header: 'presses on the header over the sessions',
   swap: 'Alt+9 and Alt+5 between two boxes and two terminals',
   opening: 'Alt+9 while a project is being opened',
+  openstays: 'the same, and words begun before it is there',
   ordinary: 'a second project opened, changed to and closed',
   button: 'to the sessions by their button and back with Alt+5',
   railsession: 'from the rail of a project to another session',
@@ -39,6 +40,7 @@ const walks = {
   called: 'another program names a session while words are written',
   hidden: 'a project out of sight breaks down for good behind the words',
   closes: 'the project the words are for breaks down for good',
+  closespause: 'the same, and words begun anew after a pause',
   closesapart: 'the same in a window of its own, over a project and over the sessions',
 };
 
@@ -720,6 +722,23 @@ const walked = {
     return Object.values(said).join('').length + ' letters in four places, none lost';
   },
 
+  // Whoever types meanwhile does not go to the sessions when the project is there.
+  async openstays() {
+    const one = await project();
+    let go;
+    held = new Promise((resolve) => (go = resolve));
+    const asked = asking;
+    await press(one.page, `$('openMore')`);
+    await reached(() => asking > asked, 'the question about the folder');
+    keyboard.alt('9');
+    await wait(100);
+    held = null;
+    go();
+    await type(letters.repeat(3));
+    await reached(() => hosts.length === 2 && hosts[1].isForeground(), 'the second project');
+    await wait(600);
+    assert.deepEqual([seated(), await place.box(), await place.session()], [false, '', '']);
+  },
   async opening() {
     const one = await project();
     // The question about the folder stands open, and the person goes to the sessions.
@@ -1104,6 +1123,17 @@ const walked = {
     const now = await written();
     assert.equal(now[sid].map((t, at) => t.slice(had[sid][at].length)).join(''), sent);
     assert.equal(only(one.host.end.typed), '', 'In the next project');
+  },
+
+  async closespause() {
+    const one = await project();
+    const two = await project();
+    await cutOff(two);
+    await wait(1300);
+    one.host.end.typed.length = 0;
+    const sent = await type(letters);
+    await comes(place.project(one.host), 'z');
+    assert.equal(only(one.host.end.typed), sent);
   },
 
   // The window goes with its project, and the main window gets the keys.

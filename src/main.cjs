@@ -272,6 +272,7 @@ function fitFront() {
 function sit(on) {
   if (!guest || quitting) return;
   steps++;
+  later = null;
   if (!on) {
     if (seated) activate(front);
     return;
@@ -485,7 +486,7 @@ async function seating(slot, arg = {}) {
 function seatKey(e, k, slot) {
   if (!guest || k.type !== 'keyDown' || !k.alt || k.control || k.shift || k.meta) return;
   const aside = !!slot && slot === companion;
-  const waits = coming !== null && coming === steps && !seated;
+  const waits = ((coming !== null && coming === steps) || !!later) && !seated;
   if (k.code !== 'Digit9' && !(k.code === 'Digit5' && (seated || waits) && !aside)) return;
   e.preventDefault();
   // Who chooses a place by a key means what comes next for it.
@@ -497,11 +498,16 @@ function seatKey(e, k, slot) {
 const quiet =
   /^(?:Shift|Control|Alt|AltGraph|Meta|CapsLock|NumLock|HangulMode|HanjaMode|Lang[12])(?:Left|Right)?$/;
 function busy(e, k) {
-  if (coming !== steps || e.defaultPrevented) return;
+  if ((coming !== steps && !later) || e.defaultPrevented) return;
   // Enter and Space press the row, and may still be held.
   if (k.isAutoRepeat && ['Enter', ' '].includes(k.key)) return;
-  if (k.type === 'mouseDown' || (k.type === 'keyDown' && !quiet.test(k.key) && !quiet.test(k.code)))
+  if (
+    k.type === 'mouseDown' ||
+    (k.type === 'keyDown' && !quiet.test(k.key) && !quiet.test(k.code))
+  ) {
     steps++;
+    later = null;
+  }
 }
 function refreshChecks(s) {
   const ws = s?.ws;

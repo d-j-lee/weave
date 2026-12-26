@@ -258,18 +258,16 @@
       });
       this.clear();
       const size = () => node.clientWidth + ' ' + node.clientHeight;
-      const place = () => {
-        this.end = node.scrollHeight - node.scrollTop - node.clientHeight < 40;
-        if (this.end) this.fresh = 0;
-        this.onEnd(this.end, this.fresh);
-      };
       node.addEventListener('scroll', () => {
         // Hidden while another session is on screen.
         if (!node.clientHeight) return;
+        // With a new size the end moves away by itself. Only who went up has left
+        // it, and the observer below goes after it for the others.
+        const still = this.end && size() !== this.size && node.scrollTop >= this.top;
         this.top = node.scrollTop;
-        // With another width the end has moved away by itself, and nobody left it.
-        // The observer below sees to it when the new size is settled.
-        if (size() === this.size) place();
+        this.end = still || node.scrollHeight - node.scrollTop - node.clientHeight < 40;
+        if (this.end) this.fresh = 0;
+        this.onEnd(this.end, this.fresh);
         if (node.scrollTop < 300) this.#older();
         if (onNewer && node.scrollHeight - node.scrollTop - node.clientHeight < 600) this.#newer();
       });
@@ -277,7 +275,6 @@
       new ResizeObserver(() => {
         this.size = size();
         if (this.end) this.toEnd();
-        else if (node.clientHeight) place();
       }).observe(node);
     }
     // Back on screen exactly where the person left it.
@@ -362,6 +359,7 @@
     }
     toEnd() {
       this.node.scrollTop = this.node.scrollHeight;
+      this.top = this.node.scrollTop;
       this.end = true;
       this.fresh = 0;
       this.onEnd(true, 0);

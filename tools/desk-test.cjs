@@ -340,6 +340,10 @@ app.on('web-contents-created', (_event, wc) => {
       const longer = await js(`document.querySelector('.lane.front').scrollHeight`);
       assert(longer > long + 40, 'The lines got longer: ' + long + ' to ' + longer);
       assert.equal(await js(gap), 0, 'The end is in view');
+      // Who scrolls up in the moment it changes has left it.
+      await js(`document.getElementById('views').style.height = '120px'; document.querySelector('.lane.front').scrollTop -= 60`);
+      await sleep(100);
+      assert(await js(gap) >= 60, 'The person stays where they went');
       // And who goes there in the moment it changes has arrived.
       await js(`document.querySelector('.lane.front').scrollTop = 0`);
       await until(`!document.getElementById('toEnd').hidden`, 'the way to the end');

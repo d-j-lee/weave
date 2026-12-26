@@ -38,6 +38,7 @@ const walks = {
   web: 'words for the built-in browser while a session is on its way',
   called: 'another program names a session while words are written',
   closes: 'the project the words are for breaks down for good',
+  closesapart: 'the same in a window of its own, over a project and over the sessions',
 };
 
 // Every walk gets an app, a profile and an X server of its own. A key can never reach the
@@ -1061,6 +1062,28 @@ const walked = {
     await cutOff(two);
     assert.equal(only(one.host.end.typed), '', 'In the next project');
     await nowhere(two.name);
+  },
+
+  // The window goes with its project, and the main window gets the keys.
+  async closesapart() {
+    const one = await project();
+    for (const on of [false, true]) {
+      const two = await project();
+      await press(two.page, `document.querySelectorAll('#workList button')[0]`);
+      await reached(() => one.host.isForeground(), 'the first project in front');
+      await js(one.page, `desk.worklist().then(({ items }) => desk.floatWork({ id: items[1].id }))`);
+      await reached(() => over(two.page) !== win && over(two.page).isFocused(), 'its own window');
+      if (on) {
+        await sessions();
+        over(two.page).focus();
+      }
+      one.host.end.typed.length = 0;
+      const had = await written();
+      await cutOff(two);
+      const where = on ? 'With the sessions on screen' : 'With a project in the main window';
+      assert.equal(only(one.host.end.typed), '', where);
+      assert.deepEqual(await written(), had, where);
+    }
   },
 };
 // Asks for the other session, goes on to a project and types there for longer than the

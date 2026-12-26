@@ -1056,7 +1056,6 @@ const walked = {
     assert.deepEqual(await written(), all);
   },
 
-  // Another project takes its place. It did not ask for the rest of the sentence.
   // It takes the focus for a moment while it loads again, and no more than that.
   async hidden() {
     console.error = () => {};
@@ -1086,12 +1085,25 @@ const walked = {
       }
     }
   },
+
+  // Another project takes its place. It did not ask for the rest of the sentence.
   async closes() {
     const one = await project();
     const two = await project();
     await cutOff(two);
     assert.equal(only(one.host.end.typed), '', 'In the next project');
     await nowhere(two.name);
+    // Whoever goes to the sessions by the key means what comes next for them.
+    await type('stray');
+    keyboard.alt('9');
+    await reached(seated, 'the sessions');
+    await wait(100);
+    const had = await written();
+    const sent = await type(letters);
+    await wait(300);
+    const now = await written();
+    assert.equal(now[sid].map((t, at) => t.slice(had[sid][at].length)).join(''), sent);
+    assert.equal(only(one.host.end.typed), '', 'In the next project');
   },
 
   // The window goes with its project, and the main window gets the keys.

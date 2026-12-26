@@ -319,7 +319,8 @@ async function come(ready, slot, here) {
 }
 // Every page of the app hands its keys and presses here first. Words that go on
 // after their project broke down for good are not for what comes in its place.
-// That takes the keys after a second without any, or once it is pressed.
+// That takes the keys after a second without any, or once the person presses in
+// it or goes somewhere by a key.
 function typed(e, k) {
   if (broken && k.type !== 'keyUp') {
     const goes = Date.now() - broken < 1000;
@@ -487,6 +488,8 @@ function seatKey(e, k, slot) {
   const waits = coming !== null && coming === steps && !seated;
   if (k.code !== 'Digit9' && !(k.code === 'Digit5' && (seated || waits) && !aside)) return;
   e.preventDefault();
+  // Who chooses a place by a key means what comes next for it.
+  broken = 0;
   if (!k.isAutoRepeat) sit(k.code === 'Digit9' && (aside || !seated));
 }
 // Who types or presses something while the sessions are on their way is where

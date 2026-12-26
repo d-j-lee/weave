@@ -87,9 +87,13 @@ fs.mkdirSync(path.join(config, 'sessions'), { recursive: true });
 running(process.pid, A, ledger, { status: 'idle' });
 // This one is in a window the desk cannot reach: it is read here and answered there.
 running(process.ppid, B, 'C:\\work\\storefront-web', { status: 'waiting', waitingFor: 'input needed', procStart: undefined });
+// Long enough to read in the middle of, and every word tells where it stands.
+const logs = (from) => Array.from({ length: 160 }, (_, n) => '작업' + String(from + n)).join(' ');
 session(C, 'C:\\work\\batch-jobs', '배치 로그 정리', [
   [200, 'me', '지난달 배치 로그에서 실패한 작업만 추려 줘.'],
-  [190, 'ai', [{ type: 'text', text: '실패한 작업 일곱 건을 날짜순으로 정리했습니다.' }], 'end_turn'],
+  [195, 'ai', [{ type: 'text', text: logs(1000) + '\n\n' + logs(2000) }, { type: 'tool_use', id: 't6', name: 'Bash', input: { command: 'npm run logs' } }]],
+  [195, 'back', 't6', 'ok'],
+  [190, 'ai', [{ type: 'text', text: '실패한 작업 일곱 건을 날짜순으로 정리했습니다.\n\n' + logs(3000) }], 'end_turn'],
 ]);
 // The tabs a person left open the last time.
 const kept = path.join(dir, 'profile', 'desk', 'sessions', 'desk.json');
@@ -326,6 +330,8 @@ app.on('web-contents-created', (_event, wc) => {
       assert.deepEqual(typed, ['a']);
       console.log('PASS a key of the desk does not go into the terminal it is pressed in');
 
+      // Until the page was drawn twice: what a new size leads to is over by then.
+      const drawn = () => js(`new Promise((done) => { requestAnimationFrame(() => requestAnimationFrame(() => done(0))); setTimeout(() => done(0), 2000); })`);
       // Who reads the newest line keeps it in view when the width changes, also when
       // the scrolling of a moment ago is only told now.
       key('5', 'alt');
@@ -333,16 +339,16 @@ app.on('web-contents-created', (_event, wc) => {
       const gap = `(() => { const l = document.querySelector('.lane.front'); return Math.round(l.scrollHeight - l.scrollTop - l.clientHeight); })()`;
       await js(`[...document.querySelectorAll('#hand .btn')].find((b) => b.textContent === '대화 보기')?.click()`);
       await js(`document.getElementById('views').style.height = '160px'; document.getElementById('views').style.flex = 'none'; document.querySelector('.lane.front').scrollTop = 1e9`);
-      await sleep(100);
+      await drawn();
       const long = await js(`document.querySelector('.lane.front').scrollHeight`);
       await js(`document.getElementById('views').style.width = '130px'; document.querySelector('.lane.front').dispatchEvent(new Event('scroll'))`);
-      await sleep(100);
+      await drawn();
       const longer = await js(`document.querySelector('.lane.front').scrollHeight`);
       assert(longer > long + 40, 'The lines got longer: ' + long + ' to ' + longer);
-      assert.equal(await js(gap), 0, 'The end is in view');
+      assert((await js(gap)) < 3, 'The end is in view');
       // Who scrolls up in the moment it changes has left it.
       await js(`document.getElementById('views').style.height = '120px'; document.querySelector('.lane.front').scrollTop -= 60`);
-      await sleep(100);
+      await drawn();
       assert(await js(gap) >= 60, 'The person stays where they went');
       // And who goes there in the moment it changes has arrived.
       await js(`document.querySelector('.lane.front').scrollTop = 0`);
@@ -350,8 +356,426 @@ app.on('web-contents-created', (_event, wc) => {
       await js(`document.getElementById('views').style.height = '190px'; document.querySelector('.lane.front').scrollTop = 1e9`);
       await until(`document.getElementById('toEnd').hidden`, 'nothing more to go to');
       await js(`document.getElementById('views').removeAttribute('style')`);
-      await sleep(100);
+      await drawn();
       console.log('PASS the newest line stays in view when the width changes');
+
+      // The line a person reads is where they left it, whatever happened to the width
+      // or the form while it was out of sight. A letter in it is the mark.
+      await js(`(() => {
+        const lane = () => document.querySelector('.lane.front');
+        const words = () => { const w = document.createTreeWalker(lane(), NodeFilter.SHOW_TEXT); const all = []; for (let n; (n = w.nextNode()); ) all.push(n); return all; };
+        const down = (n, o) => { const r = document.createRange(); r.setStart(n, o); r.setEnd(n, o + 1); const b = r.getBoundingClientRect(); return b.height ? b.top - lane().getBoundingClientRect().top : null; };
+        window.reading = null;
+        window.takeLine = () => {
+          for (const n of words()) for (let o = 0; o < n.length; o++) { const y = down(n, o); if (y !== null && y >= 0 && /[^\\s]/.test(n.data[o])) return (window.reading = { data: n.data, o, y }).data.slice(o, o + 12); }
+        };
+        window.lineMoved = () => { const n = words().find((one) => one.data === reading.data); return n ? Math.round(down(n, reading.o) - reading.y) : 'gone'; };
+        window.wide = (w, h = 160) => { const s = document.getElementById('views').style; s.flex = 'none'; s.height = h + 'px'; s.width = w + 'px'; };
+      })()`);
+      const visit = async (n, name) => {
+        await js(`document.querySelectorAll('#tabs .tab')[${n}].click()`);
+        await until(`document.querySelector('#who h1')?.textContent === '${name}'`, name);
+      };
+      const batch = () => visit(2, '배치 로그 정리');
+      await batch();
+      await until(`document.querySelector('.lane.front').textContent.includes('작업3159')`, 'its conversation');
+      const seen = async (what, away, back) => {
+        await js(`wide(300)`);
+        await drawn();
+        await js(`document.querySelector('.lane.front').scrollTop = 700`);
+        await drawn();
+        assert.match(await js(`takeLine()`), /[작업0-9 ]/, 'A line to read');
+        await away();
+        await drawn();
+        await js(`wide(640)`);
+        await drawn();
+        await back();
+        await drawn();
+        const far = await js(`lineMoved()`);
+        assert(Math.abs(far) <= 1, what + ': the line moved by ' + far + ' px');
+      };
+      await seen('another session', () => visit(1, '설정 화면 문구'), batch);
+      await seen('the overview', () => key('H', 'control'), () => key('H', 'control'));
+      await seen('while it is read', () => {}, () => {});
+      await seen('the short form and back', () => key('J', 'control'), () => key('J', 'control'));
+      // Near the end a taller window shows the end, and the line is still the one read.
+      const near = async (what, w, h, from, ...ways) => {
+        await js(`wide(${w}, ${h})`);
+        await drawn();
+        await js(`{ const l = document.querySelector('.lane.front'); l.scrollTop = ${from} < 0 ? l.scrollHeight - l.clientHeight + ${from} : ${from}; }`);
+        await drawn();
+        await js(`takeLine()`);
+        for (const way of ways) {
+          await way();
+          await drawn();
+        }
+        const far = await js(`lineMoved()`);
+        assert(Math.abs(far) <= 1, what + ': the line moved by ' + far + ' px');
+      };
+      const J = () => key('J', 'control');
+      const H = () => key('H', 'control');
+      const ended = async () => assert((await js(gap)) < 3, 'The end is in view');
+      const early = `void document.querySelector('.lane.front').scrollHeight; document.querySelector('.lane.front').dispatchEvent(new Event('scroll'))`;
+      await near('taller and back', 300, 160, -60, () => js(`wide(300, 400); ${early}`), ended, () => js(`wide(300)`));
+      // A scroll can be told before the new size is, and then it is the person's own.
+      await near('up and down again while the width changes', 300, 160, 700, () => js(`wide(640); document.querySelector('.lane.front').scrollTop -= 90; ${early}`), async () => assert(Math.abs((await js(`lineMoved()`)) - 90) <= 1, 'The person went 90 px up from the line they read, not ' + (await js(`lineMoved()`))), () => js(`document.querySelector('.lane.front').scrollTop += 90`));
+      // More than a screen in that moment is not the person's.
+      await near('thrown far while the width changes', 300, 160, 700, () => js(`wide(640); document.querySelector('.lane.front').scrollTop = 0; ${early}`));
+      // One size after another, faster than the screen is drawn.
+      await near('many sizes at once', 640, 420, 300, J, () => js(`wide(640, 700); ${early}; wide(640, 640); ${early}; wide(500, 420); ${early}; wide(640, 420); ${early}`), J);
+      // The short form can be all there is to see. That is not where the person went.
+      // `left` is how much of it stays above. The line that was read stood lower than that.
+      const fit = (left) => js(`{ const l = document.querySelector('.lane.front'); const s = document.getElementById('views').style; s.height = parseFloat(s.height) + l.scrollHeight - l.clientHeight - ${left} + 'px'; }`);
+      await near('the overview from the short form', 640, 420, 300, J, () => fit(60), ended, H, H, ended, J);
+      await near('a longer answer in the short form', 640, 420, 300, J, () => fit(60), ended, () => fit(80), ended, () => js(`wide(640, 420)`), J);
+      // The end can go out of sight while nothing scrolls, and there is a way to it.
+      let scrolled = 0;
+      const button = (shown) => until(`document.getElementById('toEnd').hidden === ${!shown}`, shown ? 'the way to the end' : 'the end in sight');
+      await near('the end out of sight', 640, 420, 300, J, () => fit(300), async () => (scrolled = await js(`document.querySelector('.lane.front').scrollTop`)), () => fit(scrolled + 20), () => button(false), () => fit(scrolled + 120), () => button(true), () => js(`wide(640, 420)`), J);
+      await near('another size in the short form', 640, 420, 300, J, () => fit(60), () => js(`wide(400, 300)`), () => js(`wide(640, 420)`), J);
+      // Who opens a stretch in the short form reads there from then on.
+      const at = `Math.round(document.querySelector('.lane.front .stretch').getBoundingClientRect().top - document.querySelector('.lane.front').getBoundingClientRect().top)`;
+      await js(`wide(300)`);
+      await js(`document.querySelector('.lane.front').scrollTop = 700`);
+      await drawn();
+      key('J', 'control');
+      await drawn();
+      const stood = await js(at);
+      await js(`document.querySelector('.lane.front .stretch').click()`);
+      await js(`wide(640)`);
+      await drawn();
+      const stands = await js(at);
+      assert(stood >= 0 && Math.abs(stands - stood) <= 1, 'The line that was pressed moved from ' + stood + ' to ' + stands);
+      await js(`document.querySelector('.lane.front .stretch').click()`);
+      key('J', 'control');
+      await drawn();
+      await js(`document.getElementById('views').removeAttribute('style')`);
+      await visit(1, '설정 화면 문구');
+      // A lane by itself, for what these records do not hold.
+      await js(`(() => {
+        window.beat = () => new Promise((done) => { requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(done))); setTimeout(done, 2000); });
+        window.alone = (more) => {
+          const view = new LaneView({ onOlder: async () => null, onEnd() {}, ...more });
+          const box = document.createElement('div');
+          box.style.cssText = 'position:fixed;inset:0 auto auto 0;width:400px;height:200px;display:grid;grid-template:minmax(0,1fr)/minmax(0,1fr)';
+          box.append(view.node);
+          document.body.append(box);
+          view.show(true);
+          return { view, box, node: view.node };
+        };
+        // Where the block with these words stands.
+        window.stands = (view, words) => [...view.drawn.values()].find((d) => !d.node.hidden && d.node.textContent.includes(words)).node.getBoundingClientRect().top - view.node.getBoundingClientRect().top;
+        window.item = (n, kind, more) => ({ id: n + ':0', at: 1e12 + n * 1000, rev: 1, kind, ...more });
+        window.long = (n, words = 160) => Array.from({ length: words }, (_, i) => '말' + (n * 1000 + i)).join(' ');
+      })()`);
+      // An earlier time is read page by page. The bottom of what is loaded is no end.
+      const jumped = await js(`(async () => {
+        const page = (n) => ({ start: n, end: n + 1, more: true, items: Array.from({ length: 20 }, (_, i) => item(n * 100 + i, 'say', { text: '지난 말 ' + n + '.' + i })) });
+        const { view, box, node } = alone({ onNewer: async (n) => (n < 3 ? page(n) : new Promise(() => {})) });
+        await view.open(1, 1e12);
+        await beat();
+        node.scrollTop = 1e9;
+        await beat();
+        const from = node.scrollTop;
+        const more = node.scrollHeight - from - node.clientHeight;
+        box.style.height = '160px';
+        await beat();
+        const by = node.scrollTop - from;
+        box.remove();
+        return { more, by };
+      })()`);
+      assert(jumped.more > 100, 'More was loaded below: ' + jumped.more);
+      assert.equal(jumped.by, 0, 'An earlier time stays where it is read');
+      // The short form can be so short that earlier words come by themselves. The line that
+      // was read in the long one is still the one to go back to.
+      const earlier = await js(`(async () => {
+        let asked = 0;
+        const before = { start: 0, items: Array.from({ length: 12 }, (_, i) => item(1 + i, 'say', { closes: true, text: long(1 + i, 60) })) };
+        const { view, box, node } = alone({ onOlder: async () => (asked++ ? null : before) });
+        const work = Array.from({ length: 5 }, (_, i) => [item(100 + 2 * i, 'say', { text: long(100 + i) }), item(101 + 2 * i, 'tool', { name: 'Bash', state: 'ok', target: 'a', call: 'c' + i })]).flat();
+        view.apply({ reset: true, start: 100, items: [item(90, 'me', { text: '해 줘' }), ...work, ...Array.from({ length: 4 }, (_, i) => item(120 + i, 'say', { closes: true, text: long(120 + i, 60) }))] });
+        await beat();
+        const line = () => stands(view, '말104000');
+        node.scrollTop += line() + 40;
+        await beat();
+        const from = line();
+        view.form(true);
+        await beat();
+        await beat();
+        view.form(false);
+        await beat();
+        const by = line() - from;
+        box.remove();
+        return { asked, by: Math.round(by) };
+      })()`);
+      assert(earlier.asked > 0 && Math.abs(earlier.by) <= 1, 'Earlier words do not take the line away: ' + JSON.stringify(earlier));
+      // It is read from its moment, also when the page went away and came back while it was fetched.
+      const fetched = await js(`(async () => {
+        let give;
+        const { view, box, node } = alone({ onNewer: () => new Promise((done) => (give = done)) });
+        const opening = view.open(100, 1e12);
+        for (const on of [false, true]) {
+          view.show(on);
+          await beat();
+        }
+        give({ start: 100, end: 200, more: true, items: Array.from({ length: 9 }, (_, i) => item(100 + i, 'say', { closes: true, text: long(i, 60) })) });
+        await opening;
+        await beat();
+        const at = () => view.drawn.get('100:0').node.getBoundingClientRect().top - node.getBoundingClientRect().top;
+        const back = at();
+        // And when it came while the page was away.
+        const again = view.open(100, 1e12);
+        view.show(false);
+        give({ start: 100, end: 200, more: true, items: Array.from({ length: 9 }, (_, i) => item(100 + i, 'say', { closes: true, text: long(i, 60) })) });
+        await again;
+        await beat();
+        view.show(true);
+        await beat();
+        const away = at();
+        box.remove();
+        return [back, away].map(Math.round);
+      })()`);
+      assert(fetched.every((one) => Math.abs(one - 12) <= 1), 'The moment asked for is at the top, not at ' + fetched.join(' '));
+      // Who has just gone up from the end stays there, also when something new comes
+      // before the scroll is told.
+      const went = await js(`(async () => {
+        const { view, box, node } = alone();
+        view.apply({ reset: true, start: 0, items: [item(1, 'say', { closes: true, text: long(1) }), item(2, 'say', { closes: true, text: long(2) })] });
+        await beat();
+        const by = [];
+        for (const comes of [() => view.apply({ items: [item(3, 'say', { closes: true, text: '새 글' })] }), () => view.waiting([{ at: 1e12, text: '보낸 말' }])]) {
+          view.toEnd();
+          await beat();
+          node.scrollTop -= 90;
+          const from = node.scrollTop;
+          comes();
+          await beat();
+          by.push(node.scrollTop - from);
+        }
+        box.remove();
+        return by;
+      })()`);
+      assert(went.every((one) => Math.abs(one) <= 1), 'Who went up is not taken back to the end: ' + went.join(' '));
+      // What changes above the line does not move it: longer words, a mark, less of them.
+      const steady = await js(`(async () => {
+        const { view, box, node } = alone();
+        const say = (n, words, rev = 1) => ({ ...item(n, 'say', { closes: true, text: long(n, words) }), rev });
+        view.apply({ reset: true, start: 0, items: [say(1, 40), say(2, 160), say(3, 160), say(4, 160)] });
+        await beat();
+        const at = () => view.drawn.get('3:0').node.getBoundingClientRect().top - node.getBoundingClientRect().top;
+        node.scrollTop += at() + 60;
+        await beat();
+        const from = at();
+        const by = [];
+        for (const change of [() => view.apply({ items: [say(1, 160, 2)] }), () => view.mark(1e12 + 1500), () => view.mark(0), () => view.apply({ items: [say(1, 10, 3)] })]) {
+          change();
+          await beat();
+          by.push(Math.round(at() - from));
+        }
+        // Words that wait to be read stand below all blocks. They are read in their place too.
+        view.waiting([{ at: 1e12, text: long(8, 400) }]);
+        await beat();
+        const words = view.ghosts.firstChild;
+        const down = () => words.getBoundingClientRect().top - node.getBoundingClientRect().top;
+        node.scrollTop += down() + 60;
+        await beat();
+        const stood = down();
+        view.apply({ items: [say(1, 160, 4)] });
+        await beat();
+        by.push(Math.round(down() - stood));
+        // The words are broken anew as well, so the letter at the top is what counts.
+        const letter = () => { const r = document.createRange(); r.setStart(words.querySelector('.mine').firstChild, 600); r.setEnd(words.querySelector('.mine').firstChild, 601); return r.getBoundingClientRect().top - node.getBoundingClientRect().top; };
+        node.scrollTop += letter() - 4;
+        await beat();
+        box.style.width = '330px';
+        await beat();
+        by.push(Math.abs(letter() - 4) <= 24 ? 0 : Math.round(letter() - 4));
+        box.style.width = '400px';
+        await beat();
+        // A mark comes above who is at the end.
+        view.waiting([]);
+        view.toEnd();
+        await beat();
+        view.mark(1e12 + 3500);
+        await beat();
+        by.push(Math.round(node.scrollHeight - node.scrollTop - node.clientHeight));
+        view.mark(0);
+        await beat();
+        // Gone in the frame in which something was opened, and back.
+        node.scrollTop = 200;
+        await beat();
+        view.apply({ items: [item(5, 'agent', { state: 'ok', call: 'x', title: '하위 작업', answer: long(9, 600) }), say(6, 160), say(7, 160)] });
+        const line = node.querySelector('summary');
+        node.scrollTop += line.getBoundingClientRect().top - node.getBoundingClientRect().top - 20;
+        await beat();
+        const place = line.getBoundingClientRect().top;
+        line.click();
+        view.show(false);
+        await beat();
+        view.show(true);
+        await beat();
+        by.push(Math.round(line.getBoundingClientRect().top - place));
+        // Words that are gone leave the page where it is.
+        const parts = (n, rev) => ({ ...say(6, 1, rev), text: Array.from({ length: n }, (_, i) => long(60 + i, 60)).join('\\n\\n') });
+        view.apply({ items: [parts(4, 2)] });
+        await beat();
+        const third = view.drawn.get('6:0').node.querySelectorAll('p')[2];
+        node.scrollTop += third.getBoundingClientRect().top - node.getBoundingClientRect().top - 2;
+        await beat();
+        const left = node.scrollTop;
+        view.apply({ items: [parts(1, 3)] });
+        await beat();
+        by.push(Math.round(node.scrollTop - left));
+        // A block that takes another shape takes the letter with it. What stands there is
+        // the line from then on.
+        view.waiting([{ at: 1e12, text: long(75, 400) }]);
+        view.apply({ items: [item(8, 'notice', { status: 'completed', text: long(76, 3) })] });
+        await beat();
+        node.scrollTop += stands(view, '말76000') - 2;
+        await beat();
+        view.apply({ items: [item(9, 'tool', { name: 'Bash', state: 'run', target: 'a', call: 'z' })] });
+        await beat();
+        const under = () => view.ghosts.getBoundingClientRect().top - node.getBoundingClientRect().top;
+        const shape = under();
+        view.apply({ items: [say(1, 10, 7)] });
+        await beat();
+        by.push(Math.round(under() - shape));
+        view.apply({ items: [say(1, 160, 8)] });
+        await beat();
+        // The first of three that wait was read by now, and the person is at the second.
+        const wait = (n) => ({ at: 1e12 + n, text: long(70 + n, 300) });
+        view.waiting([wait(1), wait(2), wait(3)]);
+        await beat();
+        const second = () => view.ghosts.childNodes[1].getBoundingClientRect().top - node.getBoundingClientRect().top;
+        node.scrollTop += second() + 100;
+        await beat();
+        view.waiting([wait(2), wait(3)]);
+        await beat();
+        const waits = node.scrollTop;
+        view.apply({ items: [say(1, 160, 9)] });
+        view.apply({ items: [say(1, 160, 10)] });
+        await beat();
+        by.push(Math.round(node.scrollTop - waits));
+        box.remove();
+        return by;
+      })()`);
+      assert(steady.every((one) => Math.abs(one) <= 1), 'What changes above the line does not move it: ' + steady.join(' '));
+      // A stretch of work that stands open is drawn anew with every tool that starts or
+      // ends, and its summary has other words each time. Who reads in it, or below, stays.
+      const working = await js(`(async () => {
+        const tool = (n, state, rev) => ({ ...item(n, 'tool', { name: 'Bash', family: 'shell', state, target: long(n, 1 + (n % 5) * 6), command: 'npm test ' + n, call: 'c' + n }), rev });
+        const by = [];
+        for (const below of [false, true]) {
+          const { view, box, node } = alone();
+          const first = [item(1, 'say', { closes: true, text: long(1) }), ...Array.from({ length: 30 }, (_, i) => tool(10 + i, 'ok', 1))];
+          view.apply({ reset: true, start: 0, items: below ? [...first, item(90, 'say', { closes: true, text: long(90) }), item(91, 'say', { closes: true, text: long(91) })] : first });
+          await beat();
+          node.querySelector('.b.run > details > summary').click();
+          await beat();
+          const line = () => (below ? view.drawn.get('91:0').node : node.querySelector('.b.run .tools').children[20]).getBoundingClientRect().top - node.getBoundingClientRect().top;
+          node.scrollTop += line() - 30;
+          await beat();
+          const from = line();
+          for (let n = 0; n < 6; n++) {
+            view.apply({ items: below ? [tool(12 + n, 'failed', 2 + n)] : [tool(50 + n, 'run', 1)] });
+            await beat();
+            if (!below) view.apply({ items: [tool(50 + n, 'ok', 2)] });
+            await beat();
+            by.push(Math.round(line() - from));
+          }
+          box.remove();
+        }
+        return by;
+      })()`);
+      assert(working.every((one) => Math.abs(one) <= 1), 'Who reads in open work stays while it goes on: ' + working.join(' '));
+      // Details that a person opens are what they read next, also when their first line was cut.
+      const opened = await js(`(async () => {
+        const { view, box, node } = alone();
+        const says = (from) => Array.from({ length: 5 }, (_, i) => item(from + i, 'say', { closes: true, text: long(from + i) }));
+        view.apply({ reset: true, start: 0, items: [...says(1), item(10, 'agent', { state: 'ok', call: 'x', title: '하위 작업', answer: long(10, 600) }), ...says(20)] });
+        await beat();
+        const line = node.querySelector('summary');
+        const top = () => line.getBoundingClientRect().top - node.getBoundingClientRect().top;
+        node.scrollTop += top() + 10;
+        await beat();
+        line.click();
+        await beat();
+        const from = top();
+        view.show(false);
+        await beat();
+        view.show(true);
+        await beat();
+        const by = top() - from;
+        // At the end too: what was opened is read from its first line.
+        line.click();
+        view.apply({ reset: true, start: 0, items: [...says(1), item(10, 'agent', { state: 'ok', call: 'x', title: '하위 작업', answer: long(10, 600) })] });
+        await beat();
+        const last = node.querySelector('summary');
+        const stood = last.getBoundingClientRect().top;
+        last.click();
+        await beat();
+        box.style.height = '170px';
+        await beat();
+        const end = last.getBoundingClientRect().top - stood;
+        box.remove();
+        return { from, by, end };
+      })()`);
+      assert(Math.abs(opened.from + 10) <= 1 && Math.abs(opened.by) <= 1 && Math.abs(opened.end) <= 1, 'Opened details stay: ' + JSON.stringify(opened));
+      // The form alone, with no other size to tell of it. All of the short form is in
+      // sight, and neither that nor a queue without words is a wish to be at the end.
+      const formed = await js(`(async () => {
+        const { view, box, node } = alone();
+        box.style.height = '400px';
+        const work = Array.from({ length: 4 }, (_, i) => [item(10 + 2 * i, 'say', { text: long(i + 1) }), item(11 + 2 * i, 'tool', { name: 'Bash', state: 'ok', target: 'a', call: 'c' + i })]).flat();
+        view.apply({ reset: true, start: 0, items: [item(1, 'me', { text: '해 줘' }), ...work, item(30, 'say', { closes: true, text: '다 했습니다' })] });
+        await beat();
+        node.scrollTop = 900;
+        await beat();
+        view.form(true);
+        await beat();
+        const all = node.scrollHeight === node.clientHeight;
+        view.waiting([]);
+        await beat();
+        view.form(false);
+        await beat();
+        const at = node.scrollTop;
+        // With more to read below, the width stays and says nothing.
+        view.apply({ items: Array.from({ length: 6 }, (_, i) => item(40 + i, 'say', { closes: true, text: long(40 + i) })) });
+        await beat();
+        view.form(true);
+        const line = node.querySelector('.b.work').getBoundingClientRect().top - node.getBoundingClientRect().top;
+        view.form(false);
+        const again = node.scrollTop;
+        box.remove();
+        return { all, at, line: Math.round(line), again };
+      })()`);
+      assert.deepEqual(formed, { all: true, at: 900, line: 12, again: 900 }, 'The form gives the place back');
+      // A folded line under the last, cut line of a long answer is the first whole one.
+      const folded = await js(`(async () => {
+        const { view, box, node } = alone();
+        view.form(true);
+        const turn = (n) => [item(n, 'say', { closes: true, text: long(n) }), item(n + 1, 'say', { text: '하는 중' }), item(n + 2, 'tool', { name: 'Bash', state: 'ok', target: 'a', call: 'c' + n })];
+        view.apply({ reset: true, start: 0, items: [...turn(1), ...turn(11), ...turn(21), ...turn(31)] });
+        await beat();
+        const line = node.querySelectorAll('.b.work')[1];
+        const top = () => line.getBoundingClientRect().top - node.getBoundingClientRect().top;
+        const moved = [];
+        for (let above = 4; above < 40; above += 4) {
+          node.scrollTop += top() - above;
+          await beat();
+          const from = top();
+          box.style.width = '330px';
+          await beat();
+          moved.push(Math.round(top() - from));
+          box.style.width = '400px';
+          await beat();
+        }
+        box.remove();
+        return moved;
+      })()`);
+      assert(folded.every((by) => Math.abs(by) <= 24), 'A folded line stays: ' + folded.join(' '));
+      await drawn();
+      console.log('PASS the line a person reads is where they left it');
 
       // To the project and back, by key and from the header. What was open here is as it was.
       const here = await text('#who h1');

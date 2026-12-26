@@ -32,6 +32,7 @@ const walks = {
   railaside: 'the same, given up for a project in its own window',
   raillate: 'a session asked for in the rail while the page is busy for long',
   railhaste: 'a session asked for in the rail, and Alt+9 before it is there',
+  railstays: 'a session asked for, and words begun before it is there',
 };
 
 // Every walk gets an app, a profile and an X server of its own. A key can never reach the
@@ -903,6 +904,22 @@ const walked = {
     await wait(900);
     assert.deepEqual([seated(), only(one.host.end.typed)], [false, letters]);
     assert.deepEqual(await written(), had);
+  },
+
+  // Who goes on writing where they are stays there, in the terminal and in a dialog.
+  async railstays() {
+    const one = await project();
+    await givenUp(one, one, async () => {});
+    await ask(one, 1100, sid);
+    await press(one.page, `$('workMenu')`);
+    const search = `document.querySelector('.jumpSearch')`;
+    await until(one.page, `document.activeElement === ${search}`, 'the search of the project');
+    await type(letters.repeat(4));
+    await wait(400);
+    assert.deepEqual(
+      [seated(), await js(one.page, `${search}.value`), await place.box(), await place.session()],
+      [false, letters.repeat(4), '', '']
+    );
   },
 };
 // Asks for the other session, goes on to a project and types there for longer than the

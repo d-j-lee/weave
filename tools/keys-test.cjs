@@ -31,7 +31,9 @@ const walks = {
   railaway: 'a session asked for in the rail, and given up for another project',
   railaside: 'the same, given up for a project in its own window',
   raillate: 'a session asked for in the rail while the page is busy for long',
-  railhaste: 'a session asked for in the rail, and Alt+9 before it is there',
+  railhaste: 'the ways to the sessions, pressed while one of them is on its way',
+  railback: 'Alt+5 while a session is on its way',
+  railstay: 'words for the project while a session is on its way',
 };
 
 // Every walk gets an app, a profile and an X server of its own. A key can never reach the
@@ -277,6 +279,7 @@ const past = (id, content) =>
     }) + '\n'
   );
 past(sid, 'made up');
+const first = { key: randomUUID(), sid, cwd: root, held: true };
 // Another one that runs beside it, and what months leave behind.
 const other = { key: randomUUID(), sid: randomUUID(), cwd: root };
 past(other.sid, 'the other');
@@ -301,7 +304,7 @@ running(true);
 running(false, process.ppid, other.sid, 'bbbbbbbb');
 fs.writeFileSync(
   path.join(root, 'profile/desk/sessions/desk.json'),
-  JSON.stringify({ tabs: [{ key: randomUUID(), sid, cwd: root, held: true }, other], front: 0 })
+  JSON.stringify({ tabs: [first, other], front: 0 })
 );
 
 // The answers of a person to the native questions. A walk can hold one open.
@@ -325,8 +328,14 @@ app.on('web-contents-created', (_event, wc) => {
     if (key.type === 'keyDown' && /^[a-z]$/.test(key.key) && !key.alt && !key.control)
       wc.routed += key.key;
   });
-  if (wc.session === require('electron').session.defaultSession) pages.push(wc);
-  else desk = wc;
+  if (wc.session === require('electron').session.defaultSession) return pages.push(wc);
+  desk = wc;
+  // The session that the app has told its page to go to.
+  const send = wc.send.bind(wc);
+  wc.send = (channel, message) => {
+    if (message?.type === 'tabs') wc.sentTo = message.front;
+    return send(channel, message);
+  };
 });
 const js = (wc, code) => wc.executeJavaScript(code, true);
 // A page that never came up does not answer at all.
@@ -393,7 +402,7 @@ const over = (wc) =>
   );
 // The middle of something on a page, once it has stopped moving and nothing covers it.
 // covered: the empty place of the header has no height of its own, and a dialog makes it deaf.
-async function press(wc, what, covered = false) {
+async function press(wc, what, covered = false, before = () => {}) {
   const spot = `(() => {
     const it = ${what};
     const r = it.getBoundingClientRect();
@@ -417,6 +426,7 @@ async function press(wc, what, covered = false) {
   // lands on the window that was there before.
   const id = window.getNativeWindowHandle().readUInt32LE(0);
   await reached(() => keyboard.under(...point).includes(id), 'its window on top');
+  before();
   keyboard.click(...point);
 }
 const pageOf = async (host) => {
@@ -506,27 +516,39 @@ async function through({ page, host }, read, but) {
 
 // What the sessions have: the box of the other one, and the box and the terminal of the first.
 async function written() {
-  const { [other.key]: box = '', ...rest } = JSON.parse(await js(desk, `localStorage.drafts || '{}'`));
-  return { [other.sid]: [box], [sid]: [Object.values(rest).join(''), await place.session()] };
+  const drafts = JSON.parse(await js(desk, `localStorage.drafts || '{}'`));
+  return {
+    [other.sid]: [drafts[other.key] || ''],
+    [sid]: [drafts[first.key] || '', await place.session()],
+  };
 }
-// Presses the row of a session in the rail of a project, while the page of the sessions is busy.
-async function ask({ page, host }, busy, id = other.sid) {
+// Presses the row of a session in the rail of a project, while the page of the sessions is
+// busy, and comes back when the app has asked that page to go there. Gives what the sessions
+// had before: a busy page cannot be asked.
+async function ask({ page, host }, id, busy) {
   const row = `document.querySelector('#besideList [data-row="${id}"]')`;
   await until(page, `!!${row}`, 'the session in the rail');
   await enter({ page, host });
-  void js(desk, `for (const end = performance.now() + ${busy}; performance.now() < end; );`);
-  await press(page, row);
+  const had = await written();
+  await press(page, row, false, () => {
+    void js(desk, `for (const end = performance.now() + ${busy}; performance.now() < end; );`);
+  });
+  await reached(() => desk.sentTo === (id === sid ? first : other).key, 'the session on its way');
+  return had;
 }
-// Types at the sessions, after the other one was asked for, and says who has it.
-async function tell(text) {
-  await type(text);
+// Types from the moment the sessions are on screen. All of it belongs to the one asked for, in
+// its box or in its terminal, and nothing to the one before.
+async function arrive(id, had, say = () => type(letters)) {
+  while (!seated()) await wait(1);
+  const text = await say();
   await wait(300);
-  const all = await written();
-  return {
-    chosen: all[other.sid].join(''),
-    before: all[sid].join(''),
-    project: hosts.map((host) => only(host.end.typed)).join(''),
-  };
+  const now = await written();
+  const gained = (one) => now[one].map((t, at) => t.slice(had[one][at].length)).filter(Boolean);
+  assert.deepEqual(
+    { chosen: gained(id), before: gained(id === sid ? other.sid : sid) },
+    { chosen: [text], before: [] }
+  );
+  await nowhere();
 }
 const walked = {
   async behind() {
@@ -783,41 +805,29 @@ const walked = {
 
   // From here on it takes the rail that both screens share.
   async railsession() {
-    const { page } = await project();
-    const row = (id) => `document.querySelector('#besideList [data-row="${id}"]')`;
+    const one = await project();
     // The session in front has its terminal in use. That one runs.
     await sessions();
     keyboard.control('`');
     await until(desk, `!!document.activeElement.closest('.screen')`, 'the terminal of the session');
     keyboard.alt('5');
     await reached(() => !seated(), 'the project');
-    // To and fro, and typing from the moment the screen is there. All of it belongs to the
-    // session of the row, in its box or in its terminal, and nothing to the one before.
+    // To and fro. The page is busy, as with a long conversation: a key overtakes the news then.
     for (const [id, text] of [
       [other.sid, 'first'],
       [sid, 'second'],
       [other.sid, 'third'],
       [sid, 'last'],
     ]) {
-      const had = await written();
-      // The page is busy, as with a long conversation. A key overtakes the news then.
-      await until(page, `!!${row(id)}`, 'the session in the rail');
-      void js(desk, 'for (const end = performance.now() + 250; performance.now() < end; );');
-      await press(page, row(id));
-      while (!seated()) await wait(1);
+      const had = await ask(one, id, 250);
       // At once: a page that turns only after it is shown gets the first of them too early.
-      for (const char of text) keyboard.tap(char);
-      await wait(300);
-      const now = await written();
-      const gained = (one) => now[one].map((t, at) => t.slice(had[one][at].length)).filter(Boolean);
-      assert.deepEqual(
-        { chosen: gained(id), before: gained(id === sid ? other.sid : sid) },
-        { chosen: [text], before: [] }
-      );
+      await arrive(id, had, () => {
+        for (const char of text) keyboard.tap(char);
+        return text;
+      });
       keyboard.alt('5');
       await reached(() => !seated(), 'the project again');
     }
-    await nowhere();
   },
 
   async railproject() {
@@ -870,38 +880,72 @@ const walked = {
   // Before the page has turned it is still at the session before, however long that takes.
   async raillate() {
     const one = await project();
-    await ask(one, 2500);
-    while (!seated()) await wait(1);
-    const got = await tell(letters);
-    assert.deepEqual(got, { chosen: letters, before: '', project: '' });
+    await arrive(other.sid, await ask(one, other.sid, 2500));
   },
 
-  // Whoever does not wait and goes there by the key may come to either session, but a sentence
-  // stays whole. With Alt+5 behind it the person is back at the project.
+  // Whoever does not wait presses another way there, more than once. It is the same arrival.
   async railhaste() {
     const one = await project();
-    await ask(one, 600);
-    await wait(100);
-    keyboard.alt('9');
-    while (!seated()) await wait(1);
-    const { chosen, before, project: left } = await tell(letters);
-    assert(!chosen || !before, 'In two sessions: ' + JSON.stringify({ before, chosen }));
-    assert.deepEqual([before + chosen, left], [letters, '']);
+    const nine = () => keyboard.alt('9');
+    const button = () => press(one.page, `$('openSeat')`);
+    for (const [id, busy, ways] of [
+      [other.sid, 600, [nine]],
+      [sid, 300, [nine]],
+      [other.sid, 600, [nine, nine, nine]],
+      [sid, 600, [button]],
+    ]) {
+      const had = await ask(one, id, busy);
+      for (const way of ways) {
+        assert(!seated(), 'On screen before the page has turned');
+        await way();
+        await wait(50);
+      }
+      await arrive(id, had);
+      keyboard.alt('5');
+      await reached(() => !seated(), 'the project again');
+    }
+  },
 
-    keyboard.alt('5');
-    await reached(() => !seated(), 'the project');
-    // Another way round, so that the page has to turn again.
-    const back = chosen ? sid : other.sid;
-    const had = await written();
-    await ask(one, 600, back);
-    await wait(100);
-    keyboard.alt('9');
-    await wait(50);
-    keyboard.alt('5');
-    await reached(() => !seated(), 'the project again');
-    await type(letters);
-    await wait(900);
-    assert.deepEqual([seated(), only(one.host.end.typed)], [false, letters]);
+  // The person is at the project already, and what is on its way is given up.
+  async railback() {
+    const one = await project();
+    for (const ways of ['5', '95']) {
+      const had = await ask(one, ways === '5' ? other.sid : sid, 600);
+      for (const way of ways) {
+        keyboard.alt(way);
+        await wait(50);
+      }
+      // Nothing is typed until the page is free again. Words would give it up as well.
+      await js(desk, '1');
+      await wait(200);
+      assert.equal(seated(), false, ways);
+      const sent = await type(letters);
+      await wait(200);
+      assert.deepEqual([seated(), only(one.host.end.typed)], [false, sent], ways);
+      assert.deepEqual(await written(), had);
+    }
+  },
+
+  // Whoever goes on writing where they are has not gone. A sentence is never cut in two.
+  async railstay() {
+    const one = await project();
+    const had = await ask(one, other.sid, 1100);
+    const sent = await type(letters.repeat(3));
+    await wait(200);
+    assert.deepEqual([seated(), only(one.host.end.typed)], [false, sent], 'In the terminal');
+    assert.deepEqual(await written(), had);
+
+    await ask(one, sid, 1100);
+    await press(one.page, `$('workMenu')`);
+    const search = `document.querySelector('.jumpSearch')`;
+    await until(one.page, `!!${search} && document.activeElement === ${search}`, 'the search');
+    const asked = await type(letters.repeat(3));
+    await wait(200);
+    assert.deepEqual(
+      [seated(), await js(one.page, `${search}.value`)],
+      [false, asked],
+      'In the search'
+    );
     assert.deepEqual(await written(), had);
   },
 };

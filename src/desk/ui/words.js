@@ -76,6 +76,7 @@
     closed: { text: '닫힌 세션입니다. 같은 대화를 여기서 이어 갑니다.', act: '이어하기' },
     reach: { text: '', act: '' },
     elsewhere: { text: '닿을 수 없는 터미널에 열려 있어 읽기만 합니다. 그 창에서 /exit 하면 여기서 이어 갈 수 있습니다.', act: '' },
+    work: { text: '작업실의 프로젝트에서 도는 세션입니다. 여기서는 읽고, 말과 답은 작업실에서 합니다.', act: '작업실로' },
     unknown: { text: '세션 상태를 확인하는 중입니다.', act: '' },
   };
   const MODES = { default: '승인 모드', acceptEdits: '수정 자동', plan: '계획', auto: 'auto', dontAsk: '묻지 않음', bypassPermissions: '확인 건너뜀' };

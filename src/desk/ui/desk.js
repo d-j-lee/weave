@@ -583,6 +583,7 @@
       acts.append(button('연결 놓기', '이 창의 연결만 놓습니다. 세션은 계속 돌고 다른 터미널에서도 붙을 수 있습니다', () => api.detach(t.key)));
       acts.append(button('세션 끝내기', '하던 일을 멈추고 세션을 닫습니다', () => api.stop(t.key)));
     }
+    if (t.hands !== 'work' && t.cwd) acts.append(button('작업실에서 열기', '이 폴더를 작업실의 프로젝트로 엽니다. 세션은 그대로 돕니다', () => api.work(t.key)));
     who.replaceChildren(name, st, place, facts, acts);
     if (t.unread || Object.keys(t.unknown).length) {
       const odd = el('div', 'dim', '읽지 못한 기록 ' + (t.unread + Object.values(t.unknown).reduce((a, b) => a + b, 0)) + '줄');
@@ -840,7 +841,7 @@
   async function join() {
     const t = now();
     await api.connect(t.key);
-    words.focus();
+    if (t.hands !== 'work') words.focus();
   }
   function took(key, text) {
     const more = Later.rest(front === key ? words.value : drafts[key] || '', text);
@@ -1272,6 +1273,8 @@
     },
     terms: (m) => m.data.forEach((d) => terms.write(d)),
     mirror: (m) => terms.paint(m),
+    // The app wears one theme, and this page follows it.
+    theme: (m) => (document.documentElement.style.colorScheme = m.dark ? 'dark' : 'light'),
     // Another program pointed at a session.
     opened: () => overall && look(false),
     asks: (m) => {

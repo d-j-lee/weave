@@ -26,8 +26,8 @@ const theirs = new Set(['wait', 'done', 'halt', 'stopped']);
 class Desk {
   // service(call, arg) -> promise · store { read(), write(value) }
   // emit(message) to the screen · nudge(tab) when a session needs the person
-  constructor({ service, host, store, emit, nudge = () => {}, focused = () => true, patience = 20000, grace = 5000, confirm = 15000, screen = async () => null, hint = () => '', reach = null, count = () => {} }) {
-    Object.assign(this, { count, reach, service, host, store, emit, nudge, focused, patience, grace, confirm, screen, hint });
+  constructor({ service, host, store, emit, nudge = () => {}, focused = () => true, shown = () => true, patience = 20000, grace = 5000, confirm = 15000, screen = async () => null, hint = () => '', reach = null, count = () => {}, ours = () => false }) {
+    Object.assign(this, { count, ours, reach, service, host, store, emit, nudge, focused, shown, patience, grace, confirm, screen, hint });
     this.asks = {}; // sid -> prompts open now, oldest first
     this.spent = new Set(); // prompts that got their Enter
     this.facing = new Map(); // birth of a process -> the prompt its window shows
@@ -73,26 +73,36 @@ class Desk {
   //   attach    in the background, one step away
   //   reach     open in a terminal of its own, which can be typed into from here
   //   elsewhere the same, but out of reach
+  //   work      runs in a project of the workspace, which keeps its own rules for input
   //   closed    can be carried on from here
   //   unknown   the running list could not be read
   hands(tab) {
-    if (tab.link === 'on') return this.#row(tab)?.watched === false && Date.now() - tab.since > 2500 ? 'left' : 'on';
+    if (tab.link === 'on') return this.row(tab)?.watched === false && Date.now() - tab.since > 2500 ? 'left' : 'on';
     if (tab.link) return tab.link; // starting | trust
     if (this.live === null) return 'unknown';
-    const row = this.#row(tab);
-    if (!row) return tab.sid ? 'closed' : 'unknown';
+    const row = this.row(tab);
+    // The workspace may be opening it right now, before it says that it runs.
+    if (!row) return !tab.sid ? 'unknown' : this.ours({ sid: tab.sid }) ? 'work' : 'closed';
+    if (this.ours(row)) return 'work';
     if (row.kind === 'background') return 'attach';
     return this.reach && row.born && tab.far !== row.born ? 'reach' : 'elsewhere';
   }
-  #row(tab) {
+  row(tab) {
     if (!this.live) return null;
     const same = this.live.filter((r) => r.sid === tab.sid);
     // One conversation can be open in two terminals. The tab stays with its own.
     return (tab.job && this.live.find((r) => r.job === tab.job)) || same.find((r) => r.born && r.born === tab.born) || same[0] || null;
   }
+  // What runs in a folder or below it, apart from the workspace's own. Those
+  // who wait come first, then the one that changed last.
+  near(folder) {
+    return (this.live || [])
+      .filter((r) => r.cwd && inside(r.cwd, folder) && !this.ours(r))
+      .sort((a, b) => (b.status === 'waiting') - (a.status === 'waiting') || b.statusAt - a.statusAt);
+  }
   view(tab) {
     const s = this.sessions.get(tab.sid) || {};
-    const row = this.#row(tab);
+    const row = this.row(tab);
     const about = this.known.get(tab.sid);
     const meta = s.meta || {};
     const name = tab.label || meta.name || about?.name || (row?.named && row.name) || meta.title || about?.title || about?.first || path.win32.basename(tab.cwd) || '새 세션';
@@ -107,7 +117,9 @@ class Desk {
   show() {
     const tabs = this.tabs.map((t) => this.view(t));
     const nameOf = (row) => this.known.get(row.sid)?.name || (row.named && row.name) || this.known.get(row.sid)?.title || row.name || path.win32.basename(row.cwd || '');
-    const queue = waiting({ tabs, front: this.front, rows: this.live, asks: this.#known(), nameOf, hint: this.hint, reach: !!this.reach });
+    // Away from this screen, the session in front waits like any other.
+    // A project of the workspace says itself what it waits for.
+    const queue = waiting({ tabs: tabs.filter((t) => t.hands !== 'work'), front: this.shown() ? this.front : '', rows: this.live?.filter((r) => !this.ours(r)), asks: this.#known(), nameOf, hint: this.hint, reach: !!this.reach });
     const message = { type: 'tabs', front: this.front, tabs, queue, live: this.live !== null };
     const key = JSON.stringify(message);
     if (key === this.key) return;
@@ -187,7 +199,7 @@ class Desk {
     }
     // A file being replaced can hide a session for a moment.
     const left = this.tabs.filter((t) => {
-      if (!t.auto || t.key === this.front || t.link || this.#row(t)) return ((t.gone = 0), true);
+      if (!t.auto || t.key === this.front || t.link || this.row(t)) return ((t.gone = 0), true);
       if (!t.gone) setTimeout(() => (this.#gather(), this.show()), this.grace + 50).unref?.();
       t.gone ||= Date.now();
       return Date.now() - t.gone < this.grace;
@@ -205,7 +217,7 @@ class Desk {
     if (!changed) return;
     if (!this.tabs.some((t) => t.key === this.front)) {
       // Where the person last spoke is where they are.
-      const last = [...this.tabs].sort((a, b) => (this.#row(b)?.promptedAt || 0) - (this.#row(a)?.promptedAt || 0))[0];
+      const last = [...this.tabs].sort((a, b) => (this.row(b)?.promptedAt || 0) - (this.row(a)?.promptedAt || 0))[0];
       this.#face(last);
     }
     this.#save();
@@ -236,7 +248,7 @@ class Desk {
       const row = this.live?.find((r) => r.born === born);
       // One conversation can ask in two windows. The tab has its own.
       const tab = row && this.tabs.find((t) => t.sid === row.sid);
-      const own = !tab || this.#row(tab)?.born === born;
+      const own = !tab || this.row(tab)?.born === born;
       // That of another window is told of. Its card would answer nothing here.
       if (row && (!all[row.sid] || (tab && own))) all[row.sid] = [own ? ask : { ...ask, page: undefined }];
     }
@@ -251,7 +263,7 @@ class Desk {
     const shown = () => JSON.stringify([...this.facing].map(([born, { missed, ...ask }]) => [born, ask]));
     const before = shown();
     try {
-      const open = this.live.filter((r) => r.kind === 'terminal' && r.born && r.status === 'waiting');
+      const open = this.live.filter((r) => r.kind === 'terminal' && r.born && r.status === 'waiting' && !this.ours(r));
       for (const born of [...this.facing.keys()]) if (!open.some((r) => r.born === born && r.statusAt === this.facing.get(born).at)) this.facing.delete(born);
       for (const row of open) {
         // A window that does not answer would hold up all the others.
@@ -289,7 +301,7 @@ class Desk {
     this.show();
     // Sessions that were held here last time come back as they were.
     // One that another window shows now stays there.
-    for (const tab of this.tabs) if (tab.held && this.hands(tab) === 'attach' && !this.#row(tab).watched) this.#attach(tab, this.#row(tab).job || tab.sid.slice(0, 8));
+    for (const tab of this.tabs) if (tab.held && this.hands(tab) === 'attach' && !this.row(tab).watched) this.#attach(tab, this.row(tab).job || tab.sid.slice(0, 8));
     this.show();
   }
   async list() {
@@ -338,7 +350,7 @@ class Desk {
     const at = this.tabs.indexOf(tab);
     this.tabs.splice(at, 1);
     // Births are never used again, so an old one only takes room.
-    const born = this.live ? this.#row(tab)?.kind === 'terminal' && this.#row(tab).born : tab.born;
+    const born = this.live ? this.row(tab)?.kind === 'terminal' && this.row(tab).born : tab.born;
     if (born) this.hidden = new Set([...this.hidden, born].slice(-200));
     tab.watching = null;
     tab.held = false;
@@ -379,7 +391,7 @@ class Desk {
     tab.taken = false;
     tab.error = '';
     const hands = this.hands(tab);
-    if (hands === 'attach') return this.#attach(tab, this.#row(tab).job || tab.sid.slice(0, 8));
+    if (hands === 'attach') return this.#attach(tab, this.row(tab).job || tab.sid.slice(0, 8));
     // Two processes on one conversation would overwrite each other.
     check(hands === 'closed', '이 세션은 다른 터미널에 열려 있습니다. 그 창에서 /exit 한 뒤 이어받으세요.');
     await this.#begin(tab, { cwd: tab.cwd, resume: tab.sid });
@@ -496,7 +508,7 @@ class Desk {
   async #ready(tab, pty) {
     for (const end = Date.now() + this.patience; ; ) {
       await this.#fresh();
-      const row = this.#row(tab);
+      const row = this.row(tab);
       if ((row?.status && row.watched !== false) || tab.pty !== pty || Date.now() > end) return;
       await new Promise((r) => setTimeout(r, 200));
     }
@@ -511,7 +523,7 @@ class Desk {
     if (tab && !tab.pty && this.hands(tab) === 'reach') {
       if (typeof data !== 'string' || !data) return;
       // Only while the person sees that terminal as it is now.
-      const row = this.#row(tab);
+      const row = this.row(tab);
       // One key was lost. What the person goes on typing is the middle of a
       // line, so it stays out until they have stopped and looked.
       const now = Date.now();
@@ -539,7 +551,7 @@ class Desk {
     if (tab.midway && !REPORT.test(data)) return lost('앞의 글을 치는 중입니다.');
     const twice = data === '\x1b' && tab.escaped > Date.now() - 1000;
     tab.escaped = data === '\x1b' ? Date.now() : 0;
-    this.#line(tab, follow(tab.line, twice ? '\x1b\x1b' : data, this.#row(tab)?.status === 'waiting'));
+    this.#line(tab, follow(tab.line, twice ? '\x1b\x1b' : data, this.row(tab)?.status === 'waiting'));
     tab.pty.write(data);
   }
   #line(tab, line) {
@@ -611,10 +623,10 @@ class Desk {
         },
         mark: () => tab.total,
         since: (mark) => tab.raw.slice(-Math.max(1, tab.total - mark)),
-        row: () => this.#row(tab),
+        row: () => this.row(tab),
         look: async () => {
           await this.#fresh().catch(() => (this.live = null));
-          return this.#row(tab);
+          return this.row(tab);
         },
         draft: () => tab.line !== '',
         holds: async (words) => holds(await this.screen(key), words),
@@ -632,7 +644,7 @@ class Desk {
   // The process and the conversation are settled now. Whatever moves meanwhile,
   // these words go to that one or nowhere.
   async #sayThere(tab, text) {
-    const { sid, born } = this.#row(tab);
+    const { sid, born } = this.row(tab);
     const row = () => this.live?.find((r) => r.born === born) || null;
     const port = {
       sid,
@@ -669,11 +681,11 @@ class Desk {
         this.show();
         if (hands !== 'unknown') return;
       }
-      const row = this.#row(tab);
+      const row = this.row(tab);
       const v = hands === 'reach' ? await this.reach.look(row, true).catch((error) => error) : {};
       if (tab.watching !== turn) return;
       if (v.code === 'denied') {
-        tab.far = this.#row(tab)?.born || '';
+        tab.far = this.row(tab)?.born || '';
         return this.show();
       }
       if (v.painted) {
@@ -714,7 +726,7 @@ class Desk {
     check(ask, '이미 닫힌 질문입니다.');
     check(this.hands(tab) === 'on' && tab.pty, '먼저 세션을 연결하세요.');
     check(!tab.sending, '앞의 글을 보내는 중입니다.');
-    const since = this.#row(tab)?.statusAt || 0;
+    const since = this.row(tab)?.statusAt || 0;
     check(current(ask, since), '이 카드 뒤에 다른 창이 열렸습니다. 터미널에서 확인하세요.');
     const pty = tab.pty;
     tab.sending = tab.answering = true;
@@ -727,7 +739,7 @@ class Desk {
         lines: () => this.screen(key),
         look: async () => {
           await this.#fresh().catch(() => (this.live = null));
-          return this.#row(tab);
+          return this.row(tab);
         },
       };
       const result = ask.kind === 'question' ? await answer(ask.questions, reply?.choices, port, { since }) : await decide(ask, { allow: reply?.allow === true, reason: reply?.reason || '' }, port, { since });
@@ -745,7 +757,7 @@ class Desk {
   // look at that window, and only while the prompt is the very one just read.
   async #replyThere(tab, id, reply) {
     const ask = [...this.facing.values()].find((a) => a.id === id);
-    const { born } = this.#row(tab);
+    const { born } = this.row(tab);
     check(ask && ask.born === born, '이미 닫힌 질문입니다.');
     check(this.used.get(born) !== ask.at + mark(ask.sheet || ''), '이 카드의 답은 이미 보냈습니다. 터미널에서 확인하세요.');
     check(ask.kind === 'question', '이 창은 터미널에서만 답할 수 있습니다.');

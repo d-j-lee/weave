@@ -68,7 +68,7 @@ with sync_playwright() as pw:
         assert not js("state.director.history.length || state.director.armed")
 
     # A session with evidence and an unsent terminal draft.
-    expect(loc("#modes button")).to_have_count(3)
+    expect(loc("#modes button")).to_have_count(4)
     draft = "미전송 요청은 개입 기록에 포함하지 않습니다."
     prompt.fill(draft)
     original_goal = js("state.goal")

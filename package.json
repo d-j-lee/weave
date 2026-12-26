@@ -2,7 +2,7 @@
   "name": "weave-cc-win",
   "productName": "Weave",
   "description": "Windows workspace for Claude Code and ChatGPT-authenticated Codex sessions",
-  "version": "1.0.0-rc.9",
+  "version": "1.0.0-rc.10",
   "private": true,
   "license": "UNLICENSED",
   "main": "src/app.cjs",
@@ -25,7 +25,8 @@
     "test:sessions": "node tools/sessions-test.cjs",
     "test:recent": "electron tools/recent-test.cjs",
     "test:ui": "electron tools/ui-test.cjs",
-    "test:desk": "node tools/desk-test.cjs"
+    "test:desk": "node tools/desk-test.cjs",
+    "test:seat": "electron tools/seat-test.cjs"
   },
   "dependencies": {
     "@xterm/addon-fit": "0.11.0",

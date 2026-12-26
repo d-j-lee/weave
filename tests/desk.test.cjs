@@ -280,6 +280,41 @@ function desk({ rows = [], saved } = {}) {
 }
 const running = (sid, more) => ({ watched: false, sid, job: sid.slice(0, 8), kind: 'background', status: 'idle', statusAt: 0, promptedAt: 1, pid: 9, ...more });
 
+test('a session that a project of the workspace runs is only read here', async () => {
+  const [own, other, wait, far] = [randomUUID(), randomUUID(), randomUUID(), randomUUID()];
+  const d = desk();
+  const touched = [];
+  const touch = (name) => async (row) => (touched.push([name, row.sid]), null);
+  d.desk.reach = { look: touch('look'), keys: touch('keys'), step: touch('step') };
+  d.desk.ours = (row) => row.sid === own;
+  await d.desk.boot();
+  const there = (sid, more) => running(sid, { kind: 'terminal', job: '', cwd: 'D:\\Work\\App', ...more });
+  d.hear([
+    there(own, { born: '134100000000000001', status: 'waiting', waitingFor: 'permission prompt' }),
+    there(other, { born: '134100000000000002', cwd: 'd:\\work\\app\\api', statusAt: 5 }),
+    there(wait, { born: '134100000000000003', status: 'waiting', statusAt: 1 }),
+    there(far, { born: '134100000000000004', cwd: 'D:\\Work\\App2', statusAt: 9 }),
+  ]);
+  const { key } = d.view().find((t) => t.sid === own);
+  assert.deepEqual(d.view().map((t) => t.hands), ['work', 'reach', 'reach', 'reach']);
+  // Nor is it one of those that wait here: the workspace says so itself.
+  assert.deepEqual(d.shown.at(-1).queue.map((q) => q.sid), [wait]);
+  // Words, keys and answers have no way in, and its console is left alone.
+  await assert.rejects(d.desk.say(key, '이어서 해 줘'), /먼저 세션을 연결하세요/);
+  await assert.rejects(d.desk.connect(key), /다른 터미널/);
+  await assert.rejects(d.desk.reply(key, 'x', {}));
+  d.desk.type(key, 'y');
+  await d.desk.peek();
+  await d.desk.mirror(key, true);
+  assert.deepEqual(touched.filter(([, sid]) => sid === own), []);
+  assert(touched.some(([, sid]) => sid === wait), 'A question in any other terminal is still read');
+  // Not on the list yet, as while it is being opened: nobody else opens it.
+  d.hear(d.rows.filter((r) => r.sid !== own));
+  assert.equal(d.desk.hands(d.desk.tab(key)), 'work');
+  // What runs beside a project: in its folder or below it, who waits first.
+  assert.deepEqual(d.desk.near('D:\\work\\app').map((r) => r.sid), [wait, other]);
+});
+
 test('several sessions of one folder open side by side, each with the right way in', async () => {
   const [a, b, c] = [randomUUID(), randomUUID(), randomUUID()];
   const d = desk();

@@ -2,6 +2,7 @@
 
 Read README.md, docs/STATUS.md and docs/Weave-Blueprint.ko.md before changing the product. Keep the Windows-native target with Claude Code and ChatGPT-authenticated Codex. Keep provider sessions, account limits, checkpoints and learning isolated. Do not silently route requests across providers or fall back to API keys. Preserve terminal behavior and Korean text input. Record any changed decision and the test evidence in docs.
 
+- The project workspace (`src/main.cjs`, `src/core`, `src/ui`) is the app. The sessions running on this PC (`src/desk`, `src/sessions`) are one screen in its window. Put new work in the workspace or in a screen of it, never in a second app, window shell or profile.
 - Keep the renderer sandboxed. Remote pages must have no desktop bridge.
 - Keep terminal data separate from journal metadata. Never infer permission approval from terminal strings.
 - A helper must fail closed if its restricted CLI mode is absent. Do not enable autonomous writes as a side effect of a review feature.

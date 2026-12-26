@@ -1,7 +1,7 @@
 'use strict';
 const { contextBridge, ipcRenderer } = require('electron');
 
-const calls = ['boot', 'list', 'open', 'select', 'close', 'move', 'rename', 'connect', 'detach', 'stop', 'create', 'pick', 'say', 'keep', 'mirror', 'reply', 'eye', 'changes', 'read', 'agent', 'reveal', 'older', 'from', 'link', 'copy'];
+const calls = ['boot', 'list', 'open', 'select', 'close', 'move', 'rename', 'connect', 'work', 'detach', 'stop', 'create', 'pick', 'say', 'keep', 'mirror', 'reply', 'eye', 'changes', 'read', 'agent', 'reveal', 'older', 'from', 'link', 'copy'];
 const api = {
   // One-way and frequent.
   type: (key, data) => ipcRenderer.send('desk:type', key, data),

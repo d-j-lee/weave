@@ -50,6 +50,9 @@
         <button id="openMonitor" aria-controls="monitor" class="picked" title="작업 요약 (Alt + 5)">
           <i data-i="desk"></i>작업실<span id="monFlag" hidden></span>
         </button>
+        <button id="openSeat" aria-pressed="false" title="이 PC에 떠 있는 Claude Code 세션을 읽고 답합니다 (Alt + 9)" hidden>
+          <i data-i="chat"></i>세션<b id="seatCount" hidden></b>
+        </button>
         <button id="openBoard" aria-controls="board" hidden>
           <i data-i="route"></i>위임 검토 <span id="decisionLabel"></span
           ><span id="alertDot"></span>
@@ -86,6 +89,9 @@
             </button>
           </div>
           <nav id="workList" aria-label="열린 프로젝트"></nav>
+          <button id="nearby" title="이 폴더에서 다른 터미널에 띄운 Claude Code 세션을 엽니다" hidden>
+            <i data-i="chat"></i><span></span><i data-i="right"></i>
+          </button>
           <div class="lens-separator"></div>
           <div class="lens-label workLabel">
             <i data-i="bookmark"></i>할 일<span id="taskCount"></span
@@ -502,7 +508,7 @@
       ><button id="returnInfo" hidden></button><span id="signal"><b class="dot"></b> 로컬</span
       ><span id="signalText"></span>
       <div class="space"></div>
-      <span id="cli"></span><span class="mono">Weave 1.0.0-rc.9</span>
+      <span id="cli"></span><span class="mono">Weave 1.0.0-rc.10</span>
     </footer>
     <template id="evidenceTemplate">
       <section id="evidenceMap" aria-label="현재 프로젝트의 판단 근거">
@@ -794,6 +800,7 @@
     <script src="intervention-ui.js"></script>
     <script src="director-ui.js"></script>
     <script src="sessions.js"></script>
+    <script src="seat.js"></script>
     <script src="work.js"></script>
     <script src="assistant-ui.js"></script>
     <script src="team.js"></script>

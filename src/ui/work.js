@@ -931,9 +931,9 @@ const workUI = (() => {
       ? r.name + '  ·  ' + r.id.slice(0, 6)
       : r.name;
   }
-  async function reopen(id) {
+  async function reopen(id, way = 'openRecent') {
     if ($('dialog').open) close();
-    const s = await api.openRecent({ id });
+    const s = await api[way]({ id });
     if (!s) return;
     project(s);
     await fetchList();
@@ -1463,6 +1463,11 @@ const workUI = (() => {
   document.addEventListener('focusin', keyHint);
   document.addEventListener('focusout', () => requestAnimationFrame(keyHint));
   return {
+    openFolder(id) {
+      // What is being written there is not thrown away for it.
+      if ($('dialog').open) throw Error('열어 둔 창을 닫은 뒤 세션에서 다시 여세요.');
+      return reopen(id, 'openFolder');
+    },
     cancelJump,
     clearShelf,
     loadShelf,

@@ -1,20 +1,31 @@
 # Weave
 
 [![Windows verification](https://github.com/d-j-lee/weave/actions/workflows/windows.yml/badge.svg?branch=main)](https://github.com/d-j-lee/weave/actions/workflows/windows.yml?query=branch%3Amain)
-**Windows x64 · 1.0.0-rc.9 · 2026-12-23** · [한국어 안내](README.ko.md) · [Windows builds and offline demo](https://github.com/d-j-lee/weave/releases) · [Contribute](CONTRIBUTING.md)
+**Windows x64 · 1.0.0-rc.10 · 2026-12-25** · [한국어 안내](README.ko.md) · [Windows builds and offline demo](https://github.com/d-j-lee/weave/releases) · [Contribute](CONTRIBUTING.md)
 
-**A Windows desk for the Claude Code sessions you already run.** Weave opens on the **session desk**: every session running on this PC is in the rail on the left, whichever terminal started it. Read the conversation in the middle, speak into it and answer its questions without moving, restarting or reconfiguring anything. The right side keeps where that session stands. Weave is becoming one product: the earlier project **workspace**, with delegated reviews and autopilot, is the model for this screen and opens with `Weave.exe --classic` while its capabilities move over.
+**A Windows workspace for Claude Code and Codex.** Weave opens on the **workspace**: open a project, work with Claude Code or Codex in it, follow a failed test back to its output and review a proposed patch before it reaches your working tree. **세션** (Sessions) in the same window gathers every Claude Code session running on this PC, whichever terminal started it. Read the conversation, speak into it and answer its questions without moving, restarting or reconfiguring anything.
 
-## The session desk
+## The workspace
 
-![The session desk on made-up records: the rail with the sessions and the one that waits for you, the conversation in the middle, and on the right your last words, what came of them, the documents the session put before you and the files it changed](docs/media/desk.png)
+Run two sessions side by side, follow a failed test back to its output, and review a proposed patch before it reaches your working tree.
+
+상단에서 현재 작업의 단서와 전체 프로젝트의 권한 요청을 나눠 보고, 터미널 원문과 검증 근거를 따라 변경 여부를 결정하세요.
+
+![Weave desktop showing a payment test that expected one approval and received four, the live terminal, and a linked decision panel](docs/media/workspace.png)
+
+*Offline example · Four concurrent requests produced four approvals. The failed test, original output and incomplete acceptance criteria stay visible together.*
+
+## Sessions · reach the Claude Code you already run
+
+![The sessions view on made-up records, under the header of the workspace: the rail with the sessions and the one that waits for you, the conversation in the middle, and on the right your last words, what came of them, the documents the session put before you and the files it changed](docs/media/desk.png)
 
 | To | Do this |
 | --- | --- |
-| See what runs | Running sessions are in the rail from the start. Find a closed one under **+ 세션** (Ctrl+T) and carry it on. Ctrl+1–9 switches |
+| See what runs | Press **세션** in the header (Alt+9). Running sessions are in the rail. Alt+5 goes back to the workspace, where the button counts the sessions that wait for you. Find a closed one under **+ 세션** (Ctrl+T) and carry it on. Ctrl+1–9 switches |
 | See where one stands | The first box on the right always holds your last words, what came of them and what is asked now. It comes from the record and calls no model |
 | Speak | Type in the box and press Enter. During a turn your words are inserted. `/commands` and `!shell` work the same. Ctrl+S keeps words for later |
 | Look over all of them | **한눈에** (Ctrl+H) shows for each session your last words, what it is doing and what it asks, and sends from there. Ctrl+0 goes to the next one that waits for you |
+| Work on it as a project | **작업실에서 열기** at the head of a session opens its folder in the workspace. **이 폴더에 떠 있는 세션** in the workspace leads the other way. A session that the workspace runs is only read here and spoken to there |
 | Answer a question | The question and its choices stand as a card. Several questions are answered page by page, and you send them yourself at the end |
 | Read only what matters | **핵심만** (Ctrl+J) keeps your words, the answers, questions and the work going on. Everything between folds into one line |
 | Come back after a while | One line says what came meanwhile, and a mark shows where you stopped reading |
@@ -23,27 +34,16 @@
 | Get one page of status | Turn on **현황판** for a session. Part of the conversation goes to Claude under the same login and comes back as purpose, steps and what to decide. Off by default, with a daily limit |
 
 - **Needs** Windows 11 x64 and a signed-in Claude Code 2.1.355 or later. Reaching a session in another terminal uses the Windows console API. A terminal started as administrator is out of reach and can only be read.
-- **Never** approves a permission prompt for you. A permission prompt in your own terminal is answered in the mirrored terminal (Ctrl+`). It sends nothing by itself. Codex sessions are not handled yet.
-- **Keeps** the tab list and window place, unsent words, one status page per session that has it on, and how many instructions left the desk each day. Conversations are read from Claude Code's own records and not stored again.
-- If you type in that terminal in the same moment the desk sends, within about 0.3 seconds, the words can mix. Words that could not be confirmed are reported as such. See [what is promised and what was checked](docs/STATUS.md).
-
-## The earlier workspace
-
-Everything below describes the workspace that `Weave.exe --classic` opens. It keeps its own profile, so both can be open.
-
-**A workspace for Claude Code and Codex.** Run two sessions side by side, follow a failed test back to its output, and review a proposed patch before it reaches your working tree.
-
-상단에서 현재 작업의 단서와 전체 프로젝트의 권한 요청을 나눠 보고, 터미널 원문과 검증 근거를 따라 변경 여부를 결정하세요.
-
-![Weave desktop showing a payment test that expected one approval and received four, the live terminal, and a linked decision panel](docs/media/workspace.png)
-
-*Offline example · Four concurrent requests produced four approvals. The failed test, original output and incomplete acceptance criteria stay visible together.*
+- **Never** approves a permission prompt for you. A permission prompt in your own terminal is answered in the mirrored terminal (Ctrl+`). It sends nothing by itself. These are sessions of Claude Code. Talk to Codex in the workspace.
+- **Beside the workspace** a project behind the sessions counts as left alone. It takes no input and no approval, and says what is new when you come back. The scopes and the autopilot of the workspace do not reach these sessions.
+- **Keeps** the tab list, unsent words, one status page per session that has it on, and how many instructions you sent each day. Conversations are read from Claude Code's own records and not stored again.
+- If you type in that terminal in the same moment Weave sends, within about 0.3 seconds, the words can mix. Words that could not be confirmed are reported as such. See [what is promised and what was checked](docs/STATUS.md).
 
 ## Deploy the Windows candidate
 
 [Installation and rollback](docs/INSTALL.ko.md) · [Operator acceptance checks](docs/ACCEPTANCE.ko.md) · [Windows test history](https://github.com/d-j-lee/weave/actions/workflows/windows.yml?query=branch%3Amain)
 
-The session desk is in builds from 1.0.0-rc.5 on. An older one opens the workspace only. From [Releases](https://github.com/d-j-lee/weave/releases), download `Weave-Windows-x64.zip`, `Weave-Acceptance.html` and `SHA256SUMS.txt` from the same candidate. Check the ZIP with the acceptance page, then extract the unsigned build to a clean folder. Launch **Weave.exe** there or choose option 2 in **Weave-Setup.cmd** for a per-user Start Menu installation. Setup needs Node.js 24 or later x64 (the current LTS is recommended) and PowerShell. Keep the extracted installer for verification, rollback and removal. The local diagnostic compares the package against its included inventory. Publisher signing and organization-specific deployment approval are separate.
+**세션** is part of the workspace from 1.0.0-rc.10 on. A build up to rc.4 has the workspace only. From [Releases](https://github.com/d-j-lee/weave/releases), download `Weave-Windows-x64.zip`, `Weave-Acceptance.html` and `SHA256SUMS.txt` from the same candidate. Check the ZIP with the acceptance page, then extract the unsigned build to a clean folder. Launch **Weave.exe** there or choose option 2 in **Weave-Setup.cmd** for a per-user Start Menu installation. Setup needs Node.js 24 or later x64 (the current LTS is recommended) and PowerShell. Keep the extracted installer for verification, rollback and removal. The local diagnostic compares the package against its included inventory. Publisher signing and organization-specific deployment approval are separate.
 
 Open **함께 열기** when at least two recent projects are available. Pick up to five in order and confirm their paths. No agent starts automatically. If a view crashes, Weave attempts to restore its host and revokes its automatic reservations. Terminal output lost with the view is not replayed. The private handoff can prepare a status-only restart prompt for your review.
 

@@ -52,6 +52,7 @@ for (const method of [
   'open',
   'recents',
   'openRecent',
+  'openFolder',
   'openSet',
   'removeRecent',
   'clearRecents',
@@ -70,6 +71,7 @@ for (const method of [
   'hide',
   'previous',
   'refresh',
+  'seat',
 ]) {
   api[method] = (arg) =>
     ipcRenderer.invoke('weave', method, arg).then((reply) => {
@@ -79,7 +81,7 @@ for (const method of [
 }
 for (const method of ['input', 'size', 'bounds'])
   api[method] = (arg) => ipcRenderer.send('direct', method, arg);
-for (const type of ['assistantNotice', 'roster', 'arrival', 'flow', 'state', 'data', 'location', 'fault', 'reference'])
+for (const type of ['seat', 'assistantNotice', 'roster', 'arrival', 'flow', 'state', 'data', 'location', 'fault', 'reference'])
   api['on' + type] = (fn) => {
     ipcRenderer.removeAllListeners(type);
     ipcRenderer.on(type, (_, arg) => fn(arg));

@@ -322,3 +322,47 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
+/* The sessions of this PC show under this header. Only their button is the one in use. */
+body.seated #modes button.picked {
+  background: transparent;
+  box-shadow: none;
+  color: var(--sub);
+}
+body.seated #modes .picked i {
+  color: inherit;
+}
+#modes #openSeat[aria-pressed='true'] {
+  background: var(--raised);
+  box-shadow: 0 1px 3px #0005;
+  color: var(--ink);
+}
+#modes #openSeat[aria-pressed='true'] i {
+  color: var(--aqua);
+}
+#seatCount {
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--ochre);
+  color: var(--surface);
+  font-size: 11px;
+  line-height: 18px;
+  text-align: center;
+}
+#monitor #nearby {
+  width: 100%;
+  justify-content: flex-start;
+  padding: 7px 10px;
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--rail-fg);
+  font-size: 12.5px;
+  font-weight: 550;
+}
+#monitor #nearby:hover {
+  border-color: currentColor;
+}
+#monitor #nearby span {
+  flex: 1;
+  text-align: start;
+}

@@ -26,7 +26,8 @@
     "test:recent": "electron tools/recent-test.cjs",
     "test:ui": "electron tools/ui-test.cjs",
     "test:desk": "node tools/desk-test.cjs",
-    "test:seat": "electron tools/seat-test.cjs"
+    "test:seat": "electron tools/seat-test.cjs",
+    "test:keys": "node tools/keys-test.cjs"
   },
   "dependencies": {
     "@xterm/addon-fit": "0.11.0",

@@ -30,7 +30,7 @@ Read the [development notes](AGENTS.md), [design](docs/Weave-Blueprint.ko.md) an
 | Project direction, authority and intervention history | [Project director](src/core/director-runtime.cjs) | `node --test tests/director*.test.cjs` and `python tools/director-test.py` after rebuilding the preview |
 | Automatic continuation and quota | [Flight controller](src/core/flight.cjs) | `node --test tests/flight.test.cjs tests/codex.test.cjs` |
 | Claude and Codex collaboration | [Team coordination](src/core/team.cjs) | `node --test tests/team.test.cjs` |
-| Sessions running on this PC | [Reading](src/sessions/service.cjs), [reaching](src/desk/desk.cjs) and [their place in the window](src/main.cjs) | `npm run test:desk` and `npm run test:seat` |
+| Sessions running on this PC | [Reading](src/sessions/service.cjs), [reaching](src/desk/desk.cjs) and [their place in the window](src/main.cjs) | `npm run test:desk`, `npm run test:seat` and, on Linux, `npm run test:keys` |
 | Local UI and desktop permissions | [Main process](src/main.cjs) and [preload](src/preload.cjs) | `npm run test:ui` |
 
 Keep provider identities, quotas and checkpoints separate. Keep remote pages isolated from the desktop bridge. A terminal line can help a user locate a problem, but it cannot authorize an action.

@@ -93,13 +93,6 @@ class Desk {
     // One conversation can be open in two terminals. The tab stays with its own.
     return (tab.job && this.live.find((r) => r.job === tab.job)) || same.find((r) => r.born && r.born === tab.born) || same[0] || null;
   }
-  // What runs in a folder or below it, apart from the workspace's own. Those
-  // who wait come first, then the one that changed last.
-  near(folder) {
-    return (this.live || [])
-      .filter((r) => r.cwd && inside(r.cwd, folder) && !this.ours(r))
-      .sort((a, b) => (b.status === 'waiting') - (a.status === 'waiting') || b.statusAt - a.statusAt);
-  }
   view(tab) {
     const s = this.sessions.get(tab.sid) || {};
     const row = this.row(tab);
@@ -114,12 +107,28 @@ class Desk {
       unread: s.unread || 0, unknown: s.unknown || {}, error: tab.error || '',
     };
   }
+  #nameOf(row) {
+    return this.known.get(row.sid)?.name || (row.named && row.name) || this.known.get(row.sid)?.title || row.name || path.win32.basename(row.cwd || '');
+  }
+  // What runs on this PC beside the projects: the tabs in their order, then the
+  // sessions without one. Those the person put away come back only to ask.
+  running() {
+    if (!this.live) return [];
+    const has = new Set(this.tabs.map((t) => t.sid));
+    const kept = (r) => r.status === 'waiting' || (!this.hidden.has(r.born) && !inside(r.cwd || '', tmpdir()));
+    return [
+      ...this.tabs.map((t) => this.view(t)).filter((v) => v.sid && !['work', 'closed'].includes(v.hands)),
+      // One conversation in two processes is one session.
+      ...this.live
+        .filter((r) => r.sid && !this.ours(r) && kept(r) && !has.has(r.sid) && has.add(r.sid))
+        .map((r) => ({ sid: r.sid, name: this.#nameOf(r), cwd: r.cwd || '', unseen: false, now: { state: { waiting: 'wait', busy: 'work' }[r.status] || 'done' } })),
+    ];
+  }
   show() {
     const tabs = this.tabs.map((t) => this.view(t));
-    const nameOf = (row) => this.known.get(row.sid)?.name || (row.named && row.name) || this.known.get(row.sid)?.title || row.name || path.win32.basename(row.cwd || '');
     // Away from this screen, the session in front waits like any other.
     // A project of the workspace says itself what it waits for.
-    const queue = waiting({ tabs: tabs.filter((t) => t.hands !== 'work'), front: this.shown() ? this.front : '', rows: this.live?.filter((r) => !this.ours(r)), asks: this.#known(), nameOf, hint: this.hint, reach: !!this.reach });
+    const queue = waiting({ tabs: tabs.filter((t) => t.hands !== 'work'), front: this.shown() ? this.front : '', rows: this.live?.filter((r) => !this.ours(r)), asks: this.#known(), nameOf: (row) => this.#nameOf(row), hint: this.hint, reach: !!this.reach });
     const message = { type: 'tabs', front: this.front, tabs, queue, live: this.live !== null };
     const key = JSON.stringify(message);
     if (key === this.key) return;
@@ -199,6 +208,8 @@ class Desk {
     }
     // A file being replaced can hide a session for a moment.
     const left = this.tabs.filter((t) => {
+      // A project of the workspace stands for its own session in the rail.
+      if (t.auto && this.ours(this.row(t) || { sid: t.sid })) return false;
       if (!t.auto || t.key === this.front || t.link || this.row(t)) return ((t.gone = 0), true);
       if (!t.gone) setTimeout(() => (this.#gather(), this.show()), this.grace + 50).unref?.();
       t.gone ||= Date.now();
@@ -210,7 +221,7 @@ class Desk {
     }
     if (this.reach)
       for (const r of rows.sort((a, b) => a.startedAt - b.startedAt)) {
-        if (this.hidden.has(r.born) || this.tabs.some((t) => t.sid === r.sid || t.pty?.pid === r.pid) || inside(r.cwd, tmpdir())) continue;
+        if (this.ours(r) || this.hidden.has(r.born) || this.tabs.some((t) => t.sid === r.sid || t.pty?.pid === r.pid) || inside(r.cwd, tmpdir())) continue;
         this.tabs.push(this.#tab(r.sid, r.cwd, { auto: true, born: r.born }));
         changed = true;
       }
@@ -316,12 +327,15 @@ class Desk {
   }
   async open(sid) {
     check(isSid(sid), '세션 번호가 올바르지 않습니다.');
-    if (!this.known.has(sid)) await this.list();
-    const had = this.tabs.find((t) => t.sid === sid);
-    if (had) return this.select(had.key);
+    const tabbed = () => this.tabs.find((t) => t.sid === sid);
+    // One that runs says itself where. The records are looked through only for
+    // the others, and only the last ones are.
+    const row = this.live?.find((r) => r.sid === sid && r.cwd);
+    if (!tabbed() && !this.known.has(sid) && !row) await this.list();
+    if (tabbed()) return this.select(tabbed().key);
     for (const r of this.live || []) if (r.sid === sid) this.hidden.delete(r.born);
-    const about = this.known.get(sid);
-    check(about, '세션 기록을 찾지 못했습니다.');
+    const about = this.known.get(sid) || row;
+    check(about, '세션 기록을 찾지 못했습니다. 첫 말을 하기 전에는 아직 기록이 없습니다.');
     // `--resume` looks a conversation up by the folder it was started in.
     const tab = this.#tab(sid, about.start || about.cwd);
     this.tabs.push(tab);

@@ -1697,18 +1697,9 @@ function openTerm() {
   const current = new Terminal({
     convertEol: false,
     disableStdin: example || isCodex() || !state.active || !!state.inputBlocked,
-    fontFamily: '"Cascadia Mono", Consolas, "Liberation Mono", "Malgun Gothic", monospace',
-    fontSize: deskUI.font(),
-    lineHeight: 1.35,
-    scrollback: 6500,
+    ...TerminalLook.look(deskUI.font()),
     cursorBlink: !example,
     cursorInactiveStyle: 'none',
-    theme: {
-      background: '#111d2d',
-      foreground: '#dbe2e7',
-      cursor: '#89e8c2',
-      selectionBackground: '#37574f',
-    },
   });
   term = current;
   fit = new FitAddon.FitAddon();
@@ -1729,7 +1720,7 @@ function openTerm() {
     if (current !== term || owner !== api) return false;
     if ((e.ctrlKey && e.shiftKey && e.code === 'KeyP') || (e.altKey && e.code === 'Digit6'))
       return false;
-    if (e.type === 'keydown' && e.ctrlKey && e.shiftKey && e.code === 'KeyC') {
+    if (TerminalLook.copies(e)) {
       safe(() => copy(current.getSelection()))();
       return false;
     }

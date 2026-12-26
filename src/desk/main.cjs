@@ -14,6 +14,7 @@ const { Desk } = require('./desk.cjs');
 const { Eye } = require('./eye.cjs');
 const { Reach } = require('./reach.cjs');
 const { asked, onThisPc } = require('../sessions/paths.cjs');
+const W = require('./ui/words.js');
 
 const origin = 'weave://desk/';
 const ui = (name) => path.join(__dirname, 'ui', name);
@@ -37,6 +38,8 @@ const assets = {
   '/board.js': [ui('board.js'), 'text/javascript'],
   '/prompt.js': [ui('prompt.js'), 'text/javascript'],
   '/card.js': [ui('card.js'), 'text/javascript'],
+  '/terminal-look.js': [path.join(__dirname, '..', 'ui', 'terminal-look.js'), 'text/javascript'],
+  '/rail.js': [path.join(__dirname, '..', 'ui', 'rail.js'), 'text/javascript'],
   '/term.js': [ui('term.js'), 'text/javascript'],
   '/desk.js': [ui('desk.js'), 'text/javascript'],
   '/xterm.js': [vendor('xterm/lib/xterm.js'), 'text/javascript'],
@@ -91,6 +94,10 @@ function reader(hear, workerData, again) {
   };
 }
 
+const within = (dir, root) => {
+  const end = (p) => path.win32.normalize(String(p)).toLowerCase().replace(/\\?$/, '\\');
+  return end(dir).startsWith(end(root));
+};
 function store(file) {
   return {
     read() {
@@ -108,13 +115,17 @@ function store(file) {
 }
 
 // win: the window it has a place in. dir: where it keeps its things. argv: how the app was started.
-// shown() -> is it on screen now. show(): put it there. tell(): who waits or who runs has changed.
+// shown() -> is it on screen now. show(): put it there. tell(): what its rail says has changed.
 // ours(row) -> does a project of the workspace run this session. work({ row, cwd }): go to it there, or open its folder.
-function begin({ win, dir: base, argv, shown, show, tell, ours, work: toWork }) {
+// project(id): go to that project.
+function begin({ win, dir: base, argv, shown, show, tell, ours, work: toWork, project }) {
   let first = asked(argv);
   let desk;
-  let dark = false;
+  let look = null; // the theme and the size of the letters
   let waits = 0;
+  let railed = '';
+  let usage = null;
+  let beside = null; // the projects and what is left, as the workspace last said
   const dir = path.join(base, 'sessions');
   fs.mkdirSync(dir, { recursive: true });
   // Drafts, words kept for later and what was read live in the page's own
@@ -146,9 +157,9 @@ function begin({ win, dir: base, argv, shown, show, tell, ours, work: toWork }) 
   const wc = view.webContents;
   const wire = channel((name, value) => post(name === 'data' ? { type: 'terms', data: JSON.parse('[' + value.slice(0, -1) + ']') } : value));
   const post = (message) => {
-    if (message.type === 'tabs' && waits !== message.queue.length) {
+    if (message.type === 'tabs') {
       waits = message.queue.length;
-      tell();
+      railing();
     }
     if (!wc.isDestroyed()) wc.send('desk', message);
   };
@@ -158,10 +169,10 @@ function begin({ win, dir: base, argv, shown, show, tell, ours, work: toWork }) 
 
   // What a terminal shows right now, read from the terminal itself.
   const looks = new Map();
-  let look = 0;
+  let turn = 0;
   const screen = (key) =>
     new Promise((resolve) => {
-      const id = ++look;
+      const id = ++turn;
       looks.set(id, resolve);
       setTimeout(() => looks.delete(id) && resolve(null), 1500);
       // Behind the terminal output that is already on its way.
@@ -169,15 +180,31 @@ function begin({ win, dir: base, argv, shown, show, tell, ours, work: toWork }) 
     });
   const bin = binaries();
   const pty = require('node-pty');
-  let running = '';
+  // The sessions as the rail of the workspace names them, in the same order.
+  // One that a project runs stands there as that project.
+  const rail = (folder) =>
+    (desk?.running() || [])
+      .map((v) => {
+        const s = W.state(v.now, v.unseen);
+        return { sid: v.sid, name: v.name, tone: s.tone, mark: s.mark, state: s.short, folder: path.win32.basename(v.cwd), near: !!folder && within(v.cwd, folder) };
+      });
+  function railing() {
+    const next = JSON.stringify([waits, rail()]);
+    if (next === railed) return;
+    railed = next;
+    tell();
+  }
   const hear = (message) => {
-    desk.hear(message);
-    if (message.type === 'live') {
-      const now = JSON.stringify((message.rows || []).map((r) => [r.pid, r.sid, r.cwd]));
-      if (now !== running) {
-        running = now;
-        tell();
-      }
+    // What the status line said of the limits is shown together with what the
+    // projects know, so it goes that way round.
+    if (message.type === 'usage') {
+      const row = (label, w) => w && w.resets > Date.now() && { label, left: Math.max(0, 100 - w.used), reset: w.resets };
+      usage = { at: message.at, rows: [row('5시간', message.five), row('7일', message.week)].filter(Boolean) };
+      tell();
+    } else {
+      desk.hear(message);
+      // One without a tab changes nothing on this page.
+      if (message.type === 'live') railing();
     }
     eye.hear(message);
   };
@@ -239,7 +266,8 @@ function begin({ win, dir: base, argv, shown, show, tell, ours, work: toWork }) 
       await desk.boot();
       await desk.replay();
       for (const tab of desk.tabs) eye.show(tab.sid);
-      post({ type: 'theme', dark });
+      if (look) post({ type: 'wear', ...look });
+      if (beside) post({ type: 'beside', ...beside });
       const sid = first;
       first = '';
       if (sid) await point(sid);
@@ -254,10 +282,11 @@ function begin({ win, dir: base, argv, shown, show, tell, ours, work: toWork }) 
     move: (key, to) => desk.move(key, to),
     rename: (key, label) => desk.rename(key, label),
     connect: (key) => (desk.hands(desk.tab(key)) === 'work' ? calls.work(key) : desk.connect(key)),
+    project: (id) => project(id),
     // The same folder as a project, where a task is planned, checked and handed over.
     work: (key) => {
       const tab = desk.tab(key);
-      return toWork({ row: desk.row(tab), cwd: tab.cwd });
+      return toWork({ row: desk.row(tab) || { sid: tab.sid }, cwd: tab.cwd });
     },
     detach: (key) => desk.detach(key),
     stop: async (key) => {
@@ -312,16 +341,21 @@ function begin({ win, dir: base, argv, shown, show, tell, ours, work: toWork }) 
     },
     copy: (text) => clipboard.writeText(String(text).slice(0, 2000000)),
   };
-  // Another program, or the way the app was started, names a session to show.
-  async function point(sid) {
-    show();
-    try {
-      await desk.open(sid);
-      post({ type: 'opened' });
-    } catch (error) {
-      post({ type: 'fault', why: error.message });
-    }
+  // The rail of the workspace, another program or the way the app was started
+  // names a session to show. The page goes to it first and comes on screen then:
+  // what is typed on arrival is never for the session that was in front before.
+  // wanted() -> does the person still wait for it.
+  async function go(sid, wanted = () => true) {
+    await desk.open(sid);
+    post({ type: 'opened' });
+    await screen(desk.front);
+    if (wanted()) show();
   }
+  const point = (sid) =>
+    go(sid).catch((error) => {
+      show();
+      post({ type: 'fault', why: error.message });
+    });
   const local = (e) => e.senderFrame === wc.mainFrame && e.senderFrame?.url === origin;
   ipcMain.handle('desk', async (e, name, args) => {
     try {
@@ -353,10 +387,14 @@ function begin({ win, dir: base, argv, shown, show, tell, ours, work: toWork }) 
   return {
     view,
     waiting: () => waits,
-    near: (folder) => desk.near(folder).length,
-    look(folder) {
-      const [row] = desk.near(folder);
-      if (row) void point(row.sid);
+    rail,
+    usage: () => (usage?.rows.length ? usage : null),
+    // Fails to the page that asked, which stays on screen then.
+    read: go,
+    share(next) {
+      if (JSON.stringify(next) === JSON.stringify(beside)) return;
+      beside = next;
+      post({ type: 'beside', ...beside });
     },
     // It came on screen or left it. The session in front is seen, or waits like the others.
     turned() {
@@ -368,9 +406,9 @@ function begin({ win, dir: base, argv, shown, show, tell, ours, work: toWork }) 
       if (sid) void point(sid);
     },
     say: (why) => post({ type: 'fault', why }),
-    theme(on) {
-      dark = on;
-      post({ type: 'theme', dark });
+    wear(next) {
+      look = next;
+      post({ type: 'wear', ...look });
     },
     // Sessions live on without the app. Only the views end here.
     end() {

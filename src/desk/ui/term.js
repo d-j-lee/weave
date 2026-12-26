@@ -2,8 +2,7 @@
 // One live terminal per connected session. Each stays the size of the stage
 // while the conversation covers it, so turning to it never reflows the session.
 (function (root) {
-  const THEME = { background: '#14181f', foreground: '#d9dee6', cursor: '#8fd3ff', selectionBackground: '#3a506b' };
-  const SIZE = 13;
+  const { look, copies } = root.TerminalLook || {};
   // A line as text. On the input line, faint letters are only a
   // suggestion. The options of a prompt are never touched.
   function plain(line) {
@@ -20,6 +19,7 @@
     constructor(node, { type, size, copy, flip, pick }) {
       Object.assign(this, { node, type, size, copy, flip, pick });
       this.all = new Map();
+      this.letters = 14;
       new ResizeObserver(() => this.fit()).observe(node);
     }
     #make(key) {
@@ -28,14 +28,10 @@
       box.dataset.key = key;
       this.node.append(box);
       const term = new Terminal({
-        fontFamily: '"Cascadia Mono", Consolas, "D2Coding", "Malgun Gothic", monospace',
-        fontSize: SIZE,
-        lineHeight: 1.2,
-        scrollback: 5000,
+        ...look(this.letters),
         cursorBlink: true,
         cursorInactiveStyle: 'outline',
         allowProposedApi: false,
-        theme: THEME,
       });
       const fit = new FitAddon.FitAddon();
       term.loadAddon(fit);
@@ -43,7 +39,7 @@
       term.onData((data) => this.type(key, data));
       term.attachCustomKeyEventHandler((e) => {
         if (e.ctrlKey && !e.altKey && (e.code === 'Backquote' || /^Digit[1-9]$/.test(e.code) || e.code === 'KeyT' || e.code === 'KeyH' || e.code === 'KeyJ')) return false;
-        if (e.type === 'keydown' && e.ctrlKey && e.shiftKey && e.code === 'KeyC') {
+        if (copies(e)) {
           this.copy(term.getSelection());
           return false;
         }
@@ -63,7 +59,7 @@
       if (it.mirror) {
         it.mirror = false;
         it.box.classList.remove('stale');
-        it.term.options.fontSize = SIZE;
+        it.term.options.fontSize = this.letters;
       }
       if (data) it.term.write(data);
       if (reset) this.fit();
@@ -115,6 +111,13 @@
         })
       );
     }
+    // The size of the letters is set in the workspace, for both screens.
+    letter(size) {
+      if (size === this.letters) return;
+      this.letters = size;
+      for (const it of this.all.values()) it.term.options.fontSize = size;
+      this.fit();
+    }
     has(key) {
       return this.all.has(key);
     }
@@ -134,7 +137,7 @@
         if (!screen?.offsetWidth) return;
         const now = it.term.options.fontSize;
         const room = Math.min((it.box.clientWidth - 16) / screen.offsetWidth, it.box.clientHeight / screen.offsetHeight);
-        const size = Math.max(7, Math.min(SIZE, Math.floor(now * room * 2) / 2));
+        const size = Math.max(7, Math.min(this.letters, Math.floor(now * room * 2) / 2));
         if (size !== now) it.term.options.fontSize = size;
         return;
       }

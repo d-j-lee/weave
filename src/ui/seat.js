@@ -111,13 +111,10 @@ const seat = (() => {
     );
     // An open dialog makes the header deaf. Under the sessions nobody sees it, so
     // a press on the header leads back to it.
-    document.addEventListener(
-      'pointerdown',
-      (e) => {
-        if (news.shown && $('dialog').open && e.clientY < end()) void ask({ show: false });
-      },
-      true
-    );
+    const deaf = (e) => news.shown && $('dialog').open && e.clientY < end();
+    document.addEventListener('pointerdown', (e) => deaf(e) && void ask({ show: false }), true);
+    // The box the person wrote in there keeps the keys.
+    document.addEventListener('mousedown', (e) => deaf(e) && e.preventDefault(), true);
     new ResizeObserver(() => ask({ top: end() })).observe(header);
     new MutationObserver(() => ask({ theme: root.dataset.theme })).observe(root, {
       attributes: true,

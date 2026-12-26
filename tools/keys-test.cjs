@@ -537,17 +537,12 @@ const walked = {
     await press(page, bare);
     await reached(() => !seated(), 'the dialog again');
     await until(page, `document.hasFocus() && $('dialog').open`, 'the dialog in use');
-    const there = await js(page, `document.activeElement === document.querySelector('.jumpSearch')`);
     await type('more');
-    await wait(80);
-    assert.equal(await field(), there ? 'findmore' : 'find');
+    await comes(field, 'more');
+    assert.equal(await field(), 'findmore');
     assert.deepEqual([await place.box(), await place.session()], wrote);
     assert.equal(only(host.end.typed), '');
-    return (
-      missed +
-      ' of 20 letters lost right after a press on an empty place; after a press on the deaf header the keys are ' +
-      (there ? 'in the box of the dialog' : 'in the dialog, outside its box')
-    );
+    return missed + ' of 20 letters lost right after a press on an empty place';
   },
 
   async swap() {

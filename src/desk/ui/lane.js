@@ -255,82 +255,141 @@
         const from = this.#y(this.drawn.get(key).node) - node.scrollTop;
         this.#draw();
         node.scrollTop = this.#y(this.drawn.get(key).node) - from;
+        this.held = null;
+        this.#hold();
       });
       this.clear();
-      const size = () => node.clientWidth + ' ' + node.clientHeight;
       node.addEventListener('scroll', () => {
         // Hidden while another session is on screen.
         if (!node.clientHeight) return;
         // With a new size the end moves away by itself. Only who went up has left
         // it, and the observer below goes after it for the others.
-        const still = this.end && size() !== this.size && node.scrollTop >= this.top;
-        this.top = node.scrollTop;
-        this.end = still || node.scrollHeight - node.scrollTop - node.clientHeight < 40;
+        const still = this.end && (node.clientWidth !== this.wide || node.clientHeight !== this.tall) && node.scrollTop >= this.top;
+        // What is loaded of an earlier time has no end while more of it follows.
+        this.end = still || (!this.more && node.scrollHeight - node.scrollTop - node.clientHeight < 40);
+        this.#hold();
         if (this.end) this.fresh = 0;
         this.onEnd(this.end, this.fresh);
         if (node.scrollTop < 300) this.#older();
         if (onNewer && node.scrollHeight - node.scrollTop - node.clientHeight < 600) this.#newer();
       });
-      // Growing the window or the composer keeps the newest line in view.
+      // Another size of the window or the composer keeps what is read in view: the
+      // newest line, or the one the person is at. Coming back on screen is one too.
       new ResizeObserver(() => {
-        this.size = size();
-        if (this.end) this.toEnd();
+        if (!node.clientHeight) return;
+        const wide = node.clientWidth !== this.wide;
+        this.#size();
+        if (wide || (this.end && !this.held)) this.#release();
+        this.#hold();
       }).observe(node);
     }
     // Back on screen exactly where the person left it.
     show(on) {
-      if (!on) this.held = this.#hold() || this.held;
+      if (!on) this.#hold();
       this.node.classList.toggle('front', on);
       if (!on) return;
-      if (this.end) this.toEnd();
-      else if (this.moved && this.held) this.#release(this.held);
-      else this.node.scrollTop = this.top || 0;
-      this.moved = false;
+      this.#size();
+      this.node.scrollTop = this.top;
+      this.#release();
       this.onEnd(this.end, this.fresh);
+    }
+    // The size the place is known for.
+    #size() {
+      this.wide = this.node.clientWidth;
+      this.tall = this.node.clientHeight;
     }
     // The short form and back, at the place the person was reading. `change`
     // is what else moves the lines, so that the place is taken before it.
     form(short, change = () => {}) {
-      const held = this.#hold();
+      this.#hold();
       change();
       if (this.short !== short) {
         this.short = short;
         this.#draw();
       }
-      // Out of sight nothing can be measured. The place waits for its return.
-      if (held) this.#release(held);
-      else this.moved = true;
+      this.#release();
     }
     working(live) {
       if (this.live === live) return;
       this.live = live;
       if (!this.short) return;
-      const held = this.#hold();
+      this.#hold();
       this.#draw();
-      if (held) this.#release(held);
+      this.#release();
     }
-    // The first line on screen and how far down it stands. The line over a
-    // stretch is only there in the short form; what it stands for is in both.
+    // What is being read: the first whole line on screen, by a letter in it, and how
+    // far down it stands. Pixels say nothing once the lines are broken anew. Only a
+    // scroll of the person changes it, so that a way there and back ends where it began.
     #hold() {
-      if (!this.node.clientHeight) return null;
-      const all = [...this.drawn.values()];
-      const { scrollTop } = this.node;
-      const from = all.findIndex((d) => !d.node.hidden && this.#y(d.node) + d.node.offsetHeight > scrollTop + 14);
-      const node = from < 0 ? null : all.slice(from).find((d) => d.kind !== 'work')?.node;
-      return { node, down: node && !node.hidden ? this.#y(node) - scrollTop : 12 };
+      const { node, top } = this;
+      // Out of sight nothing can be measured, and nobody scrolls.
+      if (!node.clientHeight || !node.checkVisibility({ visibilityProperty: true })) return;
+      if (node.scrollTop === top && (this.held || this.end)) return;
+      // Told before the new width is: the lines moved, not the person.
+      if (this.held && node.clientWidth !== this.wide) return;
+      this.top = node.scrollTop;
+      this.held = this.end ? null : this.#letter() || this.#block();
     }
-    #release({ node, down }) {
-      if (this.end) return this.toEnd();
-      const at = this.#near(node);
-      if (at) this.node.scrollTop = this.#y(at) - down;
+    #letter() {
+      const { node } = this;
+      const { left, top } = node.getBoundingClientRect();
+      for (let y = 2; y < Math.min(node.clientHeight, 120); y += 8) {
+        const at = document.caretPositionFromPoint(left + 60, top + y);
+        const block = at?.offsetNode.nodeType === Node.TEXT_NODE && at.offsetNode.parentElement.closest('.lane > .b');
+        if (!block || block.parentNode !== node) continue;
+        if (block.classList.contains('work')) return null;
+        const before = document.createRange();
+        before.selectNodeContents(block);
+        before.setEnd(at.offsetNode, Math.max(0, Math.min(at.offset, at.offsetNode.length - 1)));
+        const letter = before.toString().length;
+        const down = this.#y(block, letter) - node.scrollTop;
+        if (down >= 0) return { key: block.dataset.key, letter, down };
+      }
+      return null;
+    }
+    // The line over a stretch is only there in the short form; what it stands for
+    // is in both.
+    #block() {
+      const all = [...this.drawn];
+      const { scrollTop } = this.node;
+      const from = all.findIndex(([, d]) => !d.node.hidden && this.#y(d.node) + d.node.offsetHeight > scrollTop + 14);
+      if (from < 0) return null;
+      const [key, d] = all[from];
+      return { key, letter: -1, down: this.#y(d.node) - scrollTop, for: d.kind === 'work' ? all[from + 1]?.[0] : '' };
+    }
+    #release() {
+      const { node, held } = this;
+      if (!node.clientHeight) return;
+      if (!held) return this.end ? this.toEnd() : undefined;
+      const block = (this.drawn.get(held.key) || this.drawn.get(held.for))?.node;
+      const seen = this.#near(block);
+      if (!seen) return;
+      // Another line stands in for one that is out of sight.
+      const itself = seen === this.drawn.get(held.key)?.node;
+      node.scrollTop = itself ? this.#y(seen, held.letter) - held.down : this.#y(seen) - 12;
+      this.top = node.scrollTop;
     }
     // Itself, or the line it is tucked under.
     #near(node) {
       while (node?.hidden) node = node.previousElementSibling;
       return node;
     }
-    #y(node) {
-      return node.getBoundingClientRect().top - this.node.getBoundingClientRect().top + this.node.scrollTop;
+    // Where a block begins, or a letter in it.
+    #y(node, letter = -1) {
+      let box = node.getBoundingClientRect();
+      if (letter >= 0) {
+        const all = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+        for (let left = letter, text; (text = all.nextNode()); left -= text.length)
+          if (left < text.length) {
+            const range = document.createRange();
+            range.setStart(text, left);
+            range.setEnd(text, left + 1);
+            const line = range.getBoundingClientRect();
+            if (line.height) box = line;
+            break;
+          }
+      }
+      return box.top - this.node.getBoundingClientRect().top + this.node.scrollTop;
     }
     // Words that were sent and not read yet stand after everything else.
     waiting(queue) {
@@ -353,6 +412,8 @@
       this.drawn = new Map();
       this.start = 0;
       this.end = true;
+      this.held = null;
+      this.top = 0;
       this.fresh = 0;
       this.busy = false;
       this.node.replaceChildren(this.ghosts);
@@ -360,6 +421,7 @@
     toEnd() {
       this.node.scrollTop = this.node.scrollHeight;
       this.top = this.node.scrollTop;
+      this.held = null;
       this.end = true;
       this.fresh = 0;
       this.onEnd(true, 0);
@@ -466,6 +528,7 @@
       hit.classList.remove('flash');
       void hit.offsetWidth;
       hit.classList.add('flash');
+      this.#hold();
       return true;
     }
     #draw() {
@@ -496,6 +559,7 @@
         node.hidden = !!b.tucked;
         node.classList.toggle('inner', !!b.inner);
         node.classList.toggle('told', !!b.told);
+        node.dataset.key = b.key;
         next.set(b.key, { node, sig, kind: b.kind });
         if (at === node) at = at.nextSibling;
         else this.node.insertBefore(node, at);

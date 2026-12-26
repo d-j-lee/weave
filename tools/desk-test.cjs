@@ -87,9 +87,13 @@ fs.mkdirSync(path.join(config, 'sessions'), { recursive: true });
 running(process.pid, A, ledger, { status: 'idle' });
 // This one is in a window the desk cannot reach: it is read here and answered there.
 running(process.ppid, B, 'C:\\work\\storefront-web', { status: 'waiting', waitingFor: 'input needed', procStart: undefined });
+// Long enough to read in the middle of, and every word tells where it stands.
+const logs = (from) => Array.from({ length: 160 }, (_, n) => '작업' + String(from + n)).join(' ');
 session(C, 'C:\\work\\batch-jobs', '배치 로그 정리', [
   [200, 'me', '지난달 배치 로그에서 실패한 작업만 추려 줘.'],
-  [190, 'ai', [{ type: 'text', text: '실패한 작업 일곱 건을 날짜순으로 정리했습니다.' }], 'end_turn'],
+  [195, 'ai', [{ type: 'text', text: logs(1000) + '\n\n' + logs(2000) }, { type: 'tool_use', id: 't6', name: 'Bash', input: { command: 'npm run logs' } }]],
+  [195, 'back', 't6', 'ok'],
+  [190, 'ai', [{ type: 'text', text: '실패한 작업 일곱 건을 날짜순으로 정리했습니다.\n\n' + logs(3000) }], 'end_turn'],
 ]);
 // The tabs a person left open the last time.
 const kept = path.join(dir, 'profile', 'desk', 'sessions', 'desk.json');
@@ -352,6 +356,92 @@ app.on('web-contents-created', (_event, wc) => {
       await js(`document.getElementById('views').removeAttribute('style')`);
       await sleep(100);
       console.log('PASS the newest line stays in view when the width changes');
+
+      // The line a person reads is where they left it, whatever happened to the width
+      // or the form while it was out of sight. A letter in it is the mark.
+      await js(`(() => {
+        const lane = () => document.querySelector('.lane.front');
+        const words = () => { const w = document.createTreeWalker(lane(), NodeFilter.SHOW_TEXT); const all = []; for (let n; (n = w.nextNode()); ) all.push(n); return all; };
+        const down = (n, o) => { const r = document.createRange(); r.setStart(n, o); r.setEnd(n, o + 1); const b = r.getBoundingClientRect(); return b.height ? b.top - lane().getBoundingClientRect().top : null; };
+        window.reading = null;
+        window.takeLine = () => {
+          for (const n of words()) for (let o = 0; o < n.length; o++) { const y = down(n, o); if (y !== null && y >= 0 && /[^\\s]/.test(n.data[o])) return (window.reading = { data: n.data, o, y }).data.slice(o, o + 12); }
+        };
+        window.lineMoved = () => { const n = words().find((one) => one.data === reading.data); return n ? Math.round(down(n, reading.o) - reading.y) : 'gone'; };
+        window.wide = (w) => { const s = document.getElementById('views').style; s.flex = 'none'; s.height = '160px'; s.width = w + 'px'; };
+      })()`);
+      const visit = async (n, name) => {
+        await js(`document.querySelectorAll('#tabs .tab')[${n}].click()`);
+        await until(`document.querySelector('#who h1')?.textContent === '${name}'`, name);
+      };
+      const batch = () => visit(2, '배치 로그 정리');
+      await batch();
+      await until(`document.querySelector('.lane.front').textContent.includes('작업3159')`, 'its conversation');
+      const seen = async (what, away, back) => {
+        await js(`wide(300)`);
+        await sleep(100);
+        await js(`document.querySelector('.lane.front').scrollTop = 700`);
+        await sleep(100);
+        assert.match(await js(`takeLine()`), /[작업0-9 ]/, 'A line to read');
+        await away();
+        await sleep(100);
+        await js(`wide(640)`);
+        await sleep(100);
+        await back();
+        await sleep(100);
+        const far = await js(`lineMoved()`);
+        assert(Math.abs(far) <= 1, what + ': the line moved by ' + far + ' px');
+      };
+      await seen('another session', () => visit(1, '설정 화면 문구'), batch);
+      await seen('the overview', () => key('H', 'control'), () => key('H', 'control'));
+      await seen('while it is read', () => {}, () => {});
+      // What moved with the width can be told before the new width is.
+      await seen('a scroll told too early', () => js(`wide(640); void document.querySelector('.lane.front').scrollHeight; document.querySelector('.lane.front').dispatchEvent(new Event('scroll'))`), () => {});
+      await seen('the short form and back', () => key('J', 'control'), () => key('J', 'control'));
+      // Who opens a stretch in the short form reads there from then on.
+      const at = `Math.round(document.querySelector('.lane.front .stretch').getBoundingClientRect().top - document.querySelector('.lane.front').getBoundingClientRect().top)`;
+      await js(`wide(300)`);
+      await js(`document.querySelector('.lane.front').scrollTop = 700`);
+      await sleep(100);
+      key('J', 'control');
+      await sleep(100);
+      const stood = await js(at);
+      await js(`document.querySelector('.lane.front .stretch').click()`);
+      await js(`wide(640)`);
+      await sleep(100);
+      const stands = await js(at);
+      assert(stood >= 0 && Math.abs(stands - stood) <= 1, 'The line that was pressed moved from ' + stood + ' to ' + stands);
+      await js(`document.querySelector('.lane.front .stretch').click()`);
+      key('J', 'control');
+      await sleep(100);
+      await js(`document.getElementById('views').removeAttribute('style')`);
+      await visit(1, '설정 화면 문구');
+      // An earlier time is read page by page. The bottom of what is loaded is no end.
+      const jumped = await js(`(async () => {
+        const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+        const page = (n) => ({ start: n, end: n + 1, more: true, items: Array.from({ length: 20 }, (_, i) => ({ id: n * 100 + i + ':0', at: 1e12 + n * 1e6 + i * 1000, rev: 1, kind: 'say', text: '지난 말 ' + n + '.' + i })) });
+        const view = new LaneView({ onOlder: async () => null, onNewer: async (n) => (n < 3 ? page(n) : new Promise(() => {})), onEnd() {} });
+        const box = document.createElement('div');
+        box.style.cssText = 'position:fixed;inset:0 auto auto 0;width:400px;height:200px;display:grid;grid-template:minmax(0,1fr)/minmax(0,1fr)';
+        box.append(view.node);
+        document.body.append(box);
+        view.show(true);
+        await view.open(1, 1e12);
+        await wait(100);
+        view.node.scrollTop = 1e9;
+        await wait(150);
+        const from = view.node.scrollTop;
+        const more = view.node.scrollHeight - from - view.node.clientHeight;
+        box.style.height = '160px';
+        await wait(150);
+        const to = view.node.scrollTop;
+        box.remove();
+        return { more, by: to - from };
+      })()`);
+      assert(jumped.more > 100, 'More was loaded below: ' + jumped.more);
+      assert.equal(jumped.by, 0, 'An earlier time stays where it is read');
+      await sleep(100);
+      console.log('PASS the line a person reads is where they left it');
 
       // To the project and back, by key and from the header. What was open here is as it was.
       const here = await text('#who h1');

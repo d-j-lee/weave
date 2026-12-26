@@ -134,7 +134,8 @@ let win,
   under = 61, // where the header of the page behind it ends
   offer, // the folder of a session, on its way to be opened as a project
   worn = { dark: false, font: 14 }, // the theme and the letter size of the sessions
-  later = false, // the sessions were asked for while a project was being opened
+  later, // the sessions were asked for while a project was being opened
+  used, // the window that got the focus last
   steps = 0, // counts every way from one screen to another
   early, // how a second start was called before the sessions were there
   front,
@@ -276,7 +277,7 @@ function sit(on) {
   if (!seated) {
     // The page in front still waits for the project it asked for.
     if (opening) {
-      later = true;
+      later = stays();
       return send(front, 'fault', '프로젝트를 여는 중입니다. 끝나면 세션으로 갑니다.');
     }
     wear();
@@ -293,11 +294,19 @@ function sit(on) {
   if (!win.isFocused()) win.focus();
   guest.view.webContents.focus();
 }
+// Is the person in this window later on? For a moment two windows can both say
+// that they have the focus. The one that got it last is the one in use, whatever
+// a press that is still on its way says.
+const inUse = () => (used?.isDestroyed() ? win : used || win);
+function stays(window = inUse()) {
+  const none = !BaseWindow.getFocusedWindow();
+  return () => inUse() === window && none === !BaseWindow.getFocusedWindow();
+}
 // A project has been opened, or not. Now the sessions can come.
 function opened() {
   opening = false;
-  if (later) setImmediate(() => sit(true));
-  later = false;
+  if (later?.()) setImmediate(() => sit(true));
+  later = null;
 }
 // A page that loads again, or whose empty places are clicked, takes the keys.
 // They go back to where the person types: to the sessions while these are on
@@ -424,8 +433,8 @@ async function seating(slot, arg = {}) {
   if (sid) {
     // Opening it takes a moment. Whoever went on meanwhile is not fetched back.
     const step = ++steps;
-    const at = BaseWindow.getFocusedWindow();
-    await guest?.read(sid, () => step === steps && at === BaseWindow.getFocusedWindow());
+    const here = stays(owner(slot));
+    await guest?.read(sid, () => step === steps && here());
   } else if (show === true) sit(true);
   else if (show === false && slot === front) sit(false);
   else if (seated) fitFront();
@@ -493,6 +502,7 @@ function separate(s) {
     companion = s;
     side.contentView.addChildView(s.view);
     side.on('resize', fit);
+    side.on('focus', () => (used = side));
     side.on('close', (e) => {
       if (s !== companion) return;
       if (opening && !quitting) {
@@ -2009,6 +2019,7 @@ app
     if (last.max === true) win.maximize();
     root = front = register(win.webContents);
     win.on('resize', fitFront);
+    win.on('focus', () => (used = win));
     visits.watch(win, () => (seated ? null : front), refreshChecks);
     visits.monitor(powerMonitor);
     ipcMain.handle('weave', async (e, key, arg) => {

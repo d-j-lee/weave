@@ -29,6 +29,7 @@ const walks = {
   railsession: 'from the rail of a project to another session',
   railproject: 'from the rail of the sessions to a project',
   railaway: 'a session asked for in the rail, and given up for another project',
+  railaside: 'the same, given up for a project in its own window',
 };
 
 // Every walk gets an app, a profile and an X server of its own. A key can never reach the
@@ -831,22 +832,44 @@ const walked = {
   async railaway() {
     const one = await project();
     const two = await project();
-    const row = `document.querySelector('#besideList [data-row="${other.sid}"]')`;
-    await until(two.page, `!!${row}`, 'the other session in the rail');
-    void js(desk, 'for (const end = performance.now() + 1100; performance.now() < end; );');
-    await press(two.page, row);
-    await press(two.page, `document.querySelectorAll('#workList button')[0]`);
-    await reached(() => one.host.isForeground(), 'the project gone to');
-    await until(one.page, 'document.hasFocus()');
-    one.host.end.typed.length = 0;
-    const sent = await type(letters + letters);
-    await wait(400);
-    assert.deepEqual(
-      [seated(), only(one.host.end.typed), await place.box(), await place.session()],
-      [false, sent, '', '']
+    await givenUp(two, one, () =>
+      press(two.page, `document.querySelectorAll('#workList button')[0]`)
     );
   },
+  async railaside() {
+    const one = await project();
+    const two = await project();
+    await press(two.page, `document.querySelectorAll('#workList button')[0]`);
+    await reached(() => one.host.isForeground(), 'the first project in front');
+    await js(
+      one.page,
+      `desk.worklist().then(({ items }) => desk.floatWork({ id: items[1].id }))`
+    );
+    await reached(() => over(two.page) !== win && over(two.page).isFocused(), 'a window of its own');
+    await enter(two);
+    over(one.page).focus();
+    await until(one.page, 'document.hasFocus()');
+    await givenUp(one, two, () => over(two.page).focus());
+  },
 };
+// Asks for the other session, goes on to a project and types there for longer than the
+// session takes to open.
+async function givenUp(from, to, leave) {
+  const row = `document.querySelector('#besideList [data-row="${other.sid}"]')`;
+  await until(from.page, `!!${row}`, 'the other session in the rail');
+  void js(desk, 'for (const end = performance.now() + 1100; performance.now() < end; );');
+  await press(from.page, row);
+  await leave();
+  await reached(() => to.host.isForeground(), 'the project gone to');
+  await until(to.page, 'document.hasFocus()');
+  to.host.end.typed.length = 0;
+  const sent = await type(letters.repeat(4));
+  await wait(400);
+  assert.deepEqual(
+    [seated(), only(to.host.end.typed), await place.box(), await place.session()],
+    [false, sent, '', '']
+  );
+}
 // The last of the projects goes to a window of its own, and the person types there.
 // The one at a place in the list is in front in the main window and breaks down.
 async function apart(count, at, on) {

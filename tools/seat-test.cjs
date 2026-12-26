@@ -117,7 +117,8 @@ const guest = {
       rail: (folder) => part.rows.map((r) => ({ ...r, near: r.at === folder })),
       usage: () => part.usage,
       share: (next) => part.shared.push(next),
-      read(sid) {
+      async read(sid) {
+        if (sid === 'sgone') throw Error('세션 기록을 찾지 못했습니다.');
         part.read.push(sid);
         given.show();
       },
@@ -219,6 +220,7 @@ async function run(win) {
   const dressed = part.themes.length;
   await js(root, "localStorage.setItem('weave-ui-size', '17'); seat.letters()");
   await reached(() => part.letters.at(-1) === 17, 'one size of letters');
+  const sized = part.letters.length;
   console.log('PASS the header counts who waits, leads back to the project for its own things and passes the theme on');
 
   // A session the project itself runs belongs to it: known by its process, or by the
@@ -242,6 +244,14 @@ async function run(win) {
   first.pty.pid = 4242;
   part.given.tell();
   await until(root, "!$('readTalk').hidden");
+  // The records of another Claude profile are not read there.
+  const configured = first.routing.settings;
+  first.routing.settings = { ...configured, profile: path.join(temp, 'another') };
+  part.given.tell();
+  await until(root, "$('readTalk').hidden");
+  first.routing.settings = configured;
+  part.given.tell();
+  await until(root, "!$('readTalk').hidden");
   await js(root, "$('readTalk').click()");
   await until(root, seated);
   assert.deepEqual(part.read.splice(0), [row.sid]);
@@ -257,8 +267,8 @@ async function run(win) {
   part.rows = [other(1), other(2, { tone: 'wait', state: '답 필요' }), other(3, { at: projects[0] })];
   part.usage = { at: Date.now(), rows: [{ label: '5시간', left: 62, reset: Date.now() + 3600000 }] };
   part.given.tell();
-  const rail = "[...document.querySelectorAll('#besideList .besideRow')].map((b) => [b.dataset.beside, b.innerText.replace(/\\s+/g, ' ').trim()])";
-  await until(root, "document.querySelectorAll('#besideList .besideRow').length === 3");
+  const rail = "[...document.querySelectorAll('#besideList .railRow')].map((b) => [b.className.split('tone-')[1], b.innerText.replace(/\\s+/g, ' ').trim()])";
+  await until(root, "document.querySelectorAll('#besideList .railRow').length === 3");
   // A window of 1020 pixels or less has no room for the rail. On a small screen
   // the page is made smaller instead.
   root.setZoomFactor(Math.min(1, win.getContentSize()[0] / 1480));
@@ -278,17 +288,28 @@ async function run(win) {
   part.given.tell();
   await until(root, "!$('railLimits').hidden");
   // The keyboard stays on the same session when the list is drawn again.
-  await js(root, "document.querySelectorAll('#besideList .besideRow')[2].focus()");
+  // The project takes the focus itself once, a moment after it came to the front.
+  await until(root, "document.activeElement.id === 'setupRouting'");
+  await js(root, "globalThis.kept = document.querySelectorAll('#besideList .railRow')[2]; kept.focus()");
   part.rows = [other(3, { at: projects[0], tone: 'work' }), other(1)];
   part.given.tell();
-  await until(root, "document.querySelectorAll('#besideList .besideRow').length === 2");
-  assert.equal(await js(root, 'document.activeElement.dataset.sid'), 's3');
+  await until(root, "document.querySelectorAll('#besideList .railRow').length === 2");
+  assert.equal(await js(root, 'document.activeElement.dataset.row'), 's3');
+  // The row is the same one, so a press that is on its way reaches it.
+  assert(await js(root, 'document.activeElement === kept'));
+  // A session that cannot be opened leaves the person where they are and says why.
+  part.rows = [other('gone')];
+  part.given.tell();
+  await until(root, "$('besideList').children.length === 1");
+  await js(root, "$('besideList').firstChild.click()");
+  await until(root, "document.body.innerText.includes('세션 기록을 찾지 못했습니다')");
+  assert.equal(await js(root, seated), false);
   // More than the rail holds: those who wait and those of this folder stay.
   part.rows = [...Array(12)].map((_, i) => other(i, i === 10 ? { tone: 'wait' } : i === 11 ? { at: projects[0] } : {}));
   part.given.tell();
-  await until(root, "document.querySelectorAll('#besideList .besideRow').length === 9");
-  assert.match(await js(root, "$('besideList').innerText"), /세션 10[\s\S]*세션 11[\s\S]*외 4개/);
-  await js(root, "[...document.querySelectorAll('#besideList .besideRow')].find((b) => b.innerText.includes('세션 10')).click()");
+  await until(root, "document.querySelectorAll('#besideList .railRow').length === 8 && !$('besideMore').hidden");
+  assert.match(await js(root, "$('beside').innerText"), /세션 10[\s\S]*세션 11[\s\S]*외 4개/);
+  await js(root, "[...document.querySelectorAll('#besideList .railRow')].find((b) => b.innerText.includes('세션 10')).click()");
   await until(root, seated);
   assert.deepEqual(part.read, ['s10']);
   part.given.project(part.shared.at(-1).projects[0].id);
@@ -405,6 +426,8 @@ async function run(win) {
   // Projects came and went in the dark. A page that has not said its theme yet
   // did not turn the light on.
   assert(part.themes.length >= dressed && !part.themes.slice(dressed - 1).includes(false));
+  // Nor did one that had no place in the window yet change the size of the letters.
+  assert(part.letters.slice(sized - 1).every((size) => size === 17), String(part.letters));
   // Its header is its own, and its theme too.
   const { y } = part.view.getBounds();
   const worn = part.themes.at(-1);

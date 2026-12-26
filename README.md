@@ -145,7 +145,7 @@ Download **Weave-Preview.html** from [Releases](https://github.com/d-j-lee/weave
 
 ## Work on one repository in parallel
 
-On a personal project, Claude Code can work on a fix while you use Codex to write a regression test in a separate Git worktree. Open **병렬 세션** in the sidebar, press **Alt+8** outside the terminal and text fields, or choose **Ctrl+Shift+P → 병렬 세션 관리**. The offline demo lets you add two simulated sessions and try a sample comparison without touching Git.
+On a personal project, Claude Code can work on a fix while you use Codex to write a regression test in a separate Git worktree. Press **프로젝트** at the top of the rail, press **Alt+8** outside the terminal and text fields, or choose **Ctrl+Shift+P → 병렬 세션 관리**. The offline demo lets you add two simulated sessions and try a sample comparison without touching Git.
 
 ![Parallel sessions with a comparison of changed paths between two worktrees](docs/media/sessions.png)
 

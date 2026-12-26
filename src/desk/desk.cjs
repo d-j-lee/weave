@@ -107,12 +107,27 @@ class Desk {
       unread: s.unread || 0, unknown: s.unknown || {}, error: tab.error || '',
     };
   }
+  #nameOf(row) {
+    return this.known.get(row.sid)?.name || (row.named && row.name) || this.known.get(row.sid)?.title || row.name || path.win32.basename(row.cwd || '');
+  }
+  // What runs on this PC beside the projects: the tabs in their order, then the
+  // sessions without one. Those the person put away come back only to ask.
+  running() {
+    if (!this.live) return [];
+    const has = new Set(this.tabs.map((t) => t.sid));
+    const kept = (r) => r.status === 'waiting' || (!this.hidden.has(r.born) && !inside(r.cwd || '', tmpdir()));
+    return [
+      ...this.tabs.map((t) => this.view(t)).filter((v) => v.sid && !['work', 'closed'].includes(v.hands)),
+      ...this.live
+        .filter((r) => r.sid && !has.has(r.sid) && !this.ours(r) && kept(r))
+        .map((r) => ({ sid: r.sid, name: this.#nameOf(r), cwd: r.cwd || '', unseen: false, now: { state: { waiting: 'wait', busy: 'work' }[r.status] || 'done' } })),
+    ];
+  }
   show() {
     const tabs = this.tabs.map((t) => this.view(t));
-    const nameOf = (row) => this.known.get(row.sid)?.name || (row.named && row.name) || this.known.get(row.sid)?.title || row.name || path.win32.basename(row.cwd || '');
     // Away from this screen, the session in front waits like any other.
     // A project of the workspace says itself what it waits for.
-    const queue = waiting({ tabs: tabs.filter((t) => t.hands !== 'work'), front: this.shown() ? this.front : '', rows: this.live?.filter((r) => !this.ours(r)), asks: this.#known(), nameOf, hint: this.hint, reach: !!this.reach });
+    const queue = waiting({ tabs: tabs.filter((t) => t.hands !== 'work'), front: this.shown() ? this.front : '', rows: this.live?.filter((r) => !this.ours(r)), asks: this.#known(), nameOf: (row) => this.#nameOf(row), hint: this.hint, reach: !!this.reach });
     const message = { type: 'tabs', front: this.front, tabs, queue, live: this.live !== null };
     const key = JSON.stringify(message);
     if (key === this.key) return;
@@ -317,7 +332,7 @@ class Desk {
     if (tabbed()) return this.select(tabbed().key);
     for (const r of this.live || []) if (r.sid === sid) this.hidden.delete(r.born);
     const about = this.known.get(sid);
-    check(about, '세션 기록을 찾지 못했습니다.');
+    check(about, '세션 기록을 찾지 못했습니다. 첫 말을 하기 전에는 아직 기록이 없습니다.');
     // `--resume` looks a conversation up by the folder it was started in.
     const tab = this.#tab(sid, about.start || about.cwd);
     this.tabs.push(tab);

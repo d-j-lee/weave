@@ -359,7 +359,7 @@ body.seated #modes .picked i {
   display: grid;
   gap: 1px;
 }
-#monitor .besideRow {
+#monitor .railRow {
   display: grid;
   grid-template-columns: 14px minmax(0, 1fr) auto;
   align-items: baseline;
@@ -372,40 +372,51 @@ body.seated #modes .picked i {
   font-size: 12.5px;
   text-align: start;
 }
-#monitor .besideRow.more {
-  display: block;
-  color: var(--rail-dim, var(--sub));
+#monitor #besideMore {
+  padding: 5px 10px 5px 30px;
+  background: transparent;
+  border: 0;
+  color: var(--sub);
+  font-size: 12.5px;
 }
-#monitor .besideRow:hover {
+#monitor :is(.railRow, #besideMore):hover {
   background: #ffffff14;
 }
-.besideRow b {
+.railRow span {
+  color: var(--tone);
+  font-weight: 700;
+}
+.railRow b {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-weight: 600;
 }
-.besideRow small {
+.railRow small {
   max-width: 9em;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--sub);
 }
-.besideRow .glyph {
-  font-weight: 700;
+:is(.railRow, .railLimit) {
+  --tone: var(--rail-fg);
 }
-[data-beside='wait'] > :is(.glyph, b:last-child) {
-  color: #f7c37c;
+:is(.railRow, .railLimit).tone-wait {
+  --tone: #f7c37c;
 }
-[data-beside='halt'] > :is(.glyph, b:last-child) {
-  color: #ff9f8f;
+:is(.railRow, .railLimit).tone-halt {
+  --tone: #ff9f8f;
 }
-[data-beside='work'] > .glyph {
-  color: #94bfff;
+:is(.railRow, .railLimit).tone-work {
+  --tone: #94bfff;
 }
-[data-beside='done'] > :is(.glyph, b:last-child) {
-  color: #6fddbb;
+:is(.railRow, .railLimit).tone-done {
+  --tone: #6fddbb;
+}
+/* What the keyboard goes to never hides behind what is left. */
+#monitor .lens-index:has(#railLimits:not([hidden])) {
+  scroll-padding-bottom: 96px;
 }
 #railLimits {
   display: grid;
@@ -444,15 +455,10 @@ body.seated #modes .picked i {
   position: absolute;
   inset: 0 auto 0 0;
   width: var(--w);
-  background: #6fddbb;
-}
-.railLimit[data-beside='wait'] i::after {
-  background: #f7c37c;
-}
-.railLimit[data-beside='halt'] i::after {
-  background: #ff9f8f;
+  background: var(--tone);
 }
 .railLimit b {
+  color: var(--tone);
   text-align: end;
 }
 .fold-rail :is(#beside, #railLimits) {

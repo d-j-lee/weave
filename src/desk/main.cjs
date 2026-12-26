@@ -39,6 +39,7 @@ const assets = {
   '/prompt.js': [ui('prompt.js'), 'text/javascript'],
   '/card.js': [ui('card.js'), 'text/javascript'],
   '/terminal-look.js': [path.join(__dirname, '..', 'ui', 'terminal-look.js'), 'text/javascript'],
+  '/rail.js': [path.join(__dirname, '..', 'ui', 'rail.js'), 'text/javascript'],
   '/term.js': [ui('term.js'), 'text/javascript'],
   '/desk.js': [ui('desk.js'), 'text/javascript'],
   '/xterm.js': [vendor('xterm/lib/xterm.js'), 'text/javascript'],
@@ -186,18 +187,16 @@ function begin({ win, dir: base, argv, shown, show, tell, ours, work: toWork, pr
   // The sessions as the rail of the workspace names them, in the same order.
   // One that a project runs stands there as that project.
   const rail = (folder) =>
-    (desk?.tabs || [])
-      .map((t) => desk.view(t))
-      .filter((v) => v.sid && v.hands !== 'work')
+    (desk?.running() || [])
       .map((v) => {
         const s = W.state(v.now, v.unseen);
-        return { sid: v.sid, name: v.name, tone: s.tone, state: s.short, folder: path.win32.basename(v.cwd), near: !!folder && within(v.cwd, folder) };
+        return { sid: v.sid, name: v.name, tone: s.tone, mark: s.mark, state: s.short, folder: path.win32.basename(v.cwd), near: !!folder && within(v.cwd, folder) };
       });
   const hear = (message) => {
     // What the status line said of the limits is shown together with what the
     // projects know, so it goes that way round.
     if (message.type === 'usage') {
-      const row = (label, w) => w && w.resets > Date.now() && { label, left: 100 - w.used, reset: w.resets };
+      const row = (label, w) => w && w.resets > Date.now() && { label, left: Math.max(0, 100 - w.used), reset: w.resets };
       usage = { at: message.at, rows: [row('5시간', message.five), row('7일', message.week)].filter(Boolean) };
       tell();
     } else desk.hear(message);
@@ -339,16 +338,17 @@ function begin({ win, dir: base, argv, shown, show, tell, ours, work: toWork, pr
   // The rail of the workspace, another program or the way the app was started
   // names a session to show. The page goes to it first and comes on screen then:
   // what is typed on arrival is never for the session that was in front before.
-  async function point(sid) {
-    try {
-      await desk.open(sid);
-      post({ type: 'opened' });
-      await screen(desk.front);
-    } catch (error) {
-      post({ type: 'fault', why: error.message });
-    }
+  async function go(sid) {
+    await desk.open(sid);
+    post({ type: 'opened' });
+    await screen(desk.front);
     show();
   }
+  const point = (sid) =>
+    go(sid).catch((error) => {
+      show();
+      post({ type: 'fault', why: error.message });
+    });
   const local = (e) => e.senderFrame === wc.mainFrame && e.senderFrame?.url === origin;
   ipcMain.handle('desk', async (e, name, args) => {
     try {
@@ -382,7 +382,8 @@ function begin({ win, dir: base, argv, shown, show, tell, ours, work: toWork, pr
     waiting: () => waits,
     rail,
     usage: () => (usage?.rows.length ? usage : null),
-    read: (sid) => void point(sid),
+    // Fails to the page that asked, which stays on screen then.
+    read: go,
     share(next) {
       if (JSON.stringify(next) === JSON.stringify(beside)) return;
       beside = next;

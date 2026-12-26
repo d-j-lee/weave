@@ -314,30 +314,13 @@
   }
   // --- the projects of the workspace ---------------------------------------------
   // The rail is the same on both screens. A project is drawn in full there.
-  // A press on a way to the other screen leaves the keys where the person writes.
-  // Otherwise the next space, after coming back, would press it again.
-  const stay = (e) => e.preventDefault();
-  $('works').addEventListener('mousedown', stay);
-  let works = '';
   function drawWorks({ projects }) {
-    const next = JSON.stringify(projects);
-    if (next === works) return;
-    works = next;
-    const at = document.activeElement?.dataset.work;
     $('works').hidden = $('tabsName').hidden = !projects.length;
-    $('works').replaceChildren(
-      el('span', 'label', '프로젝트'),
-      ...projects.map((p) => {
-        const b = el('button', 'work1 tone-' + p.tone);
-        b.type = 'button';
-        b.dataset.work = p.id;
-        b.append(el('span', 'glyph', { wait: '!', halt: '✕', work: '●', rest: '✓', off: '○' }[p.tone]), el('b', '', p.name), el('span', 'dim', p.state));
-        b.title = p.name + '\n' + p.state + '\n작업실에서 엽니다';
-        b.onclick = safe(() => api.project(p.id));
-        return b;
-      })
+    Rail.draw(
+      $('workRows'),
+      projects.map((p) => ({ ...p, note: p.state, title: p.name + '\n' + p.state + '\n작업실에서 엽니다' })),
+      safe((id) => api.project(id))
     );
-    if (at) [...$('works').children].find((b) => b.dataset.work === at)?.focus();
   }
   // How full the conversation is. 100만 is the largest window in use today.
   // --- what waits for me elsewhere ---------------------------------------------
@@ -612,7 +595,7 @@
     }
     if (t.hands !== 'work' && t.cwd) {
       const way = button('작업실에서 열기', '이 폴더를 작업실의 프로젝트로 엽니다. 세션은 그대로 돕니다', () => api.work(t.key));
-      way.onmousedown = stay;
+      Rail.way(way);
       acts.append(way);
     }
     who.replaceChildren(name, st, place, facts, acts);
@@ -861,7 +844,7 @@
     if (waiting && card.id && digging && face !== 'screen') node.append(button('카드 보기', 'Esc', () => dig(null)));
     if (h.act) {
       const way = button(t.taken ? '다시 가져오기' : h.act, '', () => join());
-      if (t.hands === 'work') way.onmousedown = stay;
+      if (t.hands === 'work') Rail.way(way);
       node.append(way);
     }
     if (faced(t)) {

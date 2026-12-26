@@ -52,6 +52,16 @@ const deskUI = (() => {
     });
     setInterval(tick, 1000);
   }
+  // The size is one for every project and for the sessions.
+  function letters() {
+    if (term) term.options.fontSize = font();
+    seat.letters();
+  }
+  addEventListener('storage', (e) => {
+    if (e.key !== 'weave-ui-size') return;
+    letters();
+    requestFit();
+  });
   function display() {
     const set = box('preferences');
     function option(title, values, current) {
@@ -159,8 +169,7 @@ const deskUI = (() => {
             for (const [k, v] of Object.entries({ density, size, height, motion })) pref(k, v.value);
             root.dataset.density = density.value;
             root.dataset.motion = motion.value;
-            if (term) term.options.fontSize = font();
-            seat.letters();
+            letters();
             $('dockGrip').dispatchEvent(new CustomEvent('preset', { detail: Number(height.value) }));
             dismiss();
             requestFit();

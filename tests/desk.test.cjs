@@ -317,6 +317,27 @@ test('a session that a project of the workspace runs is only read here', async (
   assert.equal(d.desk.hands(d.desk.tab(key)), 'work');
 });
 
+test('the workspace lists what runs beside its projects, and nothing that ended', async () => {
+  const [mine, open, ended, back, shut, asks] = Array.from({ length: 6 }, () => randomUUID());
+  const d = desk();
+  d.desk.ours = ({ sid }) => sid === mine;
+  d.list = [mine, open, ended].map((sid) => ({ sid, start: 'D:\\work', cwd: 'D:\\work', name: sid.slice(0, 4) }));
+  assert.deepEqual(d.desk.running(), [], 'Not known yet');
+  await d.desk.boot();
+  for (const sid of [mine, open, ended]) await d.desk.open(sid);
+  const at = (sid, more) => running(sid, { cwd: 'D:\\work', ...more });
+  d.desk.hidden.add('put away');
+  d.hear([
+    at(mine, { kind: 'terminal', job: '', born: '1' }),
+    at(open, { kind: 'terminal', job: '', born: '2' }),
+    at(back, { status: 'busy' }),
+    at(shut, { status: 'idle', born: 'put away' }),
+    at(asks, { status: 'waiting', born: 'put away' }),
+  ]);
+  assert.deepEqual(d.desk.running().map((v) => [v.sid, v.now?.state]).slice(1), [[back, 'work'], [asks, 'wait']]);
+  assert.equal(d.desk.running()[0].sid, open);
+});
+
 test('several sessions of one folder open side by side, each with the right way in', async () => {
   const [a, b, c] = [randomUUID(), randomUUID(), randomUUID()];
   const d = desk();

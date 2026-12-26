@@ -98,6 +98,7 @@ const assets = {
   '/sessions.js': ['ui/sessions.js', 'text/javascript'],
   '/seat.js': ['ui/seat.js', 'text/javascript'],
   '/terminal-look.js': ['ui/terminal-look.js', 'text/javascript'],
+  '/rail.js': ['ui/rail.js', 'text/javascript'],
   '/work.js': ['ui/work.js', 'text/javascript'],
   '/worklist.js': ['core/worklist.js', 'text/javascript'],
   '/return-window.js': ['core/return-window.js', 'text/javascript'],
@@ -354,9 +355,12 @@ function told(slot) {
 }
 const tone = (p) =>
   p.rank === 0 ? 'wait' : p.rank === 1 ? 'halt' : p.rank === 4 ? 'work' : p.active ? 'rest' : 'off';
-// The conversation a project runs with Claude Code now, if any.
+// The sessions screen reads the records of one Claude profile.
+const home = (dir) => path.resolve(dir).toLowerCase();
+const read = (ws) => ws.provider === 'claude' && home(ws.routing.configDir) === home(places().config);
+// The conversation a project runs with Claude Code now, if that screen can read it.
 const talk = (ws) =>
-  ws?.provider === 'claude' && ws.pty ? (ws.seen ? ws.journal.data.session : ws.pending) || '' : '';
+  ws?.pty && read(ws) ? (ws.seen ? ws.journal.data.session : ws.pending) || '' : '';
 // What is left of the subscription, for the eye only. What the autopilot may
 // spend is decided by the readings of its own project and never by this. A
 // project whose account is known shows the readings of that account. The status
@@ -372,11 +376,7 @@ function limits(ws) {
         }
       : null;
   };
-  const home = path.resolve(places().config).toLowerCase();
-  const nameless = (p) =>
-    p.provider === 'claude' &&
-    p.routing.settings.scope === 'unset' &&
-    path.resolve(p.routing.configDir).toLowerCase() === home;
+  const nameless = (p) => read(p) && p.routing.settings.scope === 'unset';
   if (ws && !nameless(ws)) return reading(ws);
   const found = projects().map((s) => s.ws).filter(nameless).map(reading);
   return [guest?.usage(), ...found].filter(Boolean).sort((a, b) => b.at - a.at)[0] || null;
@@ -409,7 +409,7 @@ function toWork({ row, cwd }) {
   send(front, 'seat', { folder: offer.id });
 }
 // The page that draws the header says where it ends and which theme it wears.
-function seating(slot, arg = {}) {
+async function seating(slot, arg = {}) {
   check(arg && typeof arg === 'object' && !Array.isArray(arg), '화면 위치를 확인하지 못했습니다.');
   const { show, top, theme, font } = arg;
   // A window of its own can be lower, and its header with it.
@@ -419,7 +419,7 @@ function seating(slot, arg = {}) {
   wear();
   // One session: of those beside the projects, or the one this project runs.
   const sid = arg.talk === true ? talk(slot.ws) : arg.session;
-  if (sid) guest?.read(sid);
+  if (sid) await guest?.read(sid);
   else if (show === true) sit(true);
   else if (show === false && slot === front) sit(false);
   else if (seated) fitFront();
@@ -623,6 +623,7 @@ function rendererLost(slot) {
           }
           // Leave the launcher closed. It loads again only when it is needed.
           slot.dormant = true;
+          slot.aside = null;
           const other = projects().find((o) => o !== companion);
           if (front === slot && other) follow(other);
         })
@@ -2008,7 +2009,7 @@ app
         const slot = local(e);
         check(slot);
         // Where the sessions show is not a request to a project.
-        if (key === 'seat') return { ok: true, value: seating(slot, arg) };
+        if (key === 'seat') return { ok: true, value: await seating(slot, arg) };
         return { ok: true, value: await handle(slot, key, arg) };
       } catch (err) {
         return {

@@ -283,7 +283,7 @@ function sit(on) {
     }
     // Their page is on its way to another session.
     const road = guest.road?.();
-    if (road) return void come(road, front);
+    if (road) return void come(road, inUse() === companion?.window ? companion : front, stays());
     wear();
     visits.leave(front);
     front.reader.hide();
@@ -302,9 +302,8 @@ function sit(on) {
 // front before it comes on screen, so that no word is for the one that was there
 // before. Who goes on to something else meanwhile, or begins to type, stays there:
 // a sentence never ends on another screen than it began.
-async function come(ready, slot, window) {
+async function come(ready, slot, here) {
   const step = (coming = ++steps);
-  const here = stays(window);
   const wanted = () => step === steps && here();
   const slow = setTimeout(() => {
     if (wanted()) send(slot, 'fault', '세션을 여는 중입니다. 다른 일을 시작하면 넘어가지 않습니다.');
@@ -453,7 +452,7 @@ async function seating(slot, arg = {}) {
   wear();
   // One session: of those beside the projects, or the one this project runs.
   const sid = arg.talk === true ? talk(slot.ws) : arg.session;
-  if (sid && guest) await come(guest.read(sid), slot, owner(slot));
+  if (sid && guest) await come(guest.read(sid), slot, stays(owner(slot)));
   else if (show === true) sit(true);
   else if (show === false && slot === front) sit(false);
   else if (seated) fitFront();
@@ -469,10 +468,14 @@ function seatKey(e, k, slot) {
   e.preventDefault();
   if (!k.isAutoRepeat) sit(k.code === 'Digit9' && (aside || !seated));
 }
-// Who types while the sessions are on their way is where they want to be.
-function typing(e, k) {
-  if (coming !== steps || e.defaultPrevented || k.type !== 'keyDown' || k.isAutoRepeat) return;
-  if (!['Shift', 'Control', 'Alt', 'Meta'].includes(k.key)) steps++;
+// Who types or presses something while the sessions are on their way is where
+// they want to be. Keys that only change what the next ones mean say nothing yet.
+const quiet =
+  /^(?:Shift|Control|Alt|AltGraph|Meta|CapsLock|NumLock|HangulMode|HanjaMode|Lang[12])(?:Left|Right)?$/;
+function busy(e, k) {
+  if (coming !== steps || e.defaultPrevented || k.isAutoRepeat) return;
+  if (k.type === 'mouseDown' || (k.type === 'keyDown' && !quiet.test(k.key) && !quiet.test(k.code)))
+    steps++;
 }
 function refreshChecks(s) {
   const ws = s?.ws;
@@ -737,8 +740,9 @@ function register(wc, view = null) {
     )
       e.preventDefault();
     seatKey(e, k, slots.get(wc));
-    typing(e, k);
+    busy(e, k);
   });
+  wc.on('before-mouse-event', busy);
   wc.on('focus', () => setImmediate(() => hold(slots.get(wc))));
   // From here on it takes the keys only when the person goes there.
   wc.on('did-stop-loading', () => {
@@ -2153,7 +2157,9 @@ app
           dir: path.join(app.getPath('userData'), 'desk'),
           argv: early || process.argv,
           shown: () => seated,
-          show: () => sit(true),
+          // Another program calls. The window may not have the focus yet.
+          bring: (ready) =>
+            come(ready, front, () => true).catch((error) => say(error.message)),
           tell: () => told(),
           ours: (row) => !!holder(row),
           work: toWork,

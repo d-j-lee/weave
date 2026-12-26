@@ -100,6 +100,15 @@ fs.writeFileSync(kept, JSON.stringify({ tabs: [A, B, C].map((sid) => ({ key: ran
 fs.writeFileSync(path.join(path.dirname(kept), 'usage.json'), JSON.stringify({ rate_limits: { five_hour: { used_percentage: 38, resets_at: Math.round(Date.now() / 1000) + 7200 }, seven_day: { used_percentage: 21, resets_at: Math.round(Date.now() / 1000) + 4 * 86400 } } }));
 
 // Nothing here may reach a real terminal or a model.
+// The thread that reads the records, to end it once as a fault would.
+const threads = require('node:worker_threads');
+let reading;
+threads.Worker = class extends threads.Worker {
+  constructor(...args) {
+    super(...args);
+    reading = this;
+  }
+};
 const { Reach } = require('../src/desk/reach.cjs');
 for (const name of ['look', 'keys', 'step']) Reach.prototype[name] = () => Promise.reject(Object.assign(new Error('test'), { code: 'fault' }));
 const { Host } = require('../src/desk/host.cjs');
@@ -351,6 +360,25 @@ app.on('web-contents-created', (_event, wc) => {
       alive.kill();
       await until(`!${listed}.includes('${D}')`, 'the end of it', above);
       console.log('PASS the workspace lists a session without a tab while it runs');
+
+      // A way to a session that cannot end by itself does not close the others. The
+      // thread that reads begins again after a second, and the page after it broke down.
+      const way = (sid) => above(`desk.seat({ session: '${sid}' }).then(() => 'there', (error) => error.message)`);
+      reading.terminate();
+      await sleep(100);
+      assert.match(await Promise.race([way(C), sleep(3000)]), /작업이 멈췄습니다/);
+      assert.equal(place(), undefined);
+      await sleep(1200);
+      page.sendInputEvent({ type: 'keyDown', keyCode: '9', modifiers: ['alt'] });
+      await until(`document.body.classList.contains('seated')`, 'the sessions after the thread ended', above);
+      key('5', 'alt');
+      await until(`!document.body.classList.contains('seated')`, 'the project after it', above);
+      wc.forcefullyCrashRenderer();
+      await sleep(15);
+      assert.equal(await Promise.race([way(C), sleep(8000)]), 'there');
+      assert.notEqual(place(), undefined);
+      assert.equal(await text('#who h1'), '배치 로그 정리');
+      console.log('PASS a way to a session always ends, and leaves the next one free');
 
       assert.deepEqual(errors, []);
       clearTimeout(guard);

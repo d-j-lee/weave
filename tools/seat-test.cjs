@@ -210,7 +210,7 @@ async function run(win) {
   await js(root, "$('workMenu').click()");
   await until(root, '!' + seated + " && $('dialog').open");
   // Left open, that dialog makes the header deaf. A press on it still leads back.
-  part.given.show();
+  await part.given.bring();
   await until(root, seated);
   for (const type of ['mouseDown', 'mouseUp'])
     root.sendInputEvent({ type, x: 500, y: 12, button: 'left', clickCount: 1 });
@@ -256,7 +256,7 @@ async function run(win) {
   await js(root, "$('readTalk').click()");
   await until(root, seated);
   assert.deepEqual(part.read.splice(0), [row.sid]);
-  part.given.show();
+  await part.given.bring();
   part.given.work({ row, cwd: projects[0] });
   assert.equal(on(), false);
   assert.equal(first.isForeground(), true);
@@ -318,6 +318,12 @@ async function run(win) {
   // Nor one who began to type where they are. A key that goes there waits with
   // the page, and the other one gives the wait up.
   const press = (keyCode, ...modifiers) => {
+    if (keyCode === 'mouse')
+      for (const type of ['mouseDown', 'mouseUp'])
+        root.sendInputEvent({ type, x: 700, y: 400, button: 'left', clickCount: 1 });
+    else if (keyCode === 'HangulMode')
+      root.emit('before-input-event', {}, { type: 'keyDown', key: keyCode, code: 'Lang1' });
+    else
     for (const type of ['keyDown', 'keyUp']) root.sendInputEvent({ type, keyCode, modifiers });
     return wait(60);
   };
@@ -329,6 +335,9 @@ async function run(win) {
     [[['9', 'alt'], ['9', 'alt']], true],
     [[['5', 'alt']], false],
     [[['9', 'alt'], ['b']], false],
+    [[['mouse']], false],
+    // The keyboard is only made ready for what comes.
+    [[['HangulMode']], true],
   ]) {
     let there;
     part.opened = null;
@@ -345,6 +354,20 @@ async function run(win) {
     if (comes) part.given.project(part.shared.at(-1).projects[0].id);
   }
   assert.deepEqual(await js(root, 'heard.filter((code) => /^Digit/.test(code))'), []);
+  // Another program that names a session waits like a press, and a failure is
+  // told where the person is.
+  for (const typed of [false, true]) {
+    let there;
+    const brought = part.given.bring(new Promise((resolve) => (there = resolve)));
+    if (typed) await press('c');
+    there();
+    await brought;
+    assert.equal(on(), !typed);
+    if (!typed) part.given.project(part.shared.at(-1).projects[0].id);
+  }
+  await part.given.bring(Promise.reject(Error('없는 세션입니다.')));
+  assert.equal(on(), false);
+  await until(root, "document.body.innerText.includes('없는 세션입니다')");
   part.read.length = 0;
   // One session in two processes is one row, however often it is drawn.
   for (const state of ['a', 'b', 'c']) {
@@ -366,7 +389,7 @@ async function run(win) {
   assert.equal(first.isForeground(), true);
   assert.throws(() => part.given.project('x'), /닫힌 프로젝트/);
   root.setZoomFactor(1);
-  part.given.show();
+  await part.given.bring();
   console.log('PASS both screens list the projects, the sessions beside them and what is left, and lead to each');
   // The folder of a session opens as a project only when the person says so.
   answer = 0;
@@ -397,7 +420,7 @@ async function run(win) {
   pause = new Promise((resolve) => (go = resolve));
   part.given.work({ row: null, cwd: projects[1] });
   await reached(() => questions.length === 2, 'the question about the second folder');
-  part.given.show();
+  await part.given.bring();
   await wait(100);
   assert.equal(on(), false);
   pause = null;
@@ -463,7 +486,7 @@ async function run(win) {
   const side = BaseWindow.getAllWindows().find((w) => w !== win);
   assert(side, 'The project has a window of its own');
   Object.defineProperty(side, 'isFocused', { value: () => focused === side });
-  part.given.show();
+  await part.given.bring();
   assert(on());
   focused = side;
   side.emit('focus');
@@ -497,7 +520,7 @@ async function run(win) {
   const fourth = hosts[3];
   const under = win.contentView.children.at(-1).webContents;
   await until(under, "!!document.querySelector('.xterm') && !$('openSeat').hidden");
-  part.given.show();
+  await part.given.bring();
   assert(on());
   focused = side;
   side.emit('focus');
@@ -551,7 +574,7 @@ async function run(win) {
   side.emit('blur');
   win.emit('focus');
   assert.equal(last.isForeground(), true);
-  part.given.show();
+  await part.given.bring();
   focused = side;
   side.emit('focus');
   console.log('PASS a project in its own window stays in use while the sessions are on screen');

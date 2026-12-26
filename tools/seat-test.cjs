@@ -91,6 +91,19 @@ async function reached(check, what) {
 }
 
 const EARLY = '--open=0a1b2c3d-0000-4000-8000-00000000000e';
+// A page that breaks down twice in a minute closes its project.
+async function breakDown(page, host) {
+  const say = console.error;
+  console.error = () => {};
+  for (let i = 0; i < 2 && !page.isDestroyed(); i++) {
+    const loaded = new Promise((resolve) => page.once('did-finish-load', resolve));
+    page.forcefullyCrashRenderer();
+    await Promise.race([loaded, reached(() => host.disposed, 'the project closed')]);
+    await wait(100);
+  }
+  await reached(() => host.disposed, 'the project closed after a second crash');
+  console.error = say;
+}
 // What src/app.cjs seats, reduced to what the window asks of it.
 const part = { waiting: 0, near: {}, looked: [], turned: [], themes: [], asked: [], said: [], ended: 0 };
 const guest = {
@@ -351,19 +364,38 @@ async function run(win) {
   assert(on());
   focused = side;
   side.emit('focus');
-  console.error = () => {};
-  for (let i = 0; i < 2 && !under.isDestroyed(); i++) {
-    const loaded = new Promise((resolve) => under.once('did-finish-load', resolve));
-    under.forcefullyCrashRenderer();
-    await Promise.race([loaded, reached(() => fourth.disposed, 'the project closed')]);
-    await wait(100);
-  }
-  await reached(() => fourth.disposed, 'the fourth project closed');
-  console.error = errors;
+  await breakDown(under, fourth);
   assert.equal(side.isDestroyed(), false);
   assert(on(), 'The sessions stay on screen');
   assert.equal(third.isForeground(), true);
   assert.equal(first.isForeground(), false);
+  // The same without the sessions: the next project waits in the main window
+  // and leaves the keys where they are.
+  focused = win;
+  part.given.work({ row: null, cwd: projects[3] });
+  await reached(() => hosts.length === 5 && hosts[4].isForeground(), 'the fourth project again');
+  const again = win.contentView.children.at(-1).webContents;
+  await until(again, "!!document.querySelector('.xterm') && !$('openSeat').hidden");
+  assert.equal(on(), false);
+  focused = side;
+  side.emit('focus');
+  let taken = 0;
+  const pull = win.focus.bind(win);
+  win.focus = () => (taken++, pull());
+  const lead = root.focus.bind(root);
+  root.focus = () => (taken++, lead());
+  await breakDown(again, hosts[4]);
+  assert.equal(taken, 0, 'Neither the main window nor its next project takes the keys');
+  assert.equal(third.isForeground(), true);
+  assert.equal(first.isForeground(), false);
+  // It is there when the person comes back to that window.
+  focused = win;
+  side.emit('blur');
+  win.emit('focus');
+  assert.equal(first.isForeground(), true);
+  part.given.show();
+  focused = side;
+  side.emit('focus');
   console.log('PASS a project in its own window stays in use while the sessions are on screen');
 
   // A second start of the app hands over what it was asked for.

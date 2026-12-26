@@ -367,13 +367,14 @@ const over = (wc) =>
   BaseWindow.getAllWindows().find(
     (w) => w.webContents === wc || w.contentView.children.some((v) => v.webContents === wc)
   );
-// The middle of something on a page, once it has stopped moving and nothing covers it.
-async function press(wc, what) {
+// The middle of something on a page, once it has stopped moving and the press will land on it,
+// or on what else is meant to get it.
+async function press(wc, what, lands = what) {
   const spot = `(() => {
     const it = ${what};
     const r = it.getBoundingClientRect();
     const at = [r.x + r.width / 2, r.y + r.height / 2];
-    return it.contains(document.elementFromPoint(...at)) ? at : null;
+    return ${lands}.contains(document.elementFromPoint(...at)) ? at : null;
   })()`;
   let at = null;
   await reached(async () => {
@@ -504,13 +505,13 @@ const walked = {
     await sessions();
     await press(desk, `document.getElementById('words')`);
     await type('box');
-    await press(page, bare);
+    await press(page, bare, `document.querySelector('body > header')`);
     let sent = await type('emptyplace');
     await comes(place.box, 'place');
     let missed = lost(sent, (await place.box()).slice(3));
     keyboard.control('`');
     await until(desk, `!!document.activeElement.closest('.screen')`, 'the terminal of the session');
-    await press(page, bare);
+    await press(page, bare, `document.querySelector('body > header')`);
     sent = await type('emptyplace');
     await comes(place.session, 'place');
     missed += lost(sent, await place.session());
@@ -552,7 +553,7 @@ const walked = {
     await comes(place.session, 'over');
     wrote[1] += 'over';
     assert.equal(await field(), 'find');
-    await press(page, bare);
+    await press(page, bare, `$('dialog')`);
     await reached(() => !seated(), 'the dialog again');
     await until(page, `document.hasFocus() && $('dialog').open`, 'the dialog in use');
     const there = await js(page, `document.activeElement === document.querySelector('.jumpSearch')`);

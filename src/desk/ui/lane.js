@@ -257,18 +257,28 @@
         node.scrollTop = this.#y(this.drawn.get(key).node) - from;
       });
       this.clear();
+      const size = () => node.clientWidth + ' ' + node.clientHeight;
+      const place = () => {
+        this.end = node.scrollHeight - node.scrollTop - node.clientHeight < 40;
+        if (this.end) this.fresh = 0;
+        this.onEnd(this.end, this.fresh);
+      };
       node.addEventListener('scroll', () => {
         // Hidden while another session is on screen.
         if (!node.clientHeight) return;
         this.top = node.scrollTop;
-        this.end = node.scrollHeight - node.scrollTop - node.clientHeight < 40;
-        if (this.end) this.fresh = 0;
-        this.onEnd(this.end, this.fresh);
+        // With another width the end has moved away by itself, and nobody left it.
+        // The observer below sees to it when the new size is settled.
+        if (size() === this.size) place();
         if (node.scrollTop < 300) this.#older();
         if (onNewer && node.scrollHeight - node.scrollTop - node.clientHeight < 600) this.#newer();
       });
       // Growing the window or the composer keeps the newest line in view.
-      new ResizeObserver(() => this.end && this.toEnd()).observe(node);
+      new ResizeObserver(() => {
+        this.size = size();
+        if (this.end) this.toEnd();
+        else if (node.clientHeight) place();
+      }).observe(node);
     }
     // Back on screen exactly where the person left it.
     show(on) {

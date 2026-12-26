@@ -37,6 +37,7 @@ const walks = {
   raildies: 'the page of the sessions breaks down while one is on its way',
   web: 'words for the built-in browser while a session is on its way',
   called: 'another program names a session while words are written',
+  hidden: 'a project out of sight breaks down for good behind the words',
   closes: 'the project the words are for breaks down for good',
   closesapart: 'the same in a window of its own, over a project and over the sessions',
 };
@@ -1056,6 +1057,35 @@ const walked = {
   },
 
   // Another project takes its place. It did not ask for the rest of the sentence.
+  // It takes the focus for a moment while it loads again, and no more than that.
+  async hidden() {
+    console.error = () => {};
+    const one = await project();
+    const two = await project();
+    const three = await project();
+    for (const [gone, on] of [
+      [two, false],
+      [one, true],
+    ]) {
+      if (on) {
+        await sessions();
+        await press(desk, `document.getElementById('words')`);
+      }
+      for (let n = 0; n < 2; n++) {
+        const read = on ? place.box : place.project(three.host);
+        const had = (await read()).length;
+        const back = new Promise((resolve) => gone.page.once('did-finish-load', resolve));
+        const words = type(letters.repeat(3));
+        await wait(150);
+        gone.page.forcefullyCrashRenderer();
+        const sent = await words;
+        await wait(300);
+        const missed = lost(sent, (await read()).slice(had));
+        assert(missed <= 3, missed + ' letters lost ' + (on ? 'in a session' : 'in a project'));
+        if (!n) await back.then(() => wait(1200));
+      }
+    }
+  },
   async closes() {
     const one = await project();
     const two = await project();

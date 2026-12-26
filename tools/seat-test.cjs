@@ -434,6 +434,12 @@ async function run(win) {
   await call(aside, 'seat', { top: y - 9, theme: worn ? 'light' : 'dark' });
   assert.equal(part.view.getBounds().y, y);
   assert.equal(part.themes.at(-1), worn);
+  // The size that one project gives up is gone for all of them. From here on it
+  // goes by the width of the window, which a page without a place does not have.
+  const free = await js(root, "localStorage.getItem('weave-ui-size') === '17' && (innerWidth < 1200 ? 13 : 14)");
+  await js(aside, "localStorage.removeItem('weave-ui-size')");
+  await reached(() => part.letters.at(-1) === free, 'the size of the window');
+  const freed = part.letters.length;
   // Another project breaks down behind the sessions. Nothing comes between the
   // person and the window they type in.
   focused = win;
@@ -459,6 +465,7 @@ async function run(win) {
   const again = win.contentView.children.at(-1).webContents;
   await until(again, "!!document.querySelector('.xterm') && !$('openSeat').hidden");
   assert.equal(on(), false);
+  assert(part.letters.slice(freed - 1).every((size) => size === free), String(part.letters));
   focused = side;
   side.emit('focus');
   let taken = 0;

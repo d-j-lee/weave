@@ -485,9 +485,11 @@ function bring(s) {
   fitFront();
 }
 // One project took the place of another by itself. A person who is typing to a
-// session stays there: the rest of the words must not land in a project.
+// session or in a detached window stays there: the rest of the words must not
+// land in a project. It waits in the main window until they come back.
 function follow(s) {
-  if (!seated || s === companion) return activate(s);
+  const elsewhere = seated || !!companion?.window.isFocused();
+  if (!elsewhere || s === companion) return activate(s);
   bring(revive(s));
   broadcast();
 }

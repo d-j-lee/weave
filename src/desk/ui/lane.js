@@ -255,21 +255,22 @@
         const from = this.#y(this.drawn.get(key).node) - node.scrollTop;
         this.#draw();
         node.scrollTop = this.#y(this.drawn.get(key).node) - from;
-        this.held = null;
-        this.#hold();
+        this.#anew();
       });
+      // Details that a person opens or closes push the line below them away. The
+      // capture is for an event that does not bubble, the frame for what fills them.
+      let pressed = null;
+      node.addEventListener('click', (e) => (pressed = e.target.closest?.('summary')?.parentNode));
+      node.addEventListener('toggle', (e) => e.target === pressed && requestAnimationFrame(() => this.#anew()), true);
       this.clear();
       node.addEventListener('scroll', () => {
         // Hidden while another session is on screen.
         if (!node.clientHeight) return;
         // With a new size the end moves away by itself. Only who went up has left
         // it, and the observer below goes after it for the others.
-        const still = this.end && (node.clientWidth !== this.wide || node.clientHeight !== this.tall) && node.scrollTop >= this.top;
-        // What is loaded of an earlier time has no end while more of it follows.
-        this.end = still || (!this.more && node.scrollHeight - node.scrollTop - node.clientHeight < 40);
+        const still = this.end && !this.held && (node.clientWidth !== this.wide || node.clientHeight !== this.tall) && node.scrollTop >= this.top;
+        this.#ended(still);
         this.#hold();
-        if (this.end) this.fresh = 0;
-        this.onEnd(this.end, this.fresh);
         if (node.scrollTop < 300) this.#older();
         if (onNewer && node.scrollHeight - node.scrollTop - node.clientHeight < 600) this.#newer();
       });
@@ -277,9 +278,8 @@
       // newest line, or the one the person is at. Coming back on screen is one too.
       new ResizeObserver(() => {
         if (!node.clientHeight) return;
-        const wide = node.clientWidth !== this.wide;
         this.#size();
-        if (wide || (this.end && !this.held)) this.#release();
+        this.#release();
         this.#hold();
       }).observe(node);
     }
@@ -291,6 +291,13 @@
       this.#size();
       this.node.scrollTop = this.top;
       this.#release();
+      this.onEnd(this.end, this.fresh);
+    }
+    // What is loaded of an earlier time has no end while more of it follows.
+    #ended(still) {
+      const { node } = this;
+      this.end = still || (!this.more && node.scrollHeight - node.scrollTop - node.clientHeight < 40);
+      if (this.end) this.fresh = 0;
       this.onEnd(this.end, this.fresh);
     }
     // The size the place is known for.
@@ -325,10 +332,16 @@
       // Out of sight nothing can be measured, and nobody scrolls.
       if (!node.clientHeight || !node.checkVisibility({ visibilityProperty: true })) return;
       if (node.scrollTop === top && (this.held || this.end)) return;
-      // Told before the new width is: the lines moved, not the person.
-      if (this.held && node.clientWidth !== this.wide) return;
+      // Told before the new size is: the lines moved, or the end did by as much as the
+      // height. The person did not.
+      const pushed = node.scrollHeight - node.scrollTop - node.clientHeight < 1 && Math.abs(node.scrollTop - top) <= Math.abs(node.clientHeight - this.tall);
+      if (this.held && (node.clientWidth !== this.wide || pushed)) return;
       this.top = node.scrollTop;
       this.held = this.end ? null : this.#letter() || this.#block();
+    }
+    #anew() {
+      this.held = null;
+      this.#hold();
     }
     #letter() {
       const { node } = this;
@@ -337,7 +350,10 @@
         const at = document.caretPositionFromPoint(left + 60, top + y);
         const block = at?.offsetNode.nodeType === Node.TEXT_NODE && at.offsetNode.parentElement.closest('.lane > .b');
         if (!block || block.parentNode !== node) continue;
-        if (block.classList.contains('work')) return null;
+        if (block.classList.contains('work')) {
+          if (this.#y(block) + block.offsetHeight > node.scrollTop + 14) return this.#block(block);
+          continue;
+        }
         const before = document.createRange();
         before.selectNodeContents(block);
         before.setEnd(at.offsetNode, Math.max(0, Math.min(at.offset, at.offsetNode.length - 1)));
@@ -347,12 +363,12 @@
       }
       return null;
     }
-    // The line over a stretch is only there in the short form; what it stands for
-    // is in both.
-    #block() {
+    // A block as a whole, the first on screen unless one is given. The line over a
+    // stretch is only there in the short form; what it stands for is in both.
+    #block(one) {
       const all = [...this.drawn];
       const { scrollTop } = this.node;
-      const from = all.findIndex(([, d]) => !d.node.hidden && this.#y(d.node) + d.node.offsetHeight > scrollTop + 14);
+      const from = all.findIndex(([, d]) => (one ? d.node === one : !d.node.hidden && this.#y(d.node) + d.node.offsetHeight > scrollTop + 14));
       if (from < 0) return null;
       const [key, d] = all[from];
       return { key, letter: -1, down: this.#y(d.node) - scrollTop, for: d.kind === 'work' ? all[from + 1]?.[0] : '' };
@@ -368,6 +384,7 @@
       const itself = seen === this.drawn.get(held.key)?.node;
       node.scrollTop = itself ? this.#y(seen, held.letter) - held.down : this.#y(seen) - 12;
       this.top = node.scrollTop;
+      this.#ended(false);
     }
     // Itself, or the line it is tucked under.
     #near(node) {
@@ -406,7 +423,7 @@
       if (this.end) this.toEnd();
     }
     clear() {
-      this.queued = '';
+      this.queued = '[]';
       this.ghosts = el('div', 'ghosts');
       this.items = new Map();
       this.drawn = new Map();

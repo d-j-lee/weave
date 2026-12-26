@@ -368,7 +368,7 @@ app.on('web-contents-created', (_event, wc) => {
           for (const n of words()) for (let o = 0; o < n.length; o++) { const y = down(n, o); if (y !== null && y >= 0 && /[^\\s]/.test(n.data[o])) return (window.reading = { data: n.data, o, y }).data.slice(o, o + 12); }
         };
         window.lineMoved = () => { const n = words().find((one) => one.data === reading.data); return n ? Math.round(down(n, reading.o) - reading.y) : 'gone'; };
-        window.wide = (w) => { const s = document.getElementById('views').style; s.flex = 'none'; s.height = '160px'; s.width = w + 'px'; };
+        window.wide = (w, h = 160) => { const s = document.getElementById('views').style; s.flex = 'none'; s.height = h + 'px'; s.width = w + 'px'; };
       })()`);
       const visit = async (n, name) => {
         await js(`document.querySelectorAll('#tabs .tab')[${n}].click()`);
@@ -398,6 +398,34 @@ app.on('web-contents-created', (_event, wc) => {
       // What moved with the width can be told before the new width is.
       await seen('a scroll told too early', () => js(`wide(640); void document.querySelector('.lane.front').scrollHeight; document.querySelector('.lane.front').dispatchEvent(new Event('scroll'))`), () => {});
       await seen('the short form and back', () => key('J', 'control'), () => key('J', 'control'));
+      // Near the end a taller window shows the end, and the line is still the one read.
+      const near = async (what, w, h, from, ...ways) => {
+        await js(`wide(${w}, ${h})`);
+        await sleep(100);
+        await js(`{ const l = document.querySelector('.lane.front'); l.scrollTop = ${from} < 0 ? l.scrollHeight - l.clientHeight + ${from} : ${from}; }`);
+        await sleep(100);
+        await js(`takeLine()`);
+        for (const way of ways) {
+          await way();
+          await sleep(100);
+        }
+        const far = await js(`lineMoved()`);
+        assert(Math.abs(far) <= 1, what + ': the line moved by ' + far + ' px');
+      };
+      const J = () => key('J', 'control');
+      const H = () => key('H', 'control');
+      const ended = async () => assert.equal(await js(gap), 0, 'The end is in view');
+      await near('taller and back', 300, 160, -60, () => js(`wide(300, 400); void document.querySelector('.lane.front').scrollHeight; document.querySelector('.lane.front').dispatchEvent(new Event('scroll'))`), ended, () => js(`wide(300)`));
+      // The short form can be all there is to see. That is not where the person went.
+      // `left` is how much of it stays above. The line that was read stood lower than that.
+      const fit = (left) => js(`{ const l = document.querySelector('.lane.front'); const s = document.getElementById('views').style; s.height = parseFloat(s.height) + l.scrollHeight - l.clientHeight - ${left} + 'px'; }`);
+      await near('the overview from the short form', 640, 420, 300, J, () => fit(60), ended, H, H, ended, J);
+      await near('a longer answer in the short form', 640, 420, 300, J, () => fit(60), ended, () => fit(80), ended, () => js(`wide(640, 420)`), J);
+      // The end can go out of sight while nothing scrolls, and there is a way to it.
+      let scrolled = 0;
+      const button = (shown) => until(`document.getElementById('toEnd').hidden === ${!shown}`, shown ? 'the way to the end' : 'the end in sight');
+      await near('the end out of sight', 640, 420, 300, J, () => fit(300), async () => (scrolled = await js(`document.querySelector('.lane.front').scrollTop`)), () => fit(scrolled + 20), () => button(false), () => fit(scrolled + 120), () => button(true), () => js(`wide(640, 420)`), J);
+      await near('another size in the short form', 640, 420, 300, J, () => fit(60), () => js(`wide(400, 300)`), () => js(`wide(640, 420)`), J);
       // Who opens a stretch in the short form reads there from then on.
       const at = `Math.round(document.querySelector('.lane.front .stretch').getBoundingClientRect().top - document.querySelector('.lane.front').getBoundingClientRect().top)`;
       await js(`wide(300)`);
@@ -416,30 +444,114 @@ app.on('web-contents-created', (_event, wc) => {
       await sleep(100);
       await js(`document.getElementById('views').removeAttribute('style')`);
       await visit(1, '설정 화면 문구');
+      // A lane by itself, for what these records do not hold.
+      await js(`(() => {
+        window.beat = (ms = 100) => new Promise((done) => setTimeout(done, ms));
+        window.alone = (more) => {
+          const view = new LaneView({ onOlder: async () => null, onEnd() {}, ...more });
+          const box = document.createElement('div');
+          box.style.cssText = 'position:fixed;inset:0 auto auto 0;width:400px;height:200px;display:grid;grid-template:minmax(0,1fr)/minmax(0,1fr)';
+          box.append(view.node);
+          document.body.append(box);
+          view.show(true);
+          return { view, box, node: view.node };
+        };
+        window.item = (n, kind, more) => ({ id: n + ':0', at: 1e12 + n * 1000, rev: 1, kind, ...more });
+        window.long = (n, words = 160) => Array.from({ length: words }, (_, i) => '말' + (n * 1000 + i)).join(' ');
+      })()`);
       // An earlier time is read page by page. The bottom of what is loaded is no end.
       const jumped = await js(`(async () => {
-        const wait = (ms) => new Promise((done) => setTimeout(done, ms));
-        const page = (n) => ({ start: n, end: n + 1, more: true, items: Array.from({ length: 20 }, (_, i) => ({ id: n * 100 + i + ':0', at: 1e12 + n * 1e6 + i * 1000, rev: 1, kind: 'say', text: '지난 말 ' + n + '.' + i })) });
-        const view = new LaneView({ onOlder: async () => null, onNewer: async (n) => (n < 3 ? page(n) : new Promise(() => {})), onEnd() {} });
-        const box = document.createElement('div');
-        box.style.cssText = 'position:fixed;inset:0 auto auto 0;width:400px;height:200px;display:grid;grid-template:minmax(0,1fr)/minmax(0,1fr)';
-        box.append(view.node);
-        document.body.append(box);
-        view.show(true);
+        const page = (n) => ({ start: n, end: n + 1, more: true, items: Array.from({ length: 20 }, (_, i) => item(n * 100 + i, 'say', { text: '지난 말 ' + n + '.' + i })) });
+        const { view, box, node } = alone({ onNewer: async (n) => (n < 3 ? page(n) : new Promise(() => {})) });
         await view.open(1, 1e12);
-        await wait(100);
-        view.node.scrollTop = 1e9;
-        await wait(150);
-        const from = view.node.scrollTop;
-        const more = view.node.scrollHeight - from - view.node.clientHeight;
+        await beat();
+        node.scrollTop = 1e9;
+        await beat();
+        const from = node.scrollTop;
+        const more = node.scrollHeight - from - node.clientHeight;
         box.style.height = '160px';
-        await wait(150);
-        const to = view.node.scrollTop;
+        await beat();
+        const by = node.scrollTop - from;
         box.remove();
-        return { more, by: to - from };
+        return { more, by };
       })()`);
       assert(jumped.more > 100, 'More was loaded below: ' + jumped.more);
       assert.equal(jumped.by, 0, 'An earlier time stays where it is read');
+      // Details that a person opens are what they read next, also when their first line was cut.
+      const opened = await js(`(async () => {
+        const { view, box, node } = alone();
+        const says = (from) => Array.from({ length: 5 }, (_, i) => item(from + i, 'say', { closes: true, text: long(from + i) }));
+        view.apply({ reset: true, start: 0, items: [...says(1), item(10, 'agent', { state: 'ok', call: 'x', title: '하위 작업', answer: long(10, 600) }), ...says(20)] });
+        await beat();
+        const line = node.querySelector('summary');
+        const top = () => line.getBoundingClientRect().top - node.getBoundingClientRect().top;
+        node.scrollTop += top() + 10;
+        await beat();
+        line.click();
+        await beat();
+        const from = top();
+        view.show(false);
+        await beat(50);
+        view.show(true);
+        await beat(50);
+        const by = top() - from;
+        box.remove();
+        return { from, by };
+      })()`);
+      assert(Math.abs(opened.from + 10) <= 1 && Math.abs(opened.by) <= 1, 'Opened details stay: ' + JSON.stringify(opened));
+      // The form alone, with no other size to tell of it. All of the short form is in
+      // sight, and neither that nor a queue without words is a wish to be at the end.
+      const formed = await js(`(async () => {
+        const { view, box, node } = alone();
+        box.style.height = '400px';
+        const work = Array.from({ length: 4 }, (_, i) => [item(10 + 2 * i, 'say', { text: long(i + 1) }), item(11 + 2 * i, 'tool', { name: 'Bash', state: 'ok', target: 'a', call: 'c' + i })]).flat();
+        view.apply({ reset: true, start: 0, items: [item(1, 'me', { text: '해 줘' }), ...work, item(30, 'say', { closes: true, text: '다 했습니다' })] });
+        await beat();
+        node.scrollTop = 900;
+        await beat();
+        view.form(true);
+        await beat();
+        const all = node.scrollHeight === node.clientHeight;
+        view.waiting([]);
+        await beat();
+        view.form(false);
+        await beat();
+        const at = node.scrollTop;
+        // With more to read below, the width stays and says nothing.
+        view.apply({ items: Array.from({ length: 6 }, (_, i) => item(40 + i, 'say', { closes: true, text: long(40 + i) })) });
+        await beat();
+        view.form(true);
+        const line = node.querySelector('.b.work').getBoundingClientRect().top - node.getBoundingClientRect().top;
+        view.form(false);
+        const again = node.scrollTop;
+        box.remove();
+        return { all, at, line: Math.round(line), again };
+      })()`);
+      assert.deepEqual(formed, { all: true, at: 900, line: 12, again: 900 }, 'The form gives the place back');
+      // A folded line under the last, cut line of a long answer is the first whole one.
+      const folded = await js(`(async () => {
+        const { view, box, node } = alone();
+        view.form(true);
+        const turn = (n) => [item(n, 'say', { closes: true, text: long(n) }), item(n + 1, 'say', { text: '하는 중' }), item(n + 2, 'tool', { name: 'Bash', state: 'ok', target: 'a', call: 'c' + n })];
+        view.apply({ reset: true, start: 0, items: [...turn(1), ...turn(11), ...turn(21), ...turn(31)] });
+        await beat();
+        const line = node.querySelectorAll('.b.work')[1];
+        const top = () => line.getBoundingClientRect().top - node.getBoundingClientRect().top;
+        const moved = [];
+        for (let above = 4; above < 40; above += 4) {
+          node.scrollTop += top() - above;
+          await beat(40);
+          const from = top();
+          box.style.width = '330px';
+          await beat(40);
+          moved.push(Math.round(top() - from));
+          box.style.width = '400px';
+          await beat(40);
+        }
+        box.remove();
+        return moved;
+      })()`);
+      assert(folded.every((by) => Math.abs(by) <= 24), 'A folded line stays: ' + folded.join(' '));
       await sleep(100);
       console.log('PASS the line a person reads is where they left it');
 

@@ -441,7 +441,7 @@
     hand();
     files.mark(digging?.file || '');
     deep.clear();
-    if (!digging) return lane?.end && lane.toEnd();
+    if (!digging) return (past || lane)?.show(true);
     turn('flow', false);
     await peek();
   }
@@ -973,7 +973,7 @@
       over.focus();
     } else if (now()) {
       if (face === 'screen') terms.fit();
-      if (lane?.end) lane.toEnd();
+      (past || lane)?.show(true);
       mirror();
       words.focus();
     }

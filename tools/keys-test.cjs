@@ -34,6 +34,11 @@ const walks = {
   railhaste: 'the ways to the sessions, pressed while one of them is on its way',
   railback: 'Alt+5 while a session is on its way',
   railstays: 'words for the project while a session is on its way',
+  raildies: 'the page of the sessions breaks down while one is on its way',
+  web: 'words for the built-in browser while a session is on its way',
+  called: 'another program names a session while words are written',
+  closes: 'the project the words are for breaks down for good',
+  closesapart: 'the same in a window of its own, over a project and over the sessions',
 };
 
 // Every walk gets an app, a profile and an X server of its own. A key can never reach the
@@ -321,6 +326,7 @@ dialog.showMessageBox = async (_window, { signal }) => {
 // --- looking ------------------------------------------------------------------------
 const pages = [];
 let desk = null;
+let web = null;
 let win = null;
 app.on('web-contents-created', (_event, wc) => {
   wc.routed = '';
@@ -329,6 +335,13 @@ app.on('web-contents-created', (_event, wc) => {
       wc.routed += key.key;
   });
   if (wc.session === require('electron').session.defaultSession) return pages.push(wc);
+  // The built-in browser comes later than the sessions. Every address is this one page.
+  if (desk) {
+    web = wc;
+    const page = '<!doctype html><input id="q" style="width: 90%; margin: 40px">';
+    const headers = { 'Content-Type': 'text/html' };
+    return wc.session.protocol.handle('https', () => new Response(page, { headers }));
+  }
   desk = wc;
   // The session that the app has told its page to go to.
   const send = wc.send.bind(wc);
@@ -436,7 +449,8 @@ const pageOf = async (host) => {
 };
 async function project() {
   const had = hosts.length;
-  const wc = had ? await reached(() => pageOf(hosts[had - 1]), 'the page before') : win.webContents;
+  const near = hosts.findLast((host) => !host.disposed);
+  const wc = near ? await reached(() => pageOf(near), 'the page before') : win.webContents;
   await js(wc, had ? `$('openMore').click()` : `$('choose').click()`);
   await reached(() => hosts.length > had, 'a project');
   const host = hosts[had];
@@ -514,6 +528,10 @@ async function through({ page, host }, read, but) {
   return report.join(', ');
 }
 
+// Keeps the page of the sessions from doing anything else. It can break down over it.
+function occupy(ms) {
+  js(desk, `for (const end = performance.now() + ${ms}; performance.now() < end; );`).catch(() => {});
+}
 // What the sessions have: the box of the other one, and the box and the terminal of the first.
 async function written() {
   const drafts = JSON.parse(await js(desk, `localStorage.drafts || '{}'`));
@@ -531,7 +549,7 @@ async function ask({ page, host }, id, busy) {
   await enter({ page, host });
   const had = await written();
   await press(page, row, false, () => {
-    void js(desk, `for (const end = performance.now() + ${busy}; performance.now() < end; );`);
+    occupy(busy);
   });
   await reached(() => desk.sentTo === (id === sid ? first : other).key, 'the session on its way');
   return had;
@@ -549,6 +567,18 @@ async function arrive(id, had, say = () => type(letters)) {
     { chosen: [text], before: [] }
   );
   await nowhere();
+}
+// Types in the terminal of a project while it breaks down for good.
+async function cutOff({ page, host }) {
+  console.error = () => {};
+  await crash(page);
+  await press(page, `$('close')`);
+  await enter({ page, host });
+  await type('begin');
+  await typing(() => close(page, host));
+  await type('stay');
+  await wait(200);
+  assert.equal(only(host.end.typed).slice(0, 5), 'begin');
 }
 const walked = {
   async behind() {
@@ -948,13 +978,120 @@ const walked = {
     );
     assert.deepEqual(await written(), had);
   },
+
+  // It loads again and is asked again. Whoever waits gets there, whoever writes stays.
+  async raildies() {
+    console.error = () => {};
+    const one = await project();
+    const had = await ask(one, other.sid, 600);
+    desk.forcefullyCrashRenderer();
+    await arrive(other.sid, had);
+    keyboard.alt('5');
+    await reached(() => !seated(), 'the project again');
+    const before = await ask(one, sid, 600);
+    desk.forcefullyCrashRenderer();
+    const sent = await type(letters.repeat(4));
+    await wait(1200);
+    assert.deepEqual([seated(), only(one.host.end.typed)], [false, sent]);
+    assert.deepEqual(await written(), before);
+  },
+
+  // The browser is a page of its own over the project. What is written there counts too.
+  async web() {
+    const { page, host } = await project();
+    await js(page, `$('url').value = 'https://example.com/'; switchTab('web'); void 0`);
+    await until(page, `$('go').offsetWidth > 0`, 'the browser of the project');
+    await js(page, `$('go').click()`);
+    const field = `document.getElementById('q')`;
+    await reached(() => web && tried(web, `!!${field}`), 'its page');
+    const had = await written();
+    const row = `document.querySelector('#besideList [data-row="${other.sid}"]')`;
+    await until(page, `!!${row}`, 'the other session in the rail');
+    await press(page, row, false, () => occupy(1100));
+    await press(web, field);
+    await until(web, `document.activeElement === ${field}`, 'the field');
+    const sent = await type(letters.repeat(3));
+    await wait(200);
+    assert.deepEqual([seated(), await js(web, `${field}.value`)], [false, sent]);
+    assert.equal(only(host.end.typed), '');
+    assert.deepEqual(await written(), had);
+  },
+
+  // Nobody pressed anything here. Whoever is in the middle of a sentence stays with it, at a
+  // session, and in a window of their own.
+  async called() {
+    const call = () => app.emit('second-instance', {}, ['Weave.exe', '--open=' + other.sid]);
+    const one = await project();
+    const two = await project();
+    await sessions();
+    await press(desk, `document.getElementById('words')`);
+    await type('begin');
+    call();
+    await type(letters.repeat(2));
+    await wait(300);
+    const all = await written();
+    assert.deepEqual(
+      { before: all[sid].join(''), named: all[other.sid].join('') },
+      { before: 'begin' + letters.repeat(2), named: '' },
+      'At a session'
+    );
+    keyboard.alt('5');
+    await reached(() => two.host.isForeground(), 'the project again');
+    await press(two.page, `document.querySelectorAll('#workList button')[0]`);
+    await reached(() => one.host.isForeground(), 'the first project in front');
+    await js(one.page, `desk.worklist().then(({ items }) => desk.floatWork({ id: items[1].id }))`);
+    await reached(() => over(two.page) !== win && over(two.page).isFocused(), 'a window of its own');
+    await enter(two);
+    one.host.end.typed.length = 0;
+    await type('begin');
+    call();
+    await type(letters.repeat(2));
+    await wait(300);
+    assert.deepEqual(
+      [only(two.host.end.typed), only(one.host.end.typed)],
+      ['begin' + letters.repeat(2), ''],
+      'In a window of their own'
+    );
+    assert.deepEqual(await written(), all);
+  },
+
+  // Another project takes its place. It did not ask for the rest of the sentence.
+  async closes() {
+    const one = await project();
+    const two = await project();
+    await cutOff(two);
+    assert.equal(only(one.host.end.typed), '', 'In the next project');
+    await nowhere(two.name);
+  },
+
+  // The window goes with its project, and the main window gets the keys.
+  async closesapart() {
+    const one = await project();
+    for (const on of [false, true]) {
+      const two = await project();
+      await press(two.page, `document.querySelectorAll('#workList button')[0]`);
+      await reached(() => one.host.isForeground(), 'the first project in front');
+      await js(one.page, `desk.worklist().then(({ items }) => desk.floatWork({ id: items[1].id }))`);
+      await reached(() => over(two.page) !== win && over(two.page).isFocused(), 'its own window');
+      if (on) {
+        await sessions();
+        over(two.page).focus();
+      }
+      one.host.end.typed.length = 0;
+      const had = await written();
+      await cutOff(two);
+      const where = on ? 'With the sessions on screen' : 'With a project in the main window';
+      assert.equal(only(one.host.end.typed), '', where);
+      assert.deepEqual(await written(), had, where);
+    }
+  },
 };
 // Asks for the other session, goes on to a project and types there for longer than the
 // session takes to open.
 async function givenUp(from, to, leave) {
   const row = `document.querySelector('#besideList [data-row="${other.sid}"]')`;
   await until(from.page, `!!${row}`, 'the other session in the rail');
-  void js(desk, 'for (const end = performance.now() + 1100; performance.now() < end; );');
+  occupy(1100);
   await press(from.page, row);
   await leave();
   await reached(() => to.host.isForeground(), 'the project gone to');

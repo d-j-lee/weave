@@ -259,6 +259,10 @@ async function run(win) {
   part.given.tell();
   const rail = "[...document.querySelectorAll('#besideList .besideRow')].map((b) => [b.dataset.beside, b.innerText.replace(/\\s+/g, ' ').trim()])";
   await until(root, "document.querySelectorAll('#besideList .besideRow').length === 3");
+  // A window of 1020 pixels or less has no room for the rail. On a small screen
+  // the page is made smaller instead.
+  root.setZoomFactor(Math.min(1, win.getContentSize()[0] / 1480));
+  await until(root, "$('besideList').getBoundingClientRect().width > 0");
   assert.deepEqual(await js(root, rail), [['rest', '✓ 세션 1 api'], ['wait', '! 세션 2 api'], ['rest', '✓ 세션 3 이 폴더']]);
   assert.match(await js(root, "$('railLimits').innerText"), /구독 잔여\s*5시간\s*62%/);
   // The other screen gets the same: the projects by name and state, and what is left.
@@ -291,6 +295,7 @@ async function run(win) {
   await until(root, '!' + seated);
   assert.equal(first.isForeground(), true);
   assert.throws(() => part.given.project('x'), /닫힌 프로젝트/);
+  root.setZoomFactor(1);
   part.given.show();
   console.log('PASS both screens list the projects, the sessions beside them and what is left, and lead to each');
   // The folder of a session opens as a project only when the person says so.

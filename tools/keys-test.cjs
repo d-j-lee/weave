@@ -575,10 +575,10 @@ async function cutOff({ page, host }) {
   await press(page, `$('close')`);
   await enter({ page, host });
   await type('begin');
+  await comes(place.project(host), 'begin');
   await typing(() => close(page, host));
   await type('stay');
   await wait(200);
-  assert.equal(only(host.end.typed).slice(0, 5), 'begin');
 }
 const walked = {
   async behind() {

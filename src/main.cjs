@@ -27,7 +27,7 @@ const { catalog } = require('./core/batch.cjs');
 const { selfTest } = require('./core/selftest.cjs');
 const { replaceSync } = require('./core/replace.cjs');
 const { stood } = require('./desk/place.cjs');
-const { asked, onThisPc } = require('./sessions/paths.cjs');
+const { asked, onThisPc, places } = require('./sessions/paths.cjs');
 let recents,
   diagnosing = false,
   opening = false,
@@ -97,6 +97,8 @@ const assets = {
   '/sessions.css': ['ui/sessions.css', 'text/css'],
   '/sessions.js': ['ui/sessions.js', 'text/javascript'],
   '/seat.js': ['ui/seat.js', 'text/javascript'],
+  '/terminal-look.js': ['ui/terminal-look.js', 'text/javascript'],
+  '/rail.js': ['ui/rail.js', 'text/javascript'],
   '/work.js': ['ui/work.js', 'text/javascript'],
   '/worklist.js': ['core/worklist.js', 'text/javascript'],
   '/return-window.js': ['core/return-window.js', 'text/javascript'],
@@ -131,7 +133,7 @@ let win,
   seated = false, // on screen now, over the project in front
   under = 61, // where the header of the page behind it ends
   offer, // the folder of a session, on its way to be opened as a project
-  dark = false,
+  worn = { dark: false, font: 14 }, // the theme and the letter size of the sessions
   later = false, // the sessions were asked for while a project was being opened
   early, // how a second start was called before the sessions were there
   front,
@@ -214,6 +216,7 @@ function broadcast() {
           .map((s) => ({ ws: s.ws, window: owner(s) }))
       : [],
   });
+  told();
   const key = JSON.stringify([items, root.id, companion?.id, cueEnabled]);
   for (const s of projects()) {
     // Detached from both windows: notify once on departure, then catch up
@@ -300,17 +303,18 @@ function opened() {
 function hold(slot) {
   if (quitting || slot === companion) return;
   const aside = slot?.aside;
-  if (slot) slot.aside = null;
   if (aside && aside === companion && !companion.closed) return present(companion);
   if (!win.isFocused()) return;
   if (seated) guest.view.webContents.focus();
   else if (slot && slot !== front && !front.wc.isDestroyed()) front.wc.focus();
 }
-// The sessions wear the theme of the project behind them.
+// The sessions wear the theme and the letters of the project behind them.
 function wear() {
-  if (typeof front?.dark !== 'boolean' || front.dark === dark) return;
-  dark = front.dark;
-  guest?.theme(dark);
+  // A page that has not said yet changes nothing.
+  const { dark = worn.dark, font = worn.font } = front || {};
+  if (dark === worn.dark && font === worn.font) return;
+  worn = { dark, font };
+  guest?.wear(worn);
 }
 // Something to say to the person in the main window, on whichever page is on screen.
 function say(message) {
@@ -324,14 +328,58 @@ function stand() {
   told();
   guest.turned();
 }
+// Both screens have the same rail: the projects, the sessions that run beside
+// them, and what is left of the subscription. Each draws its own in full, and
+// of the other what it takes to see it and go there.
 function told(slot) {
   const news = { here: !!guest, shown: seated, waiting: guest?.waiting() || 0 };
-  for (const s of slot ? [slot] : slots.values())
-    send(s, 'seat', {
+  for (const s of slot ? [slot] : slots.values()) {
+    const all = {
       ...news,
       front: s === front,
-      near: (s.ws && guest?.near(s.ws.cwd)) || 0,
-    });
+      sessions: guest?.rail(s.ws?.cwd) || [],
+      limits: limits(s.ws),
+      talk: !!talk(s.ws),
+    };
+    const next = JSON.stringify(all);
+    // Recovery drops what is sent. viewReady asks for its own.
+    if (!slot && s.lastSeat === next) continue;
+    s.lastSeat = next;
+    send(s, 'seat', all);
+  }
+  if (slot || !guest) return;
+  guest.share({
+    limits: limits(null),
+    projects: entries().map((p) => ({ id: p.id, name: p.name, state: p.label, tone: tone(p) })),
+  });
+}
+const tone = (p) =>
+  p.rank === 0 ? 'wait' : p.rank === 1 ? 'halt' : p.rank === 4 ? 'work' : p.active ? 'rest' : 'off';
+// The sessions screen reads the records of one Claude profile.
+const home = (dir) => path.resolve(dir).toLowerCase();
+const read = (ws) => ws.provider === 'claude' && home(ws.routing.configDir) === home(places().config);
+// The conversation a project runs with Claude Code now, if that screen can read it.
+const talk = (ws) =>
+  ws?.pty && read(ws) ? (ws.seen ? ws.journal.data.session : ws.pending) || '' : '';
+// What is left of the subscription, for the eye only. What the autopilot may
+// spend is decided by the readings of its own project and never by this. A
+// project whose account is known shows the readings of that account. The status
+// line of a session names no account, so it stands beside those that name none
+// either: the sessions screen and projects without a scope, under one profile.
+function limits(ws) {
+  const reading = (p) => {
+    const rows = p.flight.view().rows.filter((r) => Number.isFinite(r.left) && r.status !== 'elapsed');
+    return rows.length
+      ? {
+          at: Math.max(...rows.map((r) => r.at)),
+          rows: rows.map((r) => ({ label: r.label, left: r.left, reset: r.reset })),
+        }
+      : null;
+  };
+  const nameless = (p) => read(p) && p.routing.settings.scope === 'unset';
+  if (ws && !nameless(ws)) return reading(ws);
+  const found = projects().map((s) => s.ws).filter(nameless).map(reading);
+  return [guest?.usage(), ...found].filter(Boolean).sort((a, b) => b.at - a.at)[0] || null;
 }
 // The project that runs a session. It takes words and answers there, where its
 // limits, its autopilot and its confirmations are.
@@ -361,14 +409,17 @@ function toWork({ row, cwd }) {
   send(front, 'seat', { folder: offer.id });
 }
 // The page that draws the header says where it ends and which theme it wears.
-function seating(slot, arg = {}) {
+async function seating(slot, arg = {}) {
   check(arg && typeof arg === 'object' && !Array.isArray(arg), '화면 위치를 확인하지 못했습니다.');
-  const { show, top, theme } = arg;
+  const { show, top, theme, font } = arg;
   // A window of its own can be lower, and its header with it.
   if (slot === front && Number.isInteger(top) && top >= 0 && top <= 240) under = top;
   if (['dark', 'light'].includes(theme)) slot.dark = theme === 'dark';
+  if (Number.isInteger(font) && font >= 12 && font <= 20) slot.font = font;
   wear();
-  if (arg.near === true && slot.ws) guest?.look(slot.ws.cwd);
+  // One session: of those beside the projects, or the one this project runs.
+  const sid = arg.talk === true ? talk(slot.ws) : arg.session;
+  if (sid) await guest?.read(sid);
   else if (show === true) sit(true);
   else if (show === false && slot === front) sit(false);
   else if (seated) fitFront();
@@ -506,7 +557,10 @@ function activate(s, target, signal) {
 function detach(s, crashed = false) {
   // Only a window that goes now hands its person over: its project comes to the front.
   const goes = !!companion && (companion === s || (front === s && projects().length === 2));
-  const go = goes && companion.window.isFocused() ? activate : follow;
+  const typing = !!companion?.window.isFocused();
+  const go = goes && typing ? activate : follow;
+  // The start page that loads again below takes the focus, more than once.
+  const aside = !goes && typing ? companion : null;
   if (goes) {
     const side = companion.window;
     dock(companion, false);
@@ -525,11 +579,12 @@ function detach(s, crashed = false) {
     if (!s.wc.isDestroyed()) s.wc.close();
   } else {
     root = register(win.webContents);
+    root.aside = aside;
     if (front === s) front = root;
     root.wc.loadURL(origin).catch(() => {});
   }
   broadcast();
-  hold();
+  hold({ aside });
   if (crashed) say('한 프로젝트의 화면이 중단되어 해당 세션을 닫았습니다.');
 }
 // A terminal and a Chromium view have different lifetimes. Keep the existing
@@ -568,6 +623,7 @@ function rendererLost(slot) {
           }
           // Leave the launcher closed. It loads again only when it is needed.
           slot.dormant = true;
+          slot.aside = null;
           const other = projects().find((o) => o !== companion);
           if (front === slot && other) follow(other);
         })
@@ -640,6 +696,11 @@ function register(wc, view = null) {
     seatKey(e, k, slots.get(wc));
   });
   wc.on('focus', () => setImmediate(() => hold(slots.get(wc))));
+  // From here on it takes the keys only when the person goes there.
+  wc.on('did-stop-loading', () => {
+    const s = slots.get(wc);
+    if (s) s.aside = null;
+  });
   wc.on('render-process-gone', () => rendererLost(slots.get(wc)));
   return slot;
 }
@@ -1948,7 +2009,7 @@ app
         const slot = local(e);
         check(slot);
         // Where the sessions show is not a request to a project.
-        if (key === 'seat') return { ok: true, value: seating(slot, arg) };
+        if (key === 'seat') return { ok: true, value: await seating(slot, arg) };
         return { ok: true, value: await handle(slot, key, arg) };
       } catch (err) {
         return {
@@ -2051,10 +2112,15 @@ app
           tell: () => told(),
           ours: (row) => !!holder(row),
           work: toWork,
+          project(id) {
+            const s = projects().find((p) => p.id === id);
+            check(s, '닫힌 프로젝트입니다.');
+            activate(s);
+          },
         });
         guest.view.webContents.on('before-input-event', (e, k) => seatKey(e, k));
         wear();
-        guest.theme(dark);
+        guest.wear(worn);
         told();
       } catch (error) {
         send(front, 'fault', '이 PC의 세션을 읽지 못합니다. ' + error.message);

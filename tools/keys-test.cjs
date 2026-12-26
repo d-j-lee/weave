@@ -259,18 +259,19 @@ const past = (id, content) =>
     }) + '\n'
   );
 past(sid, 'made up');
-// Another one left open beside it, which does not run, and what months leave behind.
+// Another one that runs beside it, and what months leave behind.
 const other = { key: randomUUID(), sid: randomUUID(), cwd: root };
 past(other.sid, 'the other');
 for (let i = 0; i < 300; i++) past(randomUUID(), 'long ago');
-function running(unwatched) {
+function running(unwatched, pid = process.pid, sessionId = sid, jobId = 'aaaaaaaa') {
   fs.writeFileSync(
-    path.join(config, 'sessions', process.pid + '.json'),
+    path.join(config, 'sessions', pid + '.json'),
     JSON.stringify({
       ...record,
-      pid: process.pid,
+      sessionId,
+      pid,
       kind: 'bg',
-      jobId: 'aaaaaaaa',
+      jobId,
       status: 'idle',
       startedAt: Date.now(),
       statusUpdatedAt: Date.now(),
@@ -279,6 +280,7 @@ function running(unwatched) {
   );
 }
 running(true);
+running(false, process.ppid, other.sid, 'bbbbbbbb');
 fs.writeFileSync(
   path.join(root, 'profile/desk/sessions/desk.json'),
   JSON.stringify({ tabs: [{ key: randomUUID(), sid, cwd: root, held: true }, other], front: 0 })
@@ -367,14 +369,14 @@ const over = (wc) =>
   BaseWindow.getAllWindows().find(
     (w) => w.webContents === wc || w.contentView.children.some((v) => v.webContents === wc)
   );
-// The middle of something on a page, once it has stopped moving and the press will land on it,
-// or on what else is meant to get it.
-async function press(wc, what, lands = what) {
+// The middle of something on a page, once it has stopped moving and nothing covers it.
+// covered: the empty place of the header has no height of its own, and a dialog makes it deaf.
+async function press(wc, what, covered = false) {
   const spot = `(() => {
     const it = ${what};
     const r = it.getBoundingClientRect();
     const at = [r.x + r.width / 2, r.y + r.height / 2];
-    return ${lands}.contains(document.elementFromPoint(...at)) ? at : null;
+    return ${covered} || it.contains(document.elementFromPoint(...at)) ? at : null;
   })()`;
   let at = null;
   await reached(async () => {
@@ -505,13 +507,13 @@ const walked = {
     await sessions();
     await press(desk, `document.getElementById('words')`);
     await type('box');
-    await press(page, bare, `document.querySelector('body > header')`);
+    await press(page, bare, true);
     let sent = await type('emptyplace');
     await comes(place.box, 'place');
     let missed = lost(sent, (await place.box()).slice(3));
     keyboard.control('`');
     await until(desk, `!!document.activeElement.closest('.screen')`, 'the terminal of the session');
-    await press(page, bare, `document.querySelector('body > header')`);
+    await press(page, bare, true);
     sent = await type('emptyplace');
     await comes(place.session, 'place');
     missed += lost(sent, await place.session());
@@ -553,20 +555,15 @@ const walked = {
     await comes(place.session, 'over');
     wrote[1] += 'over';
     assert.equal(await field(), 'find');
-    await press(page, bare, `$('dialog')`);
+    await press(page, bare, true);
     await reached(() => !seated(), 'the dialog again');
     await until(page, `document.hasFocus() && $('dialog').open`, 'the dialog in use');
-    const there = await js(page, `document.activeElement === document.querySelector('.jumpSearch')`);
     await type('more');
-    await wait(80);
-    assert.equal(await field(), there ? 'findmore' : 'find');
+    await comes(field, 'more');
+    assert.equal(await field(), 'findmore');
     assert.deepEqual([await place.box(), await place.session()], wrote);
     assert.equal(only(host.end.typed), '');
-    return (
-      missed +
-      ' of 20 letters lost right after a press on an empty place; after a press on the deaf header the keys are ' +
-      (there ? 'in the box of the dialog' : 'in the dialog, outside its box')
-    );
+    return missed + ' of 20 letters lost right after a press on an empty place';
   },
 
   async swap() {
@@ -737,7 +734,7 @@ const walked = {
   // From here on it takes the rail that both screens share.
   async railsession() {
     const { page } = await project();
-    const row = (id) => `document.querySelector('#besideList [data-sid="${id}"]')`;
+    const row = (id) => `document.querySelector('#besideList [data-row="${id}"]')`;
     // The session in front has its terminal in use. That one runs.
     await sessions();
     keyboard.control('`');
@@ -759,9 +756,13 @@ const walked = {
       [sid, 'last'],
     ]) {
       const had = await written();
+      // The page is busy, as with a long conversation. A key overtakes the news then.
+      await until(page, `!!${row(id)}`, 'the session in the rail');
+      void js(desk, 'for (const end = performance.now() + 250; performance.now() < end; );');
       await press(page, row(id));
       while (!seated()) await wait(1);
-      await type(text);
+      // At once: a page that turns only after it is shown gets the first of them too early.
+      for (const char of text) keyboard.tap(char);
       await wait(300);
       const now = await written();
       const gained = (one) => now[one].map((t, at) => t.slice(had[one][at].length)).filter(Boolean);
@@ -781,7 +782,7 @@ const walked = {
     const ids = [];
     for (const { page } of [one, two]) ids.push((await js(page, 'desk.worklist()')).self);
     const go = async (to, id, text) => {
-      await press(desk, `document.querySelector('#works [data-work="${id}"]')`);
+      await press(desk, `document.querySelector('#works [data-row="${id}"]')`);
       await reached(() => !seated() && to.host.isForeground(), 'the project of the row');
       await until(to.page, 'document.hasFocus()');
       await type(text);
@@ -792,11 +793,11 @@ const walked = {
       );
     };
     // One was left with its terminal in use, the other by a row of its own rail.
-    const row = `document.querySelector('#besideList [data-sid="${other.sid}"]')`;
+    const row = `document.querySelector('#besideList [data-row="${other.sid}"]')`;
     await until(two.page, `!!${row}`, 'the other session in the rail');
     await press(two.page, row);
     await reached(seated, 'the sessions');
-    await until(desk, `document.querySelectorAll('#works [data-work]').length === 2`, 'both projects');
+    await until(desk, `document.querySelectorAll('#works [data-row]').length === 2`, 'both projects');
     await go(one, ids[0], 'ab cd');
     await sessions();
     await go(two, ids[1], 'ef gh');

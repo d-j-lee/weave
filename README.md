@@ -25,7 +25,7 @@ Run two sessions side by side, follow a failed test back to its output, and revi
 | See where one stands | The first box on the right always holds your last words, what came of them and what is asked now. It comes from the record and calls no model |
 | Speak | Type in the box and press Enter. During a turn your words are inserted. `/commands` and `!shell` work the same. Ctrl+S keeps words for later |
 | Look over all of them | **한눈에** (Ctrl+H) shows for each session your last words, what it is doing and what it asks, and sends from there. Ctrl+0 goes to the next one that waits for you |
-| Work on it as a project | **작업실에서 열기** at the head of a session opens its folder in the workspace. **이 폴더에 떠 있는 세션** in the workspace leads the other way. A session that the workspace runs is only read here and spoken to there |
+| Work on it as a project | **작업실에서 열기** at the head of a session opens its folder in the workspace. The rail lists the projects and the running sessions on both screens and leads to each. A session that the workspace runs stands there as its project. **대화로 읽기** over its terminal opens what was said here, to be read. It is spoken to there |
 | Answer a question | The question and its choices stand as a card. Several questions are answered page by page, and you send them yourself at the end |
 | Read only what matters | **핵심만** (Ctrl+J) keeps your words, the answers, questions and the work going on. Everything between folds into one line |
 | Come back after a while | One line says what came meanwhile, and a mark shows where you stopped reading |
@@ -145,7 +145,7 @@ Download **Weave-Preview.html** from [Releases](https://github.com/d-j-lee/weave
 
 ## Work on one repository in parallel
 
-On a personal project, Claude Code can work on a fix while you use Codex to write a regression test in a separate Git worktree. Open **병렬 세션** in the sidebar, press **Alt+8** outside the terminal and text fields, or choose **Ctrl+Shift+P → 병렬 세션 관리**. The offline demo lets you add two simulated sessions and try a sample comparison without touching Git.
+On a personal project, Claude Code can work on a fix while you use Codex to write a regression test in a separate Git worktree. Press **프로젝트** at the top of the rail, press **Alt+8** outside the terminal and text fields, or choose **Ctrl+Shift+P → 병렬 세션 관리**. The offline demo lets you add two simulated sessions and try a sample comparison without touching Git.
 
 ![Parallel sessions with a comparison of changed paths between two worktrees](docs/media/sessions.png)
 

@@ -6,8 +6,9 @@ const seat = (() => {
   const host = window.desk;
   const root = document.documentElement;
   const header = document.querySelector('body > header');
-  const button = $('openSeat');
-  let news = { here: false, shown: false, waiting: 0, near: 0 };
+  const opener = $('openSeat');
+  let news = { here: false, shown: false, waiting: 0, sessions: [], limits: null };
+
   const ask = (arg) => host.seat(arg).catch((error) => tell(error.message));
   const end = () => Math.round(header.getBoundingClientRect().bottom);
 
@@ -16,26 +17,76 @@ const seat = (() => {
     if (next.folder) return void safe(() => workUI.openFolder(next.folder))();
     const back = news.shown && !next.shown;
     news = next;
-    show(button, next.here);
+    show(opener, next.here);
     document.body.classList.toggle('seated', next.shown);
-    button.setAttribute('aria-pressed', String(next.shown));
+    opener.setAttribute('aria-pressed', String(next.shown));
     const count = $('seatCount');
     show(count, next.waiting > 0 && !next.shown);
     putText(count, next.waiting > 99 ? '99+' : String(next.waiting));
-    button.setAttribute(
+    opener.setAttribute(
       'aria-label',
       '세션' + (next.waiting ? ' · 나를 기다리는 것 ' + next.waiting : '')
     );
-    show($('nearby'), next.near > 0);
-    putText($('nearby').children[1], '이 폴더에 떠 있는 세션 ' + next.near);
+    show($('readTalk'), next.talk);
+    rail(next);
     // The built-in browser is a view of its own and was put away.
     if (back && next.front && state && tab === 'web' && !workspace.hidden && !main.hidden && !$('dialog').open)
       safe(() => host.reveal(bounds()))();
   }
+  // The rail is the same on both screens. A session is drawn in full there, and
+  // here with what it takes to see it and go there.
+  const most = 8;
+  function rail({ sessions, limits }) {
+    show($('beside'), sessions.length > 0);
+    putText($('besideTotal'), String(sessions.length));
+    // Too many for the rail: those who wait and those of this folder stay in it.
+    const first = (s) => (s.tone === 'wait' || s.tone === 'halt' ? 0 : s.near ? 1 : 2);
+    const kept = new Set([...sessions].sort((a, b) => first(a) - first(b)).slice(0, most));
+    Rail.draw(
+      $('besideList'),
+      sessions
+        .filter((s) => kept.has(s))
+        .map(({ sid, tone, mark, name, state, folder, near }) => ({
+          id: sid,
+          tone,
+          mark,
+          name,
+          note: near ? '이 폴더' : folder,
+          title: name + '\n' + state + '\n' + folder + (near ? ' (이 폴더)' : ''),
+        })),
+      (id) => ask({ session: id, top: end() })
+    );
+    show($('besideMore'), sessions.length > most);
+    putText($('besideMore'), '외 ' + (sessions.length - most) + '개');
+    remaining(limits);
+  }
+  // It fades when it is old, and a limit that began anew is not known.
+  setInterval(() => remaining(news.limits), 60000);
+  function remaining(limits) {
+    const rows = (limits?.rows || []).filter((r) => r.reset > Date.now());
+    show($('railLimits'), rows.length > 0);
+    $('railLimits').classList.toggle('old', !!limits && Date.now() - limits.at > 1200000);
+    $('railLimits').replaceChildren(
+      node('span', 'railLabel', '구독 잔여'),
+      ...rows.map((r) => {
+        const line = node('span', 'railLimit');
+        line.classList.add('tone-' + (r.left <= 15 ? 'halt' : r.left <= 40 ? 'wait' : 'done'));
+        const bar = node('i');
+        bar.style.setProperty('--w', Math.max(0, Math.min(100, r.left)) + '%');
+        line.append(r.label, bar, node('b', '', Math.round(r.left) + '%'));
+        line.title =
+          r.label + ' 한도의 ' + Math.round(r.left) + '% 가 남았습니다. ' + time(limits.at) + ' 기준';
+        return line;
+      })
+    );
+  }
   if (host?.seat) {
     host.onseat(draw);
-    button.onclick = () => ask({ show: !news.shown, top: end() });
-    $('nearby').onclick = () => ask({ near: true, top: end() });
+    opener.onclick = () => ask({ show: !news.shown, top: end() });
+    $('besideAll').onclick = () => ask({ show: true, top: end() });
+    $('readTalk').onclick = () => ask({ talk: true, top: end() });
+    $('besideMore').onclick = $('besideAll').onclick;
+    for (const way of [opener, $('besideAll'), $('besideMore'), $('readTalk')]) Rail.way(way);
     // Everything else in the header belongs to the project. Go back to it first.
     header.addEventListener(
       'click',
@@ -47,19 +98,18 @@ const seat = (() => {
     );
     // An open dialog makes the header deaf. Under the sessions nobody sees it, so
     // a press on the header leads back to it.
-    document.addEventListener(
-      'pointerdown',
-      (e) => {
-        if (news.shown && $('dialog').open && e.clientY < end()) void ask({ show: false });
-      },
-      true
-    );
-    new ResizeObserver(() => ask({ top: end() })).observe(header);
+    const deaf = (e) => news.shown && $('dialog').open && e.clientY < end();
+    document.addEventListener('pointerdown', (e) => deaf(e) && void ask({ show: false }), true);
+    // The box the person wrote in there keeps the keys.
+    document.addEventListener('mousedown', (e) => deaf(e) && e.preventDefault(), true);
+    // A page that is loaded before it has its place in the window has no width yet.
+    const size = () => (innerWidth ? { font: deskUI.font() } : {});
+    new ResizeObserver(() => ask({ top: end(), ...size() })).observe(header);
     new MutationObserver(() => ask({ theme: root.dataset.theme })).observe(root, {
       attributes: true,
       attributeFilter: ['data-theme'],
     });
-    void ask({ top: end(), theme: root.dataset.theme });
+    void ask({ top: end(), theme: root.dataset.theme, ...size() });
   }
-  return { draw };
+  return { draw, letters: () => host?.seat && innerWidth && ask({ font: deskUI.font() }) };
 })();

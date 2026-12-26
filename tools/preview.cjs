@@ -62,6 +62,8 @@ const map = {
   'sessions.css': 'src/ui/sessions.css',
   'sessions.js': 'src/ui/sessions.js',
   'seat.js': 'src/ui/seat.js',
+  'terminal-look.js': 'src/ui/terminal-look.js',
+  'rail.js': 'src/ui/rail.js',
   'work.js': 'src/ui/work.js',
   'worklist.js': 'src/core/worklist.js',
   'return-window.js': 'src/core/return-window.js',

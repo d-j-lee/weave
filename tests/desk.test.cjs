@@ -295,8 +295,12 @@ test('a session that a project of the workspace runs is only read here', async (
     there(wait, { born: '134100000000000003', status: 'waiting', statusAt: 1 }),
     there(far, { born: '134100000000000004', cwd: 'D:\\Work\\App2', statusAt: 9 }),
   ]);
-  const { key } = d.view().find((t) => t.sid === own);
-  assert.deepEqual(d.view().map((t) => t.hands), ['work', 'reach', 'reach', 'reach']);
+  // It stands in the rail as its project. Here it comes only when it is asked for, to be read.
+  assert.deepEqual(d.view().map((t) => [t.sid, t.hands]), [[other, 'reach'], [wait, 'reach'], [far, 'reach']]);
+  d.list = [{ sid: own, start: 'D:\\Work\\App', cwd: 'D:\\Work\\App', name: 'own' }];
+  await d.desk.open(own);
+  const { key, hands } = d.view().find((t) => t.sid === own);
+  assert.equal(hands, 'work');
   // Nor is it one of those that wait here: the workspace says so itself.
   assert.deepEqual(d.shown.at(-1).queue.map((q) => q.sid), [wait]);
   // Words, keys and answers have no way in, and its console is left alone.
@@ -311,8 +315,27 @@ test('a session that a project of the workspace runs is only read here', async (
   // Not on the list yet, as while it is being opened: nobody else opens it.
   d.hear(d.rows.filter((r) => r.sid !== own));
   assert.equal(d.desk.hands(d.desk.tab(key)), 'work');
-  // What runs beside a project: in its folder or below it, who waits first.
-  assert.deepEqual(d.desk.near('D:\\work\\app').map((r) => r.sid), [wait, other]);
+});
+
+test('the workspace lists what runs beside its projects, and nothing that ended', async () => {
+  const [mine, open, ended, back, shut, asks] = Array.from({ length: 6 }, () => randomUUID());
+  const d = desk();
+  d.desk.ours = ({ sid }) => sid === mine;
+  d.list = [mine, open, ended].map((sid) => ({ sid, start: 'D:\\work', cwd: 'D:\\work', name: sid.slice(0, 4) }));
+  assert.deepEqual(d.desk.running(), [], 'Not known yet');
+  await d.desk.boot();
+  for (const sid of [mine, open, ended]) await d.desk.open(sid);
+  const at = (sid, more) => running(sid, { cwd: 'D:\\work', ...more });
+  d.desk.hidden.add('put away');
+  d.hear([
+    at(mine, { kind: 'terminal', job: '', born: '1' }),
+    at(open, { kind: 'terminal', job: '', born: '2' }),
+    at(back, { status: 'busy' }),
+    at(shut, { status: 'idle', born: 'put away' }),
+    at(asks, { status: 'waiting', born: 'put away' }),
+  ]);
+  assert.deepEqual(d.desk.running().map((v) => [v.sid, v.now?.state]).slice(1), [[back, 'work'], [asks, 'wait']]);
+  assert.equal(d.desk.running()[0].sid, open);
 });
 
 test('several sessions of one folder open side by side, each with the right way in', async () => {
@@ -321,6 +344,15 @@ test('several sessions of one folder open side by side, each with the right way 
   d.list = [a, b, c].map((sid, i) => ({ sid, start: 'D:\\work', cwd: 'D:\\work', name: '세션 ' + i }));
   await d.desk.boot();
   for (const sid of [a, b, c]) await d.desk.open(sid);
+  // One that is on the desk is there at once. Its records are not looked for again.
+  const names = [...d.desk.known];
+  d.desk.known.clear();
+  d.desk.list = () => assert.fail('The records were read');
+  await d.desk.open(b);
+  assert.equal(d.desk.tabs.find((t) => t.key === d.desk.front).sid, b);
+  await d.desk.open(c);
+  delete d.desk.list;
+  for (const [sid, about] of names) d.desk.known.set(sid, about);
   d.hear([running(a, { kind: 'terminal', job: '' }), running(b)]);
   assert.deepEqual(d.view().map((t) => [t.name, t.hands]), [['세션 0', 'elsewhere'], ['세션 1', 'attach'], ['세션 2', 'closed']]);
 

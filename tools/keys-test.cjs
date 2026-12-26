@@ -132,6 +132,10 @@ const keyboard = (() => {
   const motion = xtst.func(
     'int XTestFakeMotionEvent(void *display, int screen, int x, int y, unsigned long delay)'
   );
+  const base = x11.func('unsigned long XDefaultRootWindow(void *display)');
+  const inside = x11.func(
+    'int XTranslateCoordinates(void *display, unsigned long from, unsigned long to, int x, int y, _Out_ int *left, _Out_ int *top, _Out_ unsigned long *child)'
+  );
   const display = connect(null);
   assert(display, 'No X server');
   const alt = 0xffe9;
@@ -149,6 +153,16 @@ const keyboard = (() => {
     tap,
     alt: (char) => tap(char, alt),
     control: (char) => tap(char, control),
+    // The windows at a place as the server has them now, from the outermost one in.
+    under(x, y) {
+      const found = [];
+      const child = [base(display)];
+      for (;;) {
+        inside(display, base(display), child[0], Math.round(x), Math.round(y), [0], [0], child);
+        if (!Number(child[0])) return found;
+        found.push(Number(child[0]));
+      }
+    },
     click(x, y) {
       motion(display, 0, Math.round(x), Math.round(y), 0);
       button(display, 1, 1, 0);
@@ -314,8 +328,12 @@ app.on('web-contents-created', (_event, wc) => {
 const js = (wc, code) => wc.executeJavaScript(code, true);
 // A page that never came up does not answer at all.
 const tried = (wc, code) => Promise.race([js(wc, code).catch(() => null), wait(1000)]);
+// Gives what the check found, so that nobody has to ask a slow page for it again.
 async function reached(check, what) {
-  for (const end = Date.now() + 12000; Date.now() < end; await wait(20)) if (await check()) return;
+  for (const end = Date.now() + 12000; Date.now() < end; await wait(20)) {
+    const found = await check();
+    if (found) return found;
+  }
   throw Error('Not reached: ' + what + '\n' + JSON.stringify(await ends(), null, 1));
 }
 const until = (wc, code, what = code) => reached(() => tried(wc, code), what);
@@ -391,7 +409,12 @@ async function press(wc, what, covered = false) {
     x: 0,
     y: 0,
   };
-  keyboard.click(inner.x + view.x + at[0], inner.y + view.y + at[1]);
+  const point = [inner.x + view.x + at[0], inner.y + view.y + at[1]];
+  // The app asks for a window to come up on a connection of its own. A press that overtakes it
+  // lands on the window that was there before.
+  const id = window.getNativeWindowHandle().readUInt32LE(0);
+  await reached(() => keyboard.under(...point).includes(id), 'its window on top');
+  keyboard.click(...point);
 }
 const pageOf = async (host) => {
   for (const wc of alive())
@@ -400,12 +423,11 @@ const pageOf = async (host) => {
 };
 async function project() {
   const had = hosts.length;
-  const wc = had ? await pageOf(hosts[had - 1]) : win.webContents;
+  const wc = had ? await reached(() => pageOf(hosts[had - 1]), 'the page before') : win.webContents;
   await js(wc, had ? `$('openMore').click()` : `$('choose').click()`);
   await reached(() => hosts.length > had, 'a project');
   const host = hosts[had];
-  await reached(async () => (await pageOf(host)) && host.isForeground(), 'the project in front');
-  const page = await pageOf(host);
+  const page = await reached(async () => host.isForeground() && pageOf(host), 'the project in front');
   await until(page, `!!document.querySelector('.xterm') && state.active && !$('openSeat').hidden`);
   const it = { host, page, name: path.basename(host.cwd) };
   await enter(it);

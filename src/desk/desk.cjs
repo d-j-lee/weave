@@ -93,13 +93,6 @@ class Desk {
     // One conversation can be open in two terminals. The tab stays with its own.
     return (tab.job && this.live.find((r) => r.job === tab.job)) || same.find((r) => r.born && r.born === tab.born) || same[0] || null;
   }
-  // What runs in a folder or below it, apart from the workspace's own. Those
-  // who wait come first, then the one that changed last.
-  near(folder) {
-    return (this.live || [])
-      .filter((r) => r.cwd && inside(r.cwd, folder) && !this.ours(r))
-      .sort((a, b) => (b.status === 'waiting') - (a.status === 'waiting') || b.statusAt - a.statusAt);
-  }
   view(tab) {
     const s = this.sessions.get(tab.sid) || {};
     const row = this.row(tab);
@@ -199,6 +192,8 @@ class Desk {
     }
     // A file being replaced can hide a session for a moment.
     const left = this.tabs.filter((t) => {
+      // A project of the workspace stands for its own session in the rail.
+      if (t.auto && this.ours(this.row(t) || { sid: t.sid })) return false;
       if (!t.auto || t.key === this.front || t.link || this.row(t)) return ((t.gone = 0), true);
       if (!t.gone) setTimeout(() => (this.#gather(), this.show()), this.grace + 50).unref?.();
       t.gone ||= Date.now();
@@ -210,7 +205,7 @@ class Desk {
     }
     if (this.reach)
       for (const r of rows.sort((a, b) => a.startedAt - b.startedAt)) {
-        if (this.hidden.has(r.born) || this.tabs.some((t) => t.sid === r.sid || t.pty?.pid === r.pid) || inside(r.cwd, tmpdir())) continue;
+        if (this.ours(r) || this.hidden.has(r.born) || this.tabs.some((t) => t.sid === r.sid || t.pty?.pid === r.pid) || inside(r.cwd, tmpdir())) continue;
         this.tabs.push(this.#tab(r.sid, r.cwd, { auto: true, born: r.born }));
         changed = true;
       }

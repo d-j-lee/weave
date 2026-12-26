@@ -312,6 +312,29 @@
     });
     $('tabs').replaceChildren(...nodes);
   }
+  // --- the projects of the workspace ---------------------------------------------
+  // The rail is the same on both screens. A project is drawn in full there.
+  let works = '';
+  function drawWorks({ projects }) {
+    const next = JSON.stringify(projects);
+    if (next === works) return;
+    works = next;
+    const at = document.activeElement?.dataset.work;
+    $('works').hidden = $('tabsName').hidden = !projects.length;
+    $('works').replaceChildren(
+      el('span', 'label', '프로젝트'),
+      ...projects.map((p) => {
+        const b = el('button', 'work1 tone-' + p.tone);
+        b.type = 'button';
+        b.dataset.work = p.id;
+        b.append(el('span', 'glyph', { wait: '!', halt: '✕', work: '●', rest: '✓', off: '○' }[p.tone]), el('b', '', p.name), el('span', 'dim', p.state));
+        b.title = p.name + '\n' + p.state + '\n작업실에서 엽니다';
+        b.onclick = safe(() => api.project(p.id));
+        return b;
+      })
+    );
+    if (at) [...$('works').children].find((b) => b.dataset.work === at)?.focus();
+  }
   // How full the conversation is. 100만 is the largest window in use today.
   // --- what waits for me elsewhere ---------------------------------------------
   let queue = [];
@@ -1164,7 +1187,7 @@
   };
 
   // --- account and limits ----------------------------------------------------
-  let usage = null;
+  let limits = null;
   let account = null;
   function meter() {
     const out = [];
@@ -1173,14 +1196,15 @@
       name.title = account.ok ? '지금 세션들이 쓰는 계정 ' + account.name : '터미널에서 /login 하세요';
       out.push(name);
     }
-    const old = usage && Date.now() - usage.at > 1200000;
-    for (const [label, w] of [['5h', usage?.five], ['7d', usage?.week]]) {
-      if (!w || w.resets < Date.now()) continue;
-      const n = el('span', 'limit' + (w.used >= 85 ? ' tone-halt' : w.used >= 60 ? ' tone-wait' : ' tone-done') + (old ? ' old' : ''));
+    const old = limits && Date.now() - limits.at > 1200000;
+    const rows = (limits?.rows || []).filter((w) => w.reset > Date.now());
+    if (rows.length) out.push(el('span', 'label', '구독 잔여'));
+    for (const { label, left, reset } of rows) {
+      const n = el('span', 'limit' + (left <= 15 ? ' tone-halt' : left <= 40 ? ' tone-wait' : ' tone-done') + (old ? ' old' : ''));
       const bar = el('i');
-      bar.style.setProperty('--w', Math.min(100, w.used) + '%');
-      n.append(label, bar, el('b', '', Math.round(w.used) + '%'), el('span', 'dim', W.left(w.resets - Date.now())));
-      n.title = label + ' 한도의 ' + Math.round(w.used) + '% 를 썼습니다. ' + W.when(w.resets) + ' 에 초기화. ' + W.when(usage.at) + ' 기준';
+      bar.style.setProperty('--w', Math.max(0, Math.min(100, left)) + '%');
+      n.append(label, bar, el('b', '', Math.round(left) + '%'), el('span', 'dim', W.left(reset - Date.now())));
+      n.title = label + ' 한도의 ' + Math.round(left) + '% 가 남았습니다. ' + W.when(reset) + ' 에 초기화. ' + W.when(limits.at) + ' 기준';
       out.push(n);
     }
     $('meter').replaceChildren(...out);
@@ -1273,8 +1297,11 @@
     },
     terms: (m) => m.data.forEach((d) => terms.write(d)),
     mirror: (m) => terms.paint(m),
-    // The app wears one theme, and this page follows it.
-    theme: (m) => (document.documentElement.style.colorScheme = m.dark ? 'dark' : 'light'),
+    // The app has one theme and one size of letters, and this page follows.
+    wear: (m) => {
+      document.documentElement.style.colorScheme = m.dark ? 'dark' : 'light';
+      terms.letter(m.font);
+    },
     // Another program pointed at a session.
     opened: () => overall && look(false),
     asks: (m) => {
@@ -1297,8 +1324,9 @@
       if (now()?.sid === m.sid) drawSide();
     },
     look: async (m) => api.screen(m.id, await terms.read(m.key)),
-    usage: (m) => {
-      usage = m;
+    beside: (m) => {
+      drawWorks(m);
+      limits = m.limits;
       meter();
     },
     account: (m) => {

@@ -178,7 +178,7 @@ app.on('web-contents-created', (_event, wc) => {
       assert.match(await text('#queue'), /질문에 답을 기다립니다/);
       // The limits come from what the status line last said. The sign-in is asked
       // only where Claude Code is installed, so it is not looked for here.
-      await until(`/5h[\\s\\S]*38%[\\s\\S]*7d[\\s\\S]*21%/.test(document.getElementById('meter').innerText)`, 'the limits');
+      await until(`/구독 잔여[\\s\\S]*5시간[\\s\\S]*62%[\\s\\S]*7일[\\s\\S]*79%/.test(document.getElementById('meter').innerText)`, 'the limits');
       assert.match(await js('document.title'), /결제 중복 승인 막기 · Weave$/);
       console.log('PASS the rail lists the sessions left open, by name, with the build in sight');
 

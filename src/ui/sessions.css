@@ -1,4 +1,4 @@
-#monitor .workLabel #openSessions {
+#monitor .workLabel :is(#openSessions, #besideAll) {
   width: auto;
   height: 28px;
   margin: 0;
@@ -10,14 +10,16 @@
   color: var(--rail-fg);
   border: 1px solid transparent;
 }
-#monitor .workLabel #openSessions:hover {
+#monitor .workLabel :is(#openSessions, #besideAll):hover {
   background: #ffffff10;
   border-color: #ffffff22;
 }
-#openSessions :is(i:last-child, #workTotal) {
+#openSessions :is(i:last-child, #workTotal),
+#besideAll :is(i:last-child, #besideTotal) {
   color: var(--rail-signal);
 }
-#openSessions i:last-child {
+#openSessions i:last-child,
+#besideAll i:last-child {
   width: 13px;
 }
 #monitor #reviewPermission {
@@ -349,20 +351,110 @@ body.seated #modes .picked i {
   line-height: 18px;
   text-align: center;
 }
-#monitor #nearby {
+/* The sessions that run beside the projects, and what is left of the subscription. */
+#beside {
+  margin-top: 8px;
+}
+#besideList {
+  display: grid;
+  gap: 1px;
+}
+#monitor .besideRow {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 6px;
   width: 100%;
-  justify-content: flex-start;
-  padding: 7px 10px;
+  padding: 5px 10px;
   background: transparent;
-  border: 1px solid transparent;
+  border: 0;
   color: var(--rail-fg);
   font-size: 12.5px;
-  font-weight: 550;
-}
-#monitor #nearby:hover {
-  border-color: currentColor;
-}
-#monitor #nearby span {
-  flex: 1;
   text-align: start;
+}
+#monitor .besideRow.more {
+  display: block;
+  color: var(--rail-dim, var(--sub));
+}
+#monitor .besideRow:hover {
+  background: #ffffff14;
+}
+.besideRow b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+.besideRow small {
+  max-width: 9em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--sub);
+}
+.besideRow .glyph {
+  font-weight: 700;
+}
+[data-beside='wait'] > :is(.glyph, b:last-child) {
+  color: #f7c37c;
+}
+[data-beside='halt'] > :is(.glyph, b:last-child) {
+  color: #ff9f8f;
+}
+[data-beside='work'] > .glyph {
+  color: #94bfff;
+}
+[data-beside='done'] > :is(.glyph, b:last-child) {
+  color: #6fddbb;
+}
+#railLimits {
+  display: grid;
+  gap: 5px;
+  position: sticky;
+  bottom: 0;
+  margin-top: auto;
+  padding: 12px 10px 8px;
+  background: var(--rail-bg);
+  border-top: 1px solid var(--rail-rule);
+  color: var(--rail-fg);
+  font-size: 12px;
+}
+#railLimits.old .railLimit {
+  opacity: 0.5;
+}
+.railLabel {
+  color: var(--sub);
+  font-weight: 600;
+}
+.railLimit {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr) 34px;
+  align-items: center;
+  gap: 6px;
+}
+.railLimit i {
+  position: relative;
+  height: 4px;
+  border-radius: 2px;
+  background: #ffffff26;
+  overflow: hidden;
+}
+.railLimit i::after {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: var(--w);
+  background: #6fddbb;
+}
+.railLimit[data-beside='wait'] i::after {
+  background: #f7c37c;
+}
+.railLimit[data-beside='halt'] i::after {
+  background: #ff9f8f;
+}
+.railLimit b {
+  text-align: end;
+}
+.fold-rail :is(#beside, #railLimits) {
+  display: none;
 }

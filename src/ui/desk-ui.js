@@ -160,6 +160,7 @@ const deskUI = (() => {
             root.dataset.density = density.value;
             root.dataset.motion = motion.value;
             if (term) term.options.fontSize = font();
+            seat.letters();
             $('dockGrip').dispatchEvent(new CustomEvent('preset', { detail: Number(height.value) }));
             dismiss();
             requestFit();

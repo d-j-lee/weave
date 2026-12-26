@@ -105,7 +105,7 @@ async function breakDown(page, host) {
   console.error = say;
 }
 // What src/app.cjs seats, reduced to what the window asks of it.
-const part = { waiting: 0, near: {}, looked: [], turned: [], themes: [], asked: [], said: [], ended: 0 };
+const part = { waiting: 0, rows: [], usage: null, shared: [], read: [], turned: [], themes: [], letters: [], asked: [], said: [], ended: 0 };
 const guest = {
   begin(given) {
     part.given = given;
@@ -114,15 +114,20 @@ const guest = {
     return {
       view: part.view,
       waiting: () => part.waiting,
-      near: (folder) => part.near[folder] || 0,
-      look: (folder) => {
-        part.looked.push(folder);
+      rail: (folder) => part.rows.map((r) => ({ ...r, near: r.at === folder })),
+      usage: () => part.usage,
+      share: (next) => part.shared.push(next),
+      read(sid) {
+        part.read.push(sid);
         given.show();
       },
       turned: () => part.turned.push(given.shown()),
       asked: (argv) => part.asked.push(argv),
       say: (why) => part.said.push(why),
-      theme: (dark) => part.themes.push(dark),
+      wear({ dark, font }) {
+        part.themes.push(dark);
+        part.letters.push(font);
+      },
       end: () => part.ended++,
     };
   },
@@ -131,7 +136,9 @@ const guest = {
 async function run(win) {
   const root = win.webContents;
   let focused = win;
-  Object.defineProperty(win, 'isFocused', { value: () => focused === win });
+  // While a page of it loads, the main window says that it has the focus too.
+  let both = false;
+  Object.defineProperty(win, 'isFocused', { value: () => focused === win || both });
   const on = () => win.contentView.children.includes(part.view);
   const top = () => win.contentView.children.at(-1);
   const alt = (wc, keyCode) => wc.sendInputEvent({ type: 'keyDown', keyCode, modifiers: ['alt'] });
@@ -209,6 +216,9 @@ async function run(win) {
   await js(root, "$('dialog').close()");
   await js(root, "$('theme').click()");
   await reached(() => part.themes.at(-1) === true, 'one theme');
+  const dressed = part.themes.length;
+  await js(root, "localStorage.setItem('weave-ui-size', '17'); seat.letters()");
+  await reached(() => part.letters.at(-1) === 17, 'one size of letters');
   console.log('PASS the header counts who waits, leads back to the project for its own things and passes the theme on');
 
   // A session the project itself runs belongs to it: known by its process, or by the
@@ -228,6 +238,13 @@ async function run(win) {
   // The same process after /clear, and another one with a number of its own.
   assert.equal(part.given.ours({ pid: row.pid, sid: 'x' }), true);
   assert.equal(part.given.ours({ pid: 4243, sid: 'x' }), false);
+  // Its conversation can be read on the other screen.
+  first.pty.pid = 4242;
+  part.given.tell();
+  await until(root, "!$('readTalk').hidden");
+  await js(root, "$('readTalk').click()");
+  await until(root, seated);
+  assert.deepEqual(part.read.splice(0), [row.sid]);
   part.given.show();
   part.given.work({ row, cwd: projects[0] });
   assert.equal(on(), false);
@@ -236,12 +253,46 @@ async function run(win) {
   first.seen = false;
   first.pending = first.journal.data.session = null;
   // Others that run in its folder are one step away.
-  part.near[projects[0]] = 2;
+  const other = (n, more) => ({ sid: 's' + n, name: '세션 ' + n, tone: 'rest', state: '쉬는 중', folder: 'api', at: '', ...more });
+  part.rows = [other(1), other(2, { tone: 'wait', state: '답 필요' }), other(3, { at: projects[0] })];
+  part.usage = { at: Date.now(), rows: [{ label: '5시간', left: 62, reset: Date.now() + 3600000 }] };
   part.given.tell();
-  await until(root, "!$('nearby').hidden && $('nearby').textContent.includes('세션 2')");
-  await js(root, "$('nearby').click()");
+  const rail = "[...document.querySelectorAll('#besideList .besideRow')].map((b) => [b.dataset.beside, b.innerText.replace(/\\s+/g, ' ').trim()])";
+  await until(root, "document.querySelectorAll('#besideList .besideRow').length === 3");
+  assert.deepEqual(await js(root, rail), [['rest', '✓ 세션 1 api'], ['wait', '! 세션 2 api'], ['rest', '✓ 세션 3 이 폴더']]);
+  assert.match(await js(root, "$('railLimits').innerText"), /구독 잔여\s*5시간\s*62%/);
+  // The other screen gets the same: the projects by name and state, and what is left.
+  assert.deepEqual(part.shared.at(-1).projects.map((p) => [p.name, p.tone]), [['기본 작업', 'off']]);
+  assert.equal(part.shared.at(-1).limits.rows[0].left, 62);
+  assert.equal(first.flight.meter.windows.five_hour, undefined, 'What is shown is no reading for the autopilot');
+  // A status line names no account. A project whose account is known does not show it.
+  const { settings } = first.routing;
+  first.routing.settings = { ...settings, scope: 'personal' };
+  part.given.tell();
+  await until(root, "$('railLimits').hidden");
+  first.routing.settings = settings;
+  part.given.tell();
+  await until(root, "!$('railLimits').hidden");
+  // The keyboard stays on the same session when the list is drawn again.
+  await js(root, "document.querySelectorAll('#besideList .besideRow')[2].focus()");
+  part.rows = [other(3, { at: projects[0], tone: 'work' }), other(1)];
+  part.given.tell();
+  await until(root, "document.querySelectorAll('#besideList .besideRow').length === 2");
+  assert.equal(await js(root, 'document.activeElement.dataset.sid'), 's3');
+  // More than the rail holds: those who wait and those of this folder stay.
+  part.rows = [...Array(12)].map((_, i) => other(i, i === 10 ? { tone: 'wait' } : i === 11 ? { at: projects[0] } : {}));
+  part.given.tell();
+  await until(root, "document.querySelectorAll('#besideList .besideRow').length === 9");
+  assert.match(await js(root, "$('besideList').innerText"), /세션 10[\s\S]*세션 11[\s\S]*외 4개/);
+  await js(root, "[...document.querySelectorAll('#besideList .besideRow')].find((b) => b.innerText.includes('세션 10')).click()");
   await until(root, seated);
-  assert.deepEqual(part.looked, [projects[0]]);
+  assert.deepEqual(part.read, ['s10']);
+  part.given.project(part.shared.at(-1).projects[0].id);
+  await until(root, '!' + seated);
+  assert.equal(first.isForeground(), true);
+  assert.throws(() => part.given.project('x'), /닫힌 프로젝트/);
+  part.given.show();
+  console.log('PASS both screens list the projects, the sessions beside them and what is left, and lead to each');
   // The folder of a session opens as a project only when the person says so.
   answer = 0;
   questions.length = 0;
@@ -346,6 +397,9 @@ async function run(win) {
   await js(aside, "$('openSeat').click()");
   await wait(50);
   assert(on(), 'Its button shows the sessions and never puts them away');
+  // Projects came and went in the dark. A page that has not said its theme yet
+  // did not turn the light on.
+  assert(part.themes.length >= dressed && !part.themes.slice(dressed - 1).includes(false));
   // Its header is its own, and its theme too.
   const { y } = part.view.getBounds();
   const worn = part.themes.at(-1);
@@ -388,11 +442,31 @@ async function run(win) {
   assert.equal(taken, 0, 'Neither the main window nor its next project takes the keys');
   assert.equal(third.isForeground(), true);
   assert.equal(first.isForeground(), false);
+  // The first project uses the page of the window itself, which loads again as
+  // the start page and takes the focus while it does. Another one waits behind it.
+  focused = win;
+  part.given.work({ row: null, cwd: projects[3] });
+  await reached(() => hosts.length === 6 && hosts[5].isForeground(), 'one more project');
+  const last = hosts[5];
+  const lastPage = win.contentView.children.at(-1).webContents;
+  part.given.project(part.shared.at(-1).projects.find((p) => p.name === '기본 작업').id);
+  assert.equal(first.isForeground(), true);
+  focused = side;
+  side.emit('focus');
+  let lured = 0;
+  const lure = lastPage.focus.bind(lastPage);
+  lastPage.focus = () => (lured++, lure());
+  both = true;
+  await breakDown(root, first);
+  await wait(300);
+  both = false;
+  assert.equal(lured, 0, 'The next project does not get the keys');
+  assert.equal(third.isForeground(), true);
   // It is there when the person comes back to that window.
   focused = win;
   side.emit('blur');
   win.emit('focus');
-  assert.equal(first.isForeground(), true);
+  assert.equal(last.isForeground(), true);
   part.given.show();
   focused = side;
   side.emit('focus');

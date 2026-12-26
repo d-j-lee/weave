@@ -295,8 +295,12 @@ test('a session that a project of the workspace runs is only read here', async (
     there(wait, { born: '134100000000000003', status: 'waiting', statusAt: 1 }),
     there(far, { born: '134100000000000004', cwd: 'D:\\Work\\App2', statusAt: 9 }),
   ]);
-  const { key } = d.view().find((t) => t.sid === own);
-  assert.deepEqual(d.view().map((t) => t.hands), ['work', 'reach', 'reach', 'reach']);
+  // It stands in the rail as its project. Here it comes only when it is asked for, to be read.
+  assert.deepEqual(d.view().map((t) => [t.sid, t.hands]), [[other, 'reach'], [wait, 'reach'], [far, 'reach']]);
+  d.list = [{ sid: own, start: 'D:\\Work\\App', cwd: 'D:\\Work\\App', name: 'own' }];
+  await d.desk.open(own);
+  const { key, hands } = d.view().find((t) => t.sid === own);
+  assert.equal(hands, 'work');
   // Nor is it one of those that wait here: the workspace says so itself.
   assert.deepEqual(d.shown.at(-1).queue.map((q) => q.sid), [wait]);
   // Words, keys and answers have no way in, and its console is left alone.
@@ -311,8 +315,6 @@ test('a session that a project of the workspace runs is only read here', async (
   // Not on the list yet, as while it is being opened: nobody else opens it.
   d.hear(d.rows.filter((r) => r.sid !== own));
   assert.equal(d.desk.hands(d.desk.tab(key)), 'work');
-  // What runs beside a project: in its folder or below it, who waits first.
-  assert.deepEqual(d.desk.near('D:\\work\\app').map((r) => r.sid), [wait, other]);
 });
 
 test('several sessions of one folder open side by side, each with the right way in', async () => {

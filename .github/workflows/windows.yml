@@ -112,6 +112,17 @@ jobs:
       - run: npm run preview
       - run: npm run test:public
       - run: python tools/browser-check.py preview
+      # Real keys and a real mouse, at an X server of its own (xvfb). libxtst6 presses them and
+      # Electron draws with GTK. This Ubuntu gives Chromium its sandbox only through the helper,
+      # which has to belong to root.
+      - name: Type with real keys through both screens
+        timeout-minutes: 5
+        run: |
+          sudo apt-get install -y xvfb xauth libxtst6 libgtk-3-0t64
+          node node_modules/electron/install.js
+          sudo chown root:root node_modules/electron/dist/chrome-sandbox
+          sudo chmod 4755 node_modules/electron/dist/chrome-sandbox
+          npm run test:keys
 
   assistant:
     runs-on: ubuntu-24.04

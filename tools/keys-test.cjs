@@ -1,0 +1,744 @@
+// Types on a real keyboard and presses a real mouse button, and counts at the far end where
+// every letter came to rest: the terminal of a project, that of a session, or a text box.
+// The app is the one people start. The keys enter at the X server, so the focus that decides
+// where they go is that of the system and not one a check has set. No Claude Code is started
+// and no model is called.
+//
+//   node tools/keys-test.cjs [walk ...]
+'use strict';
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { randomUUID } = require('node:crypto');
+
+const letters = 'abcdefghijklmnopqrstuvwxyz';
+const walks = {
+  behind: 'a project that breaks down behind the sessions',
+  apart2: 'a project in its own window, and the only other one breaks down',
+  apart3: 'the same with a third project that takes the place',
+  apart3first: 'the same three, and the one that breaks down was opened first',
+  apart2seated: 'two projects again, with the sessions on screen',
+  apart3seated: 'three projects, with the sessions on screen',
+  apart3firstseated: 'the same three, the first one breaks down and the sessions are on screen',
+  header: 'presses on the header over the sessions',
+  swap: 'Alt+9 and Alt+5 between two boxes and two terminals',
+  opening: 'Alt+9 while a project is being opened',
+  ordinary: 'a second project opened, changed to and closed',
+};
+
+// Every walk gets an app, a profile and an X server of its own. A key can never reach the
+// screen of the person who runs this.
+if (!process.versions.electron) return void supervise();
+async function supervise() {
+  const { spawn } = require('node:child_process');
+  if (process.platform !== 'linux') {
+    console.error('The keys are pressed at an X server of their own. Run this check on Linux.');
+    process.exit(1);
+  }
+  const asked = process.argv.slice(2);
+  for (const name of asked)
+    assert(
+      Object.hasOwn(walks, name),
+      'No such walk: ' + name + '. There are ' + Object.keys(walks).join(', ')
+    );
+  const left = asked.length ? asked : Object.keys(walks);
+  const failed = [];
+  const one = async (walk, screen) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'weave-keys-'));
+    // Electron keeps its sandbox only for a user who is not root.
+    const user = process.getuid() === 0 ? { uid: 65534, gid: 65534 } : {};
+    if (user.uid) fs.chownSync(dir, user.uid, user.gid);
+    const began = Date.now();
+    const child = spawn(
+      'xvfb-run',
+      [
+        '-a',
+        '-n',
+        String(screen),
+        '-s',
+        '-screen 0 1600x1200x24 -nolisten tcp',
+        require('electron'),
+        '--ozone-platform=x11',
+        '--disable-gpu',
+        __filename,
+      ],
+      {
+        ...user,
+        env: { ...process.env, HOME: dir, WEAVE_KEYS_ROOT: dir, WEAVE_KEYS_WALK: walk },
+      }
+    );
+    let said = '';
+    for (const from of [child.stdout, child.stderr])
+      from.setEncoding('utf8').on('data', (text) => (said += text));
+    const code = await new Promise((resolve) =>
+      child.on('close', resolve).on('error', (error) => resolve((said += error.message)))
+    );
+    const good = code === 0 && fs.existsSync(path.join(dir, 'passed'));
+    // What Chromium misses on a machine without a desktop says nothing about a walk that passed.
+    console.log(
+      (good ? said.replace(/^(?!PASS|     ).*\n/gm, '') : said).trimEnd() +
+        '\n     ' +
+        ((Date.now() - began) / 1000).toFixed(1) +
+        ' s'
+    );
+    if (!good) failed.push(walk);
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  };
+  // A few at a time. Two servers that look for a free number from the same one on can
+  // both take it.
+  const lane = async (at) => {
+    while (left.length) await one(left.shift(), 1000 + (process.pid % 1000) * 30 + at * 10);
+  };
+  await Promise.all([0, 1, 2].map(lane));
+  if (failed.length) console.error('FAILED ' + failed.join(', '));
+  process.exit(failed.length ? 1 : 0);
+}
+
+const { app, dialog, BaseWindow } = require('electron');
+const quiet = console.error;
+function fail(error) {
+  // Also while the expected crashes keep the console quiet.
+  process.stderr.write('FAIL ' + walk + ': ' + (error?.stack || error) + '\n');
+  app.exit(1);
+}
+process.on('uncaughtException', fail);
+process.on('unhandledRejection', fail);
+dialog.showErrorBox = (title, message) => fail(title + ' / ' + message);
+
+const root = fs.realpathSync(process.env.WEAVE_KEYS_ROOT);
+const walk = process.env.WEAVE_KEYS_WALK;
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+setTimeout(() => fail(Error('Timed out')), 60000).unref();
+
+// --- the keyboard and the mouse ------------------------------------------------
+const keyboard = (() => {
+  const koffi = require('koffi');
+  const x11 = koffi.load('libX11.so.6');
+  const xtst = koffi.load('libXtst.so.6');
+  const connect = x11.func('void *XOpenDisplay(const char *name)');
+  const code = x11.func('uint8_t XKeysymToKeycode(void *display, unsigned long sym)');
+  const sync = x11.func('int XSync(void *display, int discard)');
+  const key = xtst.func(
+    'int XTestFakeKeyEvent(void *display, unsigned int code, int down, unsigned long delay)'
+  );
+  const button = xtst.func(
+    'int XTestFakeButtonEvent(void *display, unsigned int button, int down, unsigned long delay)'
+  );
+  const motion = xtst.func(
+    'int XTestFakeMotionEvent(void *display, int screen, int x, int y, unsigned long delay)'
+  );
+  const display = connect(null);
+  assert(display, 'No X server');
+  const alt = 0xffe9;
+  const control = 0xffe3;
+  const press = (sym, down) => key(display, code(display, sym), down ? 1 : 0, 0);
+  const tap = (char, held) => {
+    const sym = { Up: 0xff52, Enter: 0xff0d }[char] || char.charCodeAt(0);
+    if (held) press(held, true);
+    press(sym, true);
+    press(sym, false);
+    if (held) press(held, false);
+    sync(display, 0);
+  };
+  return {
+    tap,
+    alt: (char) => tap(char, alt),
+    control: (char) => tap(char, control),
+    click(x, y) {
+      motion(display, 0, Math.round(x), Math.round(y), 0);
+      button(display, 1, 1, 0);
+      button(display, 1, 0, 0);
+      sync(display, 0);
+    },
+  };
+})();
+// About as fast as a hand that rolls over the keys. The pace only decides how many letters
+// fall into the moment a page is gone, never whether a check passes.
+const pace = 20;
+let turn = 0;
+async function type(text) {
+  for (const char of text) {
+    keyboard.tap(char);
+    await wait(pace);
+  }
+  return text;
+}
+// Goes on typing for as long as something happens.
+async function typing(act) {
+  let said = '';
+  let over = false;
+  const end = act().finally(() => (over = true));
+  while (!over) said += await type(letters[turn++ % 26]);
+  await end;
+  return said;
+}
+
+// --- the app, with nothing behind it that costs or runs ---------------------------
+const folders = ['one', 'two', 'three'].map((name) => {
+  const cwd = path.join(root, name);
+  fs.mkdirSync(cwd);
+  return cwd;
+});
+const config = path.join(root, 'claude');
+process.env.CLAUDE_CONFIG_DIR = config;
+app.setPath('userData', path.join(root, 'profile'));
+app.requestSingleInstanceLock = () => true;
+require('../src/core/policy.cjs').binaries = () => ({ claude: null, codex: null, git: null });
+
+// No terminal is started here, so its native part need not be built either.
+const pty = require.resolve('node-pty');
+require.cache[pty] = Object.assign(new module.constructor(pty, module), {
+  loaded: true,
+  exports: { spawn: () => assert.fail('Unexpected terminal') },
+});
+// One that keeps what is typed into it.
+const terminal = () => {
+  const typed = [];
+  return {
+    typed,
+    pid: 1,
+    write: (data) => typed.push(data),
+    onData() {},
+    onExit() {},
+    resize() {},
+    kill() {},
+  };
+};
+const hosts = [];
+const workspace = require('../src/core/workspace.cjs');
+workspace.Workspace = class extends workspace.Workspace {
+  constructor(opts) {
+    super(opts);
+    this.pty = this.end = terminal();
+    this.phase = 'ready';
+    hosts.push(this);
+  }
+  // The sign-in of a session that was never started.
+  get inputBlocked() {
+    return false;
+  }
+  start() {
+    assert.fail('Unexpected agent launch');
+  }
+  review() {
+    assert.fail('Unexpected model request');
+  }
+};
+const { Host } = require('../src/desk/host.cjs');
+let session = null;
+Host.prototype.attach = () => {
+  running(false);
+  return (session = terminal());
+};
+Host.prototype.think = () => assert.fail('Unexpected model request');
+// One session of this PC, attached here the last time. The record is made up, the
+// process it names is this one.
+const sid = randomUUID();
+const record = { sessionId: sid, cwd: root };
+const history = path.join(config, 'projects', root.replace(/[^A-Za-z0-9]/g, '-'), sid + '.jsonl');
+for (const dir of [
+  path.dirname(history),
+  path.join(config, 'sessions'),
+  path.join(root, 'profile/desk/sessions'),
+])
+  fs.mkdirSync(dir, { recursive: true });
+fs.writeFileSync(
+  history,
+  JSON.stringify({
+    ...record,
+    type: 'user',
+    uuid: randomUUID(),
+    timestamp: new Date().toISOString(),
+    message: { role: 'user', content: 'made up' },
+  }) + '\n'
+);
+function running(unwatched) {
+  fs.writeFileSync(
+    path.join(config, 'sessions', process.pid + '.json'),
+    JSON.stringify({
+      ...record,
+      pid: process.pid,
+      kind: 'bg',
+      jobId: 'aaaaaaaa',
+      status: 'idle',
+      startedAt: Date.now(),
+      statusUpdatedAt: Date.now(),
+      unwatched,
+    })
+  );
+}
+running(true);
+fs.writeFileSync(
+  path.join(root, 'profile/desk/sessions/desk.json'),
+  JSON.stringify({ tabs: [{ key: randomUUID(), sid, cwd: root, held: true }], front: 0 })
+);
+
+// The answers of a person to the native questions. A walk can hold one open.
+let answer = 2;
+let held = null;
+let asking = 0;
+dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folders[hosts.length]] });
+dialog.showMessageBox = async (_window, { signal }) => {
+  asking++;
+  await held;
+  return { response: signal?.aborted ? 0 : answer, checkboxChecked: false };
+};
+
+// --- looking ------------------------------------------------------------------------
+const pages = [];
+let desk = null;
+let win = null;
+app.on('web-contents-created', (_event, wc) => {
+  wc.routed = '';
+  wc.on('before-input-event', (_event, key) => {
+    if (key.type === 'keyDown' && /^[a-z]$/.test(key.key) && !key.alt && !key.control)
+      wc.routed += key.key;
+  });
+  if (wc.session === require('electron').session.defaultSession) pages.push(wc);
+  else desk = wc;
+});
+const js = (wc, code) => wc.executeJavaScript(code, true);
+// A page that never came up does not answer at all.
+const tried = (wc, code) => Promise.race([js(wc, code).catch(() => null), wait(1000)]);
+async function reached(check, what) {
+  for (const end = Date.now() + 12000; Date.now() < end; await wait(20)) if (await check()) return;
+  throw Error('Not reached: ' + what + '\n' + JSON.stringify(await ends(), null, 1));
+}
+const until = (wc, code, what = code) => reached(() => tried(wc, code), what);
+const alive = () => pages.filter((wc) => !wc.isDestroyed() && !wc.isCrashed());
+const boxes = `[...document.querySelectorAll('textarea:not(.xterm-helper-textarea), input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=number])')].filter((n) => n.value !== n.defaultValue).map((n) => n.value)`;
+const only = (list) => list.join('').replace(/\x1b\[[IO]/g, '');
+// Where every letter is now.
+async function ends() {
+  const out = {
+    screen: seated() ? 'sessions' : 'project',
+    box: '',
+    session: only(session?.typed || []),
+    projects: {},
+    boxes: [],
+    routed: {},
+  };
+  if (desk && !desk.isDestroyed()) out.box = (await tried(desk, `(${boxes}).join()`)) || '';
+  for (const host of hosts) out.projects[path.basename(host.cwd)] = only(host.end.typed);
+  for (const wc of alive()) out.boxes.push(...((await tried(wc, boxes)) || []));
+  for (const wc of pages) if (wc.routed) out.routed['project page ' + wc.id] = wc.routed;
+  if (desk?.routed) out.routed.desk = desk.routed;
+  return out;
+}
+const seated = () => !!win?.contentView.children.some((view) => view.webContents === desk);
+const place = {
+  box: () => js(desk, `document.getElementById('words').value`),
+  session: async () => only(session.typed),
+  project: (host) => async () => only(host.end.typed),
+};
+// What came to rest is what was typed, with letters left out at the most.
+function lost(sent, got) {
+  let at = 0;
+  for (const char of got) {
+    at = sent.indexOf(char, at) + 1;
+    assert(at, 'Not what was typed\nsent ' + sent + '\ngot  ' + got);
+  }
+  return sent.length - got.length;
+}
+const nowhere = async (but) => {
+  await wait(80);
+  const { projects, boxes } = await ends();
+  if (but) delete projects[but];
+  assert.deepEqual(
+    [Object.values(projects).join(''), boxes.join('')],
+    ['', ''],
+    'Letters in another project\n' + JSON.stringify(await ends(), null, 1)
+  );
+};
+
+// --- what a person does -----------------------------------------------------------
+const over = (wc) =>
+  BaseWindow.getAllWindows().find(
+    (w) => w.webContents === wc || w.contentView.children.some((v) => v.webContents === wc)
+  );
+// The middle of something on a page, where it is on the screen.
+async function press(wc, what) {
+  const at = await js(
+    wc,
+    `(() => { const r = ${what}.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`
+  );
+  const window = over(wc);
+  const inner = window.getContentBounds();
+  const view = window.contentView.children.find((v) => v.webContents === wc)?.getBounds() || {
+    x: 0,
+    y: 0,
+  };
+  keyboard.click(inner.x + view.x + at[0], inner.y + view.y + at[1]);
+}
+const pageOf = async (host) => {
+  for (const wc of alive())
+    if ((await tried(wc, `typeof state === 'undefined' ? '' : state?.cwd`)) === host.cwd) return wc;
+  return null;
+};
+async function project() {
+  const had = hosts.length;
+  const wc = had ? await pageOf(hosts[had - 1]) : win.webContents;
+  await js(wc, had ? `$('openMore').click()` : `$('choose').click()`);
+  await reached(() => hosts.length > had, 'a project');
+  const host = hosts[had];
+  await reached(async () => (await pageOf(host)) && host.isForeground(), 'the project in front');
+  const page = await pageOf(host);
+  await until(page, `!!document.querySelector('.xterm') && state.active && !$('openSeat').hidden`);
+  const it = { host, page, name: path.basename(host.cwd) };
+  await enter(it);
+  return it;
+}
+async function enter({ host, page }) {
+  await press(page, `$('console')`);
+  await until(
+    page,
+    `document.hasFocus() && document.activeElement === term.textarea`,
+    'the terminal of the project'
+  );
+  host.end.typed.length = 0;
+}
+async function sessions() {
+  keyboard.alt('9');
+  await reached(seated, 'the sessions on screen');
+  await until(
+    desk,
+    `document.hasFocus() && !document.getElementById('room').hidden`,
+    'the keys at the sessions'
+  );
+}
+const crash = async (page) => {
+  const back = new Promise((resolve) => page.once('did-finish-load', resolve));
+  page.forcefullyCrashRenderer();
+  await back;
+  await until(page, `typeof $ === 'function' && $('dialog').open`, 'the page back after it broke down');
+};
+const close = async (page, host) => {
+  // The window's own page starts over as the first page of the app.
+  const back =
+    page === win.webContents && new Promise((resolve) => page.once('did-finish-load', resolve));
+  page.forcefullyCrashRenderer();
+  await reached(() => host.disposed, 'the project closed after a second crash');
+  await back;
+  await wait(200);
+};
+const comes = (read, text) =>
+  reached(async () => (await read()).endsWith(text), text + ' where it belongs');
+
+// Types through both crashes of a project and checks that every word stays where it began.
+async function through({ page, host }, read, but) {
+  console.error = () => {};
+  const had = await read();
+  const mark = turn;
+  let sent = await type('begin');
+  await comes(read, sent);
+  const report = [];
+  for (const [what, act] of [
+    ['first', crash],
+    ['second', close],
+  ]) {
+    const before = (await read()).length;
+    const during = await typing(() => act(page, host));
+    const tail = await type('stay');
+    sent += during + tail;
+    await comes(read, tail);
+    // A page that loads takes the keys for a moment. Longer than that, a sentence breaks.
+    const gone = lost(during + tail, (await read()).slice(before));
+    assert(
+      gone * 3 <= during.length,
+      gone + ' of ' + during.length + ' letters lost in the ' + what + ' crash'
+    );
+    report.push(what + ' crash: ' + gone + ' of ' + during.length + ' letters lost');
+  }
+  console.error = quiet;
+  assert(turn > mark + 5, 'Nothing was typed while it broke down');
+  lost(sent, (await read()).slice(had.length));
+  await nowhere(but);
+  return report.join(', ');
+}
+
+const walked = {
+  async behind() {
+    const one = await project();
+    const two = await project();
+    await sessions();
+    await press(desk, `document.getElementById('words')`);
+    const box = await through(two, place.box);
+    assert(seated());
+    // The last project, and now in the terminal of the session.
+    keyboard.control('`');
+    await until(desk, `!!document.activeElement.closest('.screen')`, 'the terminal of the session');
+    const last = await through(one, place.session);
+    assert(seated());
+    return 'text box · ' + box + '; terminal · ' + last;
+  },
+  apart2: () => apart(2, 0, false),
+  apart3: () => apart(3, 1, false),
+  apart3first: () => apart(3, 0, false),
+  apart2seated: () => apart(2, 0, true),
+  apart3seated: () => apart(3, 1, true),
+  apart3firstseated: () => apart(3, 0, true),
+
+  async header() {
+    const { page, host } = await project();
+    const bare = `document.querySelector('body > header .space')`;
+    // An empty place of it takes nobody away from what they write.
+    await sessions();
+    await press(desk, `document.getElementById('words')`);
+    await type('box');
+    await press(page, bare);
+    let sent = await type('emptyplace');
+    await comes(place.box, 'place');
+    let missed = lost(sent, (await place.box()).slice(3));
+    keyboard.control('`');
+    await until(desk, `!!document.activeElement.closest('.screen')`, 'the terminal of the session');
+    await press(page, bare);
+    sent = await type('emptyplace');
+    await comes(place.session, 'place');
+    missed += lost(sent, await place.session());
+    assert(seated());
+    await nowhere();
+    const wrote = [await place.box(), await place.session()];
+
+    // A button of the project leads to the project.
+    const dark = await js(page, `document.documentElement.dataset.theme`);
+    await press(page, `$('theme')`);
+    await reached(() => !seated(), 'the project of the button');
+    await until(
+      page,
+      `document.hasFocus() && document.documentElement.dataset.theme !== ${JSON.stringify(dark)}`,
+      'what the button does'
+    );
+    await type('gone');
+    // The one of the sessions leads there and back.
+    await press(page, `$('openSeat')`);
+    await reached(seated, 'the sessions by their button');
+    await type('back');
+    await comes(place.session, 'back');
+    await press(page, `$('openSeat')`);
+    await reached(() => !seated(), 'the project by the same button');
+    wrote[1] += 'back';
+
+    // A dialog left open over the project keeps what was written in it.
+    await press(page, `$('workMenu')`);
+    const field = () => js(page, `document.querySelector('.jumpSearch')?.value || ''`);
+    await until(
+      page,
+      `document.activeElement === document.querySelector('.jumpSearch')`,
+      'the search of the project'
+    );
+    await type('find');
+    await comes(field, 'find');
+    keyboard.alt('9');
+    await type('over');
+    await comes(place.session, 'over');
+    wrote[1] += 'over';
+    assert.equal(await field(), 'find');
+    await press(page, bare);
+    await reached(() => !seated(), 'the dialog again');
+    await until(page, `document.hasFocus() && $('dialog').open`, 'the dialog in use');
+    const there = await js(page, `document.activeElement === document.querySelector('.jumpSearch')`);
+    await type('more');
+    await wait(80);
+    assert.equal(await field(), there ? 'findmore' : 'find');
+    assert.deepEqual([await place.box(), await place.session()], wrote);
+    assert.equal(only(host.end.typed), '');
+    return (
+      missed +
+      ' of 20 letters lost right after a press on an empty place; after a press on the deaf header the keys are ' +
+      (there ? 'in the box of the dialog' : 'in the dialog, outside its box')
+    );
+  },
+
+  async swap() {
+    const { page, host } = await project();
+    await enter({ page, host });
+    const said = { project: '', box: '', session: '', note: '' };
+    const memo = () => js(page, `document.querySelector('#body textarea')?.value || ''`);
+    const read = { ...place, project: place.project(host), note: memo };
+    const say = async (where) => {
+      const text = letters.slice(turn % 23, (turn % 23) + 3);
+      turn += 3;
+      said[where] += await type(text);
+      // What is on its way when a project goes behind is dropped, so see it arrive first.
+      await comes(read[where], text);
+    };
+    await say('project');
+    // The box and the terminal are there once the sessions have been on screen.
+    await sessions();
+    await press(desk, `document.getElementById('words')`);
+    await until(desk, `document.activeElement === document.getElementById('words')`);
+    // Whoever knows the way types on at once after it. Alt+9 goes there and back,
+    // Alt+5 only back.
+    const walk = async (keys, here, there) => {
+      let on = true;
+      await say(there);
+      for (const key of keys) {
+        keyboard.alt(key);
+        on = key === '9' && !on;
+        await say(on ? there : here);
+      }
+      assert.equal(seated(), on);
+    };
+    await walk('59995959', 'project', 'box');
+    if (!seated()) await sessions();
+    keyboard.control('`');
+    await until(desk, `!!document.activeElement.closest('.screen')`, 'the terminal of the session');
+    await walk('59995959', 'project', 'session');
+    // A box of the project, over its terminal.
+    keyboard.alt('5');
+    await reached(() => !seated(), 'the project');
+    await js(page, `$('note').click()`);
+    await until(
+      page,
+      `document.activeElement === document.querySelector('#body textarea')`,
+      'the note'
+    );
+    keyboard.alt('9');
+    await walk('599959595', 'note', 'session');
+    await wait(80);
+    for (const [where, text] of Object.entries(said)) assert.equal(await read[where](), text, where);
+    return Object.values(said).join('').length + ' letters in four places, none lost';
+  },
+
+  async opening() {
+    const one = await project();
+    // The question about the folder stands open, and the person goes to the sessions.
+    let go;
+    held = new Promise((resolve) => (go = resolve));
+    const asked = asking;
+    await press(one.page, `$('openMore')`);
+    await reached(() => asking > asked, 'the question about the folder');
+    keyboard.alt('9');
+    await wait(200);
+    assert.equal(seated(), false, 'The window stays with the project that is being opened');
+    held = null;
+    go();
+    await reached(() => hosts.length === 2, 'the second project');
+    await reached(seated, 'the sessions after it');
+    await until(desk, `document.hasFocus()`, 'the keys at the sessions');
+    await press(desk, `document.getElementById('words')`);
+    await type('after');
+    await comes(place.box, 'after');
+    await nowhere();
+    keyboard.alt('5');
+    await reached(() => hosts[1].isForeground(), 'the second project in front');
+  },
+
+  async ordinary() {
+    const one = await project();
+    await type('one');
+    await comes(place.project(one.host), 'one');
+    const two = await project();
+    await type('two');
+    await comes(place.project(two.host), 'two');
+    // By the list, and then with the key for the terminal.
+    const terminalOf = async ({ page }) => {
+      await until(page, 'document.hasFocus()');
+      keyboard.alt('1');
+      await until(page, 'document.activeElement === term.textarea', 'the terminal by its key');
+    };
+    const go = async (from, to, at) => {
+      await press(from.page, `document.querySelectorAll('#workList button')[${at}]`);
+      await reached(() => to.host.isForeground(), 'the other project in front');
+      await terminalOf(to);
+    };
+    await go(two, one, 0);
+    await type('first');
+    await comes(place.project(one.host), 'first');
+    await go(one, two, 1);
+    await type('second');
+    await comes(place.project(two.host), 'second');
+    const shut = async () => {
+      const asked = asking;
+      await press(two.page, `$('workMenu')`);
+      await until(
+        two.page,
+        `document.activeElement === document.querySelector('.jumpSearch')`,
+        'the commands of the project'
+      );
+      // The last of them, from the first one up.
+      keyboard.tap('Up');
+      await until(
+        two.page,
+        `document.querySelector('.jumpList [aria-selected=true]')?.textContent.includes('현재 프로젝트 닫기')`,
+        'the way to close it'
+      );
+      keyboard.tap('Enter');
+      await reached(() => asking > asked, 'the question before it closes');
+    };
+    // Whoever leaves for the sessions meanwhile has not said yes.
+    let go2;
+    held = new Promise((resolve) => (go2 = resolve));
+    answer = 1;
+    await shut();
+    keyboard.alt('9');
+    await reached(seated, 'the sessions');
+    held = null;
+    go2();
+    await press(desk, `document.getElementById('words')`);
+    await type('aside');
+    await comes(place.box, 'aside');
+    assert.equal(
+      two.host.disposed,
+      false,
+      'A project behind the sessions is not closed by a question it asked before'
+    );
+    keyboard.alt('5');
+    await reached(() => two.host.isForeground(), 'the second project again');
+    await shut();
+    await reached(
+      () => two.host.disposed && one.host.isForeground(),
+      'the first project after the second'
+    );
+    await terminalOf(one);
+    await type('last');
+    await comes(place.project(one.host), 'last');
+    await wait(80);
+    assert.deepEqual(
+      [only(one.host.end.typed), only(two.host.end.typed), await place.box()],
+      ['onefirstlast', 'twosecond', 'aside']
+    );
+  },
+};
+// The last of the projects goes to a window of its own, and the person types there.
+// The one at a place in the list is in front in the main window and breaks down.
+async function apart(count, at, on) {
+  const all = [];
+  while (all.length < count) all.push(await project());
+  const mine = all.pop();
+  const front = all[at];
+  await press(mine.page, `document.querySelectorAll('#workList button')[${at}]`);
+  await reached(() => front.host.isForeground(), 'the project to break down in front');
+  await js(
+    front.page,
+    `desk.worklist().then(({ items }) => desk.floatWork({ id: items[${count - 1}].id }))`
+  );
+  await reached(() => over(mine.page) !== win && over(mine.page).isFocused(), 'a window of its own');
+  if (on) {
+    await sessions();
+    over(mine.page).focus();
+  }
+  await enter(mine);
+  const said = await through(front, place.project(mine.host), mine.name);
+  assert.equal(mine.host.isForeground(), true);
+  assert.equal(seated(), on && count > 2);
+  return said;
+}
+
+app.once('browser-window-created', (_event, window) => {
+  win = window;
+  win.webContents.once('did-finish-load', async () => {
+    try {
+      await until(win.webContents, `!$('openSeat').hidden && $('welcome').offsetWidth > 0`, 'the app');
+      await reached(() => session, 'the session attached');
+      const said = await walked[walk]();
+      console.log('PASS ' + walk + ': ' + walks[walk] + (said ? '\n     ' + said : ''));
+      fs.writeFileSync(path.join(root, 'passed'), '');
+      app.exit(0);
+    } catch (error) {
+      fail(error);
+    }
+  });
+});
+require('../src/app.cjs');

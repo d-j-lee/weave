@@ -624,7 +624,9 @@ function activate(s, target, signal) {
   if (arrival) send(s, 'arrival', signal ? { ...arrival, signal } : arrival);
 }
 function detach(s, crashed = false) {
-  if (crashed && inUse() === owner(s) && !(s === front && seated)) broken = Date.now();
+  // Words for this one lose their place. Those for what is over it do not.
+  const seen = s === companion || (s === front && !seated);
+  if (crashed && seen && inUse() === owner(s)) broken = Date.now();
   // Only a window that goes now hands its person over: its project comes to the front.
   const goes = !!companion && (companion === s || (front === s && projects().length === 2));
   const typing = !!companion?.window.isFocused();

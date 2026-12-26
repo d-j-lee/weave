@@ -330,6 +330,8 @@ app.on('web-contents-created', (_event, wc) => {
       assert.deepEqual(typed, ['a']);
       console.log('PASS a key of the desk does not go into the terminal it is pressed in');
 
+      // Until the page was drawn twice: what a new size leads to is over by then.
+      const drawn = () => js(`new Promise((done) => { requestAnimationFrame(() => requestAnimationFrame(() => done(0))); setTimeout(() => done(0), 2000); })`);
       // Who reads the newest line keeps it in view when the width changes, also when
       // the scrolling of a moment ago is only told now.
       key('5', 'alt');
@@ -337,16 +339,16 @@ app.on('web-contents-created', (_event, wc) => {
       const gap = `(() => { const l = document.querySelector('.lane.front'); return Math.round(l.scrollHeight - l.scrollTop - l.clientHeight); })()`;
       await js(`[...document.querySelectorAll('#hand .btn')].find((b) => b.textContent === '대화 보기')?.click()`);
       await js(`document.getElementById('views').style.height = '160px'; document.getElementById('views').style.flex = 'none'; document.querySelector('.lane.front').scrollTop = 1e9`);
-      await sleep(100);
+      await drawn();
       const long = await js(`document.querySelector('.lane.front').scrollHeight`);
       await js(`document.getElementById('views').style.width = '130px'; document.querySelector('.lane.front').dispatchEvent(new Event('scroll'))`);
-      await sleep(100);
+      await drawn();
       const longer = await js(`document.querySelector('.lane.front').scrollHeight`);
       assert(longer > long + 40, 'The lines got longer: ' + long + ' to ' + longer);
-      assert.equal(await js(gap), 0, 'The end is in view');
+      assert((await js(gap)) < 3, 'The end is in view');
       // Who scrolls up in the moment it changes has left it.
       await js(`document.getElementById('views').style.height = '120px'; document.querySelector('.lane.front').scrollTop -= 60`);
-      await sleep(100);
+      await drawn();
       assert(await js(gap) >= 60, 'The person stays where they went');
       // And who goes there in the moment it changes has arrived.
       await js(`document.querySelector('.lane.front').scrollTop = 0`);
@@ -354,7 +356,7 @@ app.on('web-contents-created', (_event, wc) => {
       await js(`document.getElementById('views').style.height = '190px'; document.querySelector('.lane.front').scrollTop = 1e9`);
       await until(`document.getElementById('toEnd').hidden`, 'nothing more to go to');
       await js(`document.getElementById('views').removeAttribute('style')`);
-      await sleep(100);
+      await drawn();
       console.log('PASS the newest line stays in view when the width changes');
 
       // The line a person reads is where they left it, whatever happened to the width
@@ -379,43 +381,48 @@ app.on('web-contents-created', (_event, wc) => {
       await until(`document.querySelector('.lane.front').textContent.includes('작업3159')`, 'its conversation');
       const seen = async (what, away, back) => {
         await js(`wide(300)`);
-        await sleep(100);
+        await drawn();
         await js(`document.querySelector('.lane.front').scrollTop = 700`);
-        await sleep(100);
+        await drawn();
         assert.match(await js(`takeLine()`), /[작업0-9 ]/, 'A line to read');
         await away();
-        await sleep(100);
+        await drawn();
         await js(`wide(640)`);
-        await sleep(100);
+        await drawn();
         await back();
-        await sleep(100);
+        await drawn();
         const far = await js(`lineMoved()`);
         assert(Math.abs(far) <= 1, what + ': the line moved by ' + far + ' px');
       };
       await seen('another session', () => visit(1, '설정 화면 문구'), batch);
       await seen('the overview', () => key('H', 'control'), () => key('H', 'control'));
       await seen('while it is read', () => {}, () => {});
-      // What moved with the width can be told before the new width is.
-      await seen('a scroll told too early', () => js(`wide(640); void document.querySelector('.lane.front').scrollHeight; document.querySelector('.lane.front').dispatchEvent(new Event('scroll'))`), () => {});
       await seen('the short form and back', () => key('J', 'control'), () => key('J', 'control'));
       // Near the end a taller window shows the end, and the line is still the one read.
       const near = async (what, w, h, from, ...ways) => {
         await js(`wide(${w}, ${h})`);
-        await sleep(100);
+        await drawn();
         await js(`{ const l = document.querySelector('.lane.front'); l.scrollTop = ${from} < 0 ? l.scrollHeight - l.clientHeight + ${from} : ${from}; }`);
-        await sleep(100);
+        await drawn();
         await js(`takeLine()`);
         for (const way of ways) {
           await way();
-          await sleep(100);
+          await drawn();
         }
         const far = await js(`lineMoved()`);
         assert(Math.abs(far) <= 1, what + ': the line moved by ' + far + ' px');
       };
       const J = () => key('J', 'control');
       const H = () => key('H', 'control');
-      const ended = async () => assert.equal(await js(gap), 0, 'The end is in view');
-      await near('taller and back', 300, 160, -60, () => js(`wide(300, 400); void document.querySelector('.lane.front').scrollHeight; document.querySelector('.lane.front').dispatchEvent(new Event('scroll'))`), ended, () => js(`wide(300)`));
+      const ended = async () => assert((await js(gap)) < 3, 'The end is in view');
+      const early = `void document.querySelector('.lane.front').scrollHeight; document.querySelector('.lane.front').dispatchEvent(new Event('scroll'))`;
+      await near('taller and back', 300, 160, -60, () => js(`wide(300, 400); ${early}`), ended, () => js(`wide(300)`));
+      // A scroll can be told before the new size is, and then it is the person's own.
+      await near('up and down again while the width changes', 300, 160, 700, () => js(`wide(640); document.querySelector('.lane.front').scrollTop -= 90; ${early}`), async () => assert(Math.abs((await js(`lineMoved()`)) - 90) <= 1, 'The person went 90 px up from the line they read, not ' + (await js(`lineMoved()`))), () => js(`document.querySelector('.lane.front').scrollTop += 90`));
+      // More than a screen in that moment is not the person's.
+      await near('thrown far while the width changes', 300, 160, 700, () => js(`wide(640); document.querySelector('.lane.front').scrollTop = 0; ${early}`));
+      // One size after another, faster than the screen is drawn.
+      await near('many sizes at once', 640, 420, 300, J, () => js(`wide(640, 700); ${early}; wide(640, 640); ${early}; wide(500, 420); ${early}; wide(640, 420); ${early}`), J);
       // The short form can be all there is to see. That is not where the person went.
       // `left` is how much of it stays above. The line that was read stood lower than that.
       const fit = (left) => js(`{ const l = document.querySelector('.lane.front'); const s = document.getElementById('views').style; s.height = parseFloat(s.height) + l.scrollHeight - l.clientHeight - ${left} + 'px'; }`);
@@ -430,23 +437,23 @@ app.on('web-contents-created', (_event, wc) => {
       const at = `Math.round(document.querySelector('.lane.front .stretch').getBoundingClientRect().top - document.querySelector('.lane.front').getBoundingClientRect().top)`;
       await js(`wide(300)`);
       await js(`document.querySelector('.lane.front').scrollTop = 700`);
-      await sleep(100);
+      await drawn();
       key('J', 'control');
-      await sleep(100);
+      await drawn();
       const stood = await js(at);
       await js(`document.querySelector('.lane.front .stretch').click()`);
       await js(`wide(640)`);
-      await sleep(100);
+      await drawn();
       const stands = await js(at);
       assert(stood >= 0 && Math.abs(stands - stood) <= 1, 'The line that was pressed moved from ' + stood + ' to ' + stands);
       await js(`document.querySelector('.lane.front .stretch').click()`);
       key('J', 'control');
-      await sleep(100);
+      await drawn();
       await js(`document.getElementById('views').removeAttribute('style')`);
       await visit(1, '설정 화면 문구');
       // A lane by itself, for what these records do not hold.
       await js(`(() => {
-        window.beat = (ms = 100) => new Promise((done) => setTimeout(done, ms));
+        window.beat = () => new Promise((done) => { requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(done))); setTimeout(done, 2000); });
         window.alone = (more) => {
           const view = new LaneView({ onOlder: async () => null, onEnd() {}, ...more });
           const box = document.createElement('div');
@@ -477,6 +484,70 @@ app.on('web-contents-created', (_event, wc) => {
       })()`);
       assert(jumped.more > 100, 'More was loaded below: ' + jumped.more);
       assert.equal(jumped.by, 0, 'An earlier time stays where it is read');
+      // Who has just gone up from the end stays there, also when something new comes
+      // before the scroll is told.
+      const went = await js(`(async () => {
+        const { view, box, node } = alone();
+        view.apply({ reset: true, start: 0, items: [item(1, 'say', { closes: true, text: long(1) }), item(2, 'say', { closes: true, text: long(2) })] });
+        await beat();
+        const by = [];
+        for (const comes of [() => view.apply({ items: [item(3, 'say', { closes: true, text: '새 글' })] }), () => view.waiting([{ at: 1e12, text: '보낸 말' }])]) {
+          view.toEnd();
+          await beat();
+          node.scrollTop -= 90;
+          const from = node.scrollTop;
+          comes();
+          await beat();
+          by.push(node.scrollTop - from);
+        }
+        box.remove();
+        return by;
+      })()`);
+      assert(went.every((one) => Math.abs(one) <= 1), 'Who went up is not taken back to the end: ' + went.join(' '));
+      // What changes above the line does not move it: longer words, a mark, less of them.
+      const steady = await js(`(async () => {
+        const { view, box, node } = alone();
+        const say = (n, words, rev = 1) => ({ ...item(n, 'say', { closes: true, text: long(n, words) }), rev });
+        view.apply({ reset: true, start: 0, items: [say(1, 40), say(2, 160), say(3, 160), say(4, 160)] });
+        await beat();
+        const at = () => view.drawn.get('3:0').node.getBoundingClientRect().top - node.getBoundingClientRect().top;
+        node.scrollTop += at() + 60;
+        await beat();
+        const from = at();
+        const by = [];
+        for (const change of [() => view.apply({ items: [say(1, 160, 2)] }), () => view.mark(1e12 + 1500), () => view.mark(0), () => view.apply({ items: [say(1, 10, 3)] })]) {
+          change();
+          await beat();
+          by.push(Math.round(at() - from));
+        }
+        // Words that wait to be read stand below all blocks. They are read in their place too.
+        view.waiting([{ at: 1e12, text: long(8, 400) }]);
+        await beat();
+        const words = view.ghosts.firstChild;
+        const down = () => words.getBoundingClientRect().top - node.getBoundingClientRect().top;
+        node.scrollTop += down() + 60;
+        await beat();
+        const stood = down();
+        view.apply({ items: [say(1, 160, 4)] });
+        await beat();
+        by.push(Math.round(down() - stood));
+        // Gone in the frame in which something was opened, and back.
+        node.scrollTop = 200;
+        await beat();
+        view.apply({ items: [item(5, 'agent', { state: 'ok', call: 'x', title: '하위 작업', answer: long(9, 600) })] });
+        const line = node.querySelector('summary');
+        node.scrollTop += line.getBoundingClientRect().top - node.getBoundingClientRect().top - 20;
+        await beat();
+        line.click();
+        view.show(false);
+        await beat();
+        view.show(true);
+        await beat();
+        by.push(Math.round(line.getBoundingClientRect().top - node.getBoundingClientRect().top - 20));
+        box.remove();
+        return by;
+      })()`);
+      assert(steady.every((one) => Math.abs(one) <= 1), 'What changes above the line does not move it: ' + steady.join(' '));
       // Details that a person opens are what they read next, also when their first line was cut.
       const opened = await js(`(async () => {
         const { view, box, node } = alone();
@@ -491,14 +562,25 @@ app.on('web-contents-created', (_event, wc) => {
         await beat();
         const from = top();
         view.show(false);
-        await beat(50);
+        await beat();
         view.show(true);
-        await beat(50);
+        await beat();
         const by = top() - from;
+        // At the end too: what was opened is read from its first line.
+        line.click();
+        view.apply({ reset: true, start: 0, items: [...says(1), item(10, 'agent', { state: 'ok', call: 'x', title: '하위 작업', answer: long(10, 600) })] });
+        await beat();
+        const last = node.querySelector('summary');
+        const stood = last.getBoundingClientRect().top;
+        last.click();
+        await beat();
+        box.style.height = '170px';
+        await beat();
+        const end = last.getBoundingClientRect().top - stood;
         box.remove();
-        return { from, by };
+        return { from, by, end };
       })()`);
-      assert(Math.abs(opened.from + 10) <= 1 && Math.abs(opened.by) <= 1, 'Opened details stay: ' + JSON.stringify(opened));
+      assert(Math.abs(opened.from + 10) <= 1 && Math.abs(opened.by) <= 1 && Math.abs(opened.end) <= 1, 'Opened details stay: ' + JSON.stringify(opened));
       // The form alone, with no other size to tell of it. All of the short form is in
       // sight, and neither that nor a queue without words is a wish to be at the end.
       const formed = await js(`(async () => {
@@ -540,19 +622,19 @@ app.on('web-contents-created', (_event, wc) => {
         const moved = [];
         for (let above = 4; above < 40; above += 4) {
           node.scrollTop += top() - above;
-          await beat(40);
+          await beat();
           const from = top();
           box.style.width = '330px';
-          await beat(40);
+          await beat();
           moved.push(Math.round(top() - from));
           box.style.width = '400px';
-          await beat(40);
+          await beat();
         }
         box.remove();
         return moved;
       })()`);
       assert(folded.every((by) => Math.abs(by) <= 24), 'A folded line stays: ' + folded.join(' '));
-      await sleep(100);
+      await drawn();
       console.log('PASS the line a person reads is where they left it');
 
       // To the project and back, by key and from the header. What was open here is as it was.

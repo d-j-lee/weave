@@ -180,7 +180,9 @@ time { flex: none; font: 11.5px/1 var(--mono); color: var(--dim); }
 .b[data-since]::before { content: attr(data-since); display: block; margin: 14px 0 10px; border-bottom: 2px solid var(--done); color: var(--done); font-size: 12px; font-weight: 700; }
 .b.me[data-since]::before, .b.report[data-since]::before { margin-top: 0; }
 #lanes { flex: 1; min-height: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
-.lane { grid-area: 1 / 1; display: none; min-height: 0; overflow-y: auto; padding: 8px 20px 18px; outline: none; }
+/* The lane keeps the line that is read by itself. The browser would move it as well,
+   and what it moves cannot be told from what the person does. */
+.lane { grid-area: 1 / 1; display: none; min-height: 0; overflow-y: auto; overflow-anchor: none; padding: 8px 20px 18px; outline: none; }
 .lane.front { display: block; }
 #toEnd { position: absolute; right: 18px; bottom: 116px; z-index: 2; box-shadow: 0 3px 14px rgb(0 0 0 / 18%); }
 #nowBox { flex: none; min-height: 34px; padding: 6px 16px 7px; border-top: 1px solid var(--line); border-left: 3px solid var(--tone); background: var(--bg); font-size: 12.5px; line-height: 1.55; }

@@ -45,6 +45,7 @@ app.setPath('userData', path.join(dir, 'profile'));
 const A = '0a1b2c3d-0000-4000-8000-00000000000a';
 const B = '0a1b2c3d-0000-4000-8000-00000000000b';
 const C = '0a1b2c3d-0000-4000-8000-00000000000c';
+const D = '0a1b2c3d-0000-4000-8000-00000000000d';
 const at = (minutes) => new Date(Date.now() - minutes * 60000).toISOString();
 function session(sid, cwd, title, rows) {
   const who = { sessionId: sid, cwd };
@@ -329,6 +330,19 @@ app.on('web-contents-created', (_event, wc) => {
       await above(`document.getElementById('dialog').close(); document.getElementById('theme').click()`);
       await until(`document.documentElement.style.colorScheme === 'dark'`, 'one theme for both');
       console.log('PASS the way to the project and back keeps the place and wears one theme');
+
+      // The workspace lists what runs, also what has no tab here because nobody
+      // opened it, and drops it when it ends. Nothing else happens meanwhile.
+      const listed = `[...document.querySelectorAll('#besideList [data-row]')].map((b) => b.dataset.row)`;
+      const quiet = await above(listed);
+      assert(quiet.length && !quiet.includes(D));
+      const alive = require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, stdio: 'ignore' });
+      running(alive.pid, D, 'C:\\work\\nightly', { kind: 'bg', jobId: 'dddddddd', status: 'busy' });
+      await until(`${listed}.includes('${D}')`, 'a session behind the scenes in the list of the workspace', above);
+      fs.rmSync(path.join(config, 'sessions', alive.pid + '.json'));
+      alive.kill();
+      await until(`!${listed}.includes('${D}')`, 'the end of it', above);
+      console.log('PASS the workspace lists a session without a tab while it runs');
 
       assert.deepEqual(errors, []);
       clearTimeout(guard);

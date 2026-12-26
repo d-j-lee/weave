@@ -159,11 +159,7 @@ function begin({ win, dir: base, argv, shown, show, tell, ours, work: toWork, pr
   const post = (message) => {
     if (message.type === 'tabs') {
       waits = message.queue.length;
-      const next = JSON.stringify([waits, rail()]);
-      if (next !== railed) {
-        railed = next;
-        tell();
-      }
+      railing();
     }
     if (!wc.isDestroyed()) wc.send('desk', message);
   };
@@ -192,6 +188,12 @@ function begin({ win, dir: base, argv, shown, show, tell, ours, work: toWork, pr
         const s = W.state(v.now, v.unseen);
         return { sid: v.sid, name: v.name, tone: s.tone, mark: s.mark, state: s.short, folder: path.win32.basename(v.cwd), near: !!folder && within(v.cwd, folder) };
       });
+  function railing() {
+    const next = JSON.stringify([waits, rail()]);
+    if (next === railed) return;
+    railed = next;
+    tell();
+  }
   const hear = (message) => {
     // What the status line said of the limits is shown together with what the
     // projects know, so it goes that way round.
@@ -199,7 +201,11 @@ function begin({ win, dir: base, argv, shown, show, tell, ours, work: toWork, pr
       const row = (label, w) => w && w.resets > Date.now() && { label, left: Math.max(0, 100 - w.used), reset: w.resets };
       usage = { at: message.at, rows: [row('5시간', message.five), row('7일', message.week)].filter(Boolean) };
       tell();
-    } else desk.hear(message);
+    } else {
+      desk.hear(message);
+      // One without a tab changes nothing on this page.
+      if (message.type === 'live') railing();
+    }
     eye.hear(message);
   };
   const work = reader(hear, { usage: path.join(dir, 'usage.json'), asks: path.join(dir, 'asks') }, () => desk.rewatch().catch(() => {}));

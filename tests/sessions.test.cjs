@@ -487,3 +487,30 @@ test('only a file on this PC is looked for, never one on another host', () => {
   for (const file of ['D:\\ws\\a.cpp', 'D:/ws/a.cpp', 'c:\\x']) assert.equal(onThisPc(file), true, file);
   for (const file of ['\\\\host\\share\\a', '//host/share/a', '\\/host/share/a', '/\\host\\share\\a', '\\\\?\\UNC\\host\\a', 'a.cpp', '..\\a', '', null, 7]) assert.equal(onThisPc(file), false, String(file));
 });
+
+test('the outline keeps what came of each request, for the reader alone', async (t) => {
+  const dir = temp(t);
+  const file = path.join(dir, 'a.jsonl');
+  const key = 'sk-ant-' + 'Qw3rTy7Zx9'.repeat(9);
+  const long = '## 고쳤습니다\n\n' + '원인은 타임아웃이었습니다. '.repeat(80) + '배포할까요?';
+  const rows = [
+    me(0, '언제나 병합까지 해줘 ' + '가나다 '.repeat(400) + key + ' 여기까지'),
+    done(5, 'm1', '찾아봅니다'),
+    done(9, 'm2', long),
+    done(12, 'm3', '확인했습니다.'),
+    me(60, '배포해줘'),
+    done(70, 'm4', '했습니다'),
+  ];
+  fs.writeFileSync(file, rows.map((r) => JSON.stringify(r) + '\n').join(''));
+  const outline = new Outline(file);
+  while (!outline.advance(1000));
+  const [first, second] = outline.items.filter((i) => i.kind === 'me');
+  // The last words can be a short answer to a notice, so the report stays with them.
+  assert.equal(first.end.text, '확인했습니다.');
+  assert.match(first.report.text, /^고쳤습니다 원인은 .* … .*배포할까요\?$/);
+  assert.equal(second.end.text, '했습니다');
+  assert.equal(second.report, undefined);
+  // A long request keeps its end. A key in it is hidden before the cut, so no piece of it is left.
+  assert.match(first.full, /^언제나 병합까지 해줘 .* … .*여기까지$/);
+  assert(first.full.length <= 1200 && !first.full.includes('Qw3rTy7Zx9'));
+});

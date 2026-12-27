@@ -34,7 +34,7 @@
       this.again = button('다시 쓰기', '지금 바로 판을 새로 씁니다', () => act('now', null, this.sid));
       this.power = button('', '', () => act('on', !this.on, this.sid));
       this.head.append(this.state, this.again, this.power);
-      this.about = el('p', 'dim', '같은 계정의 Claude 가 이 대화를 읽고 정할 것을 한 장으로 씁니다. 사용 한도를 씁니다.');
+      this.about = el('p', 'dim', '같은 계정의 Claude 가 이 대화를 처음부터(사람의 말과 그 결과, 최근 흐름은 자세히) 읽고 정할 것을 한 장으로 씁니다. 사용 한도를 씁니다.');
       this.wish = el('input', 'own');
       this.wish.type = 'text';
       this.wish.maxLength = 300;
@@ -100,7 +100,7 @@
       if (this.sid && this.lines && Date.now() - this.since > 5000 && document.hasFocus()) this.seen.set(this.sid, new Set(this.lines));
     }
     #lines(b) {
-      return [b.now.t, ...b.flow.map((f) => f.st + f.t), ...b.best.map((x) => x.t)];
+      return [b.now.t, ...b.flow.map((f) => f.st + f.t), ...b.best.map((x) => x.t), ...(b.kept || []).map((k) => k.t)];
     }
     #draw(b, m) {
       const out = [];
@@ -152,6 +152,9 @@
             })
           )
         );
+      // What the person settled and the session has to keep to, however long ago.
+      const kept = b.kept || [];
+      if (kept.length) out.push(part('정해 둔 것', ...kept.map((k) => link(fresh(el('div', 'text kept', k.t), k.t), k.ref))));
       const step = (f) => {
         const row = link(fresh(el('div', 'step ' + f.st), f.st + f.t), f.ref);
         const g = el('span', 'glyph', STEP[f.st][0]);

@@ -1,6 +1,7 @@
 'use strict';
 // One line per tool call: the terminal's own tool name, what it acted on and
 // what came back. The lane, the current-activity line and folded runs share it.
+const { veil } = require('./veil.cjs');
 const FAMILY = {
   Edit: 'edit',
   Write: 'edit',
@@ -22,6 +23,20 @@ const line = (s, n = 160) => {
   const one = String(s ?? '').replace(/\s+/g, ' ').trim();
   return one.length > n ? one.slice(0, n - 1) + '…' : one;
 };
+// The same with both ends kept, for a reader. What a long text comes to, and what
+// it asks, is at its end. An address says little and takes the room of a sentence.
+const tidy = (s) =>
+  s
+    .replace(/\*\*|^#{1,6} /gm, '')
+    .replace(/\[([^\]\n]{1,200})\]\((?:https?:|\/)[^)\s]*\)/g, '$1')
+    .replace(/\bhttps?:\/\/([^\s/)>\]"'`]+)[^\s)>\]"'`]{24,}/g, (all, host) => host + '/…' + all.slice(-14))
+    .replace(/(?:[A-Za-z]:)?(?:[\\/][^\s\\/:"'`<>|]+){4,}/g, (all) => (all.length > 48 ? '…' + all.match(/[\\/][^\\/]+$/)[0] : all));
+function ends(s, n = 160) {
+  const one = tidy(veil(s ?? '')).replace(/\s+/g, ' ').trim();
+  if (one.length <= n) return one;
+  const tail = Math.floor((n - 3) * 0.4);
+  return one.slice(0, n - 3 - tail).trimEnd() + ' … ' + one.slice(-tail).trimStart();
+}
 const count = (s) => (typeof s === 'string' && s ? s.split('\n').length - (s.endsWith('\n') ? 1 : 0) : 0);
 
 function file(p) {
@@ -97,4 +112,4 @@ function outcome(row, block, tool) {
   return { state: 'ok', result };
 }
 
-module.exports = { call, outcome, resultText, line, count };
+module.exports = { call, outcome, resultText, line, ends, count };

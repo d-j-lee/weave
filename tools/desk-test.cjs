@@ -102,6 +102,22 @@ const folders = { [A]: ledger, [B]: 'C:\\work\\storefront-web', [C]: 'C:\\work\\
 fs.writeFileSync(kept, JSON.stringify({ tabs: [A, B, C].map((sid) => ({ key: randomUUID(), sid, cwd: folders[sid], label: '', held: false })), front: 0, hidden: [] }));
 // What the status line last said of the limits.
 fs.writeFileSync(path.join(path.dirname(kept), 'usage.json'), JSON.stringify({ rate_limits: { five_hour: { used_percentage: 38, resets_at: Math.round(Date.now() / 1000) + 7200 }, seven_day: { used_percentage: 21, resets_at: Math.round(Date.now() / 1000) + 4 * 86400 } } }));
+// The last boards. One is of a version that did not write down what the person settled.
+const { take } = require('../src/desk/board.cjs');
+const spot = [{ off: 0, at: Date.now() - 30 * 60000 }];
+const board = take({
+  purpose: '결제 재시도의 중복 승인을 막는다',
+  kept: [{ t: '배포는 내가 말할 때까지 하지 않는다', ref: 1 }],
+  flow: [{ t: '승인 순서를 바꿈', st: 'done', ref: 1 }, { t: '배포 순서 정하기', st: 'now', ref: 1 }],
+  now: { t: '배포 순서를 정하면 된다', ref: 1 },
+  best: [{ k: 'care', t: '실제 결제 창에서는 보지 않았다', why: '지어낸 응답으로만 확인했다', says: [{ label: '확인 순서', text: '확인할 순서를 적어 줘.' }], ref: 1 }],
+  aim: { k: 'align', t: '시킨 일을 했다' },
+  sure: [{ t: '승인은 한 번만 난다', g: 'derived', close: '실제 결제 창', ref: 1 }],
+  note: null,
+  unseen: [],
+}, spot);
+const eyes = { [A]: board, [C]: { ...board, kept: undefined } };
+fs.writeFileSync(path.join(path.dirname(kept), 'eyes.json'), JSON.stringify(Object.fromEntries(Object.entries(eyes).map(([sid, b]) => [sid, { on: false, board: b, at: Date.now() - 60000 }]))));
 
 // Nothing here may reach a real terminal or a model.
 // The thread that reads the records, to end it once as a fault would.
@@ -207,6 +223,26 @@ app.on('web-contents-created', (_event, wc) => {
       assert.match(brief, /중복 승인이 나지 않게 막아 줘/);
       assert.match(brief, /승인은 한 번만/);
       console.log('PASS the conversation reads in the middle, and where it stands is kept beside it');
+
+      // The board a model wrote the last time, with what the person settled in it.
+      const leaf = (name) => js(`[...document.querySelectorAll('.leafTab')].find((b) => b.textContent.includes('${name}')).click()`);
+      await leaf('현황판');
+      await until(`!document.getElementById('board').hidden`, 'the board');
+      await js(`document.querySelector('#board summary').click()`);
+      const written = await text('#board');
+      for (const part of ['정해 둔 것', '배포는 내가 말할 때까지 하지 않는다', '배포 순서를 정하면 된다', '실제 결제 창에서는 보지 않았다', '승인은 한 번만 난다']) assert(written.includes(part), part);
+      // Words it offers go into the box and no further.
+      await js(`[...document.querySelectorAll('#board button')].find((b) => b.textContent.endsWith('확인 순서')).click()`);
+      await until(`document.getElementById('words').value === '확인할 순서를 적어 줘.'`, 'the words in the box');
+      await js(`(() => { const w = document.getElementById('words'); w.value = ''; w.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+      await js(`document.querySelectorAll('#tabs .tab')[2].click()`);
+      await until(`document.querySelector('#who h1').innerText === '배치 로그 정리'`, 'the other session');
+      await leaf('현황판');
+      await until(`document.getElementById('board').innerText.includes('배포 순서를 정하면 된다')`, 'a board of an earlier version');
+      assert(!(await text('#board')).includes('정해 둔 것'));
+      await js(`document.querySelectorAll('#tabs .tab')[0].click()`);
+      await until(`document.querySelector('#who h1').innerText === '결제 중복 승인 막기'`, 'the first session again');
+      console.log('PASS a board shows what is settled, and offers words without sending them');
 
       // What it changed, from the record, and a closer look that gives the conversation back.
       await js(`[...document.querySelectorAll('.leafTab')].find((b) => b.textContent.includes('고친 파일')).click()`);

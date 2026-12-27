@@ -2,7 +2,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { Eye } = require('../src/desk/eye.cjs');
-const { args, take, result, SCHEMA } = require('../src/desk/board.cjs');
+const { args, take, result, SCHEMA, SYSTEM } = require('../src/desk/board.cjs');
 const { dossier, veil } = require('../src/sessions/dossier.cjs');
 
 const good = { purpose: '파티 유지', flow: [{ t: '원인', st: 'done', ref: 1 }, { t: '수정', st: 'now', ref: 2 }], now: { t: '사람 차례', ref: 2 }, best: [{ k: 'care', t: '로그', why: '', says: [], ref: 2 }, { k: 'choose', t: '가 또는 나', why: '권장 나', says: [{ label: '가', text: '가로 가자' }, { label: '나', text: ' 나로 가자\n60초로 ' }], ref: 99 }], aim: { k: 'drift', t: '묻지 않음' }, sure: [], note: null, unseen: ['로그 본문'] };
@@ -254,7 +254,7 @@ test('the material keeps the person’s words and points back at every place', (
   const tool = (i, more) => ({ id: 1000 + i + ':0', at, kind: 'tool', name: 'Read', family: 'read', state: 'ok', target: 'f' + i, detail: '', result: '', ...more });
   const items = [{ id: '900:0', at, kind: 'me', text: '토큰은 로그에 남기지 마' }, ...Array.from({ length: 400 }, (_, i) => tool(i)), { id: '5000:0', at, kind: 'tool', name: 'Bash', family: 'shell', state: 'failed', target: '전체 테스트', detail: '', result: '실패 2' }, { id: '5100:0', at, kind: 'say', text: '통과했습니다. password=hunter2hunter2' }, { id: '5200:0', at, kind: 'mark', mark: 'end' }];
   const d = dossier({ steps, items, now: { state: 'done' }, wish: 'DB 가 섞이면', room: 2000 });
-  for (const part of ['걸음 0', '걸음 59', '가운데 20걸음은 줄임', '토큰은 로그에 남기지 마', '전체 테스트 [실패] => 실패 2', '읽기와 찾기 400번은 줄임', 'DB 가 섞이면', '사람 차례']) assert(d.text.includes(part), part);
+  for (const part of ['걸음 0', '걸음 59', '사람의 말과 답 20개', '토큰은 로그에 남기지 마', '전체 테스트 [실패] => 실패 2', '읽기와 찾기 400개', 'DB 가 섞이면', '사람 차례']) assert(d.text.includes(part), part);
   assert(!d.text.includes('hunter2'));
   const n = Number(d.text.match(/@(\d+) 도구 Bash/)[1]);
   assert.deepEqual([d.refs[n - 1].off, d.until, d.fresh], [5000, 5201, items.length - 1]);
@@ -275,4 +275,84 @@ test('the material keeps the person’s words and points back at every place', (
   assert.deepEqual([over.fresh, over.text.includes('실패 12')], [1, true]);
   assert.equal(veil('postgres://svc:hunter2x@db/x Authorization: Bearer abcdefghijklmnop'), 'postgres://svc:[가린 값]@db/x Authorization: Bearer [가린 값]');
   assert.equal(veil('ghp_' + 'a1B2'.repeat(6) + ' 와 AKIA' + 'ABCD'.repeat(4)), '[가린 값] 와 [가린 값]');
+});
+
+const day = 86400000;
+const began = Date.parse('2026-12-01T00:00:00Z');
+// One request with what came of it, and reports in between.
+const request = (i, full, more = {}) => {
+  const off = i * 1000;
+  const at = began + i * 3600000;
+  const said = (n, text) => ({ off: off + n, at: at + n, text });
+  return [
+    { off, at, kind: 'me', via: 'typed', text: full.slice(0, 80), said: full.slice(0, 400), full, end: said(900, '결과 ' + i + '. ' + '가나다 '.repeat(60) + '다음으로 ' + i + '번을 병합할까요?'), ...more },
+    ...[1, 2, 3].map((k) => ({ off: off + k, at: at + k, kind: 'report', text: '중간 보고', full: '아직 병합 전입니다 ' + i + '.' + k + ' ' + '라마바 '.repeat(40) })),
+  ];
+};
+
+test('a long session reaches the reader whole: what the person said, decided and got', () => {
+  const rule = '발행은 나중에';
+  const steps = Array.from({ length: 90 }, (_, i) => request(i, i === 30 ? rule : '요청 ' + i + ' ' + '사아자차 '.repeat(50) + '까지')).flat();
+  steps.push({ off: 30500, at: began, kind: 'ask', text: 'A 로', about: '어느 쪽?', full: '어느 쪽으로 갈까요? -> A 로' });
+  steps.sort((a, b) => a.off - b.off);
+  const { text, refs } = dossier({ steps, items: [], now: { state: 'done' }, at: began + 4 * day });
+  const lines = text.split('\n');
+  assert.equal(lines.filter((l) => / 사람: /.test(l)).length, 90);
+  assert(lines.some((l) => l.endsWith('사람: ' + rule)) && text.includes('사람이 고른 답: 어느 쪽으로 갈까요? -> A 로'));
+  // A long text loses its middle. What it asks is at its end.
+  assert.match(text, /요청 89 [^\n]* … [^\n]*까지/);
+  assert.match(text, /그 결과: 결과 89[^\n]* … [^\n]*89번을 병합할까요\?/);
+  // Reports in between do not push the person out, and what is missing is said.
+  assert.match(text, /\(자리가 모자라 중간 보고 \d+개는 줄임\)/);
+  assert(text.length < 20000, String(text.length));
+  // An outcome can be visited too.
+  const n = Number(text.match(/@(\d+) 그 결과: 결과 89/)[1]);
+  assert.equal(refs[n - 1].off, 89900);
+});
+
+test('hundreds of requests thin out evenly, and the rules among them stay', () => {
+  const rules = new Map([[40, '발행은 나중에'], [333, '병합은 묻지 말고 진행해'], [500, '앞으로 보고서는 완성형으로']]);
+  const steps = Array.from({ length: 900 }, (_, i) => request(i, rules.get(i) || '요청 ' + i + ' ' + '사아자차 '.repeat(30))).flat();
+  const { text } = dossier({ steps, items: [], now: { state: 'done' }, at: began });
+  for (const rule of rules.values()) assert(text.includes('사람: ' + rule), rule);
+  assert.match(text, /사람의 말 \d+개, 중간 보고 \d+개는 줄임/);
+  assert(text.length < 30000, String(text.length));
+  // No stretch is missing as a whole.
+  const kept = [...text.matchAll(/사람: 요청 (\d+) /g)].map((m) => Number(m[1]));
+  assert(Math.max(...kept.slice(1).map((n, k) => n - kept[k])) < 12);
+});
+
+test('the last board is carried on whole, with where the new part begins', () => {
+  const at = began;
+  const board = take({ ...good, kept: [{ t: '발행은 나중에', ref: 1 }], aim: { k: 'drift', t: '묻지 않고 정했다' }, sure: [{ t: '시험은 통과', g: 'guess', close: 'CI 를 본다', ref: null }] }, [{ off: 100, at }]);
+  assert.deepEqual(board.kept, [{ t: '발행은 나중에', ref: { off: 100, at } }]);
+  const items = [{ id: '9000:0', at: at + day, kind: 'say', text: '끝' }];
+  const summary = { off: 5000, at, text: '1. Primary Request and Intent:\n   모두 병합한다\n2. Files:\n   a.js\n3. Errors:\n   없음\n4. Pending Tasks:\n   - 문서' };
+  const ask = (since) => dossier({ steps: [], items, summary, since, seenAt: at, board, now: { state: 'done' } }).text;
+  const text = ask(4000);
+  for (const part of ['[정해 둔 것] 발행은 나중에 @', '방향: 흔들림. 묻지 않고 정했다', '갈래: 가 / 나', '[추정] 시험은 통과 (확인하려면: CI 를 본다)', '당신이 쓴 것', '부터만 자세하고, 그 앞은 뼈대에만 있다']) assert(text.includes(part), part);
+  // What Claude Code wrote when it compacted is new once. The parts about the aim count.
+  assert(text.includes('모두 병합한다') && text.includes('- 문서') && !text.includes('a.js'));
+  assert(!ask(6000).includes('모두 병합한다'));
+  // A board of an earlier version has no such rows.
+  assert(dossier({ steps: [], items, since: 4000, board: { ...board, kept: undefined, sure: undefined, aim: undefined }, now: { state: 'done' } }).text.includes('지금: '));
+});
+
+test('the prompt tells how to read what it is given', () => {
+  // Every heading and mark of the material that the prompt relies on.
+  for (const word of ['뼈대', '압축 요약', '그 결과', '지난 판', '새 흐름', '최근 흐름', '줄임', '사람의 한 줄', 'kept', 'unseen']) assert(SYSTEM.includes(word), word);
+  for (const key of SCHEMA.required) if (key !== 'now') assert(SYSTEM.includes(key), key);
+});
+
+test('nothing of a secret is left where a long text is cut or an address shortened', () => {
+  const pad = (n) => '가나다 '.repeat(n);
+  const value = 'Hq8Zk2Lm9Xw4Pv7';
+  const path = 'example.com/a/b/c/d/e/f/g/h/i/j/k/l/m/n/o/p/q/r/s/t/u/v/w/x/y/z/long/path';
+  const texts = [pad(500) + 'sk-ant-' + value.repeat(6), pad(500) + 'password: ' + value.repeat(12), 'https://' + path + '?token=' + value, 'https://me:' + value + '@' + path];
+  for (const text of texts) {
+    const steps = Array.from({ length: 80 }, (_, i) => ({ off: i, at: began, kind: 'me', via: 'typed', text: 'x', full: text, end: { off: 1000 + i, at: began, text } }));
+    const items = ['me', 'say'].map((kind, i) => ({ id: 5000 + i + ':0', at: began, kind, text }));
+    const got = dossier({ steps, items, summary: { off: 4000, at: began, text: pad(3000) + text }, now: { state: 'done' }, at: began }).text;
+    assert(!got.includes(value.slice(0, 12)), text.slice(-60));
+  }
 });

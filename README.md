@@ -49,7 +49,7 @@ Open **함께 열기** when at least two recent projects are available. Pick up 
 
 ## Open a project from a second screen
 
-**Unreleased source builds.** [Connect Centaur Tower’s touch deck](docs/WINDOWS.md#touch-deck) on the same PC. Give each selected personal project a short task name. Pick a project on the deck and tap **Work → Priority** to inspect its most urgent item in Weave. Enter text and review permissions in the workspace.
+**Source and test builds.** [Connect Centaur Tower’s touch deck](docs/WINDOWS.md#touch-deck) on the same PC. Give each selected personal project a short task name. Pick a project on the deck and tap **Work → Priority** to inspect its most urgent item in Weave. Enter text and review permissions in the workspace.
 
 ## Review a decision from your phone
 

@@ -31,7 +31,7 @@ Run two sessions side by side, follow a failed test back to its output, and revi
 | Come back after a while | One line says what came meanwhile, and a mark shows where you stopped reading |
 | Read what a session wrote | The first box on the right lists the documents it put before you (**띄운 문서**) and then the ones it only wrote (**쓴 문서**). One opens as a page in the middle while the box you type in stays, so you read and answer in one place. A document read here steps back until it is written on again |
 | Look closer | Open what a delegated agent does and the diff of every file a session changed. Ctrl+` shows the terminal itself |
-| Get one page of status | Turn on **현황판** for a session. Part of the conversation goes to Claude under the same login and comes back as purpose, steps and what to decide. Off by default, with a daily limit |
+| Get one page of status | Turn on **현황판** for a session. Everything you said, what came of it and the recent work in detail go to Claude under the same login and come back as purpose, what you settled, steps and what to decide. Off by default, with a daily limit |
 
 - **Needs** Windows 11 x64 and a signed-in Claude Code 2.1.355 or later. Reaching a session in another terminal uses the Windows console API. A terminal started as administrator is out of reach and can only be read.
 - **Never** approves a permission prompt for you. A permission prompt in your own terminal is answered in the mirrored terminal (Ctrl+`). It sends nothing by itself. These are sessions of Claude Code. Talk to Codex in the workspace.

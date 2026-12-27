@@ -189,7 +189,7 @@ test('only bounded private lists and recent top-level Claude metadata enter the 
     goal: '검색 개선',
     session: marker,
     tasks: Array.from({ length: 11 }, (_, i) => ({
-      title: i < 8 ? '검색 ' + i : marker,
+      title: i < 9 ? '검색 ' + i : marker,
       reason: marker,
       waiting: i === 1,
     })),
@@ -216,11 +216,46 @@ test('only bounded private lists and recent top-level Claude metadata enter the 
   assert.equal(input.validation, 'passed');
   assert.equal(input.tasks.length, 8);
   assert.equal(input.taskCount, 11);
-  assert.equal(input.tasks[1].waiting, true);
+  // What is left comes first, and what waits after it.
+  assert.deepEqual(
+    input.tasks.map((task) => task.waiting),
+    [false, false, false, false, false, false, false, false]
+  );
+  assert.deepEqual([input.criteriaCount, input.criteriaVerified], [1, 1]);
   assert.deepEqual(input.criteria, [{ title: '비교 통과', status: 'verified' }]);
   assert.equal(input.events.length, 24);
   assert.deepEqual(input.events.at(-1), { kind: 'Stop', tool: '' });
   assert(input.events.slice(0, -1).every((e) => e.kind === 'PostToolUse' && e.tool === 'Read'));
+  // The request these came after is not on record. The work still counts.
+  assert.deepEqual(
+    [input.course.turns, input.course.recent[0].cut, input.course.partial],
+    [1, true, false]
+  );
+  // In a long project the oldest criteria are done. They do not hide what is open.
+  ws.journal.data.criteria = Array.from({ length: 12 }, (_, i) => ({
+    title: '기준 ' + i,
+    status: i < 9 ? 'verified' : 'pending',
+  }));
+  const later = payload(ws, {
+    ...options,
+    earlier: Array.from({ length: 5 }, (_, i) => ({
+      action: 'investigate',
+      impact: 'low',
+      next: '로그 ' + i + ' 확인',
+      reason: marker,
+    })),
+  });
+  assert.deepEqual(
+    later.criteria.slice(0, 4).map((c) => c.title),
+    ['기준 9', '기준 10', '기준 11', '기준 0']
+  );
+  assert.deepEqual([later.criteriaCount, later.criteriaVerified], [12, 9]);
+  // Its own last answers, so that it does not go in circles.
+  assert.deepEqual(
+    later.earlier.map((a) => a.next),
+    ['로그 2 확인', '로그 3 확인', '로그 4 확인']
+  );
+  assert(!JSON.stringify(later).includes(marker));
 });
 
 test('private grant, restricted mode, current account and project must still match before a debit', async (t) => {

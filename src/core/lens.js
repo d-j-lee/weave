@@ -26,6 +26,7 @@
     return { mode: p.mode, trigger: p.trigger, direction: safe(p.direction, 600) };
   }
   const editTools = ['Edit', 'Write', 'NotebookEdit', 'MultiEdit'];
+  const readTools = ['Read', 'Grep', 'Glob', 'WebFetch', 'WebSearch'];
   function signal(events) {
     const main = events.filter((e) => !e.nested);
     const last = main.findLastIndex((e) =>
@@ -45,6 +46,70 @@
       lastTool: steps.at(-1)?.tool || '',
       stopped: slice.some((e) => e.kind === 'Stop'),
     };
+  }
+  // The turns that are still on record, by kind and tool name alone. The last
+  // events say what just happened, this says what kind of session it has been.
+  function course(events, { last = 10, partial = false } = {}) {
+    const turns = [];
+    const all = {
+      turns: 0,
+      edits: 0,
+      commands: 0,
+      failures: 0,
+      failedCommands: 0,
+      compactions: 0,
+      permissions: 0,
+    };
+    let turn = null;
+    const work = ['PostToolUse', 'PostToolUseFailure', 'Stop', 'StopFailure', 'Interrupt'];
+    for (const e of events) {
+      if (e.nested) continue;
+      if (e.kind === 'PreCompact') all.compactions++;
+      if (e.kind === 'PermissionRequest') all.permissions++;
+      // Work before the first request on record belongs to a turn whose beginning
+      // is gone. One long turn can fill the whole record.
+      if (e.kind === 'UserPromptSubmit' || (!turn && work.includes(e.kind))) {
+        turn = {
+          reads: 0,
+          edits: 0,
+          commands: 0,
+          agents: 0,
+          others: 0,
+          failures: 0,
+          failedCommands: 0,
+          minutes: 0,
+          end: 'open',
+          from: e.time,
+          ...(e.kind === 'UserPromptSubmit' ? {} : { cut: true }),
+        };
+        turns.push(turn);
+      }
+      // A command or the end of the session the next day is not a part of the turn.
+      if (!turn || !work.includes(e.kind)) continue;
+      if (Number.isFinite(e.time) && Number.isFinite(turn.from))
+        turn.minutes = Math.max(0, Math.round((e.time - turn.from) / 60000));
+      // A call that failed was made all the same. Without that, a turn of failing
+      // tests reads as a turn that never ran them.
+      const failed = e.kind === 'PostToolUseFailure';
+      if (failed || e.kind === 'PostToolUse') {
+        const command = ['Bash', 'PowerShell'].includes(e.tool);
+        if (failed) turn.failures++;
+        if (failed && command) turn.failedCommands++;
+        if (editTools.includes(e.tool)) turn.edits++;
+        else if (command) turn.commands++;
+        else if (e.tool === 'Agent') turn.agents++;
+        else if (readTools.includes(e.tool)) turn.reads++;
+        else turn.others++;
+        // An answer that is sent on goes on in the same turn. A call that ends late
+        // does not undo that the turn was broken off.
+        if (turn.end === 'done') turn.end = 'open';
+      } else if (e.kind === 'Stop') turn.end = 'done';
+      else if (e.kind === 'StopFailure') turn.end = 'failed';
+      else if (e.kind === 'Interrupt') turn.end = 'interrupted';
+    }
+    for (const t of turns) for (const k of ['edits', 'commands', 'failures', 'failedCommands']) all[k] += t[k];
+    all.turns = turns.length;
+    return { ...all, partial, recent: turns.slice(-last).map(({ from, ...t }) => t) };
   }
   function matches(p, f) {
     return p.trigger === 'turn' || (p.trigger === 'edit' ? f.edits > 0 : f.failures > 0);
@@ -647,6 +712,7 @@
     defaults,
     policy,
     signal,
+    course,
     matches,
     abstain,
     types,

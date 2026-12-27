@@ -450,11 +450,14 @@
     return JSON.parse(JSON.stringify(publicRun));
   }
   const issue = (d) => d.file + ' L' + d.line + ' · ' + d.evidence + ' → ' + d.action;
+  // Every finding goes on to the next round. Each has a limit of its own, so none
+  // is cut here. What blocks comes first.
   function question(nodes, held) {
     const findings = [held, ...['audit', 'verify', 'decide'].map((k) => nodes[k].data)]
       .filter((d) => d && d.verdict !== 'clear')
+      .sort((a, b) => rank.indexOf(b.verdict) - rank.indexOf(a.verdict))
       .map(issue);
-    return [...new Set(findings)].join('\n').slice(0, 2400);
+    return [...new Set(findings)].join('\n');
   }
   // Per invocation, not a billing limit. A repair reuses the approved plan.
   function estimate({ team, repair, fileCount, maxBuilders = 2, left = Infinity }) {
@@ -880,11 +883,11 @@
             r.history = [...r.history, pastRound(r)].slice(-3);
             r.feedback = [
               ...(team ? ['Claude 수정 지시 · ' + decision.action] : []),
+              ...(r.syntax?.errors || [])
+                .slice(0, 8)
+                .map((e) => e.file + ' L' + e.line + ' ' + String(e.message).slice(0, 200)),
               question(r.nodes, r.blockedFinding),
-              ...(r.syntax?.errors || []).map((e) => e.file + ' L' + e.line + ' ' + e.message),
-            ]
-              .join('\n')
-              .slice(0, 3000);
+            ].join('\n');
             r.syntax = null;
             r.rehearsal = null;
             r.unchanged = false;

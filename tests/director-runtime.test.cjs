@@ -90,6 +90,7 @@ async function setup(t) {
     ws.flight.guard('coach');
     o.onDispatch();
     x.calls++;
+    x.earlier = o.earlier;
     await x.pause;
     return x.answer;
   };
@@ -355,6 +356,7 @@ test('observe-only remains local, guide reacts to changed work but never repeats
   await save({ level: 1 });
   await cmd('arm', { limit: 3 });
   assert.equal(x.calls, 1);
+  assert.deepEqual(x.earlier, []);
   const sent = x.sends;
   for (let i = 0; i < 10; i++) w.director.tick();
   assert.equal(x.calls, 1);
@@ -363,6 +365,9 @@ test('observe-only remains local, guide reacts to changed work but never repeats
   w.record('Note', { message: '별도 기록' });
   await w.director.cycle(w.director.grant);
   assert.equal(x.calls, 2);
+  // It hears what it said before under the same grant, and nothing keeps that.
+  assert.deepEqual(x.earlier, [x.answer]);
+  assert(!('given' in JSON.parse(JSON.stringify(w.director.snapshot?.() ?? {}))));
   x.elapsed = 3600001;
   w.director.tick();
   assert.ok(!w.director.active);

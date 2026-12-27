@@ -72,3 +72,119 @@ test('a long previous attempt is cut with a visible marker', () => {
   const short = JSON.stringify([{ file: 'a.js', edits: [] }]);
   assert.equal(payload(prompt('build', { ...base, previousAttempt: short })).previousAttempt, short);
 });
+
+test('a course tells what kind of session it has been, by kinds and tool names alone', () => {
+  const { course } = require('../src/core/lens.js');
+  const minute = 60000;
+  let time = 0;
+  const e = (kind, tool = '', more = {}) => ({ kind, tool, time: (time += minute), ...more });
+  const events = [
+    e('SessionStart'),
+    ...Array.from({ length: 12 }, () => [
+      e('UserPromptSubmit'),
+      e('PostToolUse', 'Read'),
+      e('PostToolUse', 'Edit'),
+      e('PostToolUseFailure', 'Bash'),
+      e('PostToolUse', 'Edit', { nested: true }),
+      e('Stop'),
+    ]).flat(),
+    e('PreCompact'),
+    e('UserPromptSubmit'),
+    e('PermissionRequest', 'Bash'),
+  ];
+  const got = course(events, { partial: true });
+  assert.deepEqual(
+    [
+      got.turns,
+      got.edits,
+      got.failures,
+      got.compactions,
+      got.permissions,
+      got.partial,
+      got.recent.length,
+    ],
+    [13, 12, 12, 1, 1, true, 10]
+  );
+  assert.deepEqual(got.recent[0], {
+    reads: 1,
+    edits: 1,
+    commands: 1,
+    agents: 0,
+    others: 0,
+    failures: 1,
+    failedCommands: 1,
+    minutes: 5,
+    end: 'done',
+  });
+  assert.equal(got.recent.at(-1).end, 'open');
+  assert.equal(course([]).turns, 0);
+});
+
+test('a session briefing gets the whole session and says what each field is', () => {
+  const { hooks, cues, prompt: brief } = require('../src/core/coach.cjs');
+  const secret = 'NEVER_SENT';
+  const turn = (seq) => [
+    { seq, kind: 'UserPromptSubmit', time: seq },
+    { seq: seq + 1, kind: 'PostToolUse', tool: 'Edit', time: seq, message: secret },
+    { seq: seq + 2, kind: 'Stop', time: seq },
+  ];
+  const events = Array.from({ length: 40 }, (_, i) => turn(100 + i * 3)).flat();
+  const ws = { coach: { since: 1 }, journal: { data: { events } } };
+  // The last events are eight turns. The course is all forty.
+  assert.equal(cues(ws).length, 24);
+  assert.deepEqual([hooks(ws).course.turns, hooks(ws).course.partial], [40, true]);
+  ws.coach.since = 100;
+  assert.equal(hooks(ws).course.partial, false);
+  const input = { goal: 'g', course: hooks(ws).course, events: cues(ws) };
+  const text = brief(input);
+  assert(!text.includes(secret));
+  for (const field of [
+    'course',
+    'course.recent',
+    'course.partial',
+    'events',
+    'criteria',
+    'tasks',
+    'validation',
+    'excerpt',
+    'mode',
+    'trigger',
+    'phase',
+  ])
+    assert(lines(text).slice(0, -1).join(' ').includes(field), field);
+});
+
+test('a read-only helper gets whole file names and is told when the list is short', () => {
+  const { reviewPrompt } = require('../src/core/policy.cjs');
+  const list = (text) => lines(text).at(-1);
+  const names = Array.from({ length: 40 }, (_, i) => ({ name: 'src/' + '가'.repeat(100) + i + '.js' }));
+  const long = list(reviewPrompt('review', '확인', names));
+  const shown = JSON.parse(long.slice(long.indexOf('[')));
+  assert(shown.length < 30 && shown.every((name, i) => name === names[i].name));
+  assert(long.includes('전체 40개 중 앞 ' + shown.length + '개'));
+  assert.equal(list(reviewPrompt('review', '확인', names.slice(0, 2))).includes('전체'), false);
+});
+
+test('a course reads one long turn, a turn that goes on, and a day between two events', () => {
+  const { course } = require('../src/core/lens.js');
+  const minute = 60000;
+  const e = (kind, at, tool = '') => ({ kind, tool, time: at * minute });
+  // The record holds 300 events. A turn longer than that has lost its beginning.
+  const long = Array.from({ length: 300 }, (_, i) =>
+    i % 2 ? e('PostToolUseFailure', i, 'Bash') : e('PostToolUse', i, 'Edit')
+  );
+  const got = course(long, { partial: true });
+  assert.deepEqual(
+    [got.turns, got.edits, got.commands, got.failedCommands, got.recent[0].cut, got.recent[0].end],
+    [1, 150, 150, 150, true, 'open']
+  );
+  // Sent on after its end, the same turn is under way again.
+  const on = [e('UserPromptSubmit', 0), e('Stop', 2), e('PostToolUse', 3, 'Read')];
+  assert.equal(course(on).recent[0].end, 'open');
+  assert.equal(course([...on, e('Interrupt', 4)]).recent[0].end, 'interrupted');
+  assert.equal(course([...on, e('StopFailure', 4)]).recent[0].end, 'failed');
+  const late = [...on, e('Interrupt', 4), e('PostToolUseFailure', 5, 'Bash')];
+  assert.equal(course(late).recent[0].end, 'interrupted');
+  assert.equal(course(on.slice(0, 1).concat(e('Stop', 5), e('PreCompact', 1440))).recent[0].minutes, 5);
+  assert.equal(course([e('SessionStart', 0), e('SessionEnd', 1)]).turns, 0);
+});

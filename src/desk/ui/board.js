@@ -34,7 +34,7 @@
       this.again = button('다시 쓰기', '지금 바로 판을 새로 씁니다', () => act('now', null, this.sid));
       this.power = button('', '', () => act('on', !this.on, this.sid));
       this.head.append(this.state, this.again, this.power);
-      this.about = el('p', 'dim', '같은 계정의 Claude 가 이 대화를 읽고 정할 것을 한 장으로 씁니다. 사용 한도를 씁니다.');
+      this.about = el('p', 'dim', '같은 계정의 Claude 가 이 대화를 처음부터(사람의 말과 그 결과, 최근 흐름은 자세히) 읽고 정할 것을 한 장으로 씁니다. 사용 한도를 씁니다.');
       this.wish = el('input', 'own');
       this.wish.type = 'text';
       this.wish.maxLength = 300;
@@ -78,7 +78,9 @@
       this.power.textContent = m.on ? '끄기' : '켜기';
       this.power.title = m.on ? '더는 읽지 않습니다. 지금 판은 남습니다' : '이 세션에서만 켭니다';
       this.again.hidden = !m.on || m.busy;
-      this.about.hidden = m.on || !!b;
+      // What is sent has grown since a board without `kept` was written. It says so
+      // until the first new one is there.
+      this.about.hidden = b ? !!b.kept : m.on;
       this.wish.hidden = this.foot.hidden = !m.on;
       if (moved || document.activeElement !== this.wish) this.wish.value = m.wish || '';
       this.model.value = m.model;
@@ -100,7 +102,7 @@
       if (this.sid && this.lines && Date.now() - this.since > 5000 && document.hasFocus()) this.seen.set(this.sid, new Set(this.lines));
     }
     #lines(b) {
-      return [b.now.t, ...b.flow.map((f) => f.st + f.t), ...b.best.map((x) => x.t)];
+      return [b.now.t, ...b.flow.map((f) => f.st + f.t), ...b.best.map((x) => x.t), ...(b.kept || []).map((k) => k.t)];
     }
     #draw(b, m) {
       const out = [];
@@ -152,6 +154,9 @@
             })
           )
         );
+      // What the person settled and the session has to keep to, however long ago.
+      const kept = b.kept || [];
+      if (kept.length) out.push(part('정해 둔 것', ...kept.map((k) => link(fresh(el('div', 'text kept', k.t), k.t), k.ref))));
       const step = (f) => {
         const row = link(fresh(el('div', 'step ' + f.st), f.st + f.t), f.ref);
         const g = el('span', 'glyph', STEP[f.st][0]);
@@ -185,6 +190,7 @@
         row.append(el('span', 'tag', '못 봄'), ' ', u);
         more.append(row);
       }
+      if (b.kept) more.append(el('div', 'dim', '처음부터 내가 한 말과 그 결과, 최근 흐름을 보내 받은 판입니다.'));
       out.push(more);
       return out;
     }

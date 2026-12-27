@@ -647,7 +647,7 @@
                       ' 신호가 있는 턴이 끝나면 인계합니다. 연결 후 관측한 도구 결과가 기준입니다. 하위 작업이나 미식별 도구도 인계합니다. 현재 턴을 중단하지 않으며 셸을 통한 변경은 놓칠 수 있습니다.'),
                 (arm || start) && this.interventionNotice(bounds),
                 !start &&
-                  '브리핑은 방향·목표·개입 단계, 업무와 완료 기준 각 앞 8개 제목·상태와 개수, 세션·검증 상태, 최근 이벤트 24개 종류와 도구명을 제한 모드 Claude에 보냅니다. 터미널 본문과 소스는 제외합니다. 브리핑마다 CLI 예산 상한 $1을 요청합니다. 실제 과금과 구독 사용량은 다를 수 있습니다.',
+                  '브리핑은 방향·목표·개입 단계, 업무와 완료 기준의 남은 것부터 각 8개 제목·상태와 개수, 세션·검증 상태, 이 세션 이벤트의 종류·도구명과 턴별 집계, 이번 위임에서 앞서 받은 판단을 제한 모드 Claude에 보냅니다. 터미널 본문과 소스는 제외합니다. 브리핑마다 CLI 예산 상한 $1을 요청합니다. 실제 과금과 구독 사용량은 다를 수 있습니다.',
                 (start || (arm && this.policy.level >= 3)) &&
                   '실행 시 핵심 Claude 세션은 사용자의 Claude Code 권한 모드로 파일을 읽고 변경하거나 명령을 실행할 수 있습니다. 방향과 목표가 세션에 전달됩니다. 권한 요청은 직접 판단하세요.',
                 arm &&
@@ -963,6 +963,7 @@
             w.update();
             const result = await this.advise(w, {
               ...this.policy,
+              earlier: g.given || [],
               authority: g.authority,
               valid,
               signal: job.signal,
@@ -990,6 +991,8 @@
             });
             check(valid() && this.key(this.facts()) === key && D.valid(result), stale);
             this.advice = result;
+            // Kept with the grant alone. It ends with it and is never stored.
+            g.given = [...(g.given || []), result].slice(-3);
             this.evaluated = key;
             this.dismissed = null;
             const d = this.decision(this.facts());

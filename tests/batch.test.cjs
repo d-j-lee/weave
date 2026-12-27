@@ -373,6 +373,29 @@ test('a missing reverse result blocks review even if the inspector reports ok', 
   await assert.rejects(b.integrate(r.id, false, () => true));
   assert.equal(fs.readFileSync(target, 'utf8'), content);
 });
+test('every finding reaches the second build whole, what blocks first', async (t) => {
+  const { make } = setup(t);
+  let builds = 0;
+  let feedback = '';
+  const long = (name) => name + ' ' + '근거 '.repeat(270) + name + '-끝';
+  const b = make(async (key, input) => {
+    const d = data(key);
+    if (key === 'build' && ++builds === 2) feedback = JSON.parse(input.split('\n').at(-1)).feedback;
+    if (builds === 1 && ['audit', 'verify', 'decide'].includes(key))
+      Object.assign(d, {
+        verdict: key === 'decide' ? 'block' : 'check',
+        evidence: long(key),
+        action: '조치 '.repeat(190) + key + '-조치끝',
+      });
+    return { data: d };
+  });
+  await b.launch({ ...req, repair: true }, () => true);
+  const r = await waitFor(b);
+  assert.equal(r.status, 'ready', r.error);
+  for (const key of ['audit', 'verify', 'decide'])
+    assert(feedback.includes(key + '-끝') && feedback.includes(key + '-조치끝'), key);
+  assert(feedback.indexOf('decide-끝') < feedback.indexOf('audit-끝'));
+});
 test('repair keeps both reviews and sends parse errors into the second build', async (t) => {
   const { make } = setup(t);
   let builds = 0;

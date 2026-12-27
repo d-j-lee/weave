@@ -742,6 +742,8 @@ test('real hook subprocess returns redacted context, synchronous Stop control an
   };
   const a = await invoke('UserPromptSubmit');
   assert.match(a.hookSpecificOutput.additionalContext, /작업 방향/);
+  // Later words win, and what the person ruled out stays ruled out in a long session.
+  assert.match(a.hookSpecificOutput.additionalContext, /달리 말했으면 그 말을 따르세요\. [^\n]*미뤄 둔 것은 [^\n]*계속 지키세요\. [^\n]*WEAVE_HOLD/);
   const b = await invoke('Stop', {
     stop_hook_active: false,
     last_assistant_message: 'SECRET_OUTPUT',

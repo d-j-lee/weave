@@ -487,3 +487,118 @@ test('only a file on this PC is looked for, never one on another host', () => {
   for (const file of ['D:\\ws\\a.cpp', 'D:/ws/a.cpp', 'c:\\x']) assert.equal(onThisPc(file), true, file);
   for (const file of ['\\\\host\\share\\a', '//host/share/a', '\\/host/share/a', '/\\host\\share\\a', '\\\\?\\UNC\\host\\a', 'a.cpp', '..\\a', '', null, 7]) assert.equal(onThisPc(file), false, String(file));
 });
+
+test('the outline keeps what came of each request, for the reader alone', async (t) => {
+  const dir = temp(t);
+  const file = path.join(dir, 'a.jsonl');
+  const key = 'sk-ant-' + 'Qw3rTy7Zx9'.repeat(9);
+  const long = '## 고쳤습니다\n\n' + '원인은 타임아웃이었습니다. '.repeat(80) + '배포할까요?';
+  const rows = [
+    me(0, '언제나 병합까지 해줘 ' + '가나다 '.repeat(400) + key + ' 여기까지'),
+    done(5, 'm1', '찾아봅니다'),
+    done(9, 'm2', long),
+    done(12, 'm3', '확인했습니다.'),
+    me(60, '배포해줘'),
+    done(70, 'm4', '했습니다'),
+  ];
+  fs.writeFileSync(file, rows.map((r) => JSON.stringify(r) + '\n').join(''));
+  const outline = new Outline(file);
+  while (!outline.advance(1000));
+  const [first, second] = outline.steps().filter((i) => i.kind === 'me');
+  // The last words can be a short answer to a notice, so the report stays with them.
+  assert.equal(first.end.text, '확인했습니다.');
+  assert.match(first.report.text, /^고쳤습니다 원인은 .* … .*배포할까요\?$/);
+  assert.equal(second.end.text, '했습니다');
+  assert.equal(second.report, undefined);
+  // A long request keeps its end. A key in it is hidden before the cut, so no piece of it is left.
+  assert.match(first.full, /^언제나 병합까지 해줘 .* … .*여기까지$/);
+  assert(first.full.length <= 1200 && !first.full.includes('Qw3rTy7Zx9'));
+});
+
+test('the outline gives a result to the request it answers', (t) => {
+  const file = path.join(temp(t), 'a.jsonl');
+  const own = (s, text, more) => ai(s, 'x' + s, { type: 'text', text }, { message: { model: '<synthetic>', content: [{ type: 'text', text }] }, ...more });
+  const command = (s, name, args) => me(s, '<command-name>' + name + '</command-name><command-args>' + args + '</command-args>', { promptSource: undefined });
+  const start = done(1, 'a0', '준비됐습니다');
+  const taken = { ...command(400, '/deep-work', '앞으로 묻지 말고 배포까지 해'), parentUuid: start.uuid };
+  const rows = [
+    me(0, '시작'), { ...start, parentUuid: 'root' },
+    me(10, '로그인 버그 고쳐줘'), done(20, 'm1', '고쳤습니다. 시험 12개 통과.'),
+    command(25, '/model', 'opus'), done(27, 'm4', '덧붙이면, 문서도 고쳤습니다.'),
+    // Two at once would hide one of them.
+    command(35, '/not-listed', 'x'), me(36, '<local-command-stdout>열었습니다</local-command-stdout>', { promptSource: undefined }), done(37, 'm0', '로그인은 이제 됩니다.'),
+    // None of these is an answer to it.
+    { ...done(37.2, 'm2', '곁 작업의 말'), isSidechain: true }, own(37.4, 'No response requested.'),
+    command(38, '/compact', '발행하지 말라는 것은 꼭 남겨'),
+    command(40, '/review-notes', ''), done(41, 'm9', '봤습니다'), { ...done(42, 'e1', 'API Error: 529'), isApiErrorMessage: true }, ai(43, 'm3', { type: 'text', text: 5 }),
+    // Words given to a command are the person's words, and it is answered.
+    // Looking at the cost before the first word of the answer changes nothing.
+    command(50, '/deep-work', '결제 저장소 정리. 발행은 절대 하지 마'), command(52, '/cost', ''), me(53, '<local-command-stdout>$1.20</local-command-stdout>', { promptSource: undefined }),
+    command(54, '/goal', ''), me(55, '<local-command-stdout>없음</local-command-stdout>', { promptSource: undefined }), done(60, 'm5', '정리했습니다.'),
+    { type: 'user', timestamp: iso(70), toolUseResult: { answers: { '어디로?': '가' }, annotations: { '어디로?': { notes: '운영 서버는 건드리지 마' } } }, message: { content: [{ type: 'tool_result', tool_use_id: 'q', content: 'x' }] } },
+    done(80, 'm6', '가로 갑니다.'),
+    { type: 'user', timestamp: iso(90), toolUseResult: 'User rejected tool use', message: { content: [{ type: 'tool_result', tool_use_id: 'b', is_error: true, content: "The user doesn't want to proceed with this tool use. The tool use was rejected. To tell you how to proceed, the user said:\n발행은 내가 직접 한다" }] } },
+    { type: 'user', isCompactSummary: true, timestamp: iso(300), message: { content: '1. Primary Request and Intent:\n' + '가나 '.repeat(30000) } },
+    // Taken back: the person went to an earlier place and wrote something else.
+    taken, { ...done(410, 'm7', '배포했습니다'), parentUuid: taken.uuid },
+    me(411, '언제나 이렇게 해'), done(412, 'n1', '배포까지 했습니다'),
+    { type: 'attachment', timestamp: iso(413), attachment: { type: 'queued_command', prompt: '끼워 넣은 말', humanTurn: true } },
+    { type: 'user', timestamp: iso(414), toolUseResult: 'User rejected tool use', message: { content: [{ type: 'tool_result', tool_use_id: 'c', is_error: true, content: "The user doesn't want to proceed with this tool use. the user said: 운영에 해" }] } },
+    { ...me(420, '시험만 해'), parentUuid: start.uuid }, done(430, 'm8', '시험했습니다'),
+  ];
+  const read = (list) => {
+    fs.writeFileSync(file, list.map((r) => JSON.stringify(r) + '\n').join(''));
+    const outline = new Outline(file);
+    while (!outline.advance(1000));
+    return outline;
+  };
+  const early = read(rows.slice(0, -8));
+  const told = (outline) => outline.steps().filter((i) => ['me', 'ask'].includes(i.kind) && !i.local).map((i) => [i.full, i.end?.text]);
+  assert.deepEqual(told(early), [
+    ['시작', '준비됐습니다'],
+    ['로그인 버그 고쳐줘', '로그인은 이제 됩니다.'],
+    ['/not-listed x', undefined],
+    ['/compact 발행하지 말라는 것은 꼭 남겨', undefined],
+    ['/review-notes', '봤습니다'],
+    ['/deep-work 결제 저장소 정리. 발행은 절대 하지 마', '정리했습니다.'],
+    ['어디로? -> 가 (덧붙인 말: 운영 서버는 건드리지 마)', '가로 갑니다.'],
+    ['발행은 내가 직접 한다', undefined],
+  ]);
+  // The list on screen stays as it was, and a summary is cut between two words.
+  assert(!early.items.some((i) => i.text.includes('내가 직접')));
+  assert(early.summary.text.length <= 60000 && early.summary.text.endsWith('가나 '));
+  assert.deepEqual(told(read(rows)), [...told(early), ['끼워 넣은 말', undefined], ['시험만 해', '시험했습니다']]);
+});
+
+test('what is kept for a reader does not go to the window', (t) => {
+  const { Service } = require('../src/sessions/service.cjs');
+  const dir = temp(t);
+  const sid = randomUUID();
+  fs.mkdirSync(path.join(dir, 'D--ws'));
+  fs.writeFileSync(path.join(dir, 'D--ws', sid + '.jsonl'), [me(0, '고쳐줘'), done(5, 'm1', '## 결과\n\n- 가\n- 나\n- 다\n' + '고쳤습니다. '.repeat(60)), { type: 'user', isCompactSummary: true, timestamp: iso(8), message: { content: '앞에서 정한 것' } }, me(10, '고마워')].map((r) => JSON.stringify(r) + '\n').join(''));
+  const heard = [];
+  const service = new Service((m) => heard.push(m), { projects: dir, running: '' }, () => []);
+  service.watch([sid], sid);
+  for (let i = 0; i < 5; i++) service.tick();
+  const sent = heard.filter((m) => m.type === 'outline').flatMap((m) => m.items);
+  assert.equal(sent.filter((i) => i.kind === 'me').length, 2);
+  for (const item of sent) for (const key of ['full', 'end', 'report', 'local', 'dropped']) assert(!(key in item), key);
+  const { text } = service.dossier(sid, {});
+  assert.match(text, /사람: 고쳐줘\n    @\d+ 그 결과: 결과 - 가/);
+  assert.match(text, /# 압축 요약[^\n]*\n@\d+ 앞에서 정한 것/);
+});
+
+test('a long answer of an agent is cut between two words', () => {
+  const long = '가나 '.repeat(6660) + 'postgres://svc:Hq8Zk2Lm9Xw4Pv7@db 끝';
+  const ways = [
+    ['task-notification', '<task-notification>\n<task-id>a1</task-id>\n<status>completed</status>\n<summary>끝</summary>\n<result>' + long + '</result>\n</task-notification>'],
+    ['peer', '<agent-message from="a1">\n' + long + '\n</agent-message>'],
+  ];
+  for (const [kind, content] of ways) {
+    const lane = new Lane();
+    feed(lane, me(0, '맡겨줘'), ai(1, 'm1', use('t1', 'Agent', { description: '찾기', prompt: 'p', run_in_background: true })), back(2, 't1', 'Async agent launched successfully.\nagentId: a1', { toolUseResult: { isAsync: true, status: 'async_launched', agentId: 'a1' } }));
+    feed(lane, { type: 'user', timestamp: iso(9), origin: { kind }, message: { content } });
+    const { answer } = lane.items.find((i) => i.answer);
+    assert(answer.length <= 20000 && answer.endsWith('가나 '), kind + answer.slice(-20));
+  }
+});

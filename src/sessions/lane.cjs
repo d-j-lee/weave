@@ -3,7 +3,7 @@
 // replies, reports, questions, decisions and folded tool work. Pure: rows in,
 // items out. A row of an unexpected shape is counted and never stops the rest.
 const { speech, queued, plain } = require('./speech.cjs');
-const { call, outcome, resultText, line } = require('./tools.cjs');
+const { call, outcome, resultText, line, cut } = require('./tools.cjs');
 
 const ASK = 'AskUserQuestion';
 const AGENT = new Set(['Agent', 'Task']);
@@ -174,7 +174,7 @@ class Lane {
       if (twin && (twin.via === 'inserted') !== (rest.via === 'inserted') && ['inserted', 'queued'].includes(rest.via)) return;
       if (rest.via === 'command' && this.#command(rest.text, at)) return;
       const opens = rest.via !== 'inserted' && rest.via !== 'command' && rest.via !== 'shell';
-      if (opens) this.#rewound(row);
+      if (rest.via !== 'inserted') this.#rewound(row);
       this.#add('me', at, { ...rest, ...(who === 'start' ? { via: 'start' } : {}) });
       if (opens) this.#open(at);
     } else if (who === 'stop') {
@@ -402,7 +402,7 @@ class Lane {
       side.state = /^completed/.test(n.status) ? 'ok' : 'failed';
       side.end = at;
       const item = this.items.find((i) => i.id === side.item);
-      if (item) this.#touch(item, { state: side.state, end: at, ...(n.result && !item.answer ? { answer: n.result.slice(0, 20000) } : {}) });
+      if (item) this.#touch(item, { state: side.state, end: at, ...(n.result && !item.answer ? { answer: cut(n.result, 20000) } : {}) });
     }
     this.#wake(at);
     this.#add('notice', at, { text: line(n.text, 200), status: n.status, side: side?.kind || '' });
@@ -415,7 +415,7 @@ class Lane {
     if (!item) return this.#add('peer', at, { from, text });
     side.state = 'ok';
     side.end = at;
-    this.#touch(item, { state: 'ok', end: at, answer: text.slice(0, 20000) });
+    this.#touch(item, { state: 'ok', end: at, answer: cut(text, 20000) });
     this.#wake(at);
   }
   // A finished turn goes on by itself: a report arrived, a limit reset, a

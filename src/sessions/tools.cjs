@@ -23,19 +23,27 @@ const line = (s, n = 160) => {
   const one = String(s ?? '').replace(/\s+/g, ' ').trim();
   return one.length > n ? one.slice(0, n - 1) + '…' : one;
 };
-// The same with both ends kept, for a reader. What a long text comes to, and what
-// it asks, is at its end. An address says little and takes the room of a sentence.
+// For a reader, a long text keeps both ends. What it comes to, and what it asks, is
+// at its end. An address says little and takes the room of a sentence.
 const tidy = (s) =>
   s
     .replace(/\*\*|^#{1,6} /gm, '')
-    .replace(/\[([^\]\n]{1,200})\]\((?:https?:|\/)[^)\s]*\)/g, '$1')
+    .replace(/\[([^[\]\n]{1,200})\]\((?:https?:|\/)[^)\s[]*\)/g, '$1')
     .replace(/\bhttps?:\/\/([^\s/)>\]"'`]+)[^\s)>\]"'`]{24,}/g, (all, host) => host + '/…' + all.slice(-14))
     .replace(/(?:[A-Za-z]:)?(?:[\\/][^\s\\/:"'`<>|]+){4,}/g, (all) => (all.length > 48 ? '…' + all.match(/[\\/][^\\/]+$/)[0] : all));
-function ends(s, n = 160) {
-  const one = tidy(veil(s ?? '')).replace(/\s+/g, ' ').trim();
+// Of one line that is clean already.
+function middle(one, n) {
   if (one.length <= n) return one;
   const tail = Math.floor((n - 3) * 0.4);
   return one.slice(0, n - 3 - tail).trimEnd() + ' … ' + one.slice(-tail).trimStart();
+}
+const ends = (s, n = 160) => middle(tidy(veil(s ?? '')).replace(/\s+/g, ' ').trim(), n);
+// A long text cut between two words. Half of a key is not known as one.
+function cut(s, n) {
+  if (s.length <= n) return s;
+  let at = n;
+  while (at > n - 4000 && at > 0 && !/\s/.test(s[at - 1])) at--;
+  return s.slice(0, at);
 }
 const count = (s) => (typeof s === 'string' && s ? s.split('\n').length - (s.endsWith('\n') ? 1 : 0) : 0);
 
@@ -86,18 +94,30 @@ function resultText(block) {
   return '';
 }
 
+const refused = (row, text) => row.toolUseResult === 'User rejected tool use' || /^The user doesn't want to proceed with this tool use/.test(text);
+const reason = (text) => text.match(/the user said:\s*([\s\S]+)$/i)?.[1] || '';
+// What a person wrote when they refused a tool, or nothing.
+function refusal(row) {
+  const blocks = Array.isArray(row.message?.content) ? row.message.content : [];
+  for (const block of blocks) {
+    if (block?.type !== 'tool_result') continue;
+    const text = resultText(block).trim();
+    if (refused(row, text)) return reason(text).trim();
+  }
+  return '';
+}
+
 // ok | failed | denied, and one line that says what came back.
 function outcome(row, block, tool) {
   const text = resultText(block).trim();
   const decided = row.permissionDecision;
-  const rejected =
-    row.toolUseResult === 'User rejected tool use' || /^The user doesn't want to proceed with this tool use/.test(text);
+  const rejected = refused(row, text);
   if (rejected || (decided?.decision && decided.decision !== 'accept'))
     return {
       state: 'denied',
       by: rejected || /^user_/.test(decided?.source || '') ? 'user' : decided?.reasonType || decided?.source || '',
       // The rest of a person's refusal is Claude Code talking to the model.
-      result: line(rejected ? text.match(/the user said:\s*([\s\S]+)$/i)?.[1] || '' : text.replace(/^[^:]{0,60}has been denied[^.]*\.?/, ''), 240),
+      result: line(rejected ? reason(text) : text.replace(/^[^:]{0,60}has been denied[^.]*\.?/, ''), 240),
     };
   if (block?.is_error) return { state: 'failed', result: line(text.replace(/<\/?tool_use_error>/g, ''), 240) };
   const r = row.toolUseResult;
@@ -112,4 +132,4 @@ function outcome(row, block, tool) {
   return { state: 'ok', result };
 }
 
-module.exports = { call, outcome, resultText, line, ends, count };
+module.exports = { call, outcome, refusal, resultText, line, ends, middle, cut, count };

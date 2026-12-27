@@ -61,11 +61,14 @@
       permissions: 0,
     };
     let turn = null;
+    const work = ['PostToolUse', 'PostToolUseFailure', 'Stop', 'StopFailure', 'Interrupt'];
     for (const e of events) {
       if (e.nested) continue;
       if (e.kind === 'PreCompact') all.compactions++;
       if (e.kind === 'PermissionRequest') all.permissions++;
-      if (e.kind === 'UserPromptSubmit') {
+      // Work before the first request on record belongs to a turn whose beginning
+      // is gone. One long turn can fill the whole record.
+      if (e.kind === 'UserPromptSubmit' || (!turn && work.includes(e.kind))) {
         turn = {
           reads: 0,
           edits: 0,
@@ -77,10 +80,12 @@
           minutes: 0,
           end: 'open',
           from: e.time,
+          ...(e.kind === 'UserPromptSubmit' ? {} : { cut: true }),
         };
         turns.push(turn);
       }
-      if (!turn) continue;
+      // A command or the end of the session the next day is not a part of the turn.
+      if (!turn || !work.includes(e.kind)) continue;
       if (Number.isFinite(e.time) && Number.isFinite(turn.from))
         turn.minutes = Math.max(0, Math.round((e.time - turn.from) / 60000));
       // A call that failed was made all the same. Without that, a turn of failing
@@ -95,6 +100,8 @@
         else if (e.tool === 'Agent') turn.agents++;
         else if (readTools.includes(e.tool)) turn.reads++;
         else turn.others++;
+        // An answer that is sent on goes on in the same turn.
+        turn.end = 'open';
       } else if (e.kind === 'Stop') turn.end = 'done';
       else if (e.kind === 'StopFailure') turn.end = 'failed';
       else if (e.kind === 'Interrupt') turn.end = 'interrupted';

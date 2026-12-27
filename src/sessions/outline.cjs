@@ -2,21 +2,25 @@
 // The whole conversation in the person's own steps: what they asked, decided
 // and were told, from the first row on. The lane only holds the end of a long
 // record. This reads all of it once in slices, then only what was added.
-// `text` is one line for the list on screen. `full` and `end` are for a reader:
-// more of the words, and what the session last said before the person went on.
+// `text` is one line for the list on screen. steps() is for a reader: more of the
+// words, and what the session last said before the person went on.
 const fs = require('node:fs');
 const { slice, lineStart } = require('./tail.cjs');
 const { speech, queued } = require('./speech.cjs');
 const { report } = require('./lane.cjs');
-const { line, ends } = require('./tools.cjs');
+const { line, ends, cut, refusal } = require('./tools.cjs');
 
 const step = 4 * 1024 * 1024;
 const has = (buffer, text) => buffer.includes(text);
 const wanted = (b) => {
   if (has(b, '"type":"assistant"')) return has(b, '"type":"text"');
-  if (has(b, '"type":"user"')) return !has(b, '"tool_result"') || has(b, '"answers":');
+  if (has(b, '"type":"user"')) return !has(b, '"tool_result"') || has(b, '"answers":') || has(b, 'the user said:');
   return has(b, '"queued_command"') || has(b, '"compact_boundary"') || has(b, '"away_summary"');
 };
+// Commands that set something and are not answered. What follows one of them
+// belongs to the request before it.
+const LOCAL =
+  /^\/(?:add-dir|agents|bashes|bug|clear|color|compact|config|context|copy|cost|doctor|effort|exit|export|fast|feedback|help|hooks|ide|keybindings|login|logout|mcp|memory|model|output-style|permissions|plugin|privacy-settings|quit|reload-plugins|reload-skills|rename|resume|rewind|sandbox|stats|status|statusline|tasks|terminal-setup|theme|usage|vim|voice)(?:\s|$)/;
 
 class Outline {
   constructor(file) {
@@ -26,7 +30,9 @@ class Outline {
   clear() {
     this.offset = 0;
     this.items = [];
+    this.refused = []; // words a person refused a tool with. The list on screen does not have them.
     this.asked = null; // the person's step that is being worked on
+    this.children = new Map(); // a row -> how many steps there were when it was first followed
     this.summary = null; // what Claude Code wrote when it last compacted
     this.done = false;
   }
@@ -77,30 +83,68 @@ class Outline {
     if (row.type === 'user' || row.type === 'attachment') {
       const answers = row.toolUseResult?.answers;
       if (answers && typeof answers === 'object') {
-        add('ask', Object.values(answers).join(' / '), { about: line(Object.keys(answers)[0], 120), full: Object.entries(answers).map(([q, a]) => ends(q, 160) + ' -> ' + ends(a, 300)).join(' | ') });
-        this.asked = this.items.at(-1);
+        const note = (q) => row.toolUseResult.annotations?.[q]?.notes;
+        add('ask', Object.values(answers).join(' / '), {
+          about: line(Object.keys(answers)[0], 120),
+          full: Object.entries(answers)
+            .map(([q, a]) => ends(q, 160) + ' -> ' + ends(a, 300) + (note(q) ? ' (덧붙인 말: ' + ends(note(q), 400) + ')' : ''))
+            .join(' | '),
+        });
+        this.#ask();
         return;
       }
+      const why = row.type === 'user' ? refusal(row) : '';
+      if (why) this.refused.push({ off, at, kind: 'me', via: 'refused', text: line(why, 90), full: ends(why, 1200) });
       const said = row.type === 'user' ? speech(row) : queued(row);
-      if (said?.who === 'summary') this.summary = { off, at, text: said.text.slice(0, 60000) };
+      if (said?.who === 'summary') this.summary = { off, at, text: cut(said.text, 60000) };
       if (said?.who === 'me') {
         const twin = this.items.findLast((i) => i.kind === 'me' && Math.abs(i.at - at) < 120000 && i.said === said.text.slice(0, 400));
         if (twin && (twin.via === 'inserted') !== (said.via === 'inserted') && ['inserted', 'queued'].includes(said.via)) return;
+        if (['typed', 'queued'].includes(said.via)) this.#rewound(row);
         const own = (said.parts || [{ text: said.text }]).map((p) => (p.pasted ? '[붙인 글] ' + p.text.slice(0, 80) : p.text)).join(' ');
         const all = (said.parts || [{ text: said.text }]).map((p) => (p.pasted ? '[붙인 글] ' + ends(p.text, 240) : p.text)).join(' ');
-        add('me', own || '[이미지]', { via: said.via, said: said.text.slice(0, 400), full: ends(all, 1200) || '[이미지]' });
-        if (said.via !== 'command') this.asked = this.items.at(-1);
+        const local = said.via === 'command' && LOCAL.test(said.text);
+        add('me', own || '[이미지]', { via: said.via, said: said.text.slice(0, 400), full: ends(all, 1200) || '[이미지]', ...(local ? { local } : {}) });
+        if (!local) this.#ask();
       } else if (said?.who === 'stop') add('stop', '');
     } else if (row.type === 'assistant') {
-      const text = row.message?.content?.find?.((b) => b?.type === 'text')?.text || '';
-      if (!text.trim() || row.isApiErrorMessage) return;
+      if (row.parentUuid && !this.children.has(row.parentUuid)) this.children.set(row.parentUuid, this.items.length);
+      const text = row.message?.content?.find?.((b) => b?.type === 'text')?.text;
+      // Claude Code writes its own faults and "No response requested." in the same shape.
+      if (typeof text !== 'string' || !text.trim() || row.isApiErrorMessage || row.message.model === '<synthetic>') return;
       const r = report(text);
-      const words = { off, at, text: ends(text, 700) };
+      const words = { off, at, raw: text };
       // The last words can be a short answer to a notice. The last long ones stay with them.
       if (this.asked) Object.assign(this.asked, { end: words }, (r || text.length > 300) && { report: words });
-      if (r) add('report', r.title, { full: words.text });
+      if (r) add('report', r.title, { full: ends(text, 700) });
     } else if (row.subtype === 'compact_boundary') add('compact', row.compactMetadata?.trigger || '');
     else if (row.subtype === 'away_summary') add('away', row.content);
+  }
+  // Only the last words before the next request count, so only those are cleaned.
+  #settle() {
+    for (const key of ['end', 'report']) {
+      const words = this.asked?.[key];
+      if (words && words.raw !== undefined) {
+        words.text = ends(words.raw, 700);
+        delete words.raw;
+      }
+    }
+  }
+  #ask() {
+    this.#settle();
+    this.asked = this.items.at(-1);
+  }
+  // A person who went back and wrote again took the steps after that place back.
+  #rewound(row) {
+    if (!row.parentUuid) return;
+    const from = this.children.get(row.parentUuid);
+    if (from === undefined) this.children.set(row.parentUuid, this.items.length);
+    else for (const item of this.items.slice(from)) if (item.via !== 'inserted') item.dropped = true;
+  }
+  // All of it for a reader, without what was taken back.
+  steps() {
+    this.#settle();
+    return [...this.items, ...this.refused].filter((i) => !i.dropped).sort((a, b) => a.off - b.off);
   }
 }
 

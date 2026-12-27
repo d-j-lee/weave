@@ -164,3 +164,25 @@ test('a read-only helper gets whole file names and is told when the list is shor
   assert(long.includes('전체 40개 중 앞 ' + shown.length + '개'));
   assert.equal(list(reviewPrompt('review', '확인', names.slice(0, 2))).includes('전체'), false);
 });
+
+test('a course reads one long turn, a turn that goes on, and a day between two events', () => {
+  const { course } = require('../src/core/lens.js');
+  const minute = 60000;
+  const e = (kind, at, tool = '') => ({ kind, tool, time: at * minute });
+  // The record holds 300 events. A turn longer than that has lost its beginning.
+  const long = Array.from({ length: 300 }, (_, i) =>
+    i % 2 ? e('PostToolUseFailure', i, 'Bash') : e('PostToolUse', i, 'Edit')
+  );
+  const got = course(long, { partial: true });
+  assert.deepEqual(
+    [got.turns, got.edits, got.commands, got.failedCommands, got.recent[0].cut, got.recent[0].end],
+    [1, 150, 150, 150, true, 'open']
+  );
+  // Sent on after its end, the same turn is under way again.
+  const on = [e('UserPromptSubmit', 0), e('Stop', 2), e('PostToolUse', 3, 'Read')];
+  assert.equal(course(on).recent[0].end, 'open');
+  assert.equal(course([...on, e('Interrupt', 4)]).recent[0].end, 'interrupted');
+  assert.equal(course([...on, e('StopFailure', 4)]).recent[0].end, 'failed');
+  assert.equal(course(on.slice(0, 1).concat(e('Stop', 5), e('PreCompact', 1440))).recent[0].minutes, 5);
+  assert.equal(course([e('SessionStart', 0), e('SessionEnd', 1)]).turns, 0);
+});

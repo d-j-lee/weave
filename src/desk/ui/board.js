@@ -188,6 +188,7 @@
         row.append(el('span', 'tag', '못 봄'), ' ', u);
         more.append(row);
       }
+      if (b.kept) more.append(el('div', 'dim', '처음부터 내가 한 말과 그 결과, 최근 흐름을 보내 받은 판입니다.'));
       out.push(more);
       return out;
     }

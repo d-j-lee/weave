@@ -226,7 +226,11 @@ test('only bounded private lists and recent top-level Claude metadata enter the 
   assert.equal(input.events.length, 24);
   assert.deepEqual(input.events.at(-1), { kind: 'Stop', tool: '' });
   assert(input.events.slice(0, -1).every((e) => e.kind === 'PostToolUse' && e.tool === 'Read'));
-  assert.deepEqual([input.course.turns, input.course.partial], [0, false]);
+  // The request these came after is not on record. The work still counts.
+  assert.deepEqual(
+    [input.course.turns, input.course.recent[0].cut, input.course.partial],
+    [1, true, false]
+  );
   // In a long project the oldest criteria are done. They do not hide what is open.
   ws.journal.data.criteria = Array.from({ length: 12 }, (_, i) => ({
     title: '기준 ' + i,

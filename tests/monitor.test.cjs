@@ -314,6 +314,48 @@ test('a single opt-in request includes only the chosen excerpt, goal, settings a
   assert(!fs.readFileSync(w.journal.file, 'utf8').includes('발췌'));
   await assert.rejects(c.run('x'.repeat(1601), () => true));
 });
+test('a request counts the whole session, also after a compaction, and sends what it says it sends', async (t) => {
+  const { c, w, push, emit, invocations } = setup(t);
+  push({ kind: 'SessionStart' });
+  for (let i = 0; i < 12; i++) emit();
+  // Claude Code announces a start after it compacted. A new session starts without one.
+  for (const kind of ['PreCompact', 'PostCompact', 'SessionStart']) push({ kind });
+  emit();
+  const sent = async () => {
+    assert(await c.run('', () => true));
+    return JSON.parse(invocations.at(-1).input.split('\n').at(-1));
+  };
+  const input = await sent();
+  assert.deepEqual(
+    [input.course.turns, input.course.failedCommands, input.course.compactions, input.course.partial],
+    [13, 13, 1, false]
+  );
+  assert.deepEqual(input.criteria, { total: 0, verified: 0, blocked: 0, stale: 0, pending: 0 });
+  assert.deepEqual([input.tasks, input.validation], [{ total: 0, waiting: 0 }, 'unknown']);
+  // A field that is added here has to be added to the words a person agrees to.
+  assert.deepEqual(Object.keys(input).sort(), [
+    'allowInvestigation',
+    'course',
+    'criteria',
+    'direction',
+    'events',
+    'excerpt',
+    'goal',
+    'mode',
+    'phase',
+    'tasks',
+    'trigger',
+    'validation',
+  ]);
+  for (const file of ['../src/main.cjs', '../src/ui/monitor.js'])
+    assert.match(
+      fs.readFileSync(path.join(__dirname, file), 'utf8'),
+      /턴별 집계, [^'\n]*기준과 할 일의 개수, 마지막 검증의 상태/
+    );
+  push({ kind: 'SessionStart' });
+  emit();
+  assert.equal((await sent()).course.turns, 1);
+});
 test('reservation requires capability, approval, a new prompt and a qualifying main Stop', async (t) => {
   const { w, c, emit, push, invocations, helpers } = setup(t);
   assert.equal(

@@ -3,6 +3,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { Eye } = require('../src/desk/eye.cjs');
 const { args, take, result, SCHEMA, SYSTEM } = require('../src/desk/board.cjs');
+const { ends } = require('../src/sessions/tools.cjs');
 const { dossier, veil } = require('../src/sessions/dossier.cjs');
 
 const good = { purpose: '파티 유지', flow: [{ t: '원인', st: 'done', ref: 1 }, { t: '수정', st: 'now', ref: 2 }], now: { t: '사람 차례', ref: 2 }, best: [{ k: 'care', t: '로그', why: '', says: [], ref: 2 }, { k: 'choose', t: '가 또는 나', why: '권장 나', says: [{ label: '가', text: '가로 가자' }, { label: '나', text: ' 나로 가자\n60초로 ' }], ref: 99 }], aim: { k: 'drift', t: '묻지 않음' }, sure: [], note: null, unseen: ['로그 본문'] };
@@ -303,7 +304,10 @@ test('a long session reaches the reader whole: what the person said, decided and
   assert.match(text, /요청 89 [^\n]* … [^\n]*까지/);
   assert.match(text, /그 결과: 결과 89[^\n]* … [^\n]*89번을 병합할까요\?/);
   // Reports in between do not push the person out, and what is missing is said.
-  assert.match(text, /\(자리가 모자라 중간 보고 \d+개는 줄임\)/);
+  assert.match(text, /\(자리가 모자라 말에 붙을 결과 \d+개, 중간 보고 \d+개는 줄임\)/);
+  const [, results, reports] = text.match(/결과 (\d+)개, 중간 보고 (\d+)개는/).map(Number);
+  assert.equal(results + lines.filter((l) => l.includes('그 결과: ')).length, 90);
+  assert.equal(reports + lines.filter((l) => l.includes('중간 보고: ')).length, 270);
   assert(text.length < 20000, String(text.length));
   // An outcome can be visited too.
   const n = Number(text.match(/@(\d+) 그 결과: 결과 89/)[1]);
@@ -315,10 +319,11 @@ test('hundreds of requests thin out evenly, and the rules among them stay', () =
   const steps = Array.from({ length: 900 }, (_, i) => request(i, rules.get(i) || '요청 ' + i + ' ' + '사아자차 '.repeat(30))).flat();
   const { text } = dossier({ steps, items: [], now: { state: 'done' }, at: began });
   for (const rule of rules.values()) assert(text.includes('사람: ' + rule), rule);
-  assert.match(text, /사람의 말 \d+개, 중간 보고 \d+개는 줄임/);
+  const cut = Number(text.match(/사람의 말과 답 (\d+)개, 말에 붙을/)[1]);
   assert(text.length < 30000, String(text.length));
   // No stretch is missing as a whole.
   const kept = [...text.matchAll(/사람: 요청 (\d+) /g)].map((m) => Number(m[1]));
+  assert.equal(cut + kept.length + rules.size, 900);
   assert(Math.max(...kept.slice(1).map((n, k) => n - kept[k])) < 12);
 });
 
@@ -333,6 +338,7 @@ test('the last board is carried on whole, with where the new part begins', () =>
   for (const part of ['[정해 둔 것] 발행은 나중에 @', '방향: 흔들림. 묻지 않고 정했다', '갈래: 가 / 나', '[추정] 시험은 통과 (확인하려면: CI 를 본다)', '당신이 쓴 것', '부터만 자세하고, 그 앞은 뼈대에만 있다']) assert(text.includes(part), part);
   // What Claude Code wrote when it compacted is new once. The parts about the aim count.
   assert(text.includes('모두 병합한다') && text.includes('- 문서') && !text.includes('a.js'));
+  assert.match(text, /요약의 다른 절 1개는 줄임/);
   assert(!ask(6000).includes('모두 병합한다'));
   // A board of an earlier version has no such rows.
   assert(dossier({ steps: [], items, since: 4000, board: { ...board, kept: undefined, sure: undefined, aim: undefined }, now: { state: 'done' } }).text.includes('지금: '));
@@ -350,9 +356,72 @@ test('nothing of a secret is left where a long text is cut or an address shorten
   const path = 'example.com/a/b/c/d/e/f/g/h/i/j/k/l/m/n/o/p/q/r/s/t/u/v/w/x/y/z/long/path';
   const texts = [pad(500) + 'sk-ant-' + value.repeat(6), pad(500) + 'password: ' + value.repeat(12), 'https://' + path + '?token=' + value, 'https://me:' + value + '@' + path];
   for (const text of texts) {
-    const steps = Array.from({ length: 80 }, (_, i) => ({ off: i, at: began, kind: 'me', via: 'typed', text: 'x', full: text, end: { off: 1000 + i, at: began, text } }));
+    const steps = Array.from({ length: 80 }, (_, i) => ({ off: i, at: began, kind: 'me', via: 'typed', text: 'x', full: ends(text, 1200), end: { off: 1000 + i, at: began, text: ends(text, 700) } }));
     const items = ['me', 'say'].map((kind, i) => ({ id: 5000 + i + ':0', at: began, kind, text }));
     const got = dossier({ steps, items, summary: { off: 4000, at: began, text: pad(3000) + text }, now: { state: 'done' }, at: began }).text;
     assert(!got.includes(value.slice(0, 12)), text.slice(-60));
   }
+});
+
+test('a step is told in detail or in the skeleton, never in neither', () => {
+  const at = began;
+  const say = (off, text, more = {}) => ({ id: off + ':0', at, kind: 'say', text, ...more });
+  const mine = (off, text) => ({ id: off + ':0', at, kind: 'me', text });
+  const board = take(good, []);
+  // The report came before the board and only a short answer to a notice after it.
+  const steps = [{ off: 100, at, kind: 'me', via: 'typed', text: '원인 찾아줘', full: '원인 찾아줘', report: { off: 200, at, text: '원인은 락 순서입니다' }, end: { off: 900, at, text: '확인했습니다.' } }, { off: 200, at, kind: 'report', text: '원인', full: '원인은 락 순서입니다' }];
+  const after = dossier({ steps, items: [mine(100, '원인 찾아줘'), say(200, '원인은 락 순서입니다'), say(900, '확인했습니다.')], since: 500, board, now: { state: 'done' } });
+  assert.match(after.text, /사람: 원인 찾아줘\n    @\d+ 그 결과: 원인은 락 순서입니다\n/);
+  assert.equal(after.text.split('확인했습니다.').length, 2);
+  // Each of the two has a place of its own.
+  const first = dossier({ steps, items: [], now: { state: 'done' } });
+  assert.equal(first.text.split('원인은 락 순서입니다').length, 2);
+  const [, a, b] = first.text.match(/@(\d+) 그 결과: 원인은 [^\n]*\n    @(\d+) 끝말: 확인했습니다\./);
+  assert.deepEqual([first.refs[a - 1].off, first.refs[b - 1].off], [200, 900]);
+
+  // A flood after the board. The words that found no room in the flow are in the skeleton.
+  const many = Array.from({ length: 60 }, (_, i) => ({ off: 1000 + i * 10, at, kind: 'me', via: 'typed', text: 'x', full: 'W' + i + '번 ' + '가나다 '.repeat(200) }));
+  const flood = dossier({ steps: [...steps, ...many], items: many.map((s) => mine(s.off, s.full)), since: 500, board, now: { state: 'done' }, room: 6000 }).text;
+  const [skeleton, flow] = flood.split('# 새 흐름');
+  for (let i = 0; i < 60; i++) assert.equal(skeleton.includes('W' + i + '번 ') + flow.includes('W' + i + '번 '), 1, 'W' + i);
+  assert.match(flow, /오래된 줄 \d+개는 줄임/);
+  assert(flood.length < 20000, String(flood.length));
+});
+
+test('a line that quotes how a key begins leaves the lines after it', () => {
+  const at = began;
+  const items = [
+    { id: '10:0', at, kind: 'tool', name: 'Grep', family: 'read', state: 'ok', target: '-----BEGIN PRIVATE KEY-----', result: '0개' },
+    { id: '20:0', at, kind: 'me', text: '-----BEGIN PRIVATE KEY----- 가 남았는지 봐줘. 배포는 하지 말고' },
+    { id: '30:0', at, kind: 'say', text: '-----BEGIN RSA PRIVATE KEY-----\n' + ('Qw3rTy7Zx9'.repeat(6) + '\n').repeat(4) + 'ab12==\n-----END RSA PRIVATE KEY----- 를 지웠습니다' },
+    { id: '40:0', at, kind: 'me', text: '발행도 하지 마' },
+    { id: '50:0', at, kind: 'tool', name: 'Grep', family: 'read', state: 'ok', target: '-----END PRIVATE KEY-----', result: '0개' },
+    // A command that was cut for the screen in the middle of a password.
+    { id: '60:0', at, kind: 'tool', name: 'Bash', family: 'shell', state: 'ok', target: 'psql postgres://svc:Hq8Zk2Lm9Xw4…', result: '1줄' },
+  ];
+  const { text } = dossier({ steps: [], items, now: { state: 'done' } });
+  assert(text.includes('배포는 하지 말고') && text.includes('를 지웠습니다') && text.includes('발행도 하지 마'));
+  assert(!/Qw3rTy7Zx9|ab12|Hq8Z/.test(text) && text.includes('도구 Bash psql …'));
+});
+
+test('no text makes the reading of all sessions wait', () => {
+  // One thread reads them all, and each text of a record goes through this.
+  const units = [' ', '\n', 'Bearer ', 'eyJ-', '[a](/', '[a](http://', 'http://a:', 'password ', '/a', '-----BEGIN PRIVATE KEY-----', 'MIIEabcdefghijkl\n', '비밀번호 a1'];
+  for (const unit of units) {
+    const began = performance.now();
+    ends('끝 ' + unit.repeat(Math.ceil(200000 / unit.length)) + ' 끝', 700);
+    assert(performance.now() - began < 1500, JSON.stringify(unit));
+  }
+});
+
+test('rules and answers go last when a session has too many of them', () => {
+  const kinds = [(i) => ({ kind: 'me', via: 'typed', full: '앞으로 규칙 ' + i + ' ' + '가나 '.repeat(30) }), (i) => ({ kind: 'ask', full: '질문 ' + i + '? -> 답 ' + '가나 '.repeat(30) }), (i) => ({ kind: 'me', via: 'typed', full: '그밖 ' + i + ' ' + '가나 '.repeat(30) }), () => ({ kind: 'stop' })];
+  const steps = Array.from({ length: 800 }, (_, i) => ({ off: i * 10, at: began, text: 'x', ...kinds[i % 4](i) }));
+  const { text } = dossier({ steps, items: [], now: { state: 'done' } });
+  const count = (word) => text.split(word).length - 1;
+  // The first and the last twelve stay in any case.
+  assert(count('사람: 그밖 ') <= 6 && count('사람이 고른 답: ') > 150, [count('사람: 그밖 '), count('사람이 고른 답: ')].join());
+  const [, words, marks] = text.match(/사람의 말과 답 (\d+)개, 멈춤과 압축 표시 (\d+)개/).map(Number);
+  assert.equal(words + count('사람: ') + count('사람이 고른 답: '), 600);
+  assert.equal(marks + count('사람이 멈춤'), 200);
 });

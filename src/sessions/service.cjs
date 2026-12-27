@@ -211,7 +211,7 @@ class Service {
     while (!w.outline.advance(200));
     const rows = this.readLive();
     const row = rows === null ? undefined : rows.find((r) => r.sid === sid) || null;
-    return dossier({ ...about, steps: w.outline.items, summary: w.outline.summary, items: w.lane.items, now: now(w.lane, row), cwd: w.lane.meta.cwd || '' });
+    return dossier({ ...about, steps: w.outline.steps(), summary: w.outline.summary, items: w.lane.items, now: now(w.lane, row), cwd: w.lane.meta.cwd || '' });
   }
   tick() {
     const rows = this.readLive();
@@ -319,7 +319,7 @@ class Service {
     const reset = !w.sent.outline || from > items.length;
     w.sent.outline = key;
     // The screen draws one line of each. What is kept for a reader stays here.
-    const rows = (reset ? items : items.slice(from)).map(({ full, end, report, ...row }) => row);
+    const rows = (reset ? items : items.slice(from)).map(({ full, end, report, local, dropped, ...row }) => row);
     this.emit({ type: 'outline', sid: w.sid, reset, done, items: rows });
   }
 }

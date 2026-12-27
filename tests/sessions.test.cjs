@@ -532,7 +532,9 @@ test('the outline gives a result to the request it answers', (t) => {
     command(38, '/compact', '발행하지 말라는 것은 꼭 남겨'),
     command(40, '/review-notes', ''), done(41, 'm9', '봤습니다'), { ...done(42, 'e1', 'API Error: 529'), isApiErrorMessage: true }, ai(43, 'm3', { type: 'text', text: 5 }),
     // Words given to a command are the person's words, and it is answered.
-    command(50, '/deep-work', '결제 저장소 정리. 발행은 절대 하지 마'), done(60, 'm5', '정리했습니다.'),
+    // Looking at the cost before the first word of the answer changes nothing.
+    command(50, '/deep-work', '결제 저장소 정리. 발행은 절대 하지 마'), command(52, '/cost', ''), me(53, '<local-command-stdout>$1.20</local-command-stdout>', { promptSource: undefined }),
+    command(54, '/goal', ''), me(55, '<local-command-stdout>없음</local-command-stdout>', { promptSource: undefined }), done(60, 'm5', '정리했습니다.'),
     { type: 'user', timestamp: iso(70), toolUseResult: { answers: { '어디로?': '가' }, annotations: { '어디로?': { notes: '운영 서버는 건드리지 마' } } }, message: { content: [{ type: 'tool_result', tool_use_id: 'q', content: 'x' }] } },
     done(80, 'm6', '가로 갑니다.'),
     { type: 'user', timestamp: iso(90), toolUseResult: 'User rejected tool use', message: { content: [{ type: 'tool_result', tool_use_id: 'b', is_error: true, content: "The user doesn't want to proceed with this tool use. The tool use was rejected. To tell you how to proceed, the user said:\n발행은 내가 직접 한다" }] } },
@@ -555,6 +557,7 @@ test('the outline gives a result to the request it answers', (t) => {
   assert.deepEqual(told(early), [
     ['시작', '준비됐습니다'],
     ['로그인 버그 고쳐줘', '로그인은 이제 됩니다.'],
+    ['/not-listed x', undefined],
     ['/compact 발행하지 말라는 것은 꼭 남겨', undefined],
     ['/review-notes', '봤습니다'],
     ['/deep-work 결제 저장소 정리. 발행은 절대 하지 마', '정리했습니다.'],

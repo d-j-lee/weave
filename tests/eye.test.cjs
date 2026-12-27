@@ -388,6 +388,10 @@ test('a step is told in detail or in the skeleton, never in neither', () => {
   const answers = [{ off: 1050, at: at + 5, kind: 'ask', text: '가', full: '어디로? -> 가' }, { off: 1150, at: at + 9, kind: 'me', via: 'refused', text: '발행은 하지 마', full: '발행은 하지 마' }];
   const once = dossier({ steps: answers, items: [asked, refused], since: 500, board, now: { state: 'done' } }).text;
   assert.deepEqual([once.split('-> 사람의 답: 가 (덧붙인 말: 운영은 빼고)').length, once.split('발행은 하지 마').length, once.includes('사람이 고른 답')], [2, 2, false]);
+  // A refusal longer than its line on screen is told whole once more.
+  const long = '스테이징에 ' + '가나 '.repeat(90) + '운영 배포는 절대 하지 마';
+  const cutShort = dossier({ steps: [{ ...answers[1], text: long, full: long }], items: [{ ...refused, result: long.slice(0, 239) + '…' }], since: 500, board, now: { state: 'done' } }).text;
+  assert(cutShort.includes('운영 배포는 절대 하지 마'));
 
   // A flood after the board. The words that found no room in the flow are in the skeleton.
   const many = Array.from({ length: 60 }, (_, i) => ({ off: 1000 + i * 10, at, kind: 'me', via: 'typed', text: 'x', full: 'W' + i + '번 ' + '가나다 '.repeat(200) }));
@@ -425,6 +429,7 @@ test('what looks like a secret is hidden however it is written, and other words 
     'a key with a password': [pem(['Proc-Type: 4,ENCRYPTED', 'DEK-Info: AES-128-CBC,0A1B', '', ...body, 'ab12==']), /MIIE|ab12/],
     'a key without its end': ['-----BEGIN PRIVATE KEY-----\n' + body.map((l) => '-' + l).join('\n') + '\n-ab12==', /MIIE|ab12/],
     'a key with a comment and without its end': ['-----BEGIN PRIVATE KEY----- Comment: rsa-key ' + body.join(' '), 'MIIE'],
+    'a key in a comment without its end': ['// -----BEGIN PRIVATE KEY-----\n' + body.map((l) => '// ' + l).join('\n') + '\n * ' + body[0], 'MIIE'],
     'a password with a star': ['password: P@s*w0rd!2026x', /P@s|2026/],
     'a password with a star further on': ['password: hunter*2secretVALUE', /hunter|VALUE/],
     'a password with a backtick': ['password=ab`cdEF1234zz', /cdEF/],

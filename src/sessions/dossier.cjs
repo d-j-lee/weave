@@ -250,8 +250,9 @@ function dossier({ steps, items, summary = null, since = 0, seen: read = since, 
   const detailed = new Set(since ? list.map((r) => r.off) : []);
   const seen = (off) => detailed.has(off);
   // An answer and a refusal stand where the question and the call began. The rows
-  // that brought them share only the time.
-  const settled = new Set(since ? list.filter((r) => r.i.kind === 'ask' || r.i.state === 'denied').map((r) => r.i.end) : []);
+  // that brought them share only the time. A refusal that was cut there is told whole here.
+  const whole = (i) => i.kind === 'ask' || (i.state === 'denied' && !String(i.result).endsWith('…'));
+  const settled = new Set(since ? list.filter((r) => whole(r.i)).map((r) => r.i.end) : []);
   const shown = (s) => seen(s.off) || ((s.kind === 'ask' || s.via === 'refused') && settled.has(s.at));
   const said = steps.filter(own).length;
   // A longer session gets more room, up to a point: the board is paid for each time.

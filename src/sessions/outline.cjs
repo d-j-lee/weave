@@ -139,10 +139,13 @@ class Outline {
     this.earlier = this.asked;
     this.asked = this.items.at(-1);
   }
-  // A command that prints something was carried out by Claude Code itself.
+  // A command that prints something was carried out by Claude Code itself, and what
+  // follows answers the request before it. It has to be the last step: another
+  // command can print while this one is being worked on. Words given to it stay.
   #printed() {
-    if (this.asked?.via !== 'command' || this.asked.end) return;
-    this.asked.local = true;
+    const last = this.items.at(-1);
+    if (last !== this.asked || last?.via !== 'command' || last.end) return;
+    if (!/\s/.test(last.full)) last.local = true;
     this.asked = this.earlier;
   }
   // A person who went back and wrote again took the steps after that place back.

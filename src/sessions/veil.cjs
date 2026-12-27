@@ -7,7 +7,7 @@ const HIDDEN = '[가린 값]';
 // A key can come out of a diff or a quote, with a mark before each line, and its
 // end can be missing.
 const PEM =
-  /-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----(?:(?:(?!-----BEGIN )[\s\S]){0,20000}?-----END [A-Z ]{0,40}PRIVATE KEY-----|(?:(?:\s|\\[nr]|[->|])*(?:(?:Proc-Type|DEK-Info|Comment): \S+|[A-Za-z0-9+/=]{16,}))+(?:(?:\s|\\[nr]|[->|]){0,9}[A-Za-z0-9+/=]{1,15}(?=\s{0,9}…?\s{0,9}$))?)/g;
+  /-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----(?:(?:(?!-----BEGIN )[\s\S]){0,20000}?-----END [A-Z ]{0,40}PRIVATE KEY-----|(?:(?:\s|\\[nr]|[->|*#/])*(?:(?:Proc-Type|DEK-Info|Comment): \S+|[A-Za-z0-9+/=]{16,}))+(?:(?:\s|\\[nr]|[->|*#/]){0,9}[A-Za-z0-9+/=]{1,15}(?=\s{0,9}…?\s{0,9}$))?)/g;
 const SECRETS = [
   /\b(?:sk|pk|rk|ghp|gho|ghs|ghu|glpat|xox[abposr])[-_][A-Za-z0-9_-]{16,}/g,
   /\bgithub_pat_[A-Za-z0-9_]{20,}/g,

@@ -125,7 +125,7 @@ const PART = /\n(?=(?:#{1,4} \*{0,2}\d{1,2}[.)] [^\n]{2,80}|\*{0,2}\d{1,2}\. [^\
 function digest(text, room) {
   const parts = ('\n' + text).split(PART).slice(1);
   const wanted = parts.filter((p) => /request|intent|pending|current work|next step|decision|error|fix|요청|의도|남은|결정|지금|오류/i.test(p.split('\n')[0]));
-  if (parts.length < 3 || !wanted.length) return ends(text, room);
+  if (parts.length < 3 || !wanted.length) return { rest: 0, text: ends(text, room) };
   // A short part leaves its room to the others.
   const texts = new Map();
   let left = room;
@@ -133,14 +133,13 @@ function digest(text, room) {
     texts.set(p, ends(p, Math.floor(left / (wanted.length - k))));
     left -= texts.get(p).length;
   }
-  const rest = parts.length - wanted.length;
-  return wanted.map((p) => texts.get(p)).join('\n') + (rest ? '\n(요약의 다른 절 ' + rest + '개는 줄임)' : '');
+  return { rest: parts.length - wanted.length, text: wanted.map((p) => texts.get(p)).join('\n') };
 }
 
 const offset = (item) => Number(String(item.id).split(':')[0]) || 0;
 // What was shortened for the screen can end within a word, and that word can be a
-// part of a secret. Without it nothing is lost.
-const brief = (s, n) => line(veil(s ?? ''), n).replace(/\S{4,}…(?=\s|$)/g, '…');
+// part of a secret. Without it little is lost. An address keeps its host.
+const brief = (s, n) => line(veil(s ?? ''), n).replace(/\S{4,}…(?=\s|$)/g, (word) => (word.match(/^(?:https?:\/\/)?([a-z0-9-]+(?:\.[a-z0-9-]+)+)\//i)?.[1] ?? '') + '…');
 function told(item, short) {
   switch (item.kind) {
     case 'me':
@@ -250,13 +249,18 @@ function dossier({ steps, items, summary = null, since = 0, seen: read = since, 
   // first board has all of them in the skeleton.
   const detailed = new Set(since ? list.map((r) => r.off) : []);
   const seen = (off) => detailed.has(off);
+  // An answer and a refusal stand where the question and the call began. The rows
+  // that brought them share only the time.
+  const settled = new Set(since ? list.filter((r) => r.i.kind === 'ask' || r.i.state === 'denied').map((r) => r.i.end) : []);
+  const shown = (s) => seen(s.off) || ((s.kind === 'ask' || s.via === 'refused') && settled.has(s.at));
   const said = steps.filter(own).length;
   // A longer session gets more room, up to a point: the board is paid for each time.
-  const story = course(steps.filter((s) => !seen(s.off)), pages, { seen, room: Math.min(26000, (board ? 10000 : 14000) + Math.max(0, said - 60) * 60) });
+  const story = course(steps.filter((s) => !shown(s)), pages, { seen, room: Math.min(26000, (board ? 10000 : 14000) + Math.max(0, said - 60) * 60) });
   const cut = Object.entries(gone).map(([name, n]) => name + ' ' + n + '개');
   const lines = [...(cut.length ? ['(자리가 모자라 ' + cut.join(', ') + '는 줄임)'] : []), ...list.map((r) => pages.ref(r.off, r.i.at) + ' ' + r.text)];
   const turn = { work: '세션이 일하는 중', wait: '세션이 사람의 답을 기다림', side: '턴은 끝났고 뒤에서 도는 일을 기다림', done: '턴이 끝남, 사람 차례', stopped: '사람이 멈춤, 사람 차례', halt: '한도나 오류로 멈춤', closed: '닫힌 세션' }[now?.state] || '상태를 모름';
   const packed = steps.filter((s) => s.kind === 'compact').length;
+  const gist = summary?.text && (!board || summary.off >= since) ? digest(summary.text, 4500) : null;
   const text = [
     '지금 ' + stamp(at) + ' · ' + turn + (name ? ' · 세션 이름 ' + name : '') + (cwd ? ' · 폴더 ' + cwd : ''),
     ...(steps.length ? ['세션은 ' + stamp(steps[0].at) + '에 시작 · 사람의 말과 답 ' + said + '개' + (packed ? ' · 압축 ' + packed + '번' : '')] : []),
@@ -265,7 +269,9 @@ function dossier({ steps, items, summary = null, since = 0, seen: read = since, 
     '# 뼈대 - 처음부터 사람이 한 말과 고른 답, 그때마다 세션이 이른 결과. @숫자는 자리',
     ...story,
     // A board that was there before the last compaction has not seen it.
-    ...(summary?.text && (!board || summary.off >= since) ? ['', '# 압축 요약 - 세션이 앞 대화를 버리며 스스로 적은 것. 세션의 주장이다', pages.ref(summary.off, summary.at) + ' ' + digest(summary.text, 4500)] : []),
+...(gist
+      ? ['', '# 압축 요약 - 세션이 앞 대화를 버리며 스스로 적은 것. 세션의 주장이다', ...(gist.rest ? ['(자리가 모자라 요약의 다른 절 ' + gist.rest + '개는 줄임)'] : []), pages.ref(summary.off, summary.at) + ' ' + gist.text]
+      : []),
     ...(board ? ['', '# 지난 판 - ' + (seenAt ? stamp(seenAt) + '에 당신이 쓴 것' : '당신이 앞서 쓴 것'), ...former(board, pages)] : []),
     '',
     // What is at hand can begin long after the last board.

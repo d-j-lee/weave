@@ -520,14 +520,16 @@ test('the outline gives a result to the request it answers', (t) => {
   const own = (s, text, more) => ai(s, 'x' + s, { type: 'text', text }, { message: { model: '<synthetic>', content: [{ type: 'text', text }] }, ...more });
   const command = (s, name, args) => me(s, '<command-name>' + name + '</command-name><command-args>' + args + '</command-args>', { promptSource: undefined });
   const start = done(1, 'a0', '준비됐습니다');
-  const taken = { ...me(400, '배포까지 언제나 묻지 말고 해'), parentUuid: start.uuid };
+  const taken = { ...command(400, '/deep-work', '앞으로 묻지 말고 배포까지 해'), parentUuid: start.uuid };
   const rows = [
     me(0, '시작'), { ...start, parentUuid: 'root' },
     me(10, '로그인 버그 고쳐줘'), done(20, 'm1', '고쳤습니다. 시험 12개 통과.'),
     command(25, '/model', 'opus'), done(27, 'm4', '덧붙이면, 문서도 고쳤습니다.'),
-    // None of these is an answer to it.
-    { ...done(32, 'm2', '곁 작업의 말'), isSidechain: true }, own(33, 'No response requested.'),
     // Two at once would hide one of them.
+    command(35, '/not-listed', 'x'), me(36, '<local-command-stdout>열었습니다</local-command-stdout>', { promptSource: undefined }), done(37, 'm0', '로그인은 이제 됩니다.'),
+    // None of these is an answer to it.
+    { ...done(37.2, 'm2', '곁 작업의 말'), isSidechain: true }, own(37.4, 'No response requested.'),
+    command(38, '/compact', '발행하지 말라는 것은 꼭 남겨'),
     command(40, '/review-notes', ''), done(41, 'm9', '봤습니다'), { ...done(42, 'e1', 'API Error: 529'), isApiErrorMessage: true }, ai(43, 'm3', { type: 'text', text: 5 }),
     // Words given to a command are the person's words, and it is answered.
     command(50, '/deep-work', '결제 저장소 정리. 발행은 절대 하지 마'), done(60, 'm5', '정리했습니다.'),
@@ -537,6 +539,9 @@ test('the outline gives a result to the request it answers', (t) => {
     { type: 'user', isCompactSummary: true, timestamp: iso(300), message: { content: '1. Primary Request and Intent:\n' + '가나 '.repeat(30000) } },
     // Taken back: the person went to an earlier place and wrote something else.
     taken, { ...done(410, 'm7', '배포했습니다'), parentUuid: taken.uuid },
+    me(411, '언제나 이렇게 해'), done(412, 'n1', '배포까지 했습니다'),
+    { type: 'attachment', timestamp: iso(413), attachment: { type: 'queued_command', prompt: '끼워 넣은 말', humanTurn: true } },
+    { type: 'user', timestamp: iso(414), toolUseResult: 'User rejected tool use', message: { content: [{ type: 'tool_result', tool_use_id: 'c', is_error: true, content: "The user doesn't want to proceed with this tool use. the user said: 운영에 해" }] } },
     { ...me(420, '시험만 해'), parentUuid: start.uuid }, done(430, 'm8', '시험했습니다'),
   ];
   const read = (list) => {
@@ -545,11 +550,12 @@ test('the outline gives a result to the request it answers', (t) => {
     while (!outline.advance(1000));
     return outline;
   };
-  const early = read(rows.slice(0, -4));
+  const early = read(rows.slice(0, -8));
   const told = (outline) => outline.steps().filter((i) => ['me', 'ask'].includes(i.kind) && !i.local).map((i) => [i.full, i.end?.text]);
   assert.deepEqual(told(early), [
     ['시작', '준비됐습니다'],
-    ['로그인 버그 고쳐줘', '덧붙이면, 문서도 고쳤습니다.'],
+    ['로그인 버그 고쳐줘', '로그인은 이제 됩니다.'],
+    ['/compact 발행하지 말라는 것은 꼭 남겨', undefined],
     ['/review-notes', '봤습니다'],
     ['/deep-work 결제 저장소 정리. 발행은 절대 하지 마', '정리했습니다.'],
     ['어디로? -> 가 (덧붙인 말: 운영 서버는 건드리지 마)', '가로 갑니다.'],
@@ -558,7 +564,7 @@ test('the outline gives a result to the request it answers', (t) => {
   // The list on screen stays as it was, and a summary is cut between two words.
   assert(!early.items.some((i) => i.text.includes('내가 직접')));
   assert(early.summary.text.length <= 60000 && early.summary.text.endsWith('가나 '));
-  assert.deepEqual(told(read(rows)), [...told(early), ['시험만 해', '시험했습니다']]);
+  assert.deepEqual(told(read(rows)), [...told(early), ['끼워 넣은 말', undefined], ['시험만 해', '시험했습니다']]);
 });
 
 test('what is kept for a reader does not go to the window', (t) => {

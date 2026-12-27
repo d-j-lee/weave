@@ -174,7 +174,7 @@ class Lane {
       if (twin && (twin.via === 'inserted') !== (rest.via === 'inserted') && ['inserted', 'queued'].includes(rest.via)) return;
       if (rest.via === 'command' && this.#command(rest.text, at)) return;
       const opens = rest.via !== 'inserted' && rest.via !== 'command' && rest.via !== 'shell';
-      if (opens) this.#rewound(row);
+      if (rest.via !== 'inserted') this.#rewound(row);
       this.#add('me', at, { ...rest, ...(who === 'start' ? { via: 'start' } : {}) });
       if (opens) this.#open(at);
     } else if (who === 'stop') {

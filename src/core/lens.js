@@ -100,8 +100,9 @@
         else if (e.tool === 'Agent') turn.agents++;
         else if (readTools.includes(e.tool)) turn.reads++;
         else turn.others++;
-        // An answer that is sent on goes on in the same turn.
-        turn.end = 'open';
+        // An answer that is sent on goes on in the same turn. A call that ends late
+        // does not undo that the turn was broken off.
+        if (turn.end === 'done') turn.end = 'open';
       } else if (e.kind === 'Stop') turn.end = 'done';
       else if (e.kind === 'StopFailure') turn.end = 'failed';
       else if (e.kind === 'Interrupt') turn.end = 'interrupted';

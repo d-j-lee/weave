@@ -183,6 +183,8 @@ test('a course reads one long turn, a turn that goes on, and a day between two e
   assert.equal(course(on).recent[0].end, 'open');
   assert.equal(course([...on, e('Interrupt', 4)]).recent[0].end, 'interrupted');
   assert.equal(course([...on, e('StopFailure', 4)]).recent[0].end, 'failed');
+  const late = [...on, e('Interrupt', 4), e('PostToolUseFailure', 5, 'Bash')];
+  assert.equal(course(late).recent[0].end, 'interrupted');
   assert.equal(course(on.slice(0, 1).concat(e('Stop', 5), e('PreCompact', 1440))).recent[0].minutes, 5);
   assert.equal(course([e('SessionStart', 0), e('SessionEnd', 1)]).turns, 0);
 });

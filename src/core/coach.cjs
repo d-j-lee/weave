@@ -343,7 +343,15 @@ class Coach {
       const { from } = this;
       this.since = w.journal.data.seq;
       // Claude Code announces a start after it compacted, too. It is the same session.
-      const last = w.journal.data.events.findLast((x) => x.seq < this.since && !x.nested);
+      // A note, Codex or an agent in the background can say something meanwhile.
+      const last = w.journal.data.events.findLast(
+        (x) =>
+          x.seq < this.since &&
+          !x.nested &&
+          (x.provider ?? 'claude') === 'claude' &&
+          EVENTS.includes(x.kind) &&
+          !['SubagentStart', 'SubagentStop'].includes(x.kind)
+      );
       if (['PreCompact', 'PostCompact'].includes(last?.kind)) this.from = from;
       w.update();
     }

@@ -78,7 +78,9 @@
       this.power.textContent = m.on ? '끄기' : '켜기';
       this.power.title = m.on ? '더는 읽지 않습니다. 지금 판은 남습니다' : '이 세션에서만 켭니다';
       this.again.hidden = !m.on || m.busy;
-      this.about.hidden = m.on || !!b;
+      // What is sent has grown since a board without `kept` was written. It says so
+      // until the first new one is there.
+      this.about.hidden = b ? !!b.kept : m.on;
       this.wish.hidden = this.foot.hidden = !m.on;
       if (moved || document.activeElement !== this.wish) this.wish.value = m.wish || '';
       this.model.value = m.model;

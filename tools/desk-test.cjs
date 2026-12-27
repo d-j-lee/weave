@@ -228,6 +228,7 @@ app.on('web-contents-created', (_event, wc) => {
       const leaf = (name) => js(`[...document.querySelectorAll('.leafTab')].find((b) => b.textContent.includes('${name}')).click()`);
       await leaf('현황판');
       await until(`!document.getElementById('board').hidden`, 'the board');
+      assert(!(await text('#board')).includes('이 대화를 처음부터'));
       await js(`document.querySelector('#board summary').click()`);
       const written = await text('#board');
       for (const part of ['정해 둔 것', '배포는 내가 말할 때까지 하지 않는다', '배포 순서를 정하면 된다', '실제 결제 창에서는 보지 않았다', '승인은 한 번만 난다']) assert(written.includes(part), part);
@@ -240,6 +241,8 @@ app.on('web-contents-created', (_event, wc) => {
       await leaf('현황판');
       await until(`document.getElementById('board').innerText.includes('배포 순서를 정하면 된다')`, 'a board of an earlier version');
       assert(!(await text('#board')).includes('정해 둔 것'));
+      // It was written from less than what is sent now, so that is said before the next one.
+      assert((await text('#board')).includes('이 대화를 처음부터'));
       await js(`document.querySelectorAll('#tabs .tab')[0].click()`);
       await until(`document.querySelector('#who h1').innerText === '결제 중복 승인 막기'`, 'the first session again');
       console.log('PASS a board shows what is settled, and offers words without sending them');

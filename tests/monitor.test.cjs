@@ -319,7 +319,13 @@ test('a request counts the whole session, also after a compaction, and sends wha
   push({ kind: 'SessionStart' });
   for (let i = 0; i < 12; i++) emit();
   // Claude Code announces a start after it compacted. A new session starts without one.
-  for (const kind of ['PreCompact', 'PostCompact', 'SessionStart']) push({ kind });
+  // Something else can be written down while it compacts.
+  for (const e of [{ kind: 'PreCompact' }, { kind: 'Note', message: 'x' }, { kind: 'SubagentStop' }])
+    push(e);
+  w.journal.data.provider = 'codex';
+  w.journal.add({ kind: 'Stop' });
+  w.journal.data.provider = 'claude';
+  push({ kind: 'SessionStart' });
   emit();
   const sent = async () => {
     assert(await c.run('', () => true));

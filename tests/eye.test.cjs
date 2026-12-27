@@ -305,6 +305,9 @@ test('a long session reaches the reader whole: what the person said, decided and
   assert.match(text, /그 결과: 결과 89[^\n]* … [^\n]*89번을 병합할까요\?/);
   // Reports in between do not push the person out, and what is missing is said.
   assert.match(text, /\(자리가 모자라 말에 붙을 결과 \d+개, 중간 보고 \d+개는 줄임\)/);
+  // The last requests keep their result at any width, and what room is left goes to older ones.
+  for (let i = 78; i < 90; i++) assert(text.includes('그 결과: 결과 ' + i + '. '), String(i));
+  assert(lines.filter((l) => l.includes('그 결과: ')).length > 12);
   const [, results, reports] = text.match(/결과 (\d+)개, 중간 보고 (\d+)개는/).map(Number);
   assert.equal(results + lines.filter((l) => l.includes('그 결과: ')).length, 90);
   assert.equal(reports + lines.filter((l) => l.includes('중간 보고: ')).length, 270);
@@ -379,6 +382,13 @@ test('a step is told in detail or in the skeleton, never in neither', () => {
   const [, a, b] = first.text.match(/@(\d+) 그 결과: 원인은 [^\n]*\n    @(\d+) 끝말: 확인했습니다\./);
   assert.deepEqual([first.refs[a - 1].off, first.refs[b - 1].off], [200, 900]);
 
+  // An answer stands where its question was asked. It is told there and not again.
+  const asked = { id: '1000:0', at, end: at + 5, kind: 'ask', state: 'ok', questions: [{ question: '어디로?', options: [{ label: '가' }], picked: ['가'], note: '운영은 빼고' }] };
+  const refused = { id: '1100:0', at, end: at + 9, kind: 'tool', name: 'Bash', family: 'shell', state: 'denied', by: 'user', target: 'x', result: '발행은 하지 마' };
+  const answers = [{ off: 1050, at: at + 5, kind: 'ask', text: '가', full: '어디로? -> 가' }, { off: 1150, at: at + 9, kind: 'me', via: 'refused', text: '발행은 하지 마', full: '발행은 하지 마' }];
+  const once = dossier({ steps: answers, items: [asked, refused], since: 500, board, now: { state: 'done' } }).text;
+  assert.deepEqual([once.split('-> 사람의 답: 가 (덧붙인 말: 운영은 빼고)').length, once.split('발행은 하지 마').length, once.includes('사람이 고른 답')], [2, 2, false]);
+
   // A flood after the board. The words that found no room in the flow are in the skeleton.
   const many = Array.from({ length: 60 }, (_, i) => ({ off: 1000 + i * 10, at, kind: 'me', via: 'typed', text: 'x', full: 'W' + i + '번 ' + '가나다 '.repeat(200) }));
   const flood = dossier({ steps: [...steps, ...many], items: many.map((s) => mine(s.off, s.full)), since: 500, board, now: { state: 'done' }, room: 6000 }).text;
@@ -398,15 +408,40 @@ test('a line that quotes how a key begins leaves the lines after it', () => {
     { id: '50:0', at, kind: 'tool', name: 'Grep', family: 'read', state: 'ok', target: '-----END PRIVATE KEY-----', result: '0개' },
     // A command that was cut for the screen in the middle of a password.
     { id: '60:0', at, kind: 'tool', name: 'Bash', family: 'shell', state: 'ok', target: 'psql postgres://svc:Hq8Zk2Lm9Xw4…', result: '1줄' },
+    { id: '70:0', at, kind: 'tool', name: 'WebFetch', family: 'web', state: 'failed', target: 'example.com/a/very/long/path…', result: 'https://docs.example.org/x/y…' },
   ];
   const { text } = dossier({ steps: [], items, now: { state: 'done' } });
   assert(text.includes('배포는 하지 말고') && text.includes('를 지웠습니다') && text.includes('발행도 하지 마'));
-  assert(!/Qw3rTy7Zx9|ab12|Hq8Z/.test(text) && text.includes('도구 Bash psql …'));
+  assert(!/Qw3rTy7Zx9|ab12|Hq8Z/.test(text) && text.includes('도구 Bash psql …') && text.includes('도구 WebFetch example.com… [실패] => docs.example.org…'));
+});
+
+test('what looks like a secret is hidden however it is written, and other words stay', () => {
+  const { veil } = require('../src/sessions/veil.cjs');
+  const body = Array.from({ length: 4 }, (_, i) => 'MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSj' + i);
+  const pem = (rows, mark = '') => ['-----BEGIN RSA PRIVATE KEY-----', ...rows, '-----END RSA PRIVATE KEY-----'].map((l) => mark + l).join('\n');
+  const hidden = {
+    'a key taken out in a diff': [pem(body, '-'), 'MIIE'],
+    'a key with a comment': [pem(['Comment: rsa-key-20261227', ...body]), 'MIIE'],
+    'a key with a password': [pem(['Proc-Type: 4,ENCRYPTED', 'DEK-Info: AES-128-CBC,0A1B', '', ...body, 'ab12==']), /MIIE|ab12/],
+    'a key without its end': ['-----BEGIN PRIVATE KEY-----\n' + body.map((l) => '-' + l).join('\n') + '\n-ab12==', /MIIE|ab12/],
+    'a key with a comment and without its end': ['-----BEGIN PRIVATE KEY----- Comment: rsa-key ' + body.join(' '), 'MIIE'],
+    'a password with a star': ['password: P@s*w0rd!2026x', /P@s|2026/],
+    'a password with a star further on': ['password: hunter*2secretVALUE', /hunter|VALUE/],
+    'a password with a backtick': ['password=ab`cdEF1234zz', /cdEF/],
+    'a password in bold': ['**password**: **Hq8Zk2Lm9**', 'Hq8Z'],
+    'a name with key': ['client_secret_key = Hq8Zk2Lm9Xw4', 'Hq8Z'],
+    'a sentence': ['비밀번호는 Hq8Zk2Lm9Xw4 입니다', 'Hq8Z'],
+    'a header': ['Authorization: Bearer Hq8Zk2Lm9Xw4Pv7', 'Hq8Z'],
+    'a token after a dash': ['x-eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abc', 'eyJhb'],
+  };
+  for (const [name, [text, secret]] of Object.entries(hidden)) for (const got of [veil(text), ends(text, 700), ends('가나 '.repeat(400) + text, 700)]) assert(!(secret instanceof RegExp ? secret.test(got) : got.includes(secret)), name + ': ' + got.slice(-200));
+  for (const text of ['암호 aes256-gcm 으로 바꿔줘', '비밀번호 login.ts 확인', '토큰 수를 세어줘', '-----BEGIN PRIVATE KEY----- 가 남았는지 봐줘. 배포는 하지 말고', 'sk-1 과 sk-2', 'password 칸을 넓혀줘']) assert.equal(veil(text), text);
 });
 
 test('no text makes the reading of all sessions wait', () => {
   // One thread reads them all, and each text of a record goes through this.
   const units = [' ', '\n', 'Bearer ', 'eyJ-', '[a](/', '[a](http://', 'http://a:', 'password ', '/a', '-----BEGIN PRIVATE KEY-----', 'MIIEabcdefghijkl\n', '비밀번호 a1'];
+  units.push('-----BEGIN PRIVATE KEY----- MIIEabcdefghijkl ab' + ' '.repeat(200000) + '.');
   for (const unit of units) {
     const began = performance.now();
     ends('끝 ' + unit.repeat(Math.ceil(200000 / unit.length)) + ' 끝', 700);

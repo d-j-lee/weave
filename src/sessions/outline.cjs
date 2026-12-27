@@ -17,10 +17,12 @@ const wanted = (b) => {
   if (has(b, '"type":"user"')) return !has(b, '"tool_result"') || has(b, '"answers":') || has(b, 'the user said:');
   return has(b, '"queued_command"') || has(b, '"compact_boundary"') || has(b, '"away_summary"');
 };
-// Commands that set something and are not answered. What follows one of them
-// belongs to the request before it.
+// Commands that set or show something and are not answered. What follows one of
+// them belongs to the request before it. One that is not listed gives itself away
+// by what it prints. The words given to /compact say what has to be kept.
 const LOCAL =
-  /^\/(?:add-dir|agents|bashes|bug|clear|color|compact|config|context|copy|cost|doctor|effort|exit|export|fast|feedback|help|hooks|ide|keybindings|login|logout|mcp|memory|model|output-style|permissions|plugin|privacy-settings|quit|reload-plugins|reload-skills|rename|resume|rewind|sandbox|stats|status|statusline|tasks|terminal-setup|theme|usage|vim|voice)(?:\s|$)/;
+  /^\/(?:add-dir|agents|bashes|btw|bug|clear|color|compact|config|context|copy|cost|diff|doctor|effort|exit|export|fast|feedback|help|hooks|ide|keybindings|login|logout|mcp|memory|model|output-style|permissions|plugin|privacy-settings|quit|release-notes|reload-plugins|reload-skills|remote-control|rename|resume|rewind|sandbox|skills|stats|status|statusline|tasks|terminal-setup|theme|upgrade|usage|vim|voice)(?:\s|$)/;
+const KEEP = /^\/compact\s+\S/;
 
 class Outline {
   constructor(file) {
@@ -32,7 +34,8 @@ class Outline {
     this.items = [];
     this.refused = []; // words a person refused a tool with. The list on screen does not have them.
     this.asked = null; // the person's step that is being worked on
-    this.children = new Map(); // a row -> how many steps there were when it was first followed
+    this.earlier = null; // the one before it
+    this.children = new Map(); // a row -> where it was first followed
     this.summary = null; // what Claude Code wrote when it last compacted
     this.done = false;
   }
@@ -100,15 +103,16 @@ class Outline {
       if (said?.who === 'me') {
         const twin = this.items.findLast((i) => i.kind === 'me' && Math.abs(i.at - at) < 120000 && i.said === said.text.slice(0, 400));
         if (twin && (twin.via === 'inserted') !== (said.via === 'inserted') && ['inserted', 'queued'].includes(said.via)) return;
-        if (['typed', 'queued'].includes(said.via)) this.#rewound(row);
         const own = (said.parts || [{ text: said.text }]).map((p) => (p.pasted ? '[붙인 글] ' + p.text.slice(0, 80) : p.text)).join(' ');
         const all = (said.parts || [{ text: said.text }]).map((p) => (p.pasted ? '[붙인 글] ' + ends(p.text, 240) : p.text)).join(' ');
         const local = said.via === 'command' && LOCAL.test(said.text);
-        add('me', own || '[이미지]', { via: said.via, said: said.text.slice(0, 400), full: ends(all, 1200) || '[이미지]', ...(local ? { local } : {}) });
+        if (said.via !== 'inserted') this.#rewound(row, off);
+        add('me', own || '[이미지]', { via: said.via, said: said.text.slice(0, 400), full: ends(all, 1200) || '[이미지]', ...(local && !KEEP.test(said.text) ? { local } : {}) });
         if (!local) this.#ask();
-      } else if (said?.who === 'stop') add('stop', '');
+      } else if (said?.who === 'output') this.#printed();
+      else if (said?.who === 'stop') add('stop', '');
     } else if (row.type === 'assistant') {
-      if (row.parentUuid && !this.children.has(row.parentUuid)) this.children.set(row.parentUuid, this.items.length);
+      if (row.parentUuid && !this.children.has(row.parentUuid)) this.children.set(row.parentUuid, off);
       const text = row.message?.content?.find?.((b) => b?.type === 'text')?.text;
       // Claude Code writes its own faults and "No response requested." in the same shape.
       if (typeof text !== 'string' || !text.trim() || row.isApiErrorMessage || row.message.model === '<synthetic>') return;
@@ -132,14 +136,21 @@ class Outline {
   }
   #ask() {
     this.#settle();
+    this.earlier = this.asked;
     this.asked = this.items.at(-1);
   }
+  // A command that prints something was carried out by Claude Code itself.
+  #printed() {
+    if (this.asked?.via !== 'command' || this.asked.end) return;
+    this.asked.local = true;
+    this.asked = this.earlier;
+  }
   // A person who went back and wrote again took the steps after that place back.
-  #rewound(row) {
+  #rewound(row, off) {
     if (!row.parentUuid) return;
     const from = this.children.get(row.parentUuid);
-    if (from === undefined) this.children.set(row.parentUuid, this.items.length);
-    else for (const item of this.items.slice(from)) if (item.via !== 'inserted') item.dropped = true;
+    if (from === undefined) return void this.children.set(row.parentUuid, off);
+    for (const item of [...this.items, ...this.refused]) if (item.off >= from && item.via !== 'inserted') item.dropped = true;
   }
   // All of it for a reader, without what was taken back.
   steps() {

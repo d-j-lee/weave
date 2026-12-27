@@ -60,16 +60,16 @@ function selectLatestRun() {
 }
 // A live issue identifies the current review. Ordinary tab switches keep the
 // reader's archive or comparison open. Never focus an approval or apply button.
-function openLatestReview() {
+function openLatestReview(glance = false) {
   selectLatestRun();
-  boardMode(true);
+  boardMode(true, glance);
   const section = $('judgment');
   section.tabIndex = -1;
   section.setAttribute('aria-label', '위임 검토 결정 사항');
   section.focus({ preventScroll: true });
   section.scrollIntoView({ block: 'start' });
 }
-function boardMode(yes) {
+function boardMode(yes, glance = false) {
   workUI.cancelJump();
   handbook.leave(false);
   if (yes && api.secondary) return tell('위임 실습은 ledger-api에서 진행하세요.');
@@ -80,7 +80,7 @@ function boardMode(yes) {
   }
   if (tab === 'web') api.hide();
   monitor.hide();
-  if (latestRun?.status === 'ready' && !example) safe(() => api.recheck(latestRun.id))();
+  if (!glance && latestRun?.status === 'ready' && !example) safe(() => api.recheck(latestRun.id))();
   show($('board'));
   $('openBoard').classList.add('picked');
   drawBoard();

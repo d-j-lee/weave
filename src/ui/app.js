@@ -1575,10 +1575,20 @@ function jumpTo(t) {
     el.getBoundingClientRect().top - scroller.getBoundingClientRect().top - $('dockBar').offsetHeight;
   if (t !== 'term') el.focus({ preventScroll: true });
 }
-function switchTab(t, requested) {
+// Chromium can resume an old animation frame when a project is attached
+// again. Only the visit that scheduled it can focus a field or permission.
+let dockVisit = 0;
+function afterDockLayout(fn) {
+  const visit = dockVisit;
+  requestAnimationFrame(() => {
+    if (visit === dockVisit) fn();
+  });
+}
+function switchTab(t, requested, glance = false) {
   workUI.cancelJump();
   handbook.leave(false);
   if (!state) return;
+  dockVisit++;
   if (workspace.hidden) monitor.open();
   if (t === 'web') savePlace();
   if (tab === 'web' && t !== 'web') {
@@ -1598,11 +1608,11 @@ function switchTab(t, requested) {
   if (t === 'git') refreshGit(requested);
   if (t === 'log') log();
   if (!focused()) jumpTo(t);
-  requestAnimationFrame(() => {
+  afterDockLayout(() => {
     if (main.hidden || workspace.hidden || tab !== t) return;
     resize();
     if (t === 'web' && !$('dialog').open) safe(() => api.reveal?.(bounds()))();
-    if (t === 'term') {
+    if (t === 'term' && !glance) {
       if (!state.active) {
         const launch = $('setupRouting').hidden ? $('start') : $('setupRouting');
         launch.focus({ preventScroll: true });

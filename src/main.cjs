@@ -176,6 +176,35 @@ const prefs = () => ({
   navigateOnDragDrop: false,
 });
 const projects = () => [...slots.values()].filter((s) => s.ws && !s.closed);
+const touchBlocked = new Set();
+let asking = 0, pairing, typedAt = 0;
+const touch = require('./core/touch-deck.cjs').createTouchDeck({
+  projects,
+  changed: schedule,
+  busy(slot) {
+    return (
+      quitting || closeAsked || opening || saving || asking || seated || coming !== null ||
+      later || touchBlocked.size || Date.now() - typedAt < 500 || Date.now() - broken < 1000 ||
+      BaseWindow.getFocusedWindow() ||
+      [front, companion, slot].some((s) => s && (
+        s.closed || s.recovering || s.dialog !== 'none' || s.wc.isDestroyed() || s.wc.isCrashed() ||
+        owner(s).isFocused() || !owner(s).isEnabled() || s.ws?.batch.locked || s.ws?.routing.busy
+      ))
+    );
+  },
+  navigate(slot, target, signal, expires) {
+    // This is a glance from another screen. Leave the OS keyboard and the
+    // project's unread cursor with their owners until the person returns.
+    steps++;
+    slot.glancing = true;
+    bring(slot);
+    // The renderer hides its reader when it actually changes tabs. A stalled
+    // renderer can reject an expired request without blanking the web tab.
+    owner(slot).showInactive();
+    broadcast();
+    send(slot, 'arrival', { target, signal, glance: expires });
+  },
+});
 function send(slot, name, data) {
   if (!slot.closed) slot.channel.send(name, data);
 }
@@ -202,6 +231,7 @@ function roster(slot, items = entries()) {
     root: root.id,
     detached: companion?.id || null,
     cueEnabled,
+    touch: touch.summary(),
     presented: presented(slot),
     order: ++slot.rosterOrder,
   };
@@ -210,6 +240,7 @@ function broadcast() {
   clearTimeout(rosterTimer);
   rosterTimer = null;
   if (quitting) return;
+  touch.observe();
   const items = entries();
   attentionCue.update({
     enabled: cueEnabled,
@@ -221,7 +252,7 @@ function broadcast() {
       : [],
   });
   told();
-  const key = JSON.stringify([items, root.id, companion?.id, cueEnabled]);
+  const key = JSON.stringify([items, root.id, companion?.id, cueEnabled, touch.summary()]);
   for (const s of projects()) {
     // Detached from both windows: notify once on departure, then catch up
     // on attachment. Explicit worklist() queries still read live host state.
@@ -259,7 +290,8 @@ function placed(s) {
   );
 }
 function foreground(s) {
-  return placed(s) && (!companion || owner(s).isFocused());
+  // A touch visit can make a project visible, never grant it the keyboard.
+  return placed(s) && ((!companion && !s.glancing) || owner(s).isFocused());
 }
 function fitFront() {
   const [width, height] = win.getContentSize();
@@ -323,6 +355,7 @@ async function come(ready, slot, here) {
 // That takes the keys after a second without any, or once the person presses in
 // it or goes somewhere by a key.
 function typed(e, k) {
+  if (k.type === 'keyDown') typedAt = Date.now();
   if (broken && k.type !== 'keyUp') {
     const goes = Date.now() - broken < 1000;
     broken = goes ? Date.now() : 0;
@@ -331,7 +364,10 @@ function typed(e, k) {
   busy(e, k);
 }
 function pressed(e, k) {
-  if (k.type === 'mouseDown') broken = 0;
+  if (k.type === 'mouseDown') {
+    broken = 0;
+    typedAt = Date.now();
+  }
   busy(e, k);
 }
 // Is the person in this window later on? For a moment two windows can both say
@@ -484,6 +520,7 @@ async function seating(slot, arg = {}) {
 // Alt+9 goes to the sessions and back, Alt+5 to the project, from any page. While
 // the sessions are on their way Alt+5 gives them up.
 function seatKey(e, k, slot) {
+  if (slot?.dialog === 'deck') return;
   if (!guest || k.type !== 'keyDown' || !k.alt || k.control || k.shift || k.meta) return;
   const aside = !!slot && slot === companion;
   const waits = ((coming !== null && coming === steps) || !!later) && !seated;
@@ -520,6 +557,7 @@ function present(s) {
   const target = owner(s);
   if (target.isMinimized()) target.restore();
   if (!target.isFocused()) target.focus();
+  s.glancing = false;
   s.wc.focus();
 }
 function dock(s, focus = true) {
@@ -563,7 +601,10 @@ function separate(s) {
     companion = s;
     side.contentView.addChildView(s.view);
     side.on('resize', fit);
-    side.on('focus', () => (used = side));
+    side.on('focus', () => {
+      used = side;
+      s.glancing = false;
+    });
     side.on('close', (e) => {
       if (s !== companion) return;
       if (opening && !quitting) {
@@ -650,6 +691,8 @@ function detach(s, crashed = false) {
   const other = projects().find((o) => o !== s && o !== companion);
   if (front === s && other) go(other);
   s.closed = true;
+  if (pairing === s) touch.stop();
+  touch.observe();
   s.channel.close();
   slots.delete(s.wc);
   s.reader.close();
@@ -675,6 +718,9 @@ function rendererLost(slot) {
   if (!slot || slot.closed || quitting) return;
   const { wc, ws } = slot;
   const epoch = ++slot.epoch;
+  slot.dialog = undefined;
+  if (pairing === slot) touch.stop();
+  touch.observe();
   const valid = () => !quitting && !slot.closed && slots.get(wc) === slot && slot.epoch === epoch;
   let failed = false;
   const fallback = () => {
@@ -757,8 +803,10 @@ function register(wc, view = null) {
   slots.set(wc, slot);
   slot.emit = (name, data) => {
     if (slot.closed) return;
-    if (slot.ws && (name === 'state' || name === 'flow'))
+    if (slot.ws && (name === 'state' || name === 'flow')) {
+      touch.observe();
       assistant.sync(slot.ws, name === 'state' ? data : undefined);
+    }
     send(slot, name, data);
     if (name === 'state' || name === 'flow') schedule();
   };
@@ -795,7 +843,8 @@ function register(wc, view = null) {
 // cancelled. Callers recheck their own state after the answer.
 let questions = Promise.resolve();
 function enqueue(task) {
-  const turn = questions.then(task);
+  asking++;
+  const turn = questions.then(task).finally(() => asking--);
   questions = turn.then(
     () => {},
     () => {}
@@ -1058,6 +1107,9 @@ async function handle(slot, key, arg) {
     isFront();
   check(
     isFront() ||
+      // A previously detached project can still be showing its web tab
+      // after declining a touch request. Reveal only reattaches its own view.
+      (key === 'reveal' && slot.glancing && placed(slot) && !touchBlocked.size && slot.dialog === 'none') ||
       ['init', 'viewReady', 'worklist', 'git', 'diff', 'recheck', 'recall', 'hide'].includes(key),
     '현재 프로젝트에서 다시 요청하세요.'
   );
@@ -1066,6 +1118,25 @@ async function handle(slot, key, arg) {
     // Do not suppress the next correction if the old value returns.
     if (presented(slot)) slot.lastRoster = null;
     return roster(slot);
+  }
+  if (key === 'touchDeck') {
+    check(ws && !touchBlocked.size && !slot.recovering);
+    if (arg?.op !== 'connect') return touch.handle(arg);
+    check(!pairing && !opening && !saving && slot.dialog === 'deck' && owner(slot).isFocused(),
+      '터치 덱을 다시 열어 주세요.');
+    pairing = slot;
+    try {
+      return await touch.handle(arg, async (message, detail, action, valid) => {
+        const live = () =>
+          valid() && epoch === slot.epoch && placed(slot) && slot.dialog === 'deck' &&
+          !opening && !saving && !touchBlocked.size;
+        return live() &&
+          (await confirm(message, detail, action, owner(slot), live)) &&
+          live() && isFront() && owner(slot).isFocused();
+      });
+    } finally {
+      pairing = null;
+    }
   }
   if (key === 'attentionCue') {
     check(
@@ -2097,9 +2168,19 @@ app
     if (last.max === true) win.maximize();
     root = front = register(win.webContents);
     win.on('resize', fitFront);
-    win.on('focus', () => (used = win));
+    win.on('focus', () => {
+      used = win;
+      if (front && !seated) front.glancing = false;
+    });
     visits.watch(win, () => (seated ? null : front), refreshChecks);
     visits.monitor(powerMonitor);
+    for (const [start, end] of [['lock-screen', 'unlock-screen'], ['suspend', 'resume']]) {
+      powerMonitor.on(start, () => {
+        touchBlocked.add(start);
+        touch.stop('화면 잠금 또는 절전으로 연결을 종료했습니다.');
+      });
+      powerMonitor.on(end, () => touchBlocked.delete(start));
+    }
     ipcMain.handle('weave', async (e, key, arg) => {
       try {
         const slot = local(e);
@@ -2119,8 +2200,13 @@ app
     });
     ipcMain.on('direct', (e, key, arg) => {
       const slot = local(e);
+      if (key === 'dialog' && slot && ['none', 'modal', 'deck'].includes(arg)) {
+        slot.dialog = arg;
+        if (pairing === slot && arg !== 'deck') touch.stop();
+        return;
+      }
       if (!slot || slot.recovering || (slot !== front && slot !== companion)) return;
-      if (key === 'input' && !foreground(slot)) return;
+      if (key === 'input' && (touchBlocked.size || !foreground(slot))) return;
       const { ws, reader } = slot;
       try {
         if (key === 'input') ws?.input(arg);
@@ -2175,6 +2261,7 @@ app
         return;
       }
       quitting = true;
+      touch.stop();
       keep(kept, { ...win.getNormalBounds(), max: win.isMaximized() });
       guest?.end();
       attentionCue.dispose();

@@ -3,7 +3,7 @@
 const deskUI = (() => {
   const D = WeaveDesk;
   const root = document.documentElement;
-  let cueEnabled = false;
+  let cueEnabled = false, deckState;
   let entries = [],
     pins = [],
     groups = () => [],
@@ -41,7 +41,8 @@ const deskUI = (() => {
     $('dialog').addEventListener('close', () => {
       if (
         !$('dialog').open &&
-        ($('pinSheet') ||
+        ($('touchDeckPanel') ||
+          $('pinSheet') ||
           $('pinnedDraft') ||
           $('inboxRows') ||
           $('body').querySelector('.revisionSheet'))
@@ -147,7 +148,12 @@ const deskUI = (() => {
         )
       );
     }
-    modal(
+    if (!example && state && source.touchDeck) {
+      const deck = button(deckTitle(deckState), () => touchSettings(source, render));
+      deck.id = 'touchDeckSettings';
+      set.append(deck);
+    }
+    const render = () => modal(
       '보기 설정',
       [set],
       [
@@ -178,6 +184,169 @@ const deskUI = (() => {
         ),
       ]
     );
+    render();
+  }
+  function deckTitle(status) {
+    if (status?.state === 'connecting') return '터치 덱 · 연결 확인 중';
+    return status?.state === 'linked'
+      ? '터치 덱 · 개인 프로젝트 ' + status.count + '개 연결 중'
+      : '터치 덱 · 관제탑 연결';
+  }
+  function showDeck({ state, count, notice }) {
+    deckState = { state, count, notice };
+    if ($('touchDeckSettings')) $('touchDeckSettings').textContent = deckTitle(deckState);
+    const display = $('display');
+    display.classList.toggle('deckLinked', state === 'linked');
+    display.title = state === 'off' ? '보기 설정' : '보기 설정 · ' + deckTitle(deckState);
+    display.setAttribute('aria-label', display.title);
+  }
+  async function touchSettings(source, back) {
+    const settings = $('touchDeckSettings');
+    const info = await source.touchDeck({ op: 'status' });
+    if (source !== api || !settings?.isConnected || !$('dialog').open) return;
+    const panel = box('touchDeck');
+    panel.id = 'touchDeckPanel';
+    const status = node('p', 'muted');
+    status.setAttribute('role', 'status');
+    const cancel = button('보기 설정', () => {
+      settings.textContent = deckTitle(deckState);
+      back();
+    });
+    const stop = button('연결 해제', async () => {
+      stop.disabled = true;
+      try {
+        const next = await source.touchDeck({ op: 'disconnect' });
+        if (live()) render(next);
+      } finally {
+        stop.disabled = false;
+      }
+    });
+    stop.id = 'touchDeckStop';
+    const live = () => source === api && panel.isConnected && $('dialog').open;
+    const title = '터치 덱 · Centaur Tower';
+    let form, pending = false;
+    function render(s) {
+      showDeck(s);
+      if (s.state !== 'off') {
+        if (pending && s.state === 'connecting') return;
+        status.textContent = [
+          deckTitle(s), s.notice,
+          WeaveWork.touchDisclosure,
+          '이 창을 닫고 관제탑에서 보려는 화면을 누르세요. 입력과 승인은 Weave에서 직접 하세요.',
+          '세션이나 계정이 바뀐 프로젝트는 빠집니다. 화면 잠금·절전·종료 시 연결이 끝납니다.',
+        ].filter(Boolean).join('\n\n');
+        panel.replaceChildren(status);
+        form = null;
+        modal(title, [panel], [cancel, stop]);
+        return;
+      }
+      if (form) return;
+      if (!s.candidates) {
+        status.textContent = s.notice || '연결을 해제했습니다.';
+        panel.replaceChildren(status);
+        modal(title, [panel], [cancel]);
+        return;
+      }
+      const candidates = s.candidates;
+      if (!candidates.length) {
+        status.textContent = '연결할 개인 프로젝트가 없습니다. 구독과 사용량에서 업무 범위와 로그인 계정을 확인하세요.';
+        panel.replaceChildren(status);
+        modal(title, [panel], [cancel]);
+        return;
+      }
+      form = box('touchChoices');
+      const code = node('input', 'mono');
+      code.id = 'touchDeckCode';
+      code.type = 'password';
+      code.autocomplete = 'off';
+      code.spellcheck = false;
+      code.placeholder = 'CT1.…';
+      const pin = node('label', 'touchCode', '2. 관제탑의 Weave 버튼을 눌러 코드를 복사하고 2분 안에 붙여넣으세요.');
+      pin.append(code);
+      const conflict = node('small');
+      conflict.id = 'touchDeckDuplicate';
+      conflict.setAttribute('role', 'alert');
+      const fields = candidates.map(({ id, name, title, provider, local }, i) => {
+        const pick = node('input');
+        pick.type = 'checkbox';
+        const alias = node('input');
+        alias.maxLength = 64;
+        alias.value = name;
+        alias.disabled = true;
+        alias.placeholder = '덱에 보일 작업명';
+        alias.setAttribute('aria-label', (i + 1) + '번 작업명');
+        const line = node('label');
+        const text = node('span', '', title || '개인 프로젝트 ' + (i + 1));
+        text.append(node('small', 'muted', (provider === 'codex' ? 'Codex' : 'Claude') + (local ? ' · 세션 없음' : '')));
+        line.append(pick, text);
+        pick.onchange = () => {
+          alias.disabled = !pick.checked;
+          refresh();
+        };
+        form.append(line, alias);
+        return { id, pick, alias };
+      });
+      const join = button('연결 내용 확인', async () => {
+        if (!live() || pending || join.disabled) return;
+        const projects = fields.filter((f) => f.pick.checked).map((f) => ({ id: f.id, label: f.alias.value.trim() }));
+        const value = code.value;
+        code.value = '';
+        pending = true;
+        refresh();
+        status.textContent = '선택한 프로젝트와 공개할 작업명을 Weave 확인창에서 확인하세요.';
+        try {
+          const result = await source.touchDeck({ op: 'connect', code: value, projects });
+          if (!live()) return;
+          if (result.state === 'off') status.textContent = result.notice || '연결하지 않았습니다.';
+          else render(result);
+        } catch (error) {
+          if (live()) status.textContent = error.message;
+        } finally {
+          pending = false;
+          refresh();
+        }
+      }, 'primary');
+      join.id = 'touchDeckConnect';
+      function refresh() {
+        const checked = fields.filter((f) => f.pick.checked);
+        const keys = checked.map((f) => WeaveWork.labelKey(f.alias.value));
+        const duplicates = new Set(keys.filter((key, i) => key && keys.indexOf(key) !== i));
+        const blocked = checked.filter(({ alias }) => WeaveClearance.hasCredential(alias.value));
+        conflict.textContent = [
+          blocked.length ? '작업명에서 인증 정보로 보이는 내용을 지워 주세요.' : '',
+          duplicates.size ? '작업명이 겹칩니다. 선택한 프로젝트마다 다른 작업명을 적어 주세요.' : '',
+        ].filter(Boolean).join(' ');
+        conflict.hidden = !conflict.textContent;
+        join.disabled = pending || !checked.length || !code.value.trim() || keys.includes('') || !conflict.hidden;
+        code.disabled = pending;
+        for (const field of fields) {
+          const { pick, alias } = field;
+          pick.disabled = pending;
+          alias.disabled = pending || !pick.checked;
+          if (blocked.includes(field) || (pick.checked && duplicates.has(WeaveWork.labelKey(alias.value)))) {
+            alias.setAttribute('aria-invalid', 'true');
+            alias.setAttribute('aria-errormessage', conflict.id);
+          } else {
+            alias.removeAttribute('aria-invalid');
+            alias.removeAttribute('aria-errormessage');
+          }
+        }
+      }
+      code.oninput = form.oninput = refresh;
+      status.textContent = s.notice;
+      panel.replaceChildren(
+        node('strong', '', '1. 개인 프로젝트를 고르고 덱에 표시할 작업명을 정하세요.'),
+        form, conflict,
+        node('small', 'muted', '최대 64자 · 민감한 폴더명은 바꾸세요. 새 프로젝트는 자동으로 추가되지 않습니다.'),
+        pin, node('small', 'muted', WeaveWork.touchDisclosure + ' 대화와 경로는 보내지 않습니다.'), status
+      );
+      refresh();
+      modal(title, [panel], [cancel, join]);
+    }
+    panel.sync = (next) => {
+      if (live() && !pending && (!form || next.state !== 'off')) render(next);
+    };
+    render(info);
   }
   function tick() {
     if ($('dialog').open) $('teamChoice')?.updateQuota?.();
@@ -237,6 +406,10 @@ const deskUI = (() => {
     filterLane = '';
   function roster(list, name) {
     cueEnabled = list.cueEnabled === true;
+    if (list.touch && JSON.stringify(deckState) !== JSON.stringify(list.touch)) {
+      showDeck(list.touch);
+      $('touchDeckPanel')?.sync?.(deckState);
+    }
     projects = list.items.map((p) => ({
       id: p.id,
       name: name(p),

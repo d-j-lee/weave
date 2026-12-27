@@ -799,6 +799,88 @@ function permission(x, id) {
     id
   );
 }
+test('a completed stop retires the old link and permits a fresh choice of the idle project', async (t) => {
+  const { tower } = require('./touch-tower.cjs');
+  const { createTouchDeck } = require('../src/core/touch-deck.cjs');
+  const { w } = await personalProject(t);
+  const slot = { ws: w, id: randomUUID(), epoch: 0 };
+  const deck = createTouchDeck({
+    projects: () => [slot], busy: () => false, changed: () => {},
+    navigate: () => assert.fail('no navigation'),
+  });
+  t.after(() => deck.stop());
+  const [{ id }] = deck.status().candidates;
+  const link = (id, code) =>
+    deck.handle({ op: 'connect', code, projects: [{ id, label: '확인' }] }, async () => true);
+  await link(id, (await tower(t)).code);
+  w.closing = true;
+  deck.observe();
+  assert.equal(deck.summary().state, 'off');
+  assert.deepEqual(deck.status().candidates, []);
+  w.kill();
+  assert(!w.pty && w.closing && w.phase === 'idle');
+  const [next] = deck.status().candidates;
+  assert(next && next.id !== id && !next.local);
+  const { code } = await tower(t);
+  await assert.rejects(link(id, code));
+  assert.equal((await link(next.id, code)).state, 'linked');
+});
+test('the touch deck only navigates to a still current Codex request and never answers it', async (t) => {
+  const { tower, command } = require('./touch-tower.cjs');
+  const { createTouchDeck } = require('../src/core/touch-deck.cjs');
+  for (const mode of ['current', 'expired', 'replaced', 'reviewing', 'later than permission']) {
+    const x = await personalProject(t);
+    const { w } = x;
+    await w.pty.submit('private instruction');
+    w.isForeground = () => false;
+    w.codexConfirm = () => assert.fail('This link cannot review a permission');
+    permission(x, 991);
+    if (mode === 'later than permission') w.pty.permission.at = Date.now() - 117900;
+    const deadline = w.pty.pendingPermissionUntil;
+    const ticket = w.pty.pendingPermissionId;
+    assert(ticket && w.pty.attentionDeadline() === deadline);
+    const slot = { ws: w, id: randomUUID(), epoch: 0 };
+    const jumps = [];
+    const deck = createTouchDeck({
+      projects: () => [slot], busy: () => false, changed: () => {},
+      navigate: (...args) => jumps.push(args),
+    });
+    t.after(() => deck.stop());
+    const { code, seen } = await tower(t, (op, body) => {
+      if (op !== 'sync' || body.ack) return;
+      if (mode === 'expired') x.now += 120000;
+      if (mode === 'reviewing') w.pty.permission.reviewing = true;
+      if (mode === 'replaced') {
+        x.push('serverRequest/resolved', { requestId: 991 });
+        permission(x, 992);
+        assert.equal(w.pty.pendingPermissionUntil, deadline);
+        assert.notEqual(w.pty.pendingPermissionId, ticket);
+      }
+      return { command: command(body.projects[0]) };
+    });
+    const [{ id }] = deck.status().candidates;
+    await deck.handle({ op: 'connect', code, projects: [{ id, label: '선택한 작업' }] }, async () => true);
+    const [, first, update] = seen;
+    const p = first.body.projects[0];
+    assert.deepEqual([p.provider, p.phase, p.signal, p.until], ['codex', 'approval', 'approval', deadline]);
+    assert.equal(update.body.ack.result, mode === 'current' ? 'requested' : mode === 'reviewing' ? 'busy' : 'stale');
+    assert.equal(jumps.length, Number(mode === 'current'));
+    if (jumps.length) assert.deepEqual(jumps[0].slice(1, 3), ['term', 'approval']);
+    if (mode === 'expired') {
+      const next = update.body.projects[0];
+      assert.notEqual(next.phase, 'approval');
+      assert.notEqual(next.signal, 'approval');
+      assert.equal(next.until, null);
+    }
+    for (const word of [ticket, w.cwd, w.journal.data.session, 'npm test', 'private', 'instruction'])
+      assert(!JSON.stringify(first.body).includes(word));
+    assert(!x.calls.some((m) => m.id === 991 || m.id === 992));
+    assert.equal(w.phase, 'approval');
+    w.meters.codex.unverified = true;
+    deck.observe();
+    assert.equal(deck.summary().state, 'off');
+  }
+});
 test('a shared identity change holds live input, approval and follow-up until each local check', async (t) => {
   const meter = new Meter('codex');
   const source = await personalProject(t, meter);

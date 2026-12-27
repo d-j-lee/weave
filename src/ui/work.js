@@ -20,7 +20,7 @@ const workUI = (() => {
     if (signal && target === 'board')
       return latestRun ? JSON.stringify([latestRun.id, latestRun.round]) : null;
   }
-  const go = (target, signal) => {
+  const go = (target, signal, glance = false) => {
     if (target === 'director') {
       const hint = WeaveMission.summary(state);
       return directorUI.open(['forecast', 'recovery'].includes(hint?.target) ? hint.target : undefined);
@@ -30,7 +30,7 @@ const workUI = (() => {
       monitor.open();
       return criteriaUI.list();
     }
-    if (target === 'tasks') return tasks();
+    if (target === 'tasks') return tasks(undefined, glance);
     if (target === 'monitor') {
       if (signal === 'tool') {
         const event = W.turnFailure(state);
@@ -48,10 +48,10 @@ const workUI = (() => {
       return;
     }
     if (target === 'board') {
-      if (!signal) return boardMode(true);
+      if (!signal) return boardMode(true, glance);
       const row = destination(W.entry('local', state, latestRun), signal);
       if (row?.target !== 'board') return changedIssue();
-      return openLatestReview();
+      return openLatestReview(glance);
     }
     if (target === 'review') {
       const event = W.unreadReview(state);
@@ -67,13 +67,13 @@ const workUI = (() => {
       target = 'worker';
     }
     boardMode(false);
-    switchTab(target);
+    switchTab(target, undefined, glance);
     // A timed permission lives in the foreground project only. Focus its
     // review control after terminal layout without clicking or acknowledging it.
-    if (target === 'term' && state.pendingPermission && state.pendingPermissionId) {
+    if (!glance && target === 'term' && state.pendingPermission && state.pendingPermissionId) {
       const ticket = state.pendingPermissionId,
         source = api;
-      requestAnimationFrame(() => {
+      afterDockLayout(() => {
         const review = $('reviewPermission');
         if (
           api === source &&
@@ -191,8 +191,27 @@ const workUI = (() => {
     show($('returnInfo'));
     return summary;
   }
-  function arrival({ since, through, target, signal, presence, directorRevision, directorStream }) {
+  function restoreReader() {
+    if (state && presented && !$('dialog').open && !workspace.hidden && !main.hidden && tab === 'web')
+      safe(() => api.reveal?.(bounds()))();
+  }
+  function arrival({ since, through, target, signal, presence, directorRevision, directorStream, glance }) {
     if (!state) return;
+    // A touch request is for now only. Never defer it behind a form, refocus
+    // an input or start the ordinary return-time Git and proposal checks.
+    if (glance !== undefined) {
+      dockVisit++;
+      if (!presented || document.querySelector('dialog[open]')) return;
+      if (document.hasFocus() || Date.now() >= glance ||
+        (signal && destination(W.entry('local', state, latestRun), signal)?.target !== target))
+        return restoreReader();
+      // On returning, Enter must not submit a retained draft. Release focus
+      // before opening any sheet so closing it cannot restore an input.
+      document.activeElement?.blur();
+      go(target, signal, true);
+      requestFit();
+      return;
+    }
     if (directorStream !== state.director?.stream) directorRevision = null;
     if (presence === 'away') {
       decisions.leave(api, state, directorRevision);
@@ -213,8 +232,7 @@ const workUI = (() => {
     cancelJump();
     if (target && $('dialog').open) deferJump(target, signal);
     else if (target) go(target, signal);
-    else if (!$('dialog').open && !workspace.hidden && !main.hidden && tab === 'web')
-      safe(() => api.reveal?.(bounds()))();
+    else restoreReader();
     if (!example && latestRun?.status === 'ready') safe(() => api.recheck(latestRun.id))();
     safe(refreshGit)();
     requestFit();
@@ -385,9 +403,7 @@ const workUI = (() => {
     return api.switchWork(signal ? { id, signal } : { id, attention });
   }
   function displayName(p) {
-    const duplicate =
-      snapshot.items.filter((other) => other.name.toLowerCase() === p.name.toLowerCase()).length > 1;
-    return duplicate ? '[' + p.id.slice(0, 6) + '] ' + p.name : p.name;
+    return W.projectTitle(p, snapshot.items);
   }
   function headerLabel() {
     return current() ? displayName(current()) : state?.name;
@@ -584,10 +600,12 @@ const workUI = (() => {
     modal(state.name + ' · ' + (t ? '할 일 수정' : '새 할 일'), [group], actions);
     title.focus();
   }
-  function tasks(first) {
+  function tasks(first, glance = false) {
     const list = queue(),
       box = node('div', 'taskSheet');
     if (!list.length) {
+      if (glance)
+        return modal(state.name + ' · 이어 할 일', [node('p', '', '남은 할 일이 없습니다.')]);
       close();
       return tell('남은 할 일이 없습니다.');
     }
@@ -1422,8 +1440,7 @@ const workUI = (() => {
       if (state && matches(jump, W.entry(jump.project, state, latestRun)))
         go(jump.target, jump.signal);
     }
-    if (!$('dialog').open && state && !workspace.hidden && !main.hidden && tab === 'web')
-      safe(() => api.reveal?.(bounds()))();
+    restoreReader();
   });
   document.addEventListener(
     'keydown',

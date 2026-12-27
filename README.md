@@ -47,6 +47,10 @@ Run two sessions side by side, follow a failed test back to its output, and revi
 
 Open **함께 열기** when at least two recent projects are available. Pick up to five in order and confirm their paths. No agent starts automatically. If a view crashes, Weave attempts to restore its host and revokes its automatic reservations. Terminal output lost with the view is not replayed. The private handoff can prepare a status-only restart prompt for your review.
 
+## Open a project from a second screen
+
+**Source and test builds.** [Connect Centaur Tower’s touch deck](docs/WINDOWS.md#touch-deck) on the same PC. Give each selected personal project a short task name. Pick a project on the deck and tap **Work → Priority** to inspect its most urgent item in Weave. Enter text and review permissions in the workspace.
+
 ## Review a decision from your phone
 
 Open **비서** in a personal project for an evidence-based briefing. Pairing allows review only. Under **음성 사전 위임**, preauthorize one device to rerun an unchanged test, request one Claude assessment or start one Claude turn. The Korean [Android and ChatGPT guide](docs/ASSISTANT.ko.md) covers wake words, spoken confirmation, result delivery, and local MCP. Voice cannot approve new permissions. Anyone near a listening phone could speak the confirmation.

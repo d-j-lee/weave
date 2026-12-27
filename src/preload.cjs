@@ -14,6 +14,7 @@ for (const method of [
   'autopilot',
   'worklist',
   'attentionCue',
+  'touchDeck',
   'switchWork',
   'forkWork',
   'compareWork',
@@ -87,3 +88,18 @@ for (const type of ['seat', 'assistantNotice', 'roster', 'arrival', 'flow', 'sta
     ipcRenderer.on(type, (_, arg) => fn(arg));
   };
 contextBridge.exposeInMainWorld('desk', api);
+
+// The main process declines an external jump while any relevant dialog is
+// open. Send only its presence, never the draft or the pairing field.
+window.addEventListener('DOMContentLoaded', () => {
+  const report = () => {
+    const kind = document.querySelector('dialog[open] #touchDeckPanel') ? 'deck'
+      : document.querySelector('dialog[open]') ? 'modal' : 'none';
+    ipcRenderer.send('direct', 'dialog', kind);
+  };
+  const observer = new MutationObserver(report);
+  for (const dialog of document.querySelectorAll('dialog'))
+    observer.observe(dialog, { attributes: true, attributeFilter: ['open'] });
+  observer.observe(document.getElementById('body'), { childList: true });
+  report();
+});

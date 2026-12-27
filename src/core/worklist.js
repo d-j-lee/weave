@@ -19,6 +19,15 @@
 })(globalThis, function (lens, C, O, M, R) {
   'use strict';
   const limit = 5;
+  // Only local project titles may carry a piece of the window's project ID.
+  function projectTitle({ id, name }, items) {
+    const duplicate = items.some((p) => p.id !== id && p.name.toLowerCase() === name.toLowerCase());
+    return duplicate ? '[' + id.slice(0, 6) + '] ' + name : name;
+  }
+  const labelKey = (s) => s.normalize('NFKC').trim().replace(/\s+/gu, ' ').toLowerCase();
+  const touchDisclosure =
+    '이 PC의 관제탑에 작업명, 서비스, 활동·대기 상태, 권한 기한, 신호 수와 주요 신호 최대 3개를 보냅니다. ' +
+    '새 기록 수, 할 일 수, 실행 중인 보조·위임 작업 수와 예약 수도 공유합니다.';
   // Before provider switching existed the journal stored only Claude events.
   const belongs = (e, s) => !e.nested && (e.provider ?? 'claude') === (s.provider ?? 'claude');
   function unreadReview(s) {
@@ -639,6 +648,9 @@
     entry,
     pulse: (s, run, away) => pulse(s, run, away, R.cooldownHold(s.flight)),
     pilotLabel,
+    projectTitle,
+    labelKey,
+    touchDisclosure,
     limit,
     changes,
     digest,

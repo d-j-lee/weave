@@ -10,9 +10,10 @@ const path = require('node:path');
 const os = require('node:os');
 
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'Weave 자리 '));
-const projects = ['기본 작업', '다음 작업', '셋째 작업', '넷째 작업'].map((name) => {
+// Two locations share a basename. The picker must distinguish them locally.
+const projects = ['기본 작업', path.join('다음 작업', '기본 작업'), '셋째 작업', '넷째 작업'].map((name) => {
   const cwd = path.join(temp, name);
-  fs.mkdirSync(cwd);
+  fs.mkdirSync(cwd, { recursive: true });
   return cwd;
 });
 app.setPath('userData', path.join(temp, 'profile'));
@@ -454,6 +455,10 @@ async function run(win) {
   await reached(() => second.isForeground(), 'the second project in front');
   const beside = win.contentView.children.at(-1).webContents;
   await until(beside, "!$('openSeat').hidden && document.documentElement.dataset.theme === 'dark'");
+  await require('./touch-test.cjs')({
+    win, root, beside, first, second, js, call, until, reached,
+    focus: (here) => (focused = here ? win : null),
+  });
   // A page that is covered has no use for the keys.
   await wait(300);
   let back = 0;

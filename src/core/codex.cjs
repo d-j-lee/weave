@@ -464,32 +464,40 @@ class CodexSession {
       if (this.live) this.w.update();
     }
   }
+  // A background indicator and the native question must refer to the same
+  // live operation. Only the latter requires focus and can answer it.
+  currentPermission(req, options) {
+    if (!req || !this.canReview(options)) return false;
+    const w = this.w;
+    const { turn, p, item, method, detail } = req;
+    const age = w.flight.clock() - req.at;
+    return (
+      this.live &&
+      this.permission === req &&
+      !w.closing &&
+      w.phase === 'approval' &&
+      age >= 0 &&
+      age < permissionTimeout &&
+      this.turn === turn &&
+      !turn.interrupt &&
+      !turn.finished &&
+      turn.id === p.turnId &&
+      this.id === p.threadId &&
+      this.id === w.journal.data.session &&
+      turn.items.get(p.itemId) === item &&
+      decision(method, p, item) === detail
+    );
+  }
+  attentionDeadline() {
+    const req = this.permission;
+    return this.currentPermission(req) ? req.at + permissionTimeout : null;
+  }
   reviewPending(nonce) {
     const req = this.permission,
       w = this.w;
     if (!req || req.nonce !== nonce || req.reviewing || !this.live || !w.isForeground()) return false;
-    const { turn, p, item, method, detail } = req;
-    const valid = (options) => {
-      if (!this.canReview(options)) return false;
-      const age = w.flight.clock() - req.at;
-      return (
-        this.live &&
-        this.permission === req &&
-        !w.closing &&
-        w.phase === 'approval' &&
-        w.isForeground() &&
-        age >= 0 &&
-        age < permissionTimeout &&
-        this.turn === turn &&
-        !turn.interrupt &&
-        !turn.finished &&
-        turn.id === p.turnId &&
-        this.id === p.threadId &&
-        this.id === w.journal.data.session &&
-        turn.items.get(p.itemId) === item &&
-        decision(method, p, item) === detail
-      );
-    };
+    const { detail } = req;
+    const valid = (options) => this.currentPermission(req, options) && w.isForeground();
     if (!valid({ project: true })) {
       this.finishPermission(req);
       return false;

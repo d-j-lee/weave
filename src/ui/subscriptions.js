@@ -245,6 +245,7 @@ const subscriptions = (() => {
   const edited = () => { edit = Symbol(); };
   $('demoInput').addEventListener('input', edited);
   function insert(text) {
+    if (text) draftPlaced($('demoInput'), $('demoSubmit'));
     $('demoInput').value = text;
     edited();
   }
@@ -296,7 +297,7 @@ const subscriptions = (() => {
         if (saved.prior && saved.prior.login !== state.account?.state) delete saved.prior;
       }
       if (entry) {
-        field.value = entry.text;
+        insert(entry.text);
         edit = entry.edit;
         field.setSelectionRange(...entry.selection);
       }

@@ -514,6 +514,16 @@ app.on('web-contents-created', (_event, wc) => {
       try {
         const row = `[...document.querySelectorAll('#over .one')].find(n => n.querySelector('.oneHead b').textContent === '전환할 대화')`;
         const field = `document.getElementById('words')`;
+        // Wait for each input to reach the page. Also exercise an older
+        // key delivered *after* confirmation, regardless of IPC timing.
+        const enter = async (timestamp) => {
+          for (const type of ['rawKeyDown', 'keyUp'])
+            await dev.sendCommand('Input.dispatchKeyEvent', {
+              type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13,
+              ...(timestamp ? { timestamp } : {}),
+            });
+        };
+        const before = Date.now() / 1000;
         const revision = (sid, selected) => {
           asking = (m) => ({ ...m, front: selected ? background.key : m.front, tabs: [...m.tabs, {
             ...background, sid, hands: 'reach', now: { ...background.now, state: 'done' },
@@ -522,12 +532,22 @@ app.on('web-contents-created', (_event, wc) => {
         };
         revision(randomUUID(), false);
         await js(`{ const w = ${row}.querySelector('textarea'); w.focus(); w.value = '이전 대화용'; w.dispatchEvent(new Event('input')); }`);
-        revision(randomUUID(), false);
+        const overviewTarget = randomUUID();
+        revision(overviewTarget, false);
         await until(`${row}.querySelector('.draftReview:not([hidden])') !== null`, 'changed overview destination');
-        key('Enter');
+        await enter();
+        await js(`${row}.querySelector('.draftReview button').click()`);
+        await enter(before);
+        assert.equal(await js(`${row}.querySelector('textarea').value`), '이전 대화용');
+        assert.deepEqual(deliveries, [], 'a late Enter cannot send the overview draft');
+        assert.equal(await js(`document.activeElement === ${row}.querySelector('textarea') && !${row}.querySelector('.oneSay button.main').disabled`), true);
+        await enter();
+        await until(`${row}.querySelector('textarea').value === ''`, 'explicit send from the overview');
+        assert.deepEqual(deliveries.splice(0), [[background.key, '이전 대화용', overviewTarget]]);
+        await js(`{ const w = ${row}.querySelector('textarea'); w.value = '이어서 쓸 글'; w.dispatchEvent(new Event('input')); }`);
         await js(`document.getElementById('overall').click()`);
         revision(randomUUID(), true);
-        await until(`${field}.value === '이전 대화용' && !document.getElementById('draftReview').hidden`, 'same draft after leaving the overview');
+        await until(`${field}.value === '이어서 쓸 글' && !document.getElementById('draftReview').hidden`, 'same draft after leaving the overview');
         await js(`{ const w = ${field}; w.focus(); w.value = ''; w.dispatchEvent(new Event('input')); }`);
         assert.equal(await js(`document.getElementById('send').disabled`), false);
         await dev.sendCommand('Input.insertText', { text: '새 초안 ' });
@@ -536,12 +556,24 @@ app.on('web-contents-created', (_event, wc) => {
         revision(target, true);
         await until(`document.getElementById('draftReview').dataset.sid === '${target}'`, 'changed destination during composition');
         await dev.sendCommand('Input.insertText', { text: '한' });
-        key('Enter');
+        await enter();
         await until(`document.getElementById('send').disabled && ${field}.value === '새 초안 한'`, 'Korean draft retained');
         await js(`document.querySelector('#draftReview button').click()`);
+        await enter(before);
+        assert.equal(await js(`${field}.value`), '새 초안 한', 'a late Enter cannot send the session draft');
         assert.equal(await js(`document.activeElement === ${field} && !document.getElementById('send').disabled`), true);
+        // Both views share the draft. Crossing over and back must not
+        // turn a key from the preceding view into permission to send.
+        const cross = Date.now() / 1000;
+        await js(`document.getElementById('overall').click(); ${row}.querySelector('textarea').focus()`);
+        await enter(cross);
+        assert.equal(await js(`${row}.querySelector('textarea').value`), '새 초안 한');
+        const back = Date.now() / 1000;
+        await js(`document.getElementById('overall').click()`);
+        await enter(back);
+        assert.equal(await js(`${field}.value`), '새 초안 한');
         assert.deepEqual(deliveries, [], 'choosing a destination never sends');
-        key('Enter');
+        await enter();
         await until(`${field}.value === ''`, 'explicit send to the chosen conversation');
         assert.deepEqual(deliveries, [[background.key, '새 초안 한', target]]);
 
@@ -553,7 +585,7 @@ app.on('web-contents-created', (_event, wc) => {
         send('desk', { type: 'opened' });
         await until(`document.querySelector('#who h1').textContent === '결제 중복 승인 막기'`, 'a different tab');
         await dev.sendCommand('Input.insertText', { text: '글' });
-        key('Enter');
+        await enter();
         assert.equal(await js(`${field}.value`), '');
         revision(target, true);
         await until(`${field}.value === '원래 탭의 글'`, 'the entire composition in its original tab');

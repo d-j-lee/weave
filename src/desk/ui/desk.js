@@ -405,8 +405,7 @@
     // Into the box, never on its way. The person reads, changes and sends it.
     say: (text) => {
       const had = words.value.trimEnd();
-      words.value = had ? had + '\n' + text : text;
-      words.dispatchEvent(new Event('input'));
+      fill(had ? had + '\n' + text : text);
       words.focus();
       tell('입력 칸에 넣었습니다. 읽고 고쳐서 보내세요.');
     },
@@ -901,6 +900,7 @@
         if (!use.isConnected || !use.checkVisibility() || !tabs.some((x) => x.key === t.key && x.sid === t.sid)) return;
         save('draftSids', { ...draftSids, [t.key]: sid });
         draftSids[t.key] = sid;
+        draftPlaced(field.form);
         field.focus();
         hand();
         if (overall) over.show(tabs, asks);
@@ -1062,12 +1062,15 @@
     if (overall) {
       mirror();
       over.show(tabs, asks);
+      // A draft has two forms. Neither inherits a key from the other.
+      draftPlaced(...$('over').querySelectorAll('form'));
       over.focus();
     } else if (now()) {
       if (face === 'screen') terms.fit();
       (past || lane)?.show(true);
       mirror();
       hand();
+      draftPlaced(words.form);
       words.focus();
     }
   }
@@ -1077,6 +1080,7 @@
   // --- words for later ---------------------------------------------------------
   let later = saved('later', {});
   function fill(text) {
+    if (text) draftPlaced(words.form);
     words.value = text;
     words.dispatchEvent(new Event('input'));
   }
@@ -1376,6 +1380,7 @@
     lane.working(t.now?.state === 'work');
     if (moved) {
       words.value = drafts[t.key] || '';
+      if (words.value) draftPlaced(words.form);
       grow();
       terms.show(t.key);
       turn(faces.get(t.key) || 'flow', !awaitingFocus && document.hasFocus() && !$('picker').open && t.now?.state !== 'wait');

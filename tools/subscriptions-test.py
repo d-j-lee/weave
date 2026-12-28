@@ -52,9 +52,21 @@ with sync_playwright() as pw:
     assert p.input_value("#demoInput") == ""
     click("#priorInput")
     assert p.locator("#dialog textarea").input_value() == "다음 검증만 진행"
+    # A key already in flight when the person chooses a conversation
+    # cannot send the restored draft. A fresh Enter still works.
+    p.evaluate("""() => {
+        window.earlier = new KeyboardEvent('keydown', {key:'Enter', bubbles:true, cancelable:true});
+        window.sends = 0;
+        document.querySelector('#demoSubmit').addEventListener('click', () => sends++);
+    }""")
     action("이 대화에서 쓰기")
+    p.evaluate("document.querySelector('#demoInput').dispatchEvent(earlier)")
+    assert p.evaluate("sends") == 0
     assert p.input_value("#demoInput") == "다음 검증만 진행"
     assert p.is_hidden("#priorInput")
+    p.press("#demoInput", "Enter")
+    p.wait_for_function("!document.querySelector('#demoInput').value")
+    assert p.evaluate("sends") == 1
     click("#theme")
     click("#subscriptions")
     for width in (1440, 1180, 1030, 760, 390):

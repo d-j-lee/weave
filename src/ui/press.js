@@ -1,7 +1,7 @@
 'use strict';
 // Shared by both local pages. Clearing the captured controls does not touch
 // the person's draft, selection, focus, or an assistive click.
-const cancelPress = (() => {
+const { cancelPress, draftPlaced } = (() => {
   // Chromium can deliver a touch's mouse events and click after a whole
   // trip away and back. A new control in the same spot must not inherit
   // the old press either. Keyboard and assistive clicks have no pointer type.
@@ -17,6 +17,15 @@ const cancelPress = (() => {
     blur();
     header = new WeakMap();
   };
+  // Enter can be queued before a draft is placed or its destination
+  // confirmed, yet reach the editor afterwards. Match the event clock,
+  // without imposing any delay on a new key or on other text fields.
+  const placed = new WeakMap();
+  const draftPlaced = (...targets) => {
+    cancelPress();
+    const at = performance.now();
+    for (const target of targets) placed.set(target, at);
+  };
   const control = (event) => event.target.closest?.('button');
   // The host immediately gives the keys back to the sessions or Tower
   // while the header above it is being clicked. Only that press survives
@@ -29,6 +38,11 @@ const cancelPress = (() => {
   const composing = (event) => event.isComposing || event.keyCode === 229;
   window.addEventListener('keydown', (event) => {
     if (event.key !== ' ' && event.key !== 'Enter') return;
+    if (event.key === 'Enter' && !composing(event) && event.timeStamp <= (placed.get(event.target.form || event.target) ?? -1)) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
     const button = control(event);
     if (!button) return;
     if (document.hidden || event.repeat || composing(event)) return event.preventDefault();
@@ -68,5 +82,5 @@ const cancelPress = (() => {
   window.addEventListener('blur', blur);
   document.addEventListener('visibilitychange', cancelPress);
 
-  return cancelPress;
+  return { cancelPress, draftPlaced };
 })();

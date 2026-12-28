@@ -1536,12 +1536,14 @@ async function handle(slot, key, arg) {
         );
         ws.drain();
       }
+      if (arg?.op === 'stop') ws.left = false;
       return ws.director.command(arg, ask, isFront);
     }
     case 'autopilot': {
       if (arg === false) {
         if (ws.flight.grant?.directed) ws.director.cancel('세션 자동 진행 해제');
         ws.flight.cancel('사용자가 자동 진행을 해제했습니다.');
+        ws.left = false;
         return true;
       }
       check(
@@ -1931,8 +1933,10 @@ async function handle(slot, key, arg) {
           '종료'
         )) &&
         ws.pty === proc
-      )
+      ) {
         ws.kill();
+        ws.left = false;
+      }
       break;
     }
     case 'arm': {
@@ -1974,6 +1978,7 @@ async function handle(slot, key, arg) {
       )
         return false;
       suspend(projects());
+      for (const s of projects()) s.ws.left = false;
       return true;
     }
     case 'task': {
@@ -2033,7 +2038,7 @@ async function handle(slot, key, arg) {
         slot.emit('flow', null);
         ws.helpers.clear();
         ws.problem = '';
-        ws.broken = false;
+        ws.begun();
         ws.seen = false;
         ws.update();
         visits.sync(slot);

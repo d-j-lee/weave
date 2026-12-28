@@ -499,8 +499,19 @@ test('a Codex return that came too late, or a process that broke off, waits for 
   assert.deepEqual(all(x.w), ['wakeMissed']);
   await x.start();
   assert.deepEqual(all(x.w), []);
+  // Asking for the account is not a session.
   x.w.pty.exit('연결이 끊겼습니다.');
+  await x.w.refreshAccount();
   assert.deepEqual(all(x.w), ['stopped']);
+  // One that came back and says that all is done has missed nothing.
+  const y = await parked(t);
+  y.w.flight.tick();
+  await until(() => y.prompts().length === 2 && !!y.w.pty.turn.id && !y.w.pty.sending);
+  assert.deepEqual(all(y.w), []);
+  y.push('item/completed', { item: { id: 'last', type: 'agentMessage', text: 'WEAVE_DONE' } });
+  await y.done();
+  assert(!y.w.flight.armed);
+  assert.deepEqual(all(y.w), []);
 });
 for (const changed of [false, true])
   test(

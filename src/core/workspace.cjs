@@ -80,7 +80,9 @@ class Workspace {
     this.closing = false;
     this.disposed = false;
     this.problem = '';
-    this.broken = false; // the session closed with an error
+    // How the session closed: with an error, or by the app to come back to it by
+    // itself. The second holds until someone speaks in it again.
+    this.broken = this.left = false;
     this.phase = 'idle';
     this.stopped = false;
     this.observerMuted = false;
@@ -111,7 +113,7 @@ class Workspace {
         }
       } catch (err) {
         this.director.cancel('예약 처리 실패', 'pilot');
-        this.flight.cancel('예약 처리 실패 · 세션을 직접 확인하세요.', 'signal');
+        this.flight.cancel('예약 처리 실패 · 세션을 직접 확인하세요.');
         this.problem = err.message;
         this.update();
       }
@@ -164,7 +166,7 @@ class Workspace {
     this.coach.end();
     this.coach.since = this.journal.data.seq + 1;
     this.problem = '';
-    this.broken = false;
+    this.begun();
     this.mode = '';
     this.seen = false;
     this.closing = false;
@@ -201,7 +203,7 @@ class Workspace {
     this.director.endComparison();
     this.experience.clear();
     this.director.cancel(reason, 'pilot');
-    this.flight.cancel(reason, 'signal');
+    this.flight.cancel(reason);
     this.update();
   }
   holdCodex() {
@@ -289,6 +291,7 @@ class Workspace {
         inputBlocked: this.inputBlocked,
         problem: !!this.problem || (!this.pty && !!resumeIssue(this)),
         broken: this.broken,
+        missed: this.missed,
         // Only the absolute deadline leaves this view. The permission ticket
         // and the requested operation never travel in the project roster.
         pendingPermissionUntil: this.provider === 'codex' ? this.pty?.pendingPermissionUntil : null,
@@ -356,6 +359,7 @@ class Workspace {
       phase: this.phase,
       problem: this.problem || (!this.pty && resumeBlocked) || '',
       broken: this.broken,
+      missed: this.missed,
       helpers: [...this.helpers.values()].map(({ proc, cancel, ...h }) => h),
     };
     // A peer can remeasure a shared meter. Its new reading does not restore
@@ -536,8 +540,19 @@ class Workspace {
       throw Error('판단 기록을 저장하지 못했습니다. 저장 공간과 폴더 권한을 확인하세요.');
     }
   }
+  // A session begins, or the person wants no return. One that the app begins by
+  // itself has come back only once its words have arrived.
+  begun(byItself) {
+    this.broken = false;
+    if (!byItself) this.left = false;
+  }
+  // The app closed the session, and will not come back to it.
+  get missed() {
+    return this.left && !this.flight.armed;
+  }
   record(kind, fields = {}, defer = false, learn = true) {
     if (this.disposed) return false;
+    if (kind === 'UserPromptSubmit' && !fields.nested) this.left = false;
     const before = this.journal.data.criteria;
     try {
       const event = { ...fields, kind };
@@ -831,7 +846,7 @@ class Workspace {
     this.experience.clear();
     this.seen = false;
     this.problem = '';
-    this.broken = false;
+    this.begun(wakePrompt);
     this.closing = false;
     this.mode = '';
     this.meterApi = undefined;
@@ -892,7 +907,6 @@ class Workspace {
           parked = this.flight.exited();
         } catch {
           this.problem = this.flight.note;
-          this.broken = true;
         }
         if (exitCode !== 0 && !this.stopped && !parked) {
           this.broken = true;

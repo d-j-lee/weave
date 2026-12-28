@@ -296,7 +296,7 @@
     if (f.approval) hits.add('approval');
     if (f.stopped) hits.add('stopped');
     else if (f.failed) hits.add('failed');
-    if (s.flight?.wakeMissed) hits.add('wakeMissed');
+    if (s.missed) hits.add('wakeMissed');
     if (s.flight?.status === 'error') hits.add('flightError');
     // A scheduled wait already has a recovery path. An actual limit takes priority.
     if (f.pilot?.stage === 'expiry') hits.add('directorExpiry');
@@ -440,7 +440,7 @@
         : {}),
       ...primary(s, run, f, ids),
       // The number of its record tells one request from the next.
-      ...(f.approval ? { asked: count(asked(s), Number.MAX_SAFE_INTEGER) } : {}),
+      ...(f.approval && asked(s) ? { asked: count(asked(s), Number.MAX_SAFE_INTEGER) } : {}),
       ...(f.approval && s.provider === 'codex' && timestamp(s.pendingPermissionUntil)
         ? { permissionUntil: s.pendingPermissionUntil }
         : {}),

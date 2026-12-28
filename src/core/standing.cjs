@@ -20,12 +20,15 @@ class Standing {
     this.known = new Map();
     const once = new Map();
     for (const row of rows) {
-      // Later records of a project do not make it wait anew.
-      const what = [row.kind, row.until, row.asked, row.project ? '' : row.since].join();
+      // Later records of a project do not make it wait anew. Among many of them
+      // the one of a request can be gone. It is the same request then.
       let one = had.get(key(row));
+      const asked = row.asked || one?.asked;
+      const what = [row.kind, row.until, asked, row.project ? '' : row.since].join();
       if (one?.what !== what)
         one = {
           what,
+          asked,
           since: row.since || (before.has(row.project) ? this.clock() : 0),
           passed: false,
         };

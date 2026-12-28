@@ -251,7 +251,7 @@ function update(w, raw, data, { session, meter = w.flight.meter, observedAt, sou
   )
     meter.unverified = true;
   if (u.limited && meter === w.flight.meter)
-    w.flight.cancel('Codex 구독 사용 제한 · 자동 진행을 중지했습니다.', 'limit');
+    w.flight.cancel('Codex 구독 사용 제한 · 자동 진행을 중지했습니다.');
   if (session) w.experience.read({ session, rates: u.rates }, now);
   meter.notify();
   return u;

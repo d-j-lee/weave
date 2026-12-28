@@ -1027,36 +1027,81 @@ test('a cancelled return notice belongs only to the current idle session', (t) =
   }
 });
 
-test('a return that the app gave up waits for the person, and one they gave up does not', (t) => {
+test('a session the app closed and cannot come back to waits until someone speaks in it', async (t) => {
   const { entry, waits } = require('../src/core/worklist.js');
-  const parked = () => {
-    const x = low(t);
-    x.advance(8001);
-    assert.equal(x.fl.status, 'parked');
-    x.all = () => {
-      const row = x.desk.entry('one', 0);
-      assert.deepEqual(entry('one', x.desk.snapshot()).signals, row.signals);
-      return waits([row]).map((r) => r.kind + ' ' + r.signal);
-    };
-    assert.deepEqual(x.all(), [], 'It comes back by itself');
+  const missed = ['stuck wakeMissed'];
+  const all = (x) => {
+    const row = x.desk.entry('one', 0);
+    // The page of the project judges by its own copy, and has to say the same.
+    assert.deepEqual(entry('one', x.desk.snapshot()).signals, row.signals);
+    return waits([row]).map((r) => (r.kind === 'done' ? r.kind : r.kind + ' ' + r.signal));
+  };
+  const parked = async () => {
+    const x = await managed(t);
+    x.park();
+    assert.deepEqual(all(x), [], 'It comes back by itself');
     return x;
   };
   // The computer slept through the time of the return.
-  const late = parked();
+  const late = await parked();
   late.advance(late.fl.wakeAt - late.clock() + 360000);
   assert.match(late.fl.note, /직접 복귀/);
-  assert.deepEqual(late.all(), ['stuck wakeMissed']);
-  // A later reading of the account changes nothing. The person starting it does.
-  late.fl.cancel('계정 확인', 'session');
-  assert.deepEqual(late.all(), ['stuck wakeMissed']);
-  late.desk.start({ cols: 100, rows: 25 });
-  assert.deepEqual(late.all(), []);
-  const lost = parked();
-  lost.desk.holdClaude();
-  assert.deepEqual(lost.all(), ['stuck wakeMissed']);
-  const over = parked();
+  assert.deepEqual(all(late), missed);
+  // What happens elsewhere changes nothing. The person starting it does.
+  late.fl.cancel('전역 방향 변경');
+  late.desk.holdClaude();
+  assert.deepEqual(all(late), missed);
+  const hand = low(t);
+  hand.advance(8001);
+  hand.advance(hand.fl.wakeAt - hand.clock() + 360000);
+  assert.deepEqual(all(hand), missed);
+  hand.desk.start({ cols: 100, rows: 25 });
+  assert.deepEqual(all(hand), []);
+  // Whatever keeps it away: another login, no program, no room for the record.
+  const login = await parked();
+  login.actor = Object.freeze({ kind: 'personal' });
+  await login.wake();
+  assert.deepEqual(all(login), missed);
+  const gone = await parked();
+  gone.desk.ptyFactory = () => {
+    throw Error('File not found: claude.exe');
+  };
+  await gone.wake();
+  assert.equal(gone.desk.pty, null);
+  assert.deepEqual(all(gone), missed);
+  const full = await parked();
+  full.fl.cipher = {
+    ...cipher,
+    encryptString() {
+      throw Error('disk');
+    },
+  };
+  await full.wake();
+  assert.deepEqual(all(full), missed);
+  // It came back, was spoken to and came to an end. Nothing was missed, however
+  // the approval ends after that.
+  const back = await parked();
+  await back.wake();
+  assert.deepEqual(all(back), []);
+  back.post('UserPromptSubmit');
+  assert.deepEqual(all(back), []);
+  back.fl.cancel('복귀 응답 시간 초과', 'timing');
+  assert.deepEqual(all(back), []);
+  back.post('Stop');
+  assert.deepEqual(all(back), ['done']);
+  // It opened, and its words never arrived.
+  const mute = await parked();
+  await mute.wake();
+  mute.advance(600000);
+  assert(!mute.fl.armed && mute.desk.pty);
+  assert.deepEqual(all(mute), missed);
+  mute.children[1].exit({ exitCode: 0 });
+  assert.deepEqual(all(mute), missed);
+  // The person gave it up. src/main.cjs says so.
+  const over = await parked();
   over.fl.cancel('사용자가 자동 진행을 해제했습니다.');
-  assert.deepEqual(over.all(), []);
+  over.desk.left = false;
+  assert.deepEqual(all(over), []);
 });
 
 test('a return notice cannot follow a checkpoint across restart or account change', async (t) => {

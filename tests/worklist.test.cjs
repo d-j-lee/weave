@@ -884,6 +884,9 @@ test('a request that comes in between leaves a decision its time, and the next r
   s.next([first]);
   const passed = (rows) => s.known.get(rows[0].id + ' ' + rows[0].signal).passed;
   assert.equal(passed(seen(ask(5), plan)), true);
+  // After very many records its own is gone. It is the same request.
+  const old = seen({ ...ask(5), events: [{ seq: 400, kind: 'Note', time: now + 5 }] }, plan);
+  assert.deepEqual([old[0].since, passed(old)], [now, true]);
   // Claude gives no deadline. The record tells the second request from the first.
   assert.equal(passed(seen(ask(7), plan)), false);
   const [again] = seen({}, plan);

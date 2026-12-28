@@ -424,7 +424,7 @@ function told(slot) {
 const standing = new Standing();
 const awaited = (items = entries()) =>
   standing.keep(
-    [...work.waits(items), ...(guest?.waits() || [])],
+    [...work.waits(items, true), ...(guest?.waits() || [])],
     items.map((p) => p.id)
   );
 function waiting(slot, rows = awaited()) {
@@ -2033,6 +2033,7 @@ async function handle(slot, key, arg) {
         slot.emit('flow', null);
         ws.helpers.clear();
         ws.problem = '';
+        ws.broken = false;
         ws.seen = false;
         ws.update();
         visits.sync(slot);

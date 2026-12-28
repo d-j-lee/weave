@@ -487,6 +487,21 @@ async function parked(t, limit) {
   x.limits = sample(x.now, 1);
   return x;
 }
+test('a Codex return that came too late, or a process that broke off, waits for the person', async (t) => {
+  const { waits } = require('../src/core/worklist.js');
+  // The turn before all this has not been seen. It is not what this is about.
+  const all = (w) =>
+    waits([w.entry('one', 0)]).flatMap((r) => (r.kind === 'done' ? [] : r.signal));
+  const x = await parked(t);
+  assert.deepEqual(all(x.w), []);
+  x.now = x.w.flight.wakeAt + 360000;
+  x.w.flight.tick();
+  assert.deepEqual(all(x.w), ['wakeMissed']);
+  await x.start();
+  assert.deepEqual(all(x.w), []);
+  x.w.pty.exit('연결이 끊겼습니다.');
+  assert.deepEqual(all(x.w), ['stopped']);
+});
 for (const changed of [false, true])
   test(
     'pre-limit parking and same-thread wake ' +

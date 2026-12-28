@@ -707,6 +707,7 @@ test('what waits for the person is one row for each project, and what goes on al
       signal: 'approval',
       text: '권한 확인',
       since: at,
+      asked: 1,
       until: at + 9000,
     },
   ]);
@@ -734,7 +735,8 @@ test('what waits for the person is one row for each project, and what goes on al
     ].map(given),
     ['delegateFailure', 'stale', 'blocked', 'decision', undefined, undefined]
   );
-  assert.deepEqual(one({ ...base(), flight: { status: 'error' } }).kind, 'stuck');
+  // A record of the autopilot that cannot be read stops nothing else.
+  assert.equal(one({ ...base(), flight: { status: 'error' } }), undefined);
   // A turn that ended while the person was away, and only then.
   assert.deepEqual(one(ended(), 0), {
     id: 'p:a',
@@ -858,5 +860,35 @@ test('what waits keeps its time and its turn until it is over', () => {
   assert.equal(again[2].since, 3000);
   assert.equal(s.next(again).id, 'p:a');
   assert.equal(s.next([]), undefined);
-  assert.equal(s.rows.size, 3);
+  assert.equal(s.known.size, 3);
+});
+
+test('a request that comes in between leaves a decision its time, and the next request is new', () => {
+  const { Standing } = require('../src/core/standing.cjs');
+  const at = 1900000000000;
+  let now = at;
+  const s = new Standing(() => now);
+  const plan = { status: 'ready', verdict: 'clear', patchOK: true };
+  const seen = (state, run) => s.keep(waits([entry('a', { ...base(), ...state }, run)], true), ['a']);
+  const ask = (seq) => ({
+    phase: 'approval',
+    seq,
+    events: [{ seq, kind: 'PermissionRequest', time: now }],
+  });
+  seen({}, null);
+  assert.deepEqual([seen({}, plan)[0].signal, seen({}, plan)[0].since], ['proposal', at]);
+  s.next(seen({}, plan));
+  now += 7200000;
+  const [first] = seen(ask(5), plan);
+  assert.deepEqual([first.signal, first.since], ['approval', now]);
+  s.next([first]);
+  const passed = (rows) => s.known.get(rows[0].id + ' ' + rows[0].signal).passed;
+  assert.equal(passed(seen(ask(5), plan)), true);
+  // Claude gives no deadline. The record tells the second request from the first.
+  assert.equal(passed(seen(ask(7), plan)), false);
+  const [again] = seen({}, plan);
+  assert.deepEqual([again.signal, again.since, passed([again])], ['proposal', at, true]);
+  // An account that has to be checked is new now, whenever the last record was.
+  const held = { inputBlocked: true, seq: 1, events: [{ seq: 1, kind: 'Stop', time: at }] };
+  assert.equal(seen(held, null)[0].since, now);
 });

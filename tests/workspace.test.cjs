@@ -1025,26 +1025,44 @@ test('a closed workspace cannot register another profile observer', async () => 
   assert.equal(closed.routing.observed, undefined);
 });
 
-test('a session that broke off waits for the person, and a talk that cannot be resumed does not', () => {
-  const { waits } = require('../src/core/worklist.js');
-  const all = (w) => waits([w.entry('one', 0)]).map((r) => r.signal);
-  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'weave-test-'));
-  const routing = {
+test('a session that broke off waits for the person, one they closed or cannot resume does not', (t) => {
+  const { entry, waits } = require('../src/core/worklist.js');
+  const all = (w) => {
+    const row = w.entry('one', 0);
+    // The page of the project judges by its own copy, and has to say the same.
+    assert.deepEqual(entry('one', w.snapshot()).signals, row.signals);
+    return waits([row]).map((r) => r.signal);
+  };
+  const begun = () => {
+    const x = setup(t);
+    x.desk.start(dims);
+    return x;
+  };
+  const cut = begun();
+  assert.deepEqual(all(cut.desk), []);
+  cut.proc.exit({ exitCode: 1 });
+  assert.deepEqual(all(cut.desk), ['stopped']);
+  cut.desk.start(dims);
+  assert.deepEqual(all(cut.desk), []);
+  const ended = begun();
+  ended.proc.exit({ exitCode: 0 });
+  assert.deepEqual(all(ended.desk), []);
+  // Some other trouble that was there before the person closed it is only to look at.
+  const closed = begun();
+  closed.desk.problem = '동시에 두 개의 보조 작업만 실행합니다.';
+  closed.desk.kill();
+  assert.equal(closed.desk.pty, null);
+  assert.deepEqual(closed.desk.entry('one', 0).signals, ['failed']);
+  assert.deepEqual(all(closed.desk), []);
+  // Nor has a project stopped whose last conversation cannot be resumed.
+  const old = setup(t).desk;
+  old.routing = {
     broken: false,
     settings: { scope: 'unset' },
     snapshot: () => ({ scope: 'unset' }),
     dispose() {},
   };
-  const w = new Workspace({ cwd: base, base, bin: {}, cap: {}, routing, send() {} });
-  try {
-    assert.equal(w.entry('one', 0).signals, undefined);
-    w.journal.set({ session: crypto.randomUUID() });
-    assert.deepEqual(w.entry('one', 0).signals, ['failed']);
-    assert.deepEqual(all(w), []);
-    w.problem = 'Claude Code가 종료되었습니다. 종료 코드 1';
-    assert.deepEqual(all(w), ['stopped']);
-  } finally {
-    w.dispose();
-    fs.rmSync(base, { force: true, recursive: true });
-  }
+  old.journal.set({ session: crypto.randomUUID() });
+  assert.deepEqual(old.entry('one', 0).signals, ['failed']);
+  assert.deepEqual(all(old), []);
 });

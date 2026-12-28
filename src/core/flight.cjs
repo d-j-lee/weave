@@ -54,6 +54,8 @@ class Flight {
   // One idle session may need a fresh grant after a failed parking check.
   // This notice is never saved with the checkpoint or restored on restart.
   #wakeReview = false;
+  // The app closed the session to come back to it by itself, and will not.
+  #missed = false;
   #timing = null;
 
   constructor(ws, meter, cipher, clock = () => Date.now()) {
@@ -185,6 +187,7 @@ class Flight {
       wakesLeft: g && this.config.wake ? this.config.cycles - g.wakes : 0,
       wakeAt: this.wakeAt,
       confirming: !!(g?.receipt && (allowed ?? this.canShowCheckpoint())),
+      wakeMissed: this.#missed && !g,
       wakeReview: !!(
         this.#wakeReview &&
         !g &&
@@ -341,7 +344,13 @@ class Flight {
   }
   cancel(note, reason = 'external', view) {
     this.#wakeReview = false;
+    if (reason === 'external') this.#missed = false;
     if (!this.grant) return;
+    // What the person does ends it too, and needs no word.
+    this.#missed =
+      reason !== 'external' &&
+      (this.status === 'parked' ||
+        (this.status === 'waking' && ['timing', 'signal', 'eligibility'].includes(reason)));
     clearTimeout(this.grant.relay);
     this.discardReceipt();
     this.wakeAt = 0;
@@ -597,6 +606,7 @@ class Flight {
     );
     this.wakeAt = 0;
     this.#wakeReview = false;
+    this.#missed = false;
     this.grant = {
       authority,
       id,
@@ -822,6 +832,7 @@ class Flight {
       g = this.grant;
     if (e.nested) return;
     this.#wakeReview = false;
+    this.#missed = false;
     if (g && e.kind === 'SessionStart' && g.started && this.status !== 'waking')
       return this.cancel('세션 재연결 · 자동 진행을 해제했습니다.', 'session');
     if (e.kind === 'StopFailure' && e.limited) this.meter.rateLimit(this.clock());

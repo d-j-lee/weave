@@ -273,7 +273,7 @@ const deskUI = (() => {
       [...waiting, ...own].find((o) => o.project === r.projectId && o.signal === r.id);
     const turns = [
       ...waiting.filter((r) => r.session),
-      ...own.filter((r) => r.kind === 'done'),
+      ...own.filter((r) => r.kind === 'done').map((r) => waiting.find((o) => o.id === r.id) || r),
     ].map((r) => ({
       ...r,
       projectId: r.project,

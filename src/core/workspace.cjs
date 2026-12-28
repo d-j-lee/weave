@@ -80,6 +80,7 @@ class Workspace {
     this.closing = false;
     this.disposed = false;
     this.problem = '';
+    this.broken = false; // the session closed with an error
     this.phase = 'idle';
     this.stopped = false;
     this.observerMuted = false;
@@ -110,7 +111,7 @@ class Workspace {
         }
       } catch (err) {
         this.director.cancel('예약 처리 실패', 'pilot');
-        this.flight.cancel('예약 처리 실패 · 세션을 직접 확인하세요.');
+        this.flight.cancel('예약 처리 실패 · 세션을 직접 확인하세요.', 'signal');
         this.problem = err.message;
         this.update();
       }
@@ -163,6 +164,7 @@ class Workspace {
     this.coach.end();
     this.coach.since = this.journal.data.seq + 1;
     this.problem = '';
+    this.broken = false;
     this.mode = '';
     this.seen = false;
     this.closing = false;
@@ -199,7 +201,7 @@ class Workspace {
     this.director.endComparison();
     this.experience.clear();
     this.director.cancel(reason, 'pilot');
-    this.flight.cancel(reason);
+    this.flight.cancel(reason, 'signal');
     this.update();
   }
   holdCodex() {
@@ -286,8 +288,7 @@ class Workspace {
         phase: this.phase,
         inputBlocked: this.inputBlocked,
         problem: !!this.problem || (!this.pty && !!resumeIssue(this)),
-        // It ended with an error. A conversation that cannot be resumed did not.
-        broken: !this.pty && !!this.problem,
+        broken: this.broken,
         // Only the absolute deadline leaves this view. The permission ticket
         // and the requested operation never travel in the project roster.
         pendingPermissionUntil: this.provider === 'codex' ? this.pty?.pendingPermissionUntil : null,
@@ -354,6 +355,7 @@ class Workspace {
       observerMuted: this.observerMuted,
       phase: this.phase,
       problem: this.problem || (!this.pty && resumeBlocked) || '',
+      broken: this.broken,
       helpers: [...this.helpers.values()].map(({ proc, cancel, ...h }) => h),
     };
     // A peer can remeasure a shared meter. Its new reading does not restore
@@ -829,6 +831,7 @@ class Workspace {
     this.experience.clear();
     this.seen = false;
     this.problem = '';
+    this.broken = false;
     this.closing = false;
     this.mode = '';
     this.meterApi = undefined;
@@ -889,11 +892,14 @@ class Workspace {
           parked = this.flight.exited();
         } catch {
           this.problem = this.flight.note;
+          this.broken = true;
         }
-        if (exitCode !== 0 && !this.stopped && !parked)
+        if (exitCode !== 0 && !this.stopped && !parked) {
+          this.broken = true;
           this.problem = [this.problem, 'Claude Code가 종료되었습니다. 종료 코드 ' + exitCode]
             .filter(Boolean)
             .join(' ');
+        }
         this.experience.clear();
         this.director.cancel('핵심 세션 종료', 'pilot');
         this.record(this.stopped ? 'Closed' : 'Exited');

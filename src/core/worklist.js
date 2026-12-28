@@ -191,6 +191,12 @@
       '한도나 오류로 멈췄습니다. 마지막 출력에서 원인을 확인하세요.',
       'term',
     ],
+    wakeMissed: [
+      'risk',
+      '자동 복귀 멈춤',
+      '예약한 자동 복귀를 하지 못했습니다. 까닭을 확인하고 세션을 직접 이어 가세요.',
+      'flight',
+    ],
     failed: ['risk', '세션 점검', '세션 연결과 마지막 오류를 확인하세요.', 'term'],
     flightError: [
       'risk',
@@ -262,7 +268,7 @@
     'approval',
     'account',
     'stopped',
-    'flightError',
+    'wakeMissed',
     'delegateFailure',
     'assignment',
     'stale',
@@ -290,6 +296,7 @@
     if (f.approval) hits.add('approval');
     if (f.stopped) hits.add('stopped');
     else if (f.failed) hits.add('failed');
+    if (s.flight?.wakeMissed) hits.add('wakeMissed');
     if (s.flight?.status === 'error') hits.add('flightError');
     // A scheduled wait already has a recovery path. An actual limit takes priority.
     if (f.pilot?.stage === 'expiry') hits.add('directorExpiry');
@@ -389,31 +396,36 @@
   // that is stuck, a decision, or a turn that ended while they were away. What
   // goes on by itself waits for nobody. The rail puts them in their order,
   // together with the sessions that run beside the projects.
-  const asks = { approval: 'ask', account: 'stuck', stopped: 'stuck', flightError: 'stuck' };
+  const asks = { approval: 'ask', account: 'stuck', stopped: 'stuck', wakeMissed: 'stuck' };
   const kind = (signal) => asks[signal] || 'decide';
-  function waits(items) {
+  function waits(items, all) {
     const called = names(items);
     return items.flatMap((item) => {
       const { id, pulse: at = {} } = item;
-      const signal = order.find((key) => item.signals?.includes(key) && lane({ id: key }) === 'decide');
       const row = { id: 'p:' + id, project: id, name: called.get(id) };
-      const since = timestamp(at.lastAt);
-      if (signal)
-        return {
+      const last = timestamp(at.lastAt);
+      const rows = order
+        .filter((key) => item.signals?.includes(key) && lane({ id: key }) === 'decide')
+        .map((signal) => ({
           ...row,
           kind: kind(signal),
           signal,
           text: catalog[signal][1],
-          since: asks[signal] ? since : 0,
+          // The record ends with these. Since when the others wait it does not say.
+          since: ['approval', 'stopped'].includes(signal) ? last : 0,
+          ...(signal === 'approval' && item.asked ? { asked: item.asked } : {}),
           ...(signal === 'approval' && timestamp(item.permissionUntil)
             ? { until: item.permissionUntil }
             : {}),
-        };
+        }));
+      // all: also what stands behind the first one, for who keeps their time.
+      if (rows.length) return all ? rows : rows.slice(0, 1);
       const ended = item.active && at.phase === 'ready' && item.delta > 0 && at.turns > 0;
       const alone = item.pilot || !['off', ...inactiveFlight].includes(at.flight);
-      return ended && !alone ? { ...row, kind: 'done', text: '턴이 끝났습니다', since } : [];
+      return ended && !alone ? { ...row, kind: 'done', text: '턴이 끝났습니다', since: last } : [];
     });
   }
+  const asked = (s) => s.events?.findLast((e) => e.kind === 'PermissionRequest' && belongs(e, s))?.seq;
   function entry(id, s, run, away, now) {
     const f = facts(s, now);
     const ids = signalIds(s, run, f);
@@ -427,6 +439,8 @@
         ? { actor: s.routing.kind }
         : {}),
       ...primary(s, run, f, ids),
+      // The number of its record tells one request from the next.
+      ...(f.approval ? { asked: count(asked(s), Number.MAX_SAFE_INTEGER) } : {}),
       ...(f.approval && s.provider === 'codex' && timestamp(s.pendingPermissionUntil)
         ? { permissionUntil: s.pendingPermissionUntil }
         : {}),

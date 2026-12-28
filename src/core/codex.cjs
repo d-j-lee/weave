@@ -784,10 +784,12 @@ class CodexSession {
     w.coach.end();
     w.experience.clear();
     if (reason) w.problem = reason;
+    w.broken = !!reason;
     try {
       w.flight.exited();
     } catch {
       w.problem = w.flight.note;
+      w.broken = true;
     }
     w.record(reason ? 'Exited' : 'Closed');
   }
@@ -801,12 +803,13 @@ function start(w, resume, wakePrompt, probe = false) {
     try {
       w.routing?.assertDirectProject();
     } catch (err) {
-      if (wakePrompt) return w.flight.cancel('개인 프로젝트 확인 필요 · 자동 복귀 취소');
+      if (wakePrompt) return w.flight.cancel('개인 프로젝트 확인 필요 · 자동 복귀 취소', 'session');
       throw err;
     }
   }
   if (!wakePrompt) w.flight.cancel('수동 연결');
   w.problem = '';
+  w.broken = false;
   w.closing = false;
   const driver = new CodexSession(w, probe);
   if (probe) w.probe = driver;

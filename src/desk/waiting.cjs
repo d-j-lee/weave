@@ -12,8 +12,11 @@ function waiting({ tabs, front, rows, asks = {}, nameOf = (row) => row.name, hin
   const blocked = [];
   const finished = [];
   const has = new Map(tabs.map((t) => [t.sid, t]));
+  const once = new Set();
   for (const row of rows || []) {
-    if (row.status !== 'waiting') continue;
+    // Two programs can hold one conversation. It waits once.
+    if (row.status !== 'waiting' || once.has(row.sid)) continue;
+    once.add(row.sid);
     const tab = has.get(row.sid);
     if (tab && tab.key === front) continue;
     blocked.push({ sid: row.sid, key: tab?.key || '', name: tab?.name || nameOf(row) || '', kind: 'wait', why: row.waitingFor || '', since: row.statusAt || 0, text: gist(asks[row.sid]?.at(-1)), elsewhere: row.kind === 'terminal' && !reach });

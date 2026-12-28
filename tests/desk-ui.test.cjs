@@ -128,6 +128,8 @@ test('what waits for me: blocked first, the longest wait first, never the one on
   const q = waiting({ tabs, front: 'ka', rows, asks });
   assert.deepEqual(q.map((i) => [i.sid, i.key, i.kind, i.text]), [['x', '', 'wait', '언제 할까요?'], ['f', 'kf', 'wait', 'Bash 서밋'], ['c', 'kc', 'halt', ''], ['b', 'kb', 'done', '']]);
   assert.deepEqual([q[0].elsewhere, q[0].name, q[1].name], [true, 'r-x', 't-f']);
+  // Two programs that hold one conversation are one that waits.
+  assert.deepEqual(waiting({ tabs, front: 'ka', rows: [...rows, row('f', { pid: 2 })], asks }), q);
   // The closing words say what a turn came to, if they answer the last request. A board says it better.
   const said = (at, told) => waiting({ tabs: [tab('b', { unseen: true, now: { state: 'done', since: 10 }, said: { at }, told })], front: '', rows: [] })[0].text;
   assert.deepEqual([said(5, { at: 9, text: '배포할까요?' }), said(9, { at: 5, text: '옛 답' })], ['배포할까요?', '']);

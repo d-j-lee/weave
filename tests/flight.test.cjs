@@ -1027,6 +1027,38 @@ test('a cancelled return notice belongs only to the current idle session', (t) =
   }
 });
 
+test('a return that the app gave up waits for the person, and one they gave up does not', (t) => {
+  const { entry, waits } = require('../src/core/worklist.js');
+  const parked = () => {
+    const x = low(t);
+    x.advance(8001);
+    assert.equal(x.fl.status, 'parked');
+    x.all = () => {
+      const row = x.desk.entry('one', 0);
+      assert.deepEqual(entry('one', x.desk.snapshot()).signals, row.signals);
+      return waits([row]).map((r) => r.kind + ' ' + r.signal);
+    };
+    assert.deepEqual(x.all(), [], 'It comes back by itself');
+    return x;
+  };
+  // The computer slept through the time of the return.
+  const late = parked();
+  late.advance(late.fl.wakeAt - late.clock() + 360000);
+  assert.match(late.fl.note, /직접 복귀/);
+  assert.deepEqual(late.all(), ['stuck wakeMissed']);
+  // A later reading of the account changes nothing. The person starting it does.
+  late.fl.cancel('계정 확인', 'session');
+  assert.deepEqual(late.all(), ['stuck wakeMissed']);
+  late.desk.start({ cols: 100, rows: 25 });
+  assert.deepEqual(late.all(), []);
+  const lost = parked();
+  lost.desk.holdClaude();
+  assert.deepEqual(lost.all(), ['stuck wakeMissed']);
+  const over = parked();
+  over.fl.cancel('사용자가 자동 진행을 해제했습니다.');
+  assert.deepEqual(over.all(), []);
+});
+
 test('a return notice cannot follow a checkpoint across restart or account change', async (t) => {
   const x = await managed(t, 'personal');
   x.begin();

@@ -226,6 +226,9 @@
     const input = document.activeElement;
     if (!card.visible || !input?.matches('#card .own')) return;
     $('card').scrollIntoView({ block: 'nearest' });
+    // The keyboard and a status line together can leave less than one
+    // card. Bring the actions along, giving the focused field priority.
+    $('card').querySelector('.cardFoot')?.scrollIntoView({ block: 'nearest' });
     input.scrollIntoView({ block: 'nearest' });
   });
   answerSize.observe($('stage'));

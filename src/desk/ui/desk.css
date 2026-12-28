@@ -522,7 +522,25 @@ body.tablet #head { padding-bottom: 6px; }
 body.tablet .acts .btn { padding-inline: 8px; font-size: 13px; }
 body.tablet #hand > span { overflow-wrap: anywhere; }
 body.tablet #words { max-height: min(22vh, 140px); }
-body.tablet #notice { top: 10px; bottom: auto; }
+/* In a touch window a floating notice obscures either the first session
+   title or the answer box. Give it space only while it has something to say. */
+body.tablet { grid-template-rows: minmax(0, 1fr) auto; }
+body.tablet #bar { grid-row: 1 / -1; }
+body.tablet #notice {
+  grid-area: 2 / 2;
+  position: static;
+  transform: none;
+  z-index: auto;
+  max-width: none;
+  max-height: min(22dvh, 120px);
+  min-width: 0;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding: 4px 12px;
+  border-width: 1px 0 0;
+  border-radius: 0;
+  box-shadow: none;
+}
 /* Keep the decision and the terminal in reach when the keyboard takes space. */
 body.tablet #flow:has(#deep[hidden]):has(#card:not([hidden])) { overflow-y: auto; }
 body.tablet #card { margin: 0 6px 6px; flex: 0 1 auto; min-height: 200px; max-height: 86%; overflow-wrap: anywhere; overflow-y: auto; }
@@ -541,6 +559,11 @@ body.tablet #flow:has(#card:not([hidden])) #toEnd { position: static; align-self
 }
 @media (max-height: 510px) {
   body.tablet #who .facts { display: none; }
+  /* The terminal and the way back share this column with the composer. */
+  body.tablet #stage:has(#views[data-face='screen']) {
+    overflow-y: auto;
+    #views { min-height: 144px; }
+  }
   body.tablet #stage:has(#views[data-face='flow'] #card:not([hidden])):has(#deep[hidden]) #hand:has(.warn):not(:focus-within) { display: none; }
   /* The answer comes before the composer. When both cannot fit above the
      keyboard the composer stays reachable by scrolling the column. */

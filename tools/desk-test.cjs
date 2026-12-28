@@ -645,6 +645,18 @@ app.on('web-contents-created', (_event, wc) => {
           await until(`document.querySelector('#picker[open] .hit') !== null`, 'touch session picker');
           await reach('#find, #fresh, #closePicker, #picker .hit');
           await js(`document.getElementById('closePicker').click(); document.getElementById('overall').click()`);
+          // A notice may still be present when the overview is opened. On
+          // Windows even a single line covered the first session's title.
+          // Check geometry in the same task, independent of the hide timer.
+          assert.equal(await js(`(() => {
+            const notice = document.getElementById('notice');
+            notice.hidden = false;
+            const head = document.querySelector('.oneHead');
+            head.scrollIntoView({ block: 'nearest' });
+            const r = head.getBoundingClientRect(), n = notice.getBoundingClientRect();
+            return n.width > 0 && n.height > 0 && n.bottom <= innerHeight &&
+              (r.bottom <= n.top || r.top >= n.bottom || r.left >= n.right || r.right <= n.left);
+          })()`), true, 'the visible status message must leave the first title clear');
           await reach('.oneHead');
           await js(`document.getElementById('overall').click()`);
         }
@@ -667,7 +679,8 @@ app.on('web-contents-created', (_event, wc) => {
         await js(`document.querySelector('#card .own').focus()`);
         await dev.sendCommand('Input.insertText', { text: '작성 ' });
         await dev.sendCommand('Input.imeSetComposition', { text: '중', selectionStart: 1, selectionEnd: 1 });
-        for (const height of [380, 310, 280, 505]) {
+        for (const height of [380, 310, 280, 210, 505]) {
+          await js(`document.getElementById('notice').hidden = false`);
           await size(height);
           await until(`['#card .own', '#card .cardFoot .main'].every(q => {
             const n = document.querySelector(q), r = n.getBoundingClientRect();
@@ -699,6 +712,21 @@ app.on('web-contents-created', (_event, wc) => {
         await until(`'click' in answerPress`, 'release after leaving the panel');
         assert.equal(await js('answerPress.click'), true, 'the earlier press was canceled');
         await js('delete window.answerPress');
+        await size(210);
+        await js(`document.getElementById('notice').hidden = false`);
+        await reach('#card .cardFoot button:last-child');
+        await js(`document.querySelector('#card .cardFoot button:last-child').click()`);
+        await until(`document.getElementById('views').dataset.face === 'screen'`, 'the terminal above the keyboard');
+        assert.equal(await js(`(() => {
+          const screens = document.getElementById('screens');
+          screens.scrollIntoView({ block: 'nearest' });
+          const r = screens.getBoundingClientRect();
+          return r.height >= 120 && screens.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+        })()`), true, 'there is room to see the terminal');
+        await reach('#hand button:last-child');
+        await js(`document.querySelector('#hand button:last-child').click()`);
+        await until(`document.getElementById('views').dataset.face === 'flow'`, 'the conversation again');
+        await size(505);
         assert.deepEqual(unexpected, []);
       } finally {
         dev.detach();

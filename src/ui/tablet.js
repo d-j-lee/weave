@@ -232,8 +232,8 @@ const tabletUI = (() => {
 
   // Scope a manually composed draft to the project's renderer, provider,
   // routing epoch and session. It is never in a saved display preference.
-  function draftScope(s = state) {
-    return JSON.stringify([s.cwd, s.session, s.provider, s.routing?.scope,
+  function draftScope(s = state, session = s.session) {
+    return JSON.stringify([s.cwd, session, s.provider, s.routing?.scope,
       s.routing?.kind, s.routing?.epoch, s.account?.state]);
   }
   function readDraft() {

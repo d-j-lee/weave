@@ -763,6 +763,11 @@ window.makeExample = (index = 0, fork, pool) => {
     push('CheckReviewed');
     return true;
   };
+  api.draft = async (s) => {
+    const note = typeof s === 'string';
+    const text = (note ? s : s.instruction).replace(/[\x00-\x1f\x7f-\x9f\u2028-\u202e\u2066-\u2069]/g, ' ').trim();
+    return (note ? '검토 메모 · ' : '작업 지시 · ') + text;
+  };
   api.secondary = secondary;
   api.inspect = inspect;
   api.expire = () => director.expire();
@@ -856,10 +861,6 @@ window.makeExample = (index = 0, fork, pool) => {
         cost: 0,
       };
       emit();
-      return true;
-    };
-    api.draft = async (s) => {
-      document.getElementById('demoInput').value = s;
       return true;
     };
     api.onflow = () => {};

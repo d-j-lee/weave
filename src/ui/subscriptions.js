@@ -239,32 +239,147 @@ const subscriptions = (() => {
     modal('구독과 사용량', [panel]);
     render();
   }
-  async function draft(message) {
-    if (!isCodex() && !routingUI.privateClaude()) throw Error(routingUI.privateHint());
-    const owner = api, codex = isCodex(), session = state.session, field = $('demoInput');
-    const check = () => {
-      if (owner !== api || session !== state?.session || codex !== isCodex())
-        throw Error('세션이 바뀌었습니다. 전달 대상을 다시 확인하세요.');
-      if ((codex || example) && field.value.trim()) throw Error('작성 중인 입력을 먼저 정리하세요.');
-    };
-    check();
-    const result = await owner.draft(message);
-    if (codex && typeof result === 'string') {
-      check();
-      field.value = result;
+  // The project keeps its own editor. Codex also needs a conversation:
+  // starting a new one can reuse the same textarea and send button.
+  let visit = 0, edit = Symbol();
+  const edited = () => { edit = Symbol(); };
+  $('demoInput').addEventListener('input', edited);
+  function insert(text) {
+    $('demoInput').value = text;
+    edited();
+  }
+  function leave(s = state) {
+    visit++;
+    const field = $('demoInput');
+    if (document.activeElement === field) {
+      field.blur();
+      document.getSelection()?.removeAllRanges();
     }
-    return !!result;
+    const saved = drafts.get(api) || {};
+    if (field.value) {
+      saved[s.provider] = {
+        text: field.value,
+        edit,
+        selection: [field.selectionStart, field.selectionEnd, field.selectionDirection],
+        scope: tabletUI.draftScope(s),
+        boundary: tabletUI.draftScope(s, null),
+        login: s.account?.state,
+        session: s.session,
+      };
+    } else delete saved[s.provider];
+    drafts.set(api, saved);
+    insert('');
+  }
+  function previous() {
+    const prior = drafts.get(api)?.prior;
+    return isCodex() && prior?.boundary === tabletUI.draftScope(state, null) ? prior : null;
+  }
+  function syncInput(last) {
+    const changed = last && (last.provider !== state.provider ||
+      (isCodex() && tabletUI.draftScope(last) !== tabletUI.draftScope()));
+    if (changed) leave(last);
+    if (!last || changed) {
+      const field = $('demoInput'), saved = drafts.get(api) || {};
+      let entry = saved[provider()];
+      delete saved[provider()];
+      insert('');
+      if (isCodex()) {
+        const scope = tabletUI.draftScope();
+        // A transient routing change hides the input. Only an exact
+        // return can restore it without a separate review.
+        if (entry?.scope !== scope && saved.prior?.scope === scope) {
+          [entry, saved.prior] = [saved.prior, entry];
+        } else if (entry && entry.scope !== scope) {
+          saved.prior = entry;
+          entry = null;
+        }
+        if (saved.prior && saved.prior.login !== state.account?.state) delete saved.prior;
+      }
+      if (entry) {
+        field.value = entry.text;
+        edit = entry.edit;
+        field.setSelectionRange(...entry.selection);
+      }
+    }
+    if (!last || last.active !== state.active) visit++;
+    show($('priorInput'), !!previous() && state.active);
+  }
+  on('priorInput', () => {
+    const prior = previous();
+    if (!prior || !state.active) return;
+    const field = $('demoInput'), revision = visit, owner = api;
+    const review = node('textarea');
+    review.readOnly = true;
+    review.rows = 6;
+    review.value = prior.text;
+    review.setAttribute('aria-label', '이전 대화에 쓰던 글');
+    const use = button('이 대화에서 쓰기', () => {
+      if (owner !== api || revision !== visit || !review.isConnected || !$('dialog').open ||
+          previous() !== prior || !state.active || !state.session || state.phase !== 'ready' ||
+          state.inputBlocked || !routingUI.direct() || submitting.has(owner))
+        throw Error('대상이나 입력이 바뀌었습니다. 다시 확인하세요.');
+      if (field.value) throw Error('작성 중인 입력을 먼저 정리하세요.');
+      insert(prior.text);
+      field.setSelectionRange(...prior.selection);
+      delete drafts.get(api).prior;
+      show($('priorInput'), false);
+      leaveDialog();
+      field.focus();
+    }, 'primary');
+    const id = (s) => s?.slice(0, 8) || '시작 전';
+    modal('이전 Codex 입력 확인', [
+      node('p', '', '이전 ' + id(prior.session) + ' → 현재 ' + id(state.session) +
+        ' · 원문을 확인하세요. 지금 대화의 빈 입력칸에만 옮깁니다. 전송은 별도입니다.'),
+      review,
+    ], [use]);
+    detailGuard.track(review);
+  });
+  // An acknowledgement belongs to a particular edit. Two requests can
+  // have identical text, including while a Korean syllable is composing.
+  function submission() {
+    const owner = api, token = edit, field = $('demoInput'), text = field.value;
+    return () => {
+      const saved = drafts.get(owner);
+      for (const key of ['codex', 'prior', 'claude']) {
+        if (saved?.[key]?.edit === token && saved[key].text === text) delete saved[key];
+      }
+      if (owner !== api || !state) return;
+      if (!previous()) show($('priorInput'), false);
+      if (token !== edit || field.value !== text) return;
+      insert('');
+      if (!$('dialog').open && tab === 'term' && state.active) field.focus();
+    };
+  }
+  // Bind when the editor opens. The same controls may outlive a response,
+  // a conversation change or even a stop and resume of the same session.
+  function prepareDraft() {
+    const owner = api, revision = visit, scope = tabletUI.draftScope(), seq = state.seq;
+    const check = () => {
+      if (owner !== api || !state || revision !== visit || scope !== tabletUI.draftScope() ||
+          seq !== state.seq || !state.active || state.inputBlocked || state.phase !== 'ready')
+        throw Error('세션 상태가 바뀌었습니다. 전달 대상을 다시 확인하세요.');
+      if (isCodex() ? !routingUI.direct() : !routingUI.privateClaude())
+        throw Error(isCodex() ? '개인 업무에서만 Codex를 직접 사용합니다.' : routingUI.privateHint());
+      if ((isCodex() || example) && $('demoInput').value.trim())
+        throw Error('작성 중인 입력을 먼저 정리하세요.');
+    };
+    return async (message) => {
+      const opened = dialogVersion;
+      check();
+      const result = await owner.draft(message);
+      if (opened !== dialogVersion || !$('dialog').open) return false;
+      if ((isCodex() || example) && typeof result === 'string') {
+        check();
+        insert(result);
+      }
+      return !!result;
+    };
   }
   function sync(last) {
     routingUI.sync();
     const codex = isCodex(),
       name = names[provider()];
-    if (last && last.provider !== state.provider) {
-      const saved = drafts.get(api) || {};
-      saved[last.provider] = $('demoInput').value;
-      drafts.set(api, saved);
-      $('demoInput').value = saved[provider()] || '';
-    }
+    syncInput(last);
     document.body.classList.toggle('codex-mode', codex);
     show($('subscriptions'));
     $('currentProvider').textContent = codex
@@ -336,8 +451,9 @@ const subscriptions = (() => {
   on('setupRouting', () => routingUI.open());
   function clearDrafts() {
     drafts.delete(api);
-    $('demoInput').value = '';
-    if (example) api.unsent = '';
+    insert('');
+    visit++;
+    show($('priorInput'), false);
   }
-  return { sync, open, draft, clearDrafts, quota, holdText };
+  return { sync, open, prepareDraft, leave, insert, submission, clearDrafts, quota, holdText };
 })();

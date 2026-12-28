@@ -139,6 +139,13 @@
   field-sizing: content;
   max-height: 88px;
 }
+#prompt #priorInput {
+  flex: none;
+  padding-inline: 8px;
+  font-size: 13px;
+  background: var(--pass-surface);
+  color: var(--accent);
+}
 #prompt:focus-within {
   outline: 1px solid #8c9bf4;
 }

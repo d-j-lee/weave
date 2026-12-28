@@ -333,11 +333,7 @@ const workUI = (() => {
           if (dest !== activeDemo) {
             a.away = pending.get(a)?.since ?? state.seq;
             decisions.leave(a, state, state.director?.revision);
-            const input = $('demoInput');
-            a.unsent = input.value;
-            a.unsentSelection = [input.selectionStart, input.selectionEnd, input.selectionDirection];
-            input.value = dest.unsent || '';
-            if (dest.unsent && dest.unsentSelection) input.setSelectionRange(...dest.unsentSelection);
+            subscriptions.leave();
             $('worker').replaceChildren();
             $('timeline').replaceChildren();
             $('brief').replaceChildren();

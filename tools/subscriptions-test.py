@@ -46,6 +46,15 @@ with sync_playwright() as pw:
     click("#choose-codex")
     action("최근 대화 이어가기")
     assert p.input_value("#demoInput") == "다음 검증만 진행"
+    # Resuming kept the input. A fresh conversation needs a separate review.
+    click("#stop")
+    click("#start")
+    assert p.input_value("#demoInput") == ""
+    click("#priorInput")
+    assert p.locator("#dialog textarea").input_value() == "다음 검증만 진행"
+    action("이 대화에서 쓰기")
+    assert p.input_value("#demoInput") == "다음 검증만 진행"
+    assert p.is_hidden("#priorInput")
     click("#theme")
     click("#subscriptions")
     for width in (1440, 1180, 1030, 760, 390):

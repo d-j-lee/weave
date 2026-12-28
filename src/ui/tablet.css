@@ -16,7 +16,7 @@
 #tabletLayout select {
   width: 100%;
 }
-body.tablet :is(#display, #theme, #health, #close, #demoSubmit, #actions button, #reviewPermission),
+body.tablet :is(#display, #theme, #health, #close, #demoSubmit, #priorInput, #actions button, #reviewPermission),
 .tabletPrompts button {
   min-width: 44px;
   min-height: 44px;

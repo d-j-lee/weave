@@ -1638,9 +1638,7 @@ const monitor = (() => {
     // maxlength can silently discard the final constraints of a pasted
     // instruction. Keep the complete tablet draft and gate both actions.
     if (!tablet) input.maxLength = limit;
-    const owner = api, id = state.session,
-      seq = state.seq,
-      rev = version;
+    const owner = api, sendDraft = subscriptions.prepareDraft(), rev = version;
     const live = () => owner === api && !!state && input.isConnected && $('dialog').open;
     let pending = false, composing = false;
     const blocked = () => pending || composing || (tablet && input.value.length > limit);
@@ -1660,13 +1658,12 @@ const monitor = (() => {
       '터미널에 초안 입력',
       async () => {
         if (put.disabled || !live() || blocked()) return;
-        if (state.inputBlocked || id !== state.session || rev !== version || seq !== state.seq || state.phase !== 'ready')
-          throw Error('세션 상태가 바뀌었습니다. 다시 확인하세요.');
+        if (rev !== version) throw Error('세션 상태가 바뀌었습니다. 다시 확인하세요.');
         const sent = input.value;
         if (!sent.trim()) throw Error('전달할 지시를 입력하세요.');
         busy(true);
         try {
-          if (!(await subscriptions.draft(instruction ? { instruction: sent } : sent)) || !live()) return;
+          if (!(await sendDraft(instruction ? { instruction: sent } : sent)) || !live()) return;
           if (input.value !== sent) return tell('수정 전 내용만 입력했습니다. 새 글은 남아 있습니다.');
           input.accepted?.();
           leaveDialog();
@@ -1696,6 +1693,7 @@ const monitor = (() => {
       ],
       tablet ? [tablet.count, save, put] : [save, put]
     );
+    detailGuard.track(input);
     if (input.id === 'tabletDraft') {
       input.focus();
       input.setSelectionRange(input.value.length, input.value.length);

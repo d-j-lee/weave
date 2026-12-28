@@ -516,6 +516,7 @@ async function checkEditor(root, child, win, peerWindow, focus) {
   // Returning to the same account cannot resurrect the queued navigation.
   const snap = first.snapshot();
   first.send('state', { ...snap, routing: { ...snap.routing, epoch: (snap.routing.epoch ?? 0) + 1 } });
+  await until(root, "!$('demoInput').value && $('priorInput').hidden");
   first.update();
   await until(root, "$('pendingJump').hidden");
   await dismissWithoutJump();

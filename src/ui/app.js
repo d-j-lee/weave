@@ -1065,7 +1065,7 @@ function handoff(excerpts = '', teamFirst = false, languagePref = 'ko') {
       if ($('demoInput').value.trim()) throw Error('작성 중인 입력을 먼저 정리하세요.');
       const value = input.value.trim();
       if (!value || value.length > 32000) throw Error('인계문을 1~32,000자로 작성하세요.');
-      $('demoInput').value = value;
+      subscriptions.insert(value);
       $('dialog').close();
       switchTab('term');
       $('demoInput').focus();
@@ -2115,12 +2115,9 @@ on('reload', () => api.refresh?.());
 const submitting = new WeakSet();
 on('demoSubmit', async () => {
   if (!state || submitting.has(api)) return;
-  const input = $('demoInput'),
-    message = input.value,
-    session = state.session,
-    provider = state.provider,
-    owner = api;
+  const message = $('demoInput').value, session = state.session, owner = api;
   if (!message.trim()) return;
+  const delivered = subscriptions.submission();
   submitting.add(owner);
   try {
     if (isCodex()) await owner.codexSend({ session, message });
@@ -2129,15 +2126,7 @@ on('demoSubmit', async () => {
   } finally {
     submitting.delete(owner);
   }
-  if (
-    owner === api &&
-    session === state?.session &&
-    provider === state?.provider &&
-    message === input.value
-  ) {
-    input.value = '';
-    input.focus();
-  }
+  delivered();
 });
 $('demoInput').onkeydown = (e) => {
   if (e.isComposing || e.keyCode === 229) return;

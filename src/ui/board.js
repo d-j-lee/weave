@@ -514,11 +514,15 @@ function handoffBoard() {
   const prefix = '[위임 v' + version + ' · ' + root.revision.slice(0, 8) + '] ';
   const memo = () => (prefix + a.value.trim()).slice(0, 800);
   const buttons = [noteButton(a, '기록 남기기', { prefix })];
+  const sendDraft = subscriptions.prepareDraft();
   const draft = button(
     '터미널에 초안 입력',
     async () => {
-      if (!canDraft()) return;
-      if (await subscriptions.draft(memo().replace(/[\r\n]/g, ' '))) {
+      if (!a.isConnected || !$('dialog').open || !canDraft()) return;
+      if (!boardRun || boardRun.revision !== root.revision || boardRun.stale ||
+          boardRun.archived || currentRound()?.round !== version)
+        throw Error('위임 검토가 바뀌었습니다. 내용을 다시 확인하세요.');
+      if (await sendDraft(memo().replace(/[\r\n]/g, ' '))) {
         $('dialog').close();
         boardMode(false);
         switchTab('term');
@@ -543,6 +547,7 @@ function handoffBoard() {
     ],
     buttons
   );
+  detailGuard.track(a);
 }
 function judge(r) {
   const box = $('judgment');

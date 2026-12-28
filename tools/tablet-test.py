@@ -187,11 +187,63 @@ with sync_playwright() as pw:
     cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
     p.evaluate("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
     assert not p.evaluate("window.turns")
+    # A new press must not silently adopt the words from a different conversation either.
+    expect(loc("#demoInput")).to_have_value("")
+    submit.tap()
+    assert not p.evaluate("window.turns")
+    tap("#priorInput")
+    expect(loc("#dialog textarea")).to_have_value("다음 세션에는 보내지 마세요")
+    tap("#close")
+    expect(loc("#demoInput")).to_have_value("")
     loc("#demoInput").fill("다시 눌러 보낸 지시")
     submit.tap()
     assert p.evaluate("window.turns") == [
         {"session": p.evaluate("state.session"), "message": "다시 눌러 보낸 지시"}
     ]
+    # Bringing back a prior input requires a review and a separate send.
+    tap("#priorInput")
+    tap("#actions .primary")
+    expect(loc("#demoInput")).to_have_value("다음 세션에는 보내지 마세요")
+    expect(loc("#priorInput")).to_be_hidden()
+    assert len(p.evaluate("window.turns")) == 1
+    # A late acknowledgement cannot erase a newer edit, even if the text is identical.
+    text = loc("#demoInput").input_value()
+    p.evaluate("""() => {
+        window.sendNow = api.codexSend;
+        api.codexSend = turn => new Promise(done => {
+            window.turns.push(turn);
+            window.ack = done;
+        });
+    }""")
+    submit.tap()
+    p.wait_for_function("!!window.ack")
+    loc("#demoInput").fill("")
+    loc("#demoInput").fill(text)
+    p.evaluate("window.ack()")
+    p.wait_for_function("!submitting.has(api)")
+    expect(loc("#demoInput")).to_have_value(text)
+    assert len(p.evaluate("window.turns")) == 2
+    loc("#demoInput").fill("")
+    # A returned line belongs to the dialog that requested it.
+    p.evaluate("""() => {
+        api.codexSend = window.sendNow;
+        window.draftNow = api.draft;
+        api.draft = () => new Promise(done => window.line = done);
+    }""")
+    tap("#tabletWrite")
+    field.fill("이전 창에서만")
+    tap("#actions .primary")
+    p.wait_for_function("!!window.line")
+    tap("#close")
+    tap("#tabletWrite")
+    field.fill("지금 창의 글")
+    p.evaluate("window.line('작업 지시 · 이전 창에서만')")
+    expect(field).to_have_value("지금 창의 글")
+    expect(loc("#demoInput")).to_have_value("")
+    assert len(p.evaluate("window.turns")) == 2
+    p.evaluate("() => { api.draft = window.draftNow; }")
+    field.fill("")
+    tap("#close")
     # A passing comparison and the actual working tree can describe different code.
     for status, match, label in [
         ("passed", "original", "변경안 미적용"), ("passed", "", "근거 재확인"),
@@ -213,6 +265,16 @@ with sync_playwright() as pw:
             expect(loc("#tabletBasis")).to_contain_text("현재 원본 · 변경안 미적용")
             expect(loc("#tabletBasis")).to_contain_text("비교 · 통과 · 4/4")
         tap("#close")
+    # Do not leave the previous text on screen across an account change.
+    tap("#tabletTerminal")
+    loc("#demoInput").fill("이 로그인에서만")
+    p.evaluate("() => { api.stop(); api.start(); }")
+    tap("#priorInput")
+    expect(loc("#dialog textarea")).to_have_value("이 로그인에서만")
+    p.evaluate("sync({...state, inputBlocked: true, account: {state: 'changed'}})")
+    expect(loc("#dialog")).to_be_hidden()
+    expect(loc("#dialog textarea")).to_have_count(0)
+    expect(loc("#priorInput")).to_be_hidden()
     tap("#display")
     tap("#tabletSettings")
     tap("#tabletOff")

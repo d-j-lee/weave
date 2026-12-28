@@ -63,6 +63,19 @@ with sync_playwright() as pw:
         p.wait_for_timeout(180)
         for selector in ["header", "#board", "#flowmap", "#inspectNav"]:
             assert p.eval_on_selector(selector, "x=>x.scrollWidth<=x.clientWidth+1"), (selector, width)
+    # The prior review must not put its memo in a new conversation.
+    p.set_viewport_size({"width": 1280, "height": 800})
+    p.evaluate("async () => { api.stop(); await api.provider('codex'); api.start(); }")
+    handoff = p.locator("#judgment").get_by_text("핵심 세션에 전달", exact=True)
+    handoff.click()
+    p.fill("#body textarea", "이 대화에서만 검토")
+    before = p.evaluate("state.session")
+    p.evaluate("() => { api.stop(); api.start(); }")
+    p.wait_for_function("id => state.session && state.session !== id", arg=before)
+    click("#actions .primary")
+    assert p.is_visible("#dialog") and not p.input_value("#demoInput")
+    assert "세션 상태가 바뀌었습니다" in p.inner_text("#dialogNotice")
+    click("#close")
     # A new review can accept the exact candidate that a prior reviewer rejected.
     # Drive the real engine and board with two different edit groupings.
     p.evaluate("""async () => {

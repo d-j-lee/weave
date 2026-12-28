@@ -11,6 +11,7 @@
   };
   // A card can appear under a moving pointer. Give the eye a moment first.
   const settle = 700;
+  const composing = (e) => e.isComposing || e.keyCode === 229;
   // Characters that hide or reorder what is around them are written out.
   // An emoji comes from a window as a mark without a name.
   const plain = (s) => String(s).replace(/\ufffd/g, '□').replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g, (c) => (c === '\r' ? '' : '⟨U+' + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0') + '⟩'));
@@ -22,6 +23,18 @@
       this.kept = new Map(); // ask id -> what the person has chosen so far
       this.id = '';
       this.busy = false;
+      this.visible = true;
+    }
+    // Keep the choices and the input in place behind another view. Only
+    // time in sight counts, and a press from the previous visit is spent.
+    expose(visible) {
+      if (visible === this.visible) return;
+      this.visible = visible;
+      this.pause();
+    }
+    pause() {
+      if (this.press) this.press.ready = false;
+      this.readyAt = this.visible ? performance.now() + settle : Infinity;
     }
     show(ask, note = '') {
       const id = ask ? ask.id : '';
@@ -32,7 +45,6 @@
       if (!ask) return this.node.replaceChildren();
       // What is ticked in the terminal already is ticked here.
       if (!this.kept.has(id)) this.kept.set(id, { picked: ask.seen ? ask.questions.map((q) => q.options.filter((o) => o.set).map((o) => o.label)) : [], own: [], reason: '' });
-      this.kept.get(id).born = Date.now();
       this.draw(ask, this.kept.get(id));
     }
     draw(ask, state) {
@@ -42,9 +54,11 @@
       const body = el('div', 'cardBody');
       const foot = el('div', 'cardFoot');
       const say = el('span', 'cardSay');
-      const see = this.button('터미널에서 보기', '', () => this.terminal());
+      const see = el('button', 'btn', '터미널에서 보기');
+      see.type = 'button';
+      see.onclick = () => this.terminal();
       const send = async (reply, button) => {
-        if (Date.now() - state.born < settle) return;
+        if (this.busy || this.id !== ask.id || !this.node.contains(button) || performance.now() < this.readyAt) return;
         for (const b of this.node.querySelectorAll('button, input')) b.disabled = true;
         button.textContent = '전하는 중…';
         this.busy = true;
@@ -63,12 +77,44 @@
       else this.permission(ask, state, body, foot, send);
       foot.append(say, see);
       this.node.replaceChildren(head, body, foot);
+      this.pause();
     }
     button(text, cls, act) {
       const b = el('button', 'btn ' + cls, text);
       b.type = 'button';
-      b.onclick = () => act(b);
+      // A tap must start after the pause and finish on the very same button.
+      // Touch can keep delivering events to it even after the finger moves off.
+      b.onpointerdown = (e) => {
+        this.press = { button: b, id: e.pointerId, ready: e.button === 0 && e.timeStamp >= this.readyAt };
+      };
+      b.onpointerup = (e) => {
+        const p = this.press;
+        if (p) p.up = p.button === b && p.id === e.pointerId && (!e.isTrusted || b.contains(document.elementFromPoint(e.clientX, e.clientY)));
+      };
+      b.onpointercancel = () => (this.press = null);
+      b.onkeydown = (e) => {
+        if (e.key !== 'Enter' && e.key !== ' ') return;
+        this.press = null;
+        if (composing(e) || e.repeat || e.timeStamp < this.readyAt) e.preventDefault();
+      };
+      b.onclick = (e) => {
+        const p = this.press;
+        this.press = null;
+        // Keyboard and assistive activation have no pointer sequence.
+        if (p || e.detail || e.pointerType) {
+          if (!p?.ready || !p.up || p.button !== b || (e.pointerType && p.id !== e.pointerId)) return;
+        }
+        act(b);
+      };
       return b;
+    }
+    enter(e, button) {
+      if (e.key !== 'Enter' || composing(e)) return;
+      e.preventDefault();
+      if (!e.repeat && e.timeStamp >= this.readyAt && !button.disabled) {
+        this.press = null;
+        button.click();
+      }
     }
     // The page that ends several questions. Sending them is a step of its own.
     review(ask, body, foot, send) {
@@ -120,9 +166,7 @@
             }
             ready();
           };
-          own.onkeydown = (e) => {
-            if (e.key === 'Enter' && !e.isComposing && !go.disabled) go.click();
-          };
+          own.onkeydown = (e) => this.enter(e, go);
           box.append(own);
         }
         body.append(box);
@@ -153,7 +197,7 @@
       reason.placeholder = '거절하는 까닭이나 대신 할 일. 거절과 함께 전해져 세션이 바로 따릅니다';
       reason.value = state.reason;
       reason.oninput = () => (state.reason = reason.value);
-      reason.onkeydown = (e) => e.key === 'Enter' && !e.isComposing && no.click();
+      reason.onkeydown = (e) => this.enter(e, no);
       const yes = this.button('이번 한 번 허락', '', (b) => send({ allow: true }, b));
       const no = this.button('거절', '', (b) => send({ allow: false, reason: state.reason.trim() }, b));
       body.append(reason);

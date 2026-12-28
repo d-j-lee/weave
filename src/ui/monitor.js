@@ -1629,34 +1629,64 @@ const monitor = (() => {
     renderBrief(a, force, priority);
     if (position) renderGroups(true, position);
   }
-  function draft(initial) {
+  function draft(initial, { instruction = false } = {}) {
+    const limit = 790;
     const input = node('textarea');
-    input.maxLength = 790;
     input.rows = 6;
     input.value = initial;
-    const id = state.session,
+    const tablet = tabletUI.prompts(input, { instruction, limit });
+    // maxlength can silently discard the final constraints of a pasted
+    // instruction. Keep the complete tablet draft and gate both actions.
+    if (!tablet) input.maxLength = limit;
+    const owner = api, id = state.session,
       seq = state.seq,
       rev = version;
+    const live = () => owner === api && !!state && input.isConnected && $('dialog').open;
+    let pending = false, composing = false;
+    const blocked = () => pending || composing || (tablet && input.value.length > limit);
+    const unavailable = state.inputBlocked || state.phase !== 'ready' || !state.active ||
+      (isCodex() ? !routingUI.direct() : !routingUI.privateClaude());
+    const refresh = () => {
+      tablet?.measure();
+      if (tablet) save.disabled = blocked();
+      put.disabled = unavailable || blocked();
+    };
+    const busy = (value) => {
+      pending = value;
+      refresh();
+    };
+    const save = noteButton(input, '판단 기록에 저장', { limit, busy: tablet ? busy : undefined });
     const put = action(
       '터미널에 초안 입력',
       async () => {
+        if (put.disabled || !live() || blocked()) return;
         if (state.inputBlocked || id !== state.session || rev !== version || seq !== state.seq || state.phase !== 'ready')
           throw Error('세션 상태가 바뀌었습니다. 다시 확인하세요.');
-        if (await subscriptions.draft(input.value)) {
+        const sent = input.value;
+        if (!sent.trim()) throw Error('전달할 지시를 입력하세요.');
+        busy(true);
+        try {
+          if (!(await subscriptions.draft(instruction ? { instruction: sent } : sent)) || !live()) return;
+          if (input.value !== sent) return tell('수정 전 내용만 입력했습니다. 새 글은 남아 있습니다.');
+          input.accepted?.();
           leaveDialog();
           terminal();
+        } finally {
+          busy(false);
         }
       },
       'primary'
     );
-    put.disabled =
-      state.inputBlocked ||
-      state.phase !== 'ready' ||
-      !state.active ||
-      (isCodex() ? !routingUI.direct() : !routingUI.privateClaude());
+    if (tablet) {
+      input.addEventListener('compositionstart', () => { composing = true; refresh(); });
+      input.addEventListener('compositionend', () => { composing = false; refresh(); });
+      input.addEventListener('input', refresh);
+    }
+    refresh();
     modal(
-      '핵심 세션에 전달할 내용',
+      instruction ? '핵심 세션에 보낼 작업 지시' : '핵심 세션에 전달할 내용',
       [
+        ...(tablet?.controls || []),
         input,
         node(
           'small',
@@ -1664,8 +1694,12 @@ const monitor = (() => {
           '입력 대기 중인 빈 프롬프트인지 확인하세요. Enter는 보내지 않습니다. 판단 기록은 평문으로 저장됩니다.'
         ),
       ],
-      [noteButton(input, '판단 기록에 저장'), put]
+      tablet ? [tablet.count, save, put] : [save, put]
     );
+    if (input.id === 'tabletDraft') {
+      input.focus();
+      input.setSelectionRange(input.value.length, input.value.length);
+    }
   }
   function reference(ref) {
     if (!state) return;

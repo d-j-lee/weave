@@ -1,7 +1,6 @@
 'use strict';
-// The sessions running on this PC have a place under this header. The page of
-// a project only says where the header ends, which theme it wears and when to
-// show them. What they say stays in their own view and never comes through here.
+// The two pages under this header have their own views. Only their state
+// belongs here, never the contents of a session or a Tower draft.
 const seat = (() => {
   const host = window.desk;
   const root = document.documentElement;
@@ -11,18 +10,36 @@ const seat = (() => {
 
   const ask = (arg) => host.seat(arg).catch((error) => tell(error.message));
   const end = () => Math.round(header.getBoundingClientRect().bottom);
+  const covered = (item) => item.shown || item.tower?.visible;
+  // Detect even a visit that starts and ends on the same mounted controls.
+  const visits = new MutationObserver(cancelPress);
+  for (const page of document.querySelectorAll('#monitor, #board, #handbook, dialog'))
+    visits.observe(page, { attributeFilter: ['hidden', 'open'] });
+  const backToWork = () => news.tower?.visible
+    ? host.tower({ op: 'hide' }).catch((error) => tell(error.message))
+    : ask({ show: false });
 
   function draw(next) {
+    // Lock and suspend need not change the visibility of the document.
+    if (next.cancelPress) return cancelPress();
     // The folder of a session, to be opened as a project from here.
     if (next.folder) return void safe(() => workUI.openFolder(next.folder))();
-    const back = news.shown && !next.shown;
+    if (news.front !== next.front || news.shown !== next.shown ||
+        !!news.tower?.visible !== !!next.tower?.visible) cancelPress();
+    const back = covered(news) && !covered(next);
+    const resumed = next.front && news.front === false;
     news = next;
+    tabletUI.enable(!!next.tablet);
+    tabletUI.tower(next.tower);
     show(opener, next.here);
     document.body.classList.toggle('seated', next.shown);
     opener.setAttribute('aria-pressed', String(next.shown));
     show($('readTalk'), next.talk);
     mine(next.waits);
     rail(next);
+    // A project can come forward under a page during recovery without
+    // changing its own width, so its ResizeObserver need not have fired.
+    if (resumed && innerWidth) void ask({ top: end(), font: deskUI.font() });
     // The built-in browser is a view of its own and was put away.
     if (back && next.front && state && tab === 'web' && !workspace.hidden && !main.hidden && !$('dialog').open)
       safe(() => host.reveal(bounds()))();
@@ -102,15 +119,19 @@ const seat = (() => {
     header.addEventListener(
       'click',
       (e) => {
-        if (news.shown && e.target.closest('button') && !e.target.closest('#openSeat'))
-          void ask({ show: false });
+        const button = e.target.closest('button');
+        if (!button || !covered(news) || button === opener) return;
+        // A connected Tower can come straight over the sessions. Pairing
+        // instead opens a dialog on the project, which has to be visible.
+        if (button.id === 'openTower' && news.tower?.connected) return;
+        void backToWork();
       },
       true
     );
     // An open dialog makes the header deaf. Under the sessions nobody sees it, so
     // a press on the header leads back to it.
-    const deaf = (e) => news.shown && $('dialog').open && e.clientY < end();
-    document.addEventListener('pointerdown', (e) => deaf(e) && void ask({ show: false }), true);
+    const deaf = (e) => covered(news) && $('dialog').open && e.clientY < end();
+    document.addEventListener('pointerdown', (e) => deaf(e) && void backToWork(), true);
     // The box the person wrote in there keeps the keys.
     document.addEventListener('mousedown', (e) => deaf(e) && e.preventDefault(), true);
     // A page that is loaded before it has its place in the window has no width yet.

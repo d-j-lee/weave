@@ -87,6 +87,42 @@ function observe(wc) {
   };
   return arrivals;
 }
+// Native questions can blur their parent. A window that actually left the
+// screen cannot reuse the answer, even if it returned before the next poll.
+async function approvals(owner, host, peer, focus) {
+  const original = dialog.showMessageBox;
+  try {
+    for (const event of ['blur', 'hide', 'minimize', 'lock-screen', 'suspend']) {
+      focus(owner);
+      const asked = Promise.withResolvers();
+      const reply = Promise.withResolvers();
+      dialog.showMessageBox = (parent) => {
+        asked.resolve(parent);
+        return reply.promise;
+      };
+      const same = host.captureVisit();
+      const other = peer.captureVisit();
+      const decision = host.codexConfirm('모의 권한 요청', '테스트용', '한 번 허용');
+      assert.equal(await asked.promise, owner);
+      const system = event === 'lock-screen' || event === 'suspend';
+      if (system) {
+        powerMonitor.emit(event);
+        assert.equal(host.isCurrent(), false);
+        powerMonitor.emit(event === 'suspend' ? 'resume' : 'unlock-screen');
+      } else {
+        owner.emit(event);
+        if (event !== 'blur') owner.emit(event === 'hide' ? 'show' : 'restore');
+      }
+      focus(owner);
+      reply.resolve({ response: 1 });
+      assert.equal(await decision, event === 'blur', 'native answer after ' + event);
+      assert.equal(same(), event === 'blur', 'visit after ' + event);
+      assert.equal(other(), !system, 'peer visit after ' + event);
+    }
+  } finally {
+    dialog.showMessageBox = original;
+  }
+}
 async function run(win) {
   const root = win.webContents;
   const main = observe(root);
@@ -172,8 +208,10 @@ async function run(win) {
   powerMonitor.emit('resume');
   focus(win);
   assert.equal(main.at(-1).presence, 'away');
+  assert.equal(first.isCurrent(), false, 'resuming does not unlock the screen');
   powerMonitor.emit('unlock-screen');
   assert.equal(main.at(-1).presence, 'back');
+  assert.equal(first.isCurrent(), true);
   assert.equal(main.at(-1).through, main.at(-1).since);
   assert.equal(main.at(-1).directorRevision, baseline + 1);
   assert.equal(await js(root, 'state.director.revision'), baseline);
@@ -234,6 +272,9 @@ async function run(win) {
   await until(root, 'presented');
   await until(child, 'presented');
   Object.defineProperty(side, 'isFocused', { value: () => focused === side });
+  await approvals(win, first, second, focus);
+  await approvals(side, second, first, focus);
+  console.log('PASS native blur, hidden and minimized owners, power events and independent visits');
   focus(side);
   win.emit('blur');
   const floating = observe(child);

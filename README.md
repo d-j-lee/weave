@@ -15,6 +15,12 @@ Run two sessions side by side, follow a failed test back to its output, and revi
 
 *Offline example · Four concurrent requests produced four approvals. The failed test, original output and incomplete acceptance criteria stay visible together.*
 
+## Use a tablet as a touch display
+
+Extend the Windows desktop to a touch display. On the main window, choose **보기 설정 → 태블릿 모드 · 켜기와 배치 → 화면 채우기**. Check a failed test against its output, review the affected criteria, then draft a follow-up. Inserting a draft leaves the final send to you. Pending Codex requests still require their own confirmation.
+
+You can also open a compatible [Centaur Tower](https://github.com/d-j-lee/centaur-tower) on this PC with a single-use page link. Both builds must include tablet support. Weave works independently. [Windows setup and boundaries in Korean](docs/WINDOWS.md#태블릿에서-관제하고-지시하기). For a local simulation, run `npm run preview:tablet` and open `dist/Weave-Tablet.html`.
+
 ## Sessions · reach the Claude Code you already run
 
 ![The sessions view on made-up records, under the header of the workspace: the rail with the sessions and the one that waits for you, the conversation in the middle, and on the right your last words, what came of them, the documents the session put before you and the files it changed](docs/media/desk.png)

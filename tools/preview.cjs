@@ -62,8 +62,11 @@ const map = {
   'sessions.css': 'src/ui/sessions.css',
   'sessions.js': 'src/ui/sessions.js',
   'seat.js': 'src/ui/seat.js',
+  'tablet.js': 'src/ui/tablet.js',
+  'tablet.css': 'src/ui/tablet.css',
   'terminal-look.js': 'src/ui/terminal-look.js',
   'rail.js': 'src/ui/rail.js',
+  'press.js': 'src/ui/press.js',
   'work.js': 'src/ui/work.js',
   'worklist.js': 'src/core/worklist.js',
   'return-window.js': 'src/core/return-window.js',
@@ -106,4 +109,7 @@ html = html.replace(
       .join('\n') + '</body>'
 );
 fs.mkdirSync(path.join(root, 'dist'), { recursive: true });
-fs.writeFileSync(path.join(root, 'dist', 'Weave-Preview.html'), html);
+const tablet = process.argv.includes('--tablet');
+if (tablet) html = html.replace('<body>', '<body data-tablet-preview>');
+const name = tablet ? 'Weave-Tablet.html' : 'Weave-Preview.html';
+fs.writeFileSync(path.join(root, 'dist', name), html);

@@ -140,6 +140,81 @@ Host.prototype.account = async () => ({ ok: true, name: 'dev@example.com' });
 dialog.showMessageBox = async () => ({ response: 1 });
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+// Run in the sessions page with its real input controls. The last step, sending
+// words or answering a prompt, ends here instead of going to a terminal.
+async function tryAnswers() {
+  const host = document.createElement('section');
+  host.hidden = true;
+  document.body.append(host);
+  const sent = [];
+  const place = () => host.appendChild(document.createElement('div'));
+  const ask = (id) => ({ id, kind: 'permission', tool: 'Read', target: '예시', body: '예시' });
+  const card = (prompt) => {
+    const c = new Card(place(), {
+      act: async (a, reply) => {
+        sent.push([a.id, reply]);
+        return { done: true };
+      },
+    });
+    c.show(prompt);
+    return c;
+  };
+  const confirm = (c) => c.node.querySelector('.cardFoot button');
+  const point = (button, type) => button.dispatchEvent(new PointerEvent(type, { pointerType: 'touch', pointerId: 3, bubbles: true }));
+  const question = card({ id: 'q', kind: 'question', questions: [{ question: '범위는?', options: [{ label: '전체' }] }] });
+  const decline = card(ask('no'));
+  const early = card(ask('early'));
+  point(confirm(early), 'pointerdown');
+  const replaced = card(ask('old'));
+  const covered = card(ask('covered'));
+  const yes = card(ask('yes'));
+  const over = new Over(place(), { draft: () => '', say: async (key, text) => sent.push([key, text]) });
+  over.show([{ key: 'over', name: '예시', hands: 'on', now: { state: 'done' } }]);
+  const fields = [over.node.querySelector('textarea'), question.node.querySelector('.own'), decline.node.querySelector('.own')];
+  const enter = (n, more) => n.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...more }));
+  const blocked = [{ keyCode: 229 }, { isComposing: true }, { repeat: true }];
+  const settle = () => new Promise((done) => setTimeout(done, 750));
+  await settle();
+  for (const n of fields) {
+    n.value = '한글 조합';
+    n.dispatchEvent(new Event('input'));
+    for (const key of blocked) enter(n, key);
+  }
+  const buttons = [document.getElementById('send'), over.node.querySelector('.oneSay button'), confirm(question), confirm(decline)];
+  const protectedButtons = buttons.every((b) => blocked.every((key) => !enter(b, key)));
+  point(confirm(early), 'pointerup');
+  confirm(early).click();
+  const old = confirm(replaced);
+  point(old, 'pointerdown');
+  replaced.show(ask('replacement'));
+  point(confirm(covered), 'pointerdown');
+  covered.expose(false);
+  covered.expose(true);
+  await settle();
+  point(confirm(covered), 'pointerup');
+  confirm(covered).click();
+  point(confirm(replaced), 'pointerup');
+  confirm(replaced).click();
+  old.click();
+  const unintended = sent.splice(0);
+  fields.forEach((n) => enter(n));
+  point(confirm(yes), 'pointerdown');
+  point(confirm(yes), 'pointerup');
+  confirm(yes).click();
+  confirm(early).click(); // activation without a pointer, e.g. an accessibility action
+  host.remove();
+  return { unintended, sent, protectedButtons };
+}
+function unreachable(selectors) {
+  return selectors.split(', ').filter((selector) => {
+    const nodes = document.querySelectorAll(selector);
+    return !nodes.length || [...nodes].some((node) => {
+      node.scrollIntoView({ block: 'nearest' });
+      const { x, y, width, height } = node.getBoundingClientRect();
+      return width < 44 || height < 44 || !node.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+    });
+  });
+}
 const guard = setTimeout(() => fail('Desk scenario timed out'), 150000);
 // The app draws its projects in the window itself. The sessions are a page of
 // their own in it, with their own storage.
@@ -278,6 +353,17 @@ app.on('web-contents-created', (_event, wc) => {
       await until(`${name} === ${JSON.stringify(was)}`, 'the one before');
       console.log('PASS the projects wait in one list with the sessions');
 
+      const answers = await js('(' + tryAnswers.toString() + ')()');
+      assert.deepEqual(answers.unintended, []);
+      assert.equal(answers.protectedButtons, true);
+      assert.deepEqual(answers.sent, [
+        ['over', '한글 조합'],
+        ['q', { choices: [{ picked: [], own: '한글 조합' }] }],
+        ['no', { allow: false, reason: '한글 조합' }],
+        ['yes', { allow: true }],
+        ['early', { allow: true }],
+      ]);
+      console.log('PASS composition, repeated Enter and a press begun too soon or on another card never send an answer');
       // The limits come from what the status line last said. The sign-in is asked
       // only where Claude Code is installed, so it is not looked for here.
       await until(`/구독 잔여[\\s\\S]*5시간[\\s\\S]*62%[\\s\\S]*7일[\\s\\S]*79%/.test(document.getElementById('meter').innerText)`, 'the limits');
@@ -383,6 +469,103 @@ app.on('web-contents-created', (_event, wc) => {
       key('H', 'control');
       await until(`!document.getElementById('over').hidden && document.querySelectorAll('#over .one').length === 3`, 'the overview');
       assert.match(await text('#over'), /설정 화면의 문구를 점검해 줘[\s\S]*|문구 세 곳을 고쳤습니다/);
+      // A running terminal can replace its conversation without changing
+      // its tab id. In the overview it need not be the selected tab.
+      const background = { ...told.tabs.find((t) => t.sid === B), key: randomUUID(), name: '전환할 대화' };
+      const change = (sid) => send('desk', { ...told, tabs: [...told.tabs, {
+        ...background, sid, hands: 'reach', now: { ...background.now, state: 'rest' },
+      }] });
+      const down = () => js(`{
+        const row = [...document.querySelectorAll('#over .one')].find(n => n.querySelector('.oneHead b').textContent === '전환할 대화');
+        const b = row.querySelector('.oneSay:not([hidden]) button');
+        window.testSend = b;
+        window.delivered = false;
+        b.addEventListener('click', e => { e.preventDefault(); window.delivered = true; }, { once: true });
+        b.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 9, isPrimary: true, pointerType: 'touch' }));
+      }`);
+      const release = () => js(`{
+        for (const type of ['pointerup', 'click']) window.testSend.dispatchEvent(new PointerEvent(type, {
+          bubbles: true, cancelable: true, pointerId: 9, pointerType: 'touch', isPrimary: true,
+        }));
+        window.delivered;
+      }`);
+      change(randomUUID());
+      await until(`!!document.querySelector('#over .oneSay:not([hidden])')`, 'overview composer');
+      await down();
+      change(randomUUID());
+      assert.equal(await release(), false, 'press from a different conversation');
+      await down();
+      await js(`document.getElementById('overall').click(); document.getElementById('overall').click()`);
+      assert.equal(await release(), false, 'press from an earlier visit to the overview');
+      await down();
+      assert.equal(await release(), true, 'a fresh press on the same row');
+
+      // A draft follows the terminal. A new conversation in it needs a
+      // fresh choice of destination, even if the name and folder match.
+      const { Desk } = require('../src/desk/desk.cjs');
+      const originalSay = Desk.prototype.say;
+      const deliveries = [];
+      Desk.prototype.say = async (...args) => {
+        deliveries.push(args);
+        return { sent: true };
+      };
+      const dev = wc.debugger;
+      dev.attach('1.3');
+      try {
+        const row = `[...document.querySelectorAll('#over .one')].find(n => n.querySelector('.oneHead b').textContent === '전환할 대화')`;
+        const field = `document.getElementById('words')`;
+        const revision = (sid, selected) => {
+          asking = (m) => ({ ...m, front: selected ? background.key : m.front, tabs: [...m.tabs, {
+            ...background, sid, hands: 'reach', now: { ...background.now, state: 'done' },
+          }] });
+          wc.send('desk', told);
+        };
+        revision(randomUUID(), false);
+        await js(`{ const w = ${row}.querySelector('textarea'); w.focus(); w.value = '이전 대화용'; w.dispatchEvent(new Event('input')); }`);
+        revision(randomUUID(), false);
+        await until(`${row}.querySelector('.draftReview:not([hidden])') !== null`, 'changed overview destination');
+        key('Enter');
+        await js(`document.getElementById('overall').click()`);
+        revision(randomUUID(), true);
+        await until(`${field}.value === '이전 대화용' && !document.getElementById('draftReview').hidden`, 'same draft after leaving the overview');
+        await js(`{ const w = ${field}; w.focus(); w.value = ''; w.dispatchEvent(new Event('input')); }`);
+        assert.equal(await js(`document.getElementById('send').disabled`), false);
+        await dev.sendCommand('Input.insertText', { text: '새 초안 ' });
+        await dev.sendCommand('Input.imeSetComposition', { text: '한', selectionStart: 1, selectionEnd: 1 });
+        const target = randomUUID();
+        revision(target, true);
+        await until(`document.getElementById('draftReview').dataset.sid === '${target}'`, 'changed destination during composition');
+        await dev.sendCommand('Input.insertText', { text: '한' });
+        key('Enter');
+        await until(`document.getElementById('send').disabled && ${field}.value === '새 초안 한'`, 'Korean draft retained');
+        await js(`document.querySelector('#draftReview button').click()`);
+        assert.equal(await js(`document.activeElement === ${field} && !document.getElementById('send').disabled`), true);
+        assert.deepEqual(deliveries, [], 'choosing a destination never sends');
+        key('Enter');
+        await until(`${field}.value === ''`, 'explicit send to the chosen conversation');
+        assert.deepEqual(deliveries, [[background.key, '새 초안 한', target]]);
+
+        // When a different tab takes the shared textarea, even a delayed
+        // commit followed by Enter must leave that tab's own draft alone.
+        await dev.sendCommand('Input.insertText', { text: '원래 탭의 ' });
+        await dev.sendCommand('Input.imeSetComposition', { text: '글', selectionStart: 1, selectionEnd: 1 });
+        revision(target, false);
+        send('desk', { type: 'opened' });
+        await until(`document.querySelector('#who h1').textContent === '결제 중복 승인 막기'`, 'a different tab');
+        await dev.sendCommand('Input.insertText', { text: '글' });
+        key('Enter');
+        assert.equal(await js(`${field}.value`), '');
+        revision(target, true);
+        await until(`${field}.value === '원래 탭의 글'`, 'the entire composition in its original tab');
+        assert.equal(deliveries.length, 1);
+      } finally {
+        dev.detach();
+        asking = null;
+        Desk.prototype.say = originalSay;
+      }
+      await js(`document.getElementById('overall').click()`);
+      console.log('PASS both composers preserve drafts and require a separate choice and send after a conversation change');
+      send('desk', told);
       key('H', 'control');
       await until(`document.getElementById('over').hidden`, 'out of the overview');
       await js(`document.querySelectorAll('#tabs .tab')[1].click()`);
@@ -426,12 +609,200 @@ app.on('web-contents-created', (_event, wc) => {
       // What it asks is read here. The workspace gets that it waits, and no more.
       assert.match(await above(`document.getElementById('waits').textContent`), /결제 중복 승인 막기|설정 화면 문구/);
       assert(!(await above(`document.documentElement.textContent`)).includes('키를 언제 선점할까요'));
+      await js(`{
+        const words = document.getElementById('words');
+        const before = words.value;
+        words.value = '답하기 전의 초안';
+        words.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+        words.value = before;
+      }`);
+      assert.equal(await text('#notice'), '답하기 전에는 보내지 않습니다.');
       console.log('PASS a question that comes while a document is read says where its card is');
+
+      // On a tablet the name, the choice and the way out need to be reachable
+      // without hover or a keyboard. Changing mode must not replace the draft.
+      const reach = async (selectors) => assert.deepEqual(await js('(' + unreachable.toString() + ')(' + JSON.stringify(selectors) + ')'), []);
+      const wear = (op) => {
+        require('../src/core/tablet.cjs').apply(win, require('electron').screen, { op });
+        return above('desk.seat({})');
+      };
+      await wear('here');
+      for (const [w, h] of [[800, 620], [1100, 960]]) {
+        win.setContentSize(w, h);
+        await until(`document.body.classList.contains('tablet') && Math.abs(innerWidth - ${w}) < 2`, 'touch sizing');
+        await reach('#overall, #focus, #tabs .tab, #tabs .x, #add, #card .choice, #card .own, #card .cardFoot button, #hand button, #words, #keep, #send');
+        assert.equal(await js(`['head','stage','card','say'].every(id => {const n = document.getElementById(id); return n.scrollWidth <= n.clientWidth + 1})`), true);
+        if (w === 800) {
+          beside(...['a', 'b', 'c', 'd', 'e'].map((n) => work(n, 'done', '턴이 끝났습니다')));
+          await until(`!${rest}.hidden`, 'more waiting in the touch rail');
+          await reach('#queue .railRow, #queue .waitRest');
+          await js(rest + '.click()');
+          await reach('#queue .waitRest');
+          beside();
+          await js(`document.getElementById('more').click()`);
+          await reach('#closeSide');
+          await js(`document.getElementById('closeSide').click(); document.getElementById('add').click()`);
+          await until(`document.querySelector('#picker[open] .hit') !== null`, 'touch session picker');
+          await reach('#find, #fresh, #closePicker, #picker .hit');
+          await js(`document.getElementById('closePicker').click(); document.getElementById('overall').click()`);
+          await reach('.oneHead');
+          await js(`document.getElementById('overall').click()`);
+        }
+      }
+      // A keyboard can take most of the available height in the sessions
+      // view. Check the hit targets as they are, without scrolling to them.
+      const originalReply = Desk.prototype.reply;
+      const unexpected = [];
+      Desk.prototype.reply = async (...args) => {
+        unexpected.push(args);
+        return { done: true };
+      };
+      dev.attach('1.3');
+      try {
+        const size = async (height) => {
+          await dev.sendCommand('Emulation.setDeviceMetricsOverride', { width: 780, height, deviceScaleFactor: 1, mobile: false });
+          await until(`innerWidth === 780 && innerHeight === ${height}`, 'keyboard height ' + height);
+        };
+        await size(505);
+        await js(`document.querySelector('#card .own').focus()`);
+        await dev.sendCommand('Input.insertText', { text: '작성 ' });
+        await dev.sendCommand('Input.imeSetComposition', { text: '중', selectionStart: 1, selectionEnd: 1 });
+        for (const height of [380, 310, 280, 505]) {
+          await size(height);
+          await until(`['#card .own', '#card .cardFoot .main'].every(q => {
+            const n = document.querySelector(q), r = n.getBoundingClientRect();
+            const visible = y => n.contains(document.elementFromPoint(r.x + r.width / 2, y));
+            return r.height >= 44 && visible(r.top + 3) && visible(r.bottom - 3);
+          })`, 'answer and its button above the keyboard at ' + height);
+          assert.equal(await js(`document.activeElement === document.querySelector('#card .own') && document.activeElement.value`), '작성 중');
+        }
+        await dev.sendCommand('Input.insertText', { text: '중' });
+        await sleep(750);
+        await dev.sendCommand('Emulation.setTouchEmulationEnabled', { enabled: true });
+        const point = await js(`(() => {
+          const b = document.querySelector('#card .cardFoot .main'), r = b.getBoundingClientRect();
+          window.answerPress = {};
+          for (const type of ['pointerdown', 'click']) window.addEventListener(type, function read(e) {
+            if (e.target !== b) return;
+            window.removeEventListener(type, read, true);
+            answerPress[type] = e.defaultPrevented;
+          }, true);
+          return { x: r.x + r.width / 2, y: r.y + r.height / 2, id: 1 };
+        })()`);
+        await dev.sendCommand('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+        await until(`'pointerdown' in answerPress`, 'answer press');
+        await js(`document.getElementById('more').click()`);
+        await until(`document.body.classList.contains('panel')`, 'the covering panel');
+        key('Escape');
+        await until(`!document.body.classList.contains('panel')`, 'the panel gone');
+        await dev.sendCommand('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        await until(`'click' in answerPress`, 'release after leaving the panel');
+        assert.equal(await js('answerPress.click'), true, 'the earlier press was canceled');
+        await js('delete window.answerPress');
+        assert.deepEqual(unexpected, []);
+      } finally {
+        dev.detach();
+        Desk.prototype.reply = originalReply;
+      }
+      assert.equal(await js(`document.querySelector('#card .own').value`), '작성 중');
+      await js(`document.querySelector('#card .own').focus()`);
+      console.log('PASS a reduced keyboard viewport keeps a composing answer in reach and an overlay cancels its earlier touch');
+      await wear('off');
+      await until(`!document.body.classList.contains('tablet')`, 'ordinary sizing');
+      assert.equal(await js(`document.activeElement === document.querySelector('#card .own') && document.activeElement.value`), '작성 중');
+      win.setContentSize(1395, 960);
+      console.log('PASS tablet sessions keep touch targets reachable and a Korean answer in focus across modes');
+
+      // The sessions page stays alive behind the workspace. Neither the time
+      // there nor a press in the previous visit can answer a question.
+      const front = told.tabs.find((t) => t.sid === A).key;
+      const seat = async (show) => {
+        await above(`desk.seat({ show: ${show} })`);
+        await until(`document.hidden === ${!show}`, 'sessions visibility');
+      };
+      const reply = Desk.prototype.reply;
+      const replies = [];
+      Desk.prototype.reply = async (...args) => {
+        replies.push(args);
+        return { done: true };
+      };
+      try {
+        await seat(false);
+        await sleep(750);
+        await seat(true);
+        const answer = `document.querySelector('#card .cardFoot .main')`;
+        assert.equal(await js(`document.querySelector('#card .own').value`), '작성 중');
+        await js(answer + '.click()');
+        await sleep(750);
+        assert.deepEqual(replies, []);
+        await js(answer + '.click()');
+        await until(`document.querySelector('#card .cardSay')?.textContent === '전했습니다'`, 'answer after the pause');
+        assert.deepEqual(replies, [[front, 'q1', { choices: [{ picked: [], own: '작성 중' }] }]]);
+      } finally {
+        Desk.prototype.reply = reply;
+      }
+      console.log('PASS returning to the sessions keeps the answer and starts a fresh pause');
+
+      // A native dialog can answer before the window gets the keyboard back.
+      // The answer is for this visit only, even if another visit is focused.
+      const stop = Desk.prototype.stop;
+      const stopped = [];
+      const question = dialog.showMessageBox;
+      const focused = win.isFocused.bind(win);
+      let active = true;
+      Object.defineProperty(win, 'isFocused', { configurable: true, value: () => active && focused() });
+      Desk.prototype.stop = async (key) => stopped.push(key);
+      try {
+        for (const away of [false, true]) {
+          let restore;
+          dialog.showMessageBox = async () => {
+            active = false;
+            restore = sleep(80).then(async () => {
+              active = true;
+              if (away) {
+                await seat(false);
+                await seat(true);
+              }
+              win.emit('focus');
+            });
+            return { response: 1 };
+          };
+          const ended = await js('desk.stop(' + JSON.stringify(front) + ')');
+          await restore;
+          assert.equal(ended, !away);
+          assert.deepEqual(stopped, [front]);
+        }
+        // A power event need not change Electron's idea of focus or visibility.
+        for (const [emitter, start, end] of [
+          [require('electron').powerMonitor, 'lock-screen', 'unlock-screen'],
+          [require('electron').powerMonitor, 'suspend', 'resume'],
+          [win, 'minimize', 'restore'],
+        ]) {
+          dialog.showMessageBox = async () => {
+            emitter.emit(start);
+            emitter.emit(end);
+            return { response: 1 };
+          };
+          assert.equal(await js('desk.stop(' + JSON.stringify(front) + ')'), false, start);
+          assert.deepEqual(stopped, [front]);
+        }
+        dialog.showMessageBox = async () => {
+          const other = told.tabs.find((t) => t.sid === B).key;
+          for (const key of [other, front]) await js('desk.select(' + JSON.stringify(key) + ')');
+          return { response: 1 };
+        };
+        assert.equal(await js('desk.stop(' + JSON.stringify(front) + ')'), false);
+        assert.deepEqual(stopped, [front]);
+      } finally {
+        delete win.isFocused;
+        dialog.showMessageBox = question;
+        Desk.prototype.stop = stop;
+      }
+      console.log('PASS stop waits for focus and discards a confirmation from an earlier visit');
 
       // A key of the desk stays with the desk, also when it is pressed in the terminal.
       const typed = [];
       ipcMain.on('desk:type', (_event, _key, data) => typed.push(data));
-      const front = told.tabs.find((t) => t.sid === A).key;
       send('desk', { type: 'mirror', key: front, cols: 80, rows: 24, data: '> ' });
       await js(`[...document.querySelectorAll('#hand .btn')].find((b) => b.textContent === '터미널 보기').click()`);
       await until(`document.querySelector('.screen.front .xterm-helper-textarea')`, 'the terminal');
@@ -894,9 +1265,24 @@ app.on('web-contents-created', (_event, wc) => {
 
       // To the project and back, by key and from the header. What was open here is as it was.
       const here = await text('#who h1');
+      const input = Desk.prototype.type;
+      const heard = [];
+      Desk.prototype.type = (_key, data) => heard.push(data);
+      const type = (text) => js('desk.type(' + JSON.stringify(told.front) + ',' + JSON.stringify(text) + ')');
+      await type('앞');
       key('5', 'alt');
       await until(`!document.body.classList.contains('seated')`, 'the project', above);
       assert.equal(place(), undefined);
+      // A late composition or answer cannot reach even the method that
+      // selects a terminal or decides which session would get it.
+      await type('뒤');
+      await type('\r');
+      await type('\x1b[?1;2c\r');
+      for (const method of ['say', 'reply', 'stop', 'project', 'work', 'connect', 'select', 'create'])
+        await assert.rejects(js('desk.' + method + '("gone")'), /세션 화면/);
+      assert.deepEqual(heard, ['앞']);
+      Desk.prototype.type = input;
+      console.log('PASS the hidden sessions page cannot type, send, answer, switch or launch');
       page.sendInputEvent({ type: 'keyDown', keyCode: '9', modifiers: ['alt'] });
       await until(`document.body.classList.contains('seated')`, 'the sessions again', above);
       assert.equal(await text('#who h1'), here);

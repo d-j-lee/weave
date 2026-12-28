@@ -1666,3 +1666,44 @@ test('a deferred permission answer settles once, after the question, and only wh
     assert(!open());
   }
 });
+
+test('a return to the same workspace during a direct request does not revive a previous send', async (t) => {
+  const x = setup(t);
+  await route(x);
+  await x.start();
+  let visit = 1;
+  x.w.captureVisit = () => {
+    const before = visit;
+    return () => visit === before;
+  };
+  const sending = x.w.pty.submit('first visit');
+  visit++;
+  await assert.rejects(sending, /세션 전환/);
+  assert.equal(x.prompts().length, 0);
+  assert.equal(x.w.phase, 'ready');
+  await x.w.pty.submit('current visit');
+  assert.equal(x.prompts().length, 1);
+});
+
+test('a permission from a previous visit is declined once after the account recheck', async (t) => {
+  const x = setup(t);
+  await route(x);
+  await x.start();
+  await x.w.pty.submit('run');
+  let visit = 1;
+  x.w.captureVisit = () => {
+    const before = visit;
+    return () => visit === before;
+  };
+  x.w.isForeground = () => false;
+  permission(x, 972);
+  const ticket = x.w.snapshot().pendingPermissionId;
+  x.w.isForeground = () => true;
+  x.w.codexConfirm = () => true;
+  assert(x.w.pty.reviewPending(ticket));
+  visit++;
+  await until(() => !x.w.snapshot().pendingPermission);
+  await wait();
+  assert.deepEqual(x.calls.filter((m) => m.id === 972).map((m) => m.result.decision), ['decline']);
+  assert.equal(x.w.pty.reviewPending(ticket), false);
+});

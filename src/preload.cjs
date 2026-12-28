@@ -72,6 +72,8 @@ for (const method of [
   'previous',
   'refresh',
   'seat',
+  'tablet',
+  'tower',
 ]) {
   api[method] = (arg) =>
     ipcRenderer.invoke('weave', method, arg).then((reply) => {

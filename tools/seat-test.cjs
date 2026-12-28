@@ -2,7 +2,7 @@
 // The place the workspace gives to one more view in its main window, with real
 // projects behind it. A plain page stands in for the sessions: no record of
 // Claude Code is read, no session is started and no model is called.
-const { app, dialog, ipcMain, BaseWindow, WebContentsView } = require('electron');
+const { app, dialog, ipcMain, BaseWindow, WebContentsView, screen } = require('electron');
 const { setTimeout: wait } = require('node:timers/promises');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -124,13 +124,15 @@ const guest = {
       },
       road: () => part.road || null,
       turned: () => part.turned.push(given.shown()),
+      interrupt() {},
       asked: (argv) => part.asked.push(argv),
       async put(sid) {
         part.put.push(sid);
         return '부른 세션';
       },
       say: (why) => part.said.push(why),
-      wear({ dark, font }) {
+      wear({ dark, font, tablet }) {
+        part.tablet = tablet;
         part.themes.push(dark);
         part.letters.push(font);
       },
@@ -173,6 +175,52 @@ async function run(win) {
   part.given.tell();
   await until(root, "$('allIssues').hidden");
   part.turned.length = 0;
+
+  // Only the active local project can move its own window. Re-read the
+  // work area on selection and put the desktop back on exit.
+  const before = win.getNormalBounds();
+  const display = (await call(root, 'tablet', { op: 'list' })).find((d) => d.current);
+  assert(display);
+  const area = screen.getDisplayMatching(before).workArea;
+  assert.deepEqual([display.width, display.height], [area.width, area.height]);
+  assert.equal(display.split, display.width >= 1204 && display.height >= 600);
+  await assert.rejects(call(root, 'tower', { op: 'show' }), /기본 창/);
+  await assert.rejects(call(root, 'tablet', { op: 'right', target: display.target + 'x' }));
+  await assert.rejects(call(root, 'tablet', { op: 'left', target: display.target, x: 10 }));
+  await assert.rejects(call(root, 'tablet', { op: 'other' }));
+  assert.deepEqual(win.getNormalBounds(), before);
+  focused = null;
+  await assert.rejects(call(root, 'tablet', { op: 'here' }));
+  focused = win;
+  await js(root, "$('display').click(); $('tabletSettings').click()");
+  await until(root, "!!$('tabletRight')");
+  assert.equal(await js(root, "$('tabletRight').disabled"), !display.split);
+  await js(root, display.split ? "$('tabletRight').click()" : "$('tabletHere').click()");
+  await until(root, "document.body.classList.contains('tablet') && !$('dialog').open");
+  assert.deepEqual(win.getMinimumSize(), [780, 600]);
+  assert.equal(part.tablet, true);
+  await until(root, "!$('openTower').hidden");
+  await js(root, "$('openTower').click()");
+  await until(root, "$('dialog').open && $('towerLink')?.type === 'password'");
+  await js(root, "$('dialog').close()");
+  if (display.split) {
+    const split = win.getNormalBounds();
+    assert.ok(split.width >= 780 && split.width <= display.width - 424);
+    assert.equal(split.x + split.width, area.x + area.width);
+  } else assert.deepEqual(win.getNormalBounds(), before);
+  await call(root, 'tablet', { op: 'off' });
+  await until(root, "!document.body.classList.contains('tablet')");
+  assert.deepEqual(win.getMinimumSize(), [1030, 700]);
+  // The original desktop can be larger than today's work area on a CI VM.
+  const restored = win.getNormalBounds();
+  for (const [pos, size, min] of [['x', 'width', 1030], ['y', 'height', 700]]) {
+    const extent = Math.max(min, Math.min(area[size], before[size]));
+    const end = area[pos] + area[size] - extent;
+    assert.equal(restored[size], extent);
+    assert.equal(restored[pos], Math.max(area[pos], Math.min(end, before[pos])));
+  }
+  assert.equal(part.tablet, false);
+  console.log('PASS the current display offers only layouts that fit and restores the desktop within its work area');
 
   await js(root, "document.querySelector('#choose').click()");
   await until(root, "!!document.querySelector('.xterm')");
@@ -246,6 +294,11 @@ async function run(win) {
   await reached(() => part.letters.at(-1) === 17, 'one size of letters');
   const sized = part.letters.length;
   console.log('PASS the header counts who waits, leads back to the project for its own things and passes the theme on');
+
+  await require('./tablet-seat.cjs')({
+    win, root, first, part, arrivals, js, call, until, reached, alt, top,
+    focus: (active) => { focused = active ? win : null; },
+  });
 
   // A session the project itself runs belongs to it: known by its process, or by the
   // conversation. The way there leads to its terminal.
@@ -594,9 +647,20 @@ async function run(win) {
   await part.given.bring();
   assert(on());
   focused = side;
+  side.focus();
+  aside.focus();
+  // The guest just took Chromium focus in the other window. Let its
+  // pending OS focus event pass before setting the controlled winner.
+  await until(aside, 'document.hasFocus()');
   side.emit('focus');
   assert.equal(third.isForeground(), true);
   assert.equal(first.isForeground(), false);
+  await reached(() => side.isVisible() && !side.isMinimized(), 'the detached window on screen');
+  await call(aside, 'tablet', { op: 'here' });
+  await until(aside, "document.body.classList.contains('tablet')");
+  assert.equal(await js(aside, "$('openTower').hidden"), true);
+  await assert.rejects(call(aside, 'tower', { op: 'show' }), /기본 창/);
+  await call(aside, 'tablet', { op: 'off' });
   await js(aside, "$('openSeat').click()");
   await wait(50);
   assert(on(), 'Its button shows the sessions and never puts them away');
@@ -668,6 +732,27 @@ async function run(win) {
   let lured = 0;
   const lure = lastPage.focus.bind(lastPage);
   lastPage.focus = () => (lured++, lure());
+  // Hold the replacement welcome page open in navigation until a project
+  // asks to reuse it. The two loads must never cancel one another.
+  const load = root.loadURL.bind(root);
+  const waiting = Promise.withResolvers();
+  const restoring = Promise.withResolvers();
+  let resetting = false;
+  let overlap = false;
+  root.loadURL = async (...args) => {
+    if (!first.disposed) return load(...args);
+    if (resetting) overlap = true;
+    if (!resetting) {
+      resetting = true;
+      restoring.resolve();
+      await waiting.promise;
+    }
+    try {
+      return await load(...args);
+    } finally {
+      resetting = false;
+    }
+  };
   both = true;
   await breakDown(root, first);
   await wait(300);
@@ -704,7 +789,14 @@ async function run(win) {
   focused = win;
   side.emit('blur');
   win.emit('focus');
+  await restoring.promise;
+  const asked = questions.length;
   part.given.work({ row: null, cwd: projects[0] });
+  await reached(() => questions.length > asked, 'the question to open the project again');
+  await wait(100);
+  waiting.resolve();
+  root.loadURL = load;
+  assert.equal(overlap, false, 'one navigation at a time for the main window');
   await reached(() => hosts.length === 7, 'the first project once more');
   await until(root, "!!state && !$('allIssues').hidden");
   answer = 1;

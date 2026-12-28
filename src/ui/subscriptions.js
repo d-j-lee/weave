@@ -241,9 +241,18 @@ const subscriptions = (() => {
   }
   async function draft(message) {
     if (!isCodex() && !routingUI.privateClaude()) throw Error(routingUI.privateHint());
-    if (isCodex() && $('demoInput').value.trim()) throw Error('작성 중인 입력을 먼저 정리하세요.');
-    const result = await api.draft(message);
-    if (isCodex() && typeof result === 'string') $('demoInput').value = result;
+    const owner = api, codex = isCodex(), session = state.session, field = $('demoInput');
+    const check = () => {
+      if (owner !== api || session !== state?.session || codex !== isCodex())
+        throw Error('세션이 바뀌었습니다. 전달 대상을 다시 확인하세요.');
+      if ((codex || example) && field.value.trim()) throw Error('작성 중인 입력을 먼저 정리하세요.');
+    };
+    check();
+    const result = await owner.draft(message);
+    if (codex && typeof result === 'string') {
+      check();
+      field.value = result;
+    }
     return !!result;
   }
   function sync(last) {

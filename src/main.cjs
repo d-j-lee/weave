@@ -15,6 +15,8 @@ const {
 const fs = require('node:fs'),
   path = require('node:path');
 const { Workspace } = require('./core/workspace.cjs');
+const tablet = require('./core/tablet.cjs');
+const { TowerView, invitation } = require('./core/tower-view.cjs');
 const { channel } = require('./core/output.cjs');
 const { Reader } = require('./core/browser.cjs');
 const { Recents } = require('./core/recents.cjs');
@@ -97,8 +99,11 @@ const assets = {
   '/sessions.css': ['ui/sessions.css', 'text/css'],
   '/sessions.js': ['ui/sessions.js', 'text/javascript'],
   '/seat.js': ['ui/seat.js', 'text/javascript'],
+  '/tablet.js': ['ui/tablet.js', 'text/javascript'],
+  '/tablet.css': ['ui/tablet.css', 'text/css'],
   '/terminal-look.js': ['ui/terminal-look.js', 'text/javascript'],
   '/rail.js': ['ui/rail.js', 'text/javascript'],
+  '/press.js': ['ui/press.js', 'text/javascript'],
   '/work.js': ['ui/work.js', 'text/javascript'],
   '/worklist.js': ['core/worklist.js', 'text/javascript'],
   '/return-window.js': ['core/return-window.js', 'text/javascript'],
@@ -130,10 +135,11 @@ let win,
   info,
   part, // what src/app.cjs gives a place in the main window
   guest, // the same, running
-  seated = false, // on screen now, over the project in front
+  tower, // a separate, temporary browser session for this window only
+  panel = null, // 'sessions' or 'tower' under the header, null in the workspace
   under = 61, // where the header of the page behind it ends
   offer, // the folder of a session, on its way to be opened as a project
-  worn = { dark: false, font: 14 }, // the theme and the letter size of the sessions
+  worn = { dark: false, font: 14, tablet: false },
   later, // the sessions were asked for while a project was being opened
   used, // the window that got the focus last
   steps = 0, // counts every way from one screen to another
@@ -254,32 +260,63 @@ function owner(s) {
   return s?.window || win;
 }
 // Placement without focus. An open native question takes focus from its owner.
-// Behind the sessions a project is away, as if another one were in front.
+// A project behind either page is away, as if another one were in front.
 function placed(s) {
   return (
-    !!s && !s.closed && !s.recovering && !quitting && (s === companion || (s === front && !seated))
+    !!s && !s.closed && !s.recovering && !quitting && (s === companion || (s === front && !panel))
   );
 }
 function foreground(s) {
-  return placed(s) && (!companion || owner(s).isFocused());
+  return placed(s) && visible(owner(s)) && (!companion || owner(s).isFocused());
+}
+// A trip away and back can be shorter than a native dialog's next check.
+// Its answer is for the original visit to this project, even if the same
+// renderer and session are still there when it arrives.
+function sameVisit(slot) {
+  const { epoch, visit } = slot;
+  const parent = owner(slot);
+  return whileShown(parent, () => slot.epoch === epoch && slot.visit === visit && owner(slot) === parent);
 }
 function fitFront() {
   const [width, height] = win.getContentSize();
   front?.view?.setBounds({ x: 0, y: 0, width, height });
-  if (seated) guest.view.setBounds({ x: 0, y: under, width, height: Math.max(0, height - under) });
+  if (panel === 'sessions')
+    guest.view.setBounds({ x: 0, y: under, width, height: Math.max(0, height - under) });
+  if (panel === 'tower') tower.resize(under);
+}
+// A direct switch between the two pages never gives the project a turn in
+// between. In particular there is no arrival, approval or browser reveal.
+function switchPanel(next) {
+  const previous = panel;
+  if (previous === next) return;
+  if (next) {
+    if (!previous) front.visit++;
+    visits.leave(front);
+    front.reader.hide();
+  }
+  panel = next;
+  if (previous === 'sessions') win.contentView.removeChildView(guest.view);
+  if (previous === 'tower') tower.hide();
+  if (next === 'sessions') {
+    wear();
+    win.contentView.addChildView(guest.view);
+    fitFront();
+  }
+  if (next === 'tower') tower.show(under);
+  if (previous === 'sessions' || next === 'sessions') guest.turned();
 }
 // The sessions of this PC sit under the header that every project draws. They
 // have a page, storage and a bridge of their own. While they are on screen no
 // project gets input or can ask for anything, and coming back is a return.
 function sit(on) {
-  if (!guest || quitting) return;
+  if ((!guest && on) || quitting) return;
   steps++;
   later = null;
   if (!on) {
-    if (seated) activate(front);
+    if (panel) activate(front);
     return;
   }
-  if (!seated) {
+  if (panel !== 'sessions') {
     // The page in front still waits for the project it asked for.
     if (opening) {
       later = stays();
@@ -288,15 +325,8 @@ function sit(on) {
     // Their page is on its way to another session.
     const road = guest.road?.();
     if (road) return void come(road, inUse() === companion?.window ? companion : front, stays());
-    wear();
-    visits.leave(front);
-    front.reader.hide();
-    seated = true;
-    win.contentView.addChildView(guest.view);
-    fitFront();
+    switchPanel('sessions');
     broadcast();
-    told();
-    guest.turned();
   }
   if (win.isMinimized()) win.restore();
   if (!win.isFocused()) win.focus();
@@ -342,6 +372,52 @@ function pressed(e, k) {
 // that they have the focus. The one that got it last is the one in use, whatever
 // a press that is still on its way says.
 const inUse = () => (used?.isDestroyed() ? win : used || win);
+const blocked = new Set();
+const departures = new WeakMap();
+const visible = (window) =>
+  !blocked.size && !window.isDestroyed() && window.isVisible() && !window.isMinimized();
+const using = (window) => visible(window) && window.isFocused() && inUse() === window;
+// A native question can blur its parent without ending a visit. A hidden
+// window, however, must never inherit a pending answer when it comes back.
+// Keep each window independent, including during an account recheck.
+function watchWindow(window, current) {
+  window.on('focus', () => (used = window));
+  // The header can give the keys back to its guest between pointerdown
+  // and click. Only the OS window losing focus cancels that header press.
+  for (const event of ['blur', 'hide', 'minimize'])
+    window.on(event, () => {
+      if (event !== 'blur') {
+        departures.set(window, Symbol());
+        if (window === win) guest?.interrupt();
+      }
+      for (const slot of slots.values())
+        if (owner(slot) === window) send(slot, 'seat', { cancelPress: true });
+    });
+  visits.watch(window, current, refreshChecks);
+}
+function monitorPower() {
+  for (const [start, end] of [['lock-screen', 'unlock-screen'], ['suspend', 'resume']]) {
+    powerMonitor.on(start, () => {
+      blocked.add(start);
+      guest?.interrupt();
+      // Chromium can keep a pointer pressed even while Windows locks.
+      for (const slot of slots.values()) send(slot, 'seat', { cancelPress: true });
+      departures.set(win, Symbol());
+      if (companion) departures.set(companion.window, Symbol());
+      // A locked desktop can leave the window visible to Chromium. Detach
+      // Tower without activating a project or discarding the draft. Only
+      // an explicit visit after unlock can enable presence and writes again.
+      if (!quitting && panel === 'tower') {
+        steps++;
+        later = null;
+        switchPanel(null);
+        broadcast();
+      }
+    });
+    powerMonitor.on(end, () => blocked.delete(start));
+  }
+  visits.monitor(powerMonitor);
+}
 function stays(window = inUse()) {
   const none = !BaseWindow.getFocusedWindow();
   return () => inUse() === window && none === !BaseWindow.getFocusedWindow();
@@ -349,8 +425,13 @@ function stays(window = inUse()) {
 // A project has been opened, or not. Now the sessions can come.
 function opened() {
   opening = false;
-  if (later?.()) setImmediate(() => sit(true));
-  later = null;
+  const pending = later;
+  if (pending)
+    setImmediate(() => {
+      if (later !== pending) return;
+      later = null;
+      if (pending()) sit(true);
+    });
 }
 // A page that loads again, or whose empty places are clicked, takes the keys.
 // They go back to where the person types: to the sessions while these are on
@@ -359,21 +440,23 @@ function hold(slot) {
   if (quitting || slot === companion) return;
   const aside = slot?.aside;
   if (aside && aside === companion && !companion.closed) return present(companion);
-  if (!win.isFocused()) return;
-  if (seated) guest.view.webContents.focus();
+  if (!using(win)) return;
+  if (panel === 'sessions') guest.view.webContents.focus();
+  else if (panel === 'tower') tower.focus();
   else if (slot && slot !== front && !front.wc.isDestroyed()) front.wc.focus();
 }
 // The sessions wear the theme and the letters of the project behind them.
 function wear() {
   // A page that has not said yet changes nothing.
   const { dark = worn.dark, font = worn.font } = front || {};
-  if (dark === worn.dark && font === worn.font) return;
-  worn = { dark, font };
+  const enabled = tablet.active(win);
+  if (dark === worn.dark && font === worn.font && enabled === worn.tablet) return;
+  worn = { dark, font, tablet: enabled };
   guest?.wear(worn);
 }
 // Something to say to the person in the main window, on whichever page is on screen.
 function say(message) {
-  if (seated) guest.say(message);
+  if (panel === 'sessions') guest.say(message);
   else send(front, 'fault', message);
 }
 // The same, in the window the person uses.
@@ -381,18 +464,11 @@ function sayHere(message) {
   if (companion && inUse() === companion.window) send(companion, 'fault', message);
   else say(message);
 }
-function stand() {
-  if (!seated) return;
-  seated = false;
-  win.contentView.removeChildView(guest.view);
-  told();
-  guest.turned();
-}
 // Both screens have the same rail: the projects, the sessions that run beside
 // them, and what is left of the subscription. Each draws its own in full, and
 // of the other what it takes to see it and go there.
 function told(slot) {
-  const news = { here: !!guest, shown: seated };
+  const news = { here: !!guest };
   const items = entries();
   const rows = awaited(items);
   for (const s of slot ? [slot] : slots.values()) {
@@ -400,6 +476,9 @@ function told(slot) {
       ...news,
       front: s === front,
       waits: waiting(s, rows),
+      shown: s === front && panel === 'sessions',
+      tablet: tablet.active(owner(s)),
+      tower: s === front ? tower.info() : null,
       sessions: guest?.rail(s.ws?.cwd) || [],
       limits: limits(s.ws),
       talk: !!talk(s.ws),
@@ -428,7 +507,7 @@ const awaited = (items = entries()) =>
     items.map((p) => p.id)
   );
 function waiting(slot, rows = awaited()) {
-  const here = seated && slot === front ? null : slot?.id;
+  const here = panel && slot === front ? null : slot?.id;
   return Rail.order(rows.filter((row) => !row.project || row.project !== here));
 }
 // Ctrl+0 goes from one to the next, on any page. One that was passed comes again
@@ -535,29 +614,103 @@ async function seating(slot, arg = {}) {
   check(arg && typeof arg === 'object' && !Array.isArray(arg), '화면 위치를 확인하지 못했습니다.');
   const { show, top, theme, font } = arg;
   // A window of its own can be lower, and its header with it.
-  if (slot === front && Number.isInteger(top) && top >= 0 && top <= 240) under = top;
+  if (slot === front && Number.isInteger(top) && top >= 48 && top <= 240) under = top;
   if (['dark', 'light'].includes(theme)) slot.dark = theme === 'dark';
   if (Number.isInteger(font) && font >= 12 && font <= 20) slot.font = font;
   wear();
   // One session: of those beside the projects, or the one this project runs.
   const sid = arg.talk === true ? talk(slot.ws) : arg.session;
+  if (sid || typeof show === 'boolean')
+    check(
+      presented(slot) && using(owner(slot)) && !slot.recovering && !quitting && (!sid || placed(slot)),
+      '화면이 바뀌었습니다. 다시 선택하세요.'
+    );
   if (sid && guest) await come(guest.read(sid), slot, stays(owner(slot)));
   else if (show === true) sit(true);
-  else if (show === false && slot === front) sit(false);
-  else if (seated) fitFront();
+  else if (show === false && slot === front && panel !== 'tower') sit(false);
+  else if (panel) fitFront();
   told(slot);
+}
+// Losing the page is different from tapping "back". Do not move focus from
+// a detached project, or give the next project the rest of a sentence.
+function towerChanged() {
+  if (quitting || win.isDestroyed()) return;
+  if (panel === 'tower' && !tower.info().visible) {
+    panel = null;
+    steps++;
+    if (inUse() === win) {
+      broken = Date.now();
+      if (using(win) && placed(front)) front.wc.focus();
+      visits.sync(front);
+    }
+    send(front, 'fault', '관제탑에 연결하지 못했습니다. 관제탑에서 새 링크를 받아 다시 연결하세요.');
+    broadcast();
+  } else told();
+}
+const towerDraft = '이 창의 관제탑에서 보내지 않은 초안이 사라집니다. 관제탑과 에이전트는 계속 실행됩니다.';
+async function useTower(slot, arg) {
+  const op = arg?.op;
+  const join = op === 'connect';
+  check(
+    (join || ['show', 'hide', 'close'].includes(op)) && Object.keys(arg).length === (join ? 2 : 1),
+    '관제탑에서 할 일을 다시 선택하세요.'
+  );
+  const same = sameVisit(slot);
+  const here = () =>
+    slot === front && same() && !slot.recovering && !slot.closed &&
+    !quitting && !closeAsked && !opening && tablet.active(win);
+  const active = () => here() && using(win);
+  check(active(), '작업을 마친 뒤 기본 창의 태블릿 모드에서 다시 시도하세요.');
+  const connected = tower.info().connected;
+  check(
+    join ? !connected : connected,
+    join ? '현재 관제탑 연결을 먼저 끊으세요.' : '관제탑을 먼저 연결하세요.'
+  );
+  if (op === 'hide') {
+    if (panel !== 'tower') return false;
+    activate(slot);
+    return true;
+  }
+  if (join || op === 'close') {
+    if (join) check(!panel, '작업실로 돌아와서 연결하세요.');
+    const url = join && invitation(arg.value);
+    const step = ++steps;
+    later = null;
+    const live = () => here() && steps === step && tower.info().connected === connected;
+    const yes = await confirm(
+      join ? '이 PC의 Centaur Tower를 연결할까요?' : '관제탑 연결을 끊을까요?',
+      join
+        ? new URL(url).origin + '\n내가 실행한 관제탑의 주소인지 확인하세요. 이 창에서 관제탑의 세션을 보고 지시와 승인도 할 수 있습니다.'
+        : towerDraft,
+      join ? '연결' : '연결 끊기',
+      win,
+      live
+    );
+    if (!yes || !live() || !active()) return false;
+    if (!join) {
+      if (panel === 'tower') activate(slot);
+      tower.close();
+      return true;
+    }
+    tower.connect(url);
+  }
+  steps++;
+  later = null;
+  switchPanel('tower');
+  broadcast();
+  return true;
 }
 // Alt+9 goes to the sessions and back, Alt+5 to the project, from any page. While
 // the sessions are on their way Alt+5 gives them up.
 function seatKey(e, k, slot) {
-  if (!guest || k.type !== 'keyDown' || !k.alt || k.control || k.shift || k.meta) return;
+  if (k.type !== 'keyDown' || !k.alt || k.control || k.shift || k.meta || k.isComposing) return;
   const aside = !!slot && slot === companion;
-  const waits = ((coming !== null && coming === steps) || !!later) && !seated;
-  if (k.code !== 'Digit9' && !(k.code === 'Digit5' && (seated || waits) && !aside)) return;
+  const waits = (coming !== null && coming === steps) || !!later;
+  if (!(guest && k.code === 'Digit9') && !(k.code === 'Digit5' && (panel || waits) && !aside)) return;
   e.preventDefault();
   // Who chooses a place by a key means what comes next for it.
   broken = 0;
-  if (!k.isAutoRepeat) sit(k.code === 'Digit9' && (aside || !seated));
+  if (!k.isAutoRepeat) sit(k.code === 'Digit9' && (aside || panel !== 'sessions'));
 }
 // Who types or presses something while the sessions are on their way is where
 // they want to be. Keys that only change what the next ones mean say nothing yet.
@@ -629,7 +782,6 @@ function separate(s) {
     companion = s;
     side.contentView.addChildView(s.view);
     side.on('resize', fit);
-    side.on('focus', () => (used = side));
     side.on('close', (e) => {
       if (s !== companion) return;
       if (opening && !quitting) {
@@ -639,7 +791,7 @@ function separate(s) {
       }
       dock(s, !quitting);
     });
-    visits.watch(side, () => (companion?.window === side ? companion : null), refreshChecks);
+    watchWindow(side, () => (companion?.window === side ? companion : null));
     fit();
     side.show();
     activate(s);
@@ -648,6 +800,13 @@ function separate(s) {
     if (!side.isDestroyed()) side.destroy();
     throw error;
   }
+}
+// Reusing the main WebContents while its welcome page is loading can
+// cancel the project's own navigation (ERR_ABORTED). Let that load finish
+// first, even if the welcome page failed and the new project must reload it.
+function welcome(slot) {
+  const done = () => { slot.starting = null; };
+  slot.starting = slot.wc.loadURL(origin).then(done, done);
 }
 // A launcher left closed after repeated crashes gets a new slot when it is
 // needed again: one load, no stale incident, no closed channel, no loop.
@@ -660,7 +819,7 @@ function revive(s) {
   s.reader.close();
   root = register(win.webContents);
   if (front === s) front = root;
-  root.wc.loadURL(origin).catch(() => {});
+  welcome(root);
   return root;
 }
 // Which project the main window holds. Nothing takes the focus here.
@@ -668,13 +827,14 @@ function bring(s) {
   const prev = front;
   if (prev === s || s === companion) return;
   if (prev) {
+    prev.visit++;
     visits.leave(prev);
     prev.reader.hide();
     if (prev.view) win.contentView.removeChildView(prev.view);
   }
   front = s;
-  if (s.view) win.contentView.addChildView(s.view);
-  if (seated) win.contentView.addChildView(guest.view);
+  // Recovery can change the project while either page still owns the keys.
+  if (s.view) win.contentView.addChildView(s.view, 0);
   wear();
   fitFront();
 }
@@ -682,7 +842,7 @@ function bring(s) {
 // session or in a detached window stays there: the rest of the words must not
 // land in a project. It waits in the main window until they come back.
 function follow(s) {
-  const elsewhere = seated || !!companion?.window.isFocused();
+  const elsewhere = panel || !!companion?.window.isFocused();
   if (!elsewhere || s === companion) return activate(s);
   bring(revive(s));
   broadcast();
@@ -692,7 +852,7 @@ function activate(s, target, signal) {
   s = revive(s);
   check(s && !s.closed && !s.wc.isDestroyed(), '프로젝트가 닫혔습니다.');
   bring(s);
-  if (s !== companion) stand();
+  if (s !== companion) switchPanel(null);
   present(s);
   const arrival = visits.select(owner(s), s, target);
   broadcast();
@@ -700,7 +860,7 @@ function activate(s, target, signal) {
 }
 function detach(s, crashed = false) {
   // Words for this one lose their place. Those for what is over it do not.
-  const seen = s === companion || (s === front && !seated);
+  const seen = s === companion || (s === front && !panel);
   if (crashed && seen && inUse() === owner(s)) broken = Date.now();
   // Only a window that goes now hands its person over: its project comes to the front.
   const goes = !!companion && (companion === s || (front === s && projects().length === 2));
@@ -728,7 +888,7 @@ function detach(s, crashed = false) {
     root = register(win.webContents);
     root.aside = aside;
     if (front === s) front = root;
-    root.wc.loadURL(origin).catch(() => {});
+    welcome(root);
   }
   broadcast();
   hold({ aside });
@@ -816,7 +976,7 @@ function rendererLost(slot) {
   });
 }
 function register(wc, view = null) {
-  const slot = { wc, view, id: randomUUID(), epoch: 0, rosterOrder: 0 };
+  const slot = { wc, view, id: randomUUID(), epoch: 0, visit: 0, rosterOrder: 0 };
   slot.channel = channel((name, data) => {
     if (!slot.closed && !wc.isDestroyed() && !wc.isCrashed()) wc.send(name, data);
   });
@@ -840,8 +1000,11 @@ function register(wc, view = null) {
       ['F5', 'F11'].includes(k.key)
     )
       e.preventDefault();
-    seatKey(e, k, slots.get(wc));
-    nextKey(e, k, slots.get(wc));
+    const slot = slots.get(wc);
+    if (!slot || !presented(slot)) return e.preventDefault();
+    seatKey(e, k, slot);
+    if (slot !== companion && panel) return e.preventDefault();
+    nextKey(e, k, slot);
     typed(e, k);
   });
   wc.on('before-mouse-event', pressed);
@@ -869,12 +1032,16 @@ function enqueue(task) {
   );
   return turn;
 }
-function holds(parent, live) {
-  try {
-    return !parent.isDestroyed() && !!live();
-  } catch {
-    return false;
-  }
+function whileShown(parent, live) {
+  if (!visible(parent)) return () => false;
+  const departure = departures.get(parent);
+  return () => {
+    try {
+      return departure === departures.get(parent) && visible(parent) && !!live();
+    } catch {
+      return false;
+    }
+  };
 }
 // An answered dialog can resolve before its owner is active again. Wait
 // briefly so focus checks after an answer do not race the window activation.
@@ -891,18 +1058,19 @@ function settle(parent) {
   });
 }
 function question(parent, options, live = () => true) {
+  const current = whileShown(parent, live);
   return enqueue(async () => {
     const cancel = options.cancelId;
-    if (!holds(parent, live)) return cancel;
+    if (!current()) return cancel;
     const stop = new AbortController();
     const watch = setInterval(() => {
-      if (!holds(parent, live)) stop.abort();
+      if (!current()) stop.abort();
     }, 250);
     try {
       const { response } = await dialog.showMessageBox(parent, { ...options, signal: stop.signal });
-      if (stop.signal.aborted || !holds(parent, live) || response === cancel) return cancel;
+      if (stop.signal.aborted || !current() || response === cancel) return cancel;
       await settle(parent);
-      return holds(parent, live) ? response : cancel;
+      return current() ? response : cancel;
     } finally {
       clearInterval(watch);
     }
@@ -922,13 +1090,14 @@ async function confirm(message, detail, action, parent = win, live = () => true)
   return (await question(parent, options, live)) === 1;
 }
 function pickFolder(parent, title, live = () => true) {
+  const current = whileShown(parent, live);
   return enqueue(async () => {
-    if (!holds(parent, live)) return null;
+    if (!current()) return null;
     const { canceled, filePaths } = await dialog.showOpenDialog(parent, {
       title,
       properties: ['openDirectory'],
     });
-    return canceled || !filePaths?.length || !holds(parent, live) ? null : filePaths[0];
+    return canceled || !filePaths?.length || !current() ? null : filePaths[0];
   });
 }
 async function recentById(arg) {
@@ -1023,6 +1192,11 @@ async function open(slot, pilot, saved, fork, group, chosen) {
     }
   }
   try {
+    if (dest.starting) {
+      await dest.starting;
+      check(!quitting && !dest.closed && !dest.recovering && epoch === slot.epoch && foreground(slot),
+        '프로젝트 창이 달라졌습니다.');
+    }
     const routing = await new Routing({
       base: app.getPath('userData'),
       cwd,
@@ -1042,10 +1216,11 @@ async function open(slot, pilot, saved, fork, group, chosen) {
       meter: profileMeters.get(routing),
       codexMeter,
       isCurrent: () => foreground(dest),
+      captureVisit: () => sameVisit(dest),
       isForeground: () => foreground(dest) && owner(dest).isFocused(),
       codexConfirm: async (title, detail, action, live = () => true) => {
-        const view = dest.epoch;
-        const current = () => view === dest.epoch && placed(dest) && live();
+        const same = sameVisit(dest);
+        const current = () => same() && placed(dest) && live();
         return (
           foreground(dest) &&
           owner(dest).isFocused() &&
@@ -1117,11 +1292,12 @@ const cost =
 const scopeName = (scope) => ({ personal: '개인', work: '회사' })[scope] || '미분류';
 async function handle(slot, key, arg) {
   const { ws, reader } = slot;
-  const epoch = slot.epoch;
-  const isFront = () => epoch === slot.epoch && foreground(slot);
+  const same = sameVisit(slot);
+  const isFront = () => same() && foreground(slot);
+  const live = () => same() && placed(slot);
   const ask = async (message, detail, action) =>
     isFront() &&
-    (await confirm(message, detail, action, owner(slot), () => epoch === slot.epoch && placed(slot))) &&
+    (await confirm(message, detail, action, owner(slot), live)) &&
     isFront();
   check(
     isFront() ||
@@ -1133,6 +1309,20 @@ async function handle(slot, key, arg) {
     // Do not suppress the next correction if the old value returns.
     if (presented(slot)) slot.lastRoster = null;
     return roster(slot);
+  }
+  if (key === 'tablet') {
+    const window = owner(slot);
+    check(using(window), '현재 창에서 다시 요청하세요.');
+    check(
+      arg?.op !== 'off' || window !== win || !tower.info().connected,
+      '관제탑 연결을 먼저 끊으세요.'
+    );
+    const result = tablet.apply(window, screen, arg);
+    if (arg.op !== 'list') {
+      wear();
+      told();
+    }
+    return result;
   }
   if (key === 'attentionCue') {
     check(
@@ -1438,7 +1628,7 @@ async function handle(slot, key, arg) {
         const picked = await pickFolder(
           owner(slot),
           '이미 로그인한 Claude 설정 폴더 선택',
-          () => epoch === slot.epoch && placed(slot)
+          live
         );
         if (!picked) return null;
         check(!/^[\\/]{2}/.test(picked), '로컬 설정 폴더를 선택하세요.');
@@ -1878,12 +2068,18 @@ async function handle(slot, key, arg) {
       ws.drain();
       const proc = ws.pty;
       const before = ws.journal.data.seq;
-      const draft = text(arg, 800).replace(/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, ' ');
+      // Manual tablet instructions and existing review notes share the
+      // same input checks. The person sees the exact line before insertion.
+      const instruction = typeof arg?.instruction === 'string';
+      if (instruction) check(tablet.active(owner(slot)) && Object.keys(arg).length === 1);
+      const draft = text(instruction ? arg.instruction : arg, instruction ? 790 : 800)
+        .replace(/[\x00-\x1f\x7f-\x9f\u2028-\u202e\u2066-\u2069]/g, ' ').trim();
+      const line = (instruction ? '작업 지시 · ' : '검토 메모 · ') + draft;
       check(ws.pty && ws.phase === 'ready' && draft, '핵심 세션에서 입력 대기 상태를 확인하세요.');
       if (
         !(await ask(
           '핵심 터미널에 초안을 입력할까요?',
-          draft + '\n\n대화 입력란이 비어 있는지 확인하세요. Enter는 보내지 않습니다.',
+          line + '\n\n대화 입력란이 비어 있는지 확인하세요. Enter는 보내지 않습니다.',
           '입력'
         ))
       )
@@ -1902,8 +2098,8 @@ async function handle(slot, key, arg) {
           !ws.closing,
         '세션 상태가 변했습니다. 다시 확인하세요.'
       );
-      if (ws.provider === 'codex') return '검토 메모 · ' + draft;
-      ws.input('검토 메모 · ' + draft);
+      if (ws.provider === 'codex') return line;
+      ws.input(line);
       return true;
     }
     case 'git': {
@@ -2154,17 +2350,26 @@ app
     });
     win.removeMenu();
     if (last.max === true) win.maximize();
+    tower = new TowerView(win, {
+      changed: towerChanged,
+      typed(e, k) {
+        if (panel !== 'tower' || !using(win)) return e.preventDefault();
+        seatKey(e, k);
+        typed(e, k);
+      },
+      pressed,
+    });
     root = front = register(win.webContents);
     win.on('resize', fitFront);
-    win.on('focus', () => (used = win));
-    visits.watch(win, () => (seated ? null : front), refreshChecks);
-    visits.monitor(powerMonitor);
+    watchWindow(win, () => (panel ? null : front));
+    monitorPower();
     ipcMain.handle('weave', async (e, key, arg) => {
       try {
         const slot = local(e);
         check(slot);
-        // Where the sessions show is not a request to a project.
+        // The main window's own header stays live over either page.
         if (key === 'seat') return { ok: true, value: await seating(slot, arg) };
+        if (key === 'tower') return { ok: true, value: await useTower(slot, arg) };
         return { ok: true, value: await handle(slot, key, arg) };
       } catch (err) {
         return {
@@ -2179,7 +2384,8 @@ app
     ipcMain.on('direct', (e, key, arg) => {
       const slot = local(e);
       if (!slot || slot.recovering || (slot !== front && slot !== companion)) return;
-      if (key === 'input' && !foreground(slot)) return;
+      if (key === 'input' &&
+          (!foreground(slot) || !visible(owner(slot)) || (broken && Date.now() - broken < 1000))) return;
       const { ws, reader } = slot;
       try {
         if (key === 'input') ws?.input(arg);
@@ -2212,19 +2418,24 @@ app
       // The answer arrives after this handler returns. Close again only for the
       // projects the user saw; one that became busy meanwhile needs a new answer.
       const busy = projects().filter((s) => s.ws.active);
-      if (busy.some((s) => !approved.has(s))) {
+      const connected = tower.info().connected;
+      if (busy.some((s) => !approved.has(s)) || (connected && !approved.has(tower))) {
         e.preventDefault();
         if (closeAsked) return;
         closeAsked = true;
         void confirm(
-          '실행 중인 작업을 모두 종료할까요?',
-          busy.map((s) => s.ws.cwd).join('\n') + '\n\n핵심 세션과 보조 작업이 중단됩니다.',
+          busy.length ? '실행 중인 작업을 모두 종료할까요?' : '관제탑 연결을 끊고 Weave를 종료할까요?',
+          [
+            busy.length && busy.map((s) => s.ws.cwd).join('\n') + '\n\n핵심 세션과 보조 작업이 중단됩니다.',
+            connected && towerDraft,
+          ].filter(Boolean).join('\n\n'),
           '종료'
         ).then(
           (yes) => {
             closeAsked = false;
             if (!yes || win.isDestroyed()) return;
             closeApproved = new Set(busy);
+            if (connected) closeApproved.add(tower);
             win.close();
           },
           () => {
@@ -2234,7 +2445,8 @@ app
         return;
       }
       quitting = true;
-      keep(kept, { ...win.getNormalBounds(), max: win.isMaximized() });
+      keep(kept, tablet.position(win));
+      tower.close();
       guest?.end();
       attentionCue.dispose();
       clearTimeout(rosterTimer);
@@ -2262,7 +2474,7 @@ app
           win,
           dir: path.join(app.getPath('userData'), 'desk'),
           argv: early || process.argv,
-          shown: () => seated,
+          shown: () => panel === 'sessions' && !blocked.size,
           // Another program calls. The window may not have the focus yet.
           bring: (ready) =>
             come(ready, front, () => true).catch((error) => say(error.message)),
@@ -2285,6 +2497,7 @@ app
           },
         });
         guest.view.webContents.on('before-input-event', (e, k) => {
+          if (panel !== 'sessions') return e.preventDefault();
           seatKey(e, k);
           typed(e, k);
         });

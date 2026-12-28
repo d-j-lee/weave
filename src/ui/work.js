@@ -424,6 +424,7 @@ const workUI = (() => {
     if (deferred && (!state || !matches(deferred, current()))) cancelJump();
     if (!state || !list.items.length || !presented) return;
     sessionUI.sync(list, displayName);
+    tabletUI.sync(list, displayName);
     const hash = JSON.stringify(list, (key, value) =>
       key === 'pulse' || key === 'order' ? undefined : value
     );

@@ -39,34 +39,37 @@ const sessionUI = (() => {
     if (ticket === id) return;
     // Chromium remembers the pre-dialog focus even while a modal is open.
     // Bind each ticket to its own element so a replacement cannot inherit it.
-    const previous = $('reviewPermission');
-    const review = previous.cloneNode(false);
-    previous.replaceWith(review);
+    const buttons = [$('reviewPermission'), $('tabletPermission')].map((previous) => {
+      const review = previous.cloneNode(false);
+      previous.replaceWith(review);
+      show(review, !!(s.pendingPermission && id));
+      review.disabled = false;
+      return review;
+    });
     ticket = id;
     clearInterval(timer);
-    show(review, !!(s.pendingPermission && id));
-    review.disabled = false;
     const until = s.pendingPermissionUntil;
     const tick = () => {
       const seconds = Math.max(0, Math.ceil((until - Date.now()) / 1000));
-      review.textContent = seconds ? '권한 검토 · ' + seconds + '초' : '시간 만료';
-      if (!seconds) {
-        review.disabled = true;
-        clearInterval(timer);
+      for (const review of buttons) {
+        review.textContent = seconds ? '권한 검토 · ' + seconds + '초' : '시간 만료';
+        if (!seconds) review.disabled = true;
       }
+      if (!seconds) clearInterval(timer);
     };
     if (id && Number.isFinite(until)) {
       // Focus can return from a modal before a suspended timer has run.
-      review.onfocus = tick;
+      for (const review of buttons) review.onfocus = tick;
       timer = setInterval(tick, 1000);
       tick();
-    } else review.textContent = '권한 검토';
+    } else for (const review of buttons) review.textContent = '권한 검토';
     if (id)
-      review.onclick = safe(() => {
-        if (ticket !== id || !review.isConnected) return;
-        if (Number.isFinite(until) && Date.now() >= until) return tick();
-        return api.reviewPermission({ id });
-      });
+      for (const review of buttons)
+        review.onclick = safe(() => {
+          if (ticket !== id || !review.isConnected) return;
+          if (Number.isFinite(until) && Date.now() >= until) return tick();
+          return api.reviewPermission({ id });
+        });
   }
   const pilotText = (p) =>
     [

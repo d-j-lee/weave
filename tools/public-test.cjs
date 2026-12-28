@@ -151,6 +151,13 @@ function preview() {
     'Preview has a resource reference'
   );
   console.log('PASS isolated offline preview with ' + i + ' matching scripts and styles');
+  if (process.argv.includes('--tablet')) {
+    const tablet = read('dist/Weave-Tablet.html');
+    assert(tablet.includes('<body data-tablet-preview>'), 'Missing tablet mode');
+    assert(tablet.replace('<body data-tablet-preview>', '<body>') === html,
+      'Tablet preview differs from the checked offline application');
+    console.log('PASS tablet copy adds only the initial display mode');
+  }
 }
 
 // The operator's checklist is an input to the offline Windows sheet.

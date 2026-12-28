@@ -53,6 +53,7 @@ class Workspace {
     routing,
     isForeground = () => true,
     isCurrent = () => true,
+    captureVisit = () => () => true,
     clock,
   }) {
     this.cwd = cwd;
@@ -91,6 +92,7 @@ class Workspace {
     this.codexConfirm = codexConfirm;
     this.isForeground = isForeground;
     this.isCurrent = isCurrent;
+    this.captureVisit = captureVisit;
     this.seal = cipher;
     this.clock = clock;
     this.bindProvider();

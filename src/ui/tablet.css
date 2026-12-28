@@ -1,0 +1,451 @@
+/* The window, including its project tabs, owns the layout. Keep the
+   sessions guest and the built-in browser inside their existing views. */
+#tabletSettings, #tabletLayout :is(button, select) {
+  min-height: 46px;
+}
+#tabletLayout {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+#tabletLayout :is(p, select, small) {
+  grid-column: 1 / -1;
+  min-width: 0;
+  margin: 0;
+}
+#tabletLayout select {
+  width: 100%;
+}
+body.tablet :is(#display, #theme, #health, #close, #demoSubmit, #actions button, #reviewPermission),
+.tabletPrompts button {
+  min-width: 44px;
+  min-height: 44px;
+  touch-action: manipulation;
+}
+body.tablet.seated #tabletKeys, body.tablet:has(#monitor.no-project) #tabletKeys {
+  display: none;
+}
+#tabletKeys {
+  flex: none;
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: clamp(5px, .6vw, 10px);
+  padding: 8px 12px;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+}
+#tabletKeys button, .tabletPrompts button {
+  justify-content: center;
+  gap: 5px;
+  height: 52px;
+  padding: 0 4px;
+  background: var(--panel-bg);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+  touch-action: manipulation;
+}
+#tabletKeys button:hover, .tabletPrompts button:hover {
+  background: var(--hover-bg);
+}
+#tabletKeys button:active, .tabletPrompts button:active {
+  background: color-mix(in srgb, var(--brand) 20%, var(--surface));
+}
+#tabletKeys b {
+  border-radius: 7px;
+  padding: 0 5px;
+  color: var(--muted);
+  font: 600 13px/21px var(--mono);
+  background: var(--surface);
+}
+#tabletKeys #tabletWrite {
+  color: white;
+  background: #086e65;
+  border-color: transparent;
+}
+#tabletKeys .waiting, #tabletKeys #tabletPermission {
+  color: var(--ochre);
+  background: color-mix(in srgb, var(--ochre) 12%, var(--surface));
+}
+#tabletKeys:has(#tabletPermission:not([hidden])) {
+  grid-template-columns: repeat(4, minmax(0, 1fr)) 1.6fr repeat(2, minmax(0, 1fr));
+}
+#tabletKeys:has(#tabletPermission:not([hidden])) #tabletHandoff {
+  display: none;
+}
+#tabletPermission {
+  grid-column: 5;
+  grid-row: 1;
+}
+.tabletPrompts {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 6px;
+}
+.tabletPrompts button {
+  height: 44px;
+}
+.tabletBasis {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 3px 12px;
+  padding: 9px 12px;
+  background: var(--panel-bg);
+  border-left: 3px solid var(--brand);
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.tabletBasis b {
+  color: var(--muted-ink);
+  font-weight: 600;
+}
+.tabletTarget {
+  overflow-wrap: anywhere;
+}
+#tabletDraft {
+  scroll-margin-block: 8px;
+  min-height: 120px;
+  font-size: 16px;
+}
+@media (max-width: 1000px) {
+  #tabletKeys button { font-size: 13px; }
+  #tabletKeys :is(#tabletDecide, #tabletSessions) i { display: none; }
+}
+@media (max-width: 759px) {
+  #tabletKeys { gap: 3px; padding: 5px; }
+  #tabletKeys button { flex-direction: column; gap: 1px; padding: 0; font-size: 12px; }
+  #tabletPermission { white-space: normal; }
+  .tabletPrompts { grid-template-columns: repeat(3, 1fr); }
+}
+
+/* Keep the device picker and provider in view at the smaller window minimum.
+   The desktop hides display settings below 1021px. The exit must stay visible. */
+body.tablet > header {
+  /* Include the 1px rule below the 52px project control. */
+  min-height: 53px;
+  gap: 4px;
+  padding-right: 6px;
+  overflow-x: auto;
+}
+body.tablet > header #display {
+  display: inline-flex;
+}
+body.tablet > header :is(button, #modes button),
+body.tablet #dialog :is(.queueLanes, .issueScope, .sessionPriority, .sessionRow) button {
+  min-height: 44px;
+  min-width: 44px;
+  touch-action: manipulation;
+}
+body.tablet > header #project {
+  flex: 1 1 180px;
+  min-width: 92px;
+  max-width: 260px;
+}
+body.tablet > header #allIssues:not([hidden]) + #workMenu {
+  min-width: 44px;
+  justify-content: center;
+}
+body.tablet #term #demoInput {
+  padding-block: 8px;
+  min-height: 44px;
+}
+body.tablet #monitor #progressTools {
+  min-height: 48px;
+}
+body.tablet #monitor #progressTools :is(button, input, select, .lens-search) {
+  min-height: 44px;
+  min-width: 44px;
+  touch-action: manipulation;
+}
+body.tablet #monitor #progressTools .lens-search {
+  min-height: 46px;
+}
+body.tablet #monitor #pinList:not(.hasPins) > i {
+  display: flex;
+}
+@media (max-width: 1020px) {
+  body.tablet #monitor #progressTools {
+    gap: 4px;
+    padding-inline: 8px;
+  }
+  body.tablet #monitor #progressTools .lens-search {
+    padding-left: 5px;
+    gap: 3px;
+  }
+  body.tablet #monitor #progressTools .tiny {
+    padding-inline: 5px;
+  }
+}
+body.tablet #tabletKeys #tabletWrite:active {
+  background: #065850;
+}
+body.tablet #tabletKeys #tabletPermission {
+  font-variant-numeric: tabular-nums;
+}
+body.tablet #dialog:has(#tabletDraft) {
+  width: min(660px, 94vw);
+}
+body.tablet #dialog[open]:has(#tabletDraft) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
+}
+body.tablet #dialog:has(#tabletDraft) #body {
+  display: grid;
+  gap: 12px;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+body.tablet #tabletDraft {
+  margin: 0;
+}
+#tabletDraftCount {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+#tabletDraftCount.negative {
+  color: var(--danger);
+  font-weight: 600;
+}
+body.tablet #dialog #tabletDraft[aria-invalid='true'] {
+  border-color: var(--danger);
+}
+@media (max-height: 680px) {
+  body.tablet #dialog:has(#tabletDraft) {
+    padding: 12px 18px;
+    max-height: calc(100dvh - 16px);
+  }
+  body.tablet #dialog:has(#tabletDraft) #body { gap: 8px; }
+  body.tablet #dialog:has(#tabletDraft) .dialog-title { margin-bottom: 8px; }
+  body.tablet #dialog:has(#tabletDraft) #actions { margin-top: 10px; }
+  body.tablet #tabletDraft { height: 122px; }
+}
+@media (max-height: 400px) {
+  body.tablet #dialog[open]:has(#tabletDraft) {
+    padding-block: 4px;
+    max-height: calc(100dvh - 8px);
+  }
+  body.tablet #dialog:has(#tabletDraft) .dialog-title { margin-bottom: 4px; }
+  body.tablet #dialog:has(#tabletDraft) #actions { margin-top: 4px; }
+  body.tablet #tabletDraft {
+    min-height: 44px;
+    height: clamp(44px, 100dvh - 130px, 122px);
+  }
+}
+/* With the keyboard up, use the title's free space for feedback so a
+   warning cannot cover the remaining lines of the editor. */
+@media (max-height: 320px) and (min-width: 640px) {
+  body.tablet #dialog[open]:has(#tabletDraft):has(#pendingJump[hidden]) {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    & > .dialog-title {
+      grid-area: 1 / 1 / 2 / -1;
+      display: grid;
+      grid-template-columns: subgrid;
+    }
+    & > #dialogNotice:not(:empty) {
+      grid-area: 1 / 2;
+      margin: 0 8px 4px;
+      max-height: 44px;
+      align-self: center;
+    }
+    & > #body, & > #actions { grid-column: 1 / -1; }
+  }
+}
+@media (max-width: 1220px) {
+  body.tablet > header :is(#branch, .space, #workMenu span, #workMenu kbd, #assistant span) {
+    display: none;
+  }
+  body.tablet > header #workMenu {
+    min-width: 44px;
+    width: 44px;
+    padding: 0;
+    justify-content: center;
+  }
+  body.tablet > header #subscriptions span {
+    display: inline;
+  }
+  body.tablet > header #subscriptions i,
+  body.tablet > header #modes i {
+    display: none;
+  }
+  body.tablet > header #modes button {
+    padding-inline: 5px;
+    font-size: 13px;
+  }
+  body.tablet > header #subscriptions {
+    padding: 5px;
+  }
+}
+@media (max-width: 1020px) {
+  body.tablet > header .brand {
+    font-size: 0;
+    gap: 0;
+    padding: 0 9px;
+  }
+  body.tablet > header .brand svg {
+    width: 26px;
+  }
+  body.tablet > header #project i {
+    display: none;
+  }
+}
+@media (max-width: 900px) {
+  body.tablet > header {
+    gap: 2px;
+    padding-right: 3px;
+  }
+  body.tablet > header #project {
+    padding-inline: 3px;
+  }
+  body.tablet > header #demoLabel {
+    display: none;
+  }
+  body.tablet > header #modes {
+    gap: 0;
+  }
+}
+@media (max-width: 759px) {
+  body.tablet > header #display {
+    position: sticky;
+    right: 0;
+    background: var(--surface);
+  }
+}
+body.tablet > header #openTower[aria-pressed='true'] {
+  background: var(--surface);
+  border-color: var(--brand);
+  color: var(--brand);
+}
+body.tablet.inTower #modes .picked {
+  background: transparent;
+  box-shadow: none;
+  color: var(--muted-ink);
+}
+body.tablet.inTower #tabletKeys {
+  display: none;
+}
+#towerManage {
+  grid-column: 1 / -1;
+}
+#towerCount {
+  color: var(--ochre);
+  font-variant-numeric: tabular-nums;
+}
+#towerLink {
+  width: 100%;
+  min-height: 50px;
+}
+
+#tabletKeys button:not(#tabletPermission) {
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  height: 56px;
+}
+#tabletKeys .tabletName, .tabletScope {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+#tabletKeys small {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--muted-ink);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.35;
+}
+#tabletKeys :is(#tabletWrite, .waiting) small {
+  color: inherit;
+}
+.tabletScope {
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+#tabletContext {
+  min-height: 44px;
+  color: var(--brand);
+  font-weight: 600;
+}
+@media (max-width: 900px) {
+  #tabletKeys { padding: 5px 7px; }
+  #tabletKeys .tabletName { gap: 3px; }
+  #tabletKeys small { font-size: 11px; }
+}
+
+
+/* A transient message must not take the tap meant for a review or send. */
+body.tablet #toast {
+  bottom: 112px;
+  pointer-events: none;
+}
+
+/* A modal makes the page behind it inert. Keep its live region in the
+   dialog, between the scrollable content and the actions, in both modes. */
+#dialogNotice:empty {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+}
+#dialog[open]:has(> #dialogNotice:not(:empty)) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
+}
+#dialog:has(> #dialogNotice:not(:empty)) > #body {
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+}
+#dialogNotice:not(:empty) {
+  margin-top: 10px;
+  padding: 9px 12px;
+  max-height: min(19dvh, 9em);
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  user-select: text;
+  color: var(--ink);
+  background: var(--brand-surface);
+  border-inline-start: 3px solid var(--brand);
+  border-radius: 6px;
+  font-size: 14px;
+  line-height: 1.5;
+}
+#dialogNotice:not(:empty) + #actions {
+  margin-top: 10px;
+}
+#dialogNotice:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+@media (max-height: 560px) {
+  #dialog[open]:has(> #dialogNotice:not(:empty)) {
+    padding-block: 9px;
+    max-height: calc(100dvh - 16px);
+  }
+  #dialog:has(> #dialogNotice:not(:empty)) > .dialog-title {
+    margin-bottom: 6px;
+  }
+  #dialogNotice:not(:empty) {
+    padding-block: 6px;
+    margin-top: 6px;
+  }
+  #dialogNotice:not(:empty) + #actions {
+    margin-top: 6px;
+  }
+}

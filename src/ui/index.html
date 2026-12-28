@@ -27,6 +27,7 @@
     <link rel="stylesheet" href="director.css" />
     <link rel="stylesheet" href="evidence.css" />
     <link rel="stylesheet" href="assistant.css" />
+    <link rel="stylesheet" href="tablet.css" />
   </head>
   <body>
     <header>
@@ -52,6 +53,9 @@
         </button>
         <button id="openSeat" aria-pressed="false" title="이 PC에 떠 있는 Claude Code 세션을 읽고 답합니다 (Alt + 9)" hidden>
           <i data-i="chat"></i>세션
+        </button>
+        <button id="openTower" aria-pressed="false" title="Centaur Tower" hidden>
+          <i data-i="pulse"></i>관제탑<b id="towerCount" hidden></b>
         </button>
         <button id="openBoard" aria-controls="board" hidden>
           <i data-i="route"></i>위임 검토 <span id="decisionLabel"></span
@@ -510,6 +514,7 @@
         </div>
       </div>
     </section>
+    <nav id="tabletKeys" aria-label="태블릿 작업 키" hidden></nav>
     <footer>
       <button id="workQuota" title="전체 예약과 브리핑 확인" hidden></button
       ><button id="returnInfo" hidden></button><span id="signal"><b class="dot"></b> 로컬</span
@@ -754,6 +759,7 @@
         </div>
       </div>
       <div id="body"></div>
+      <div id="dialogNotice" role="status" aria-atomic="true"></div>
       <div class="row actions" id="actions"></div>
     </dialog>
     <div id="toast" role="status" hidden></div>
@@ -761,6 +767,7 @@
     <script src="fit.js"></script>
     <script src="terminal-look.js"></script>
     <script src="rail.js"></script>
+    <script src="press.js"></script>
     <script src="demo.js"></script>
     <script src="flow.js"></script>
     <script src="scenario.js"></script>
@@ -809,6 +816,7 @@
     <script src="intervention-ui.js"></script>
     <script src="director-ui.js"></script>
     <script src="sessions.js"></script>
+    <script src="tablet.js"></script>
     <script src="seat.js"></script>
     <script src="work.js"></script>
     <script src="assistant-ui.js"></script>

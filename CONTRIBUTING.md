@@ -43,6 +43,7 @@ For product changes, add a regression test where practical. Run `npm test` and `
 | --- | --- |
 | First launch or project restoration | `npm run test:startup` and `npm run test:recent` |
 | Preview behavior | Rebuild with `npm run preview`. Run `python tools/browser-check.py preview` or a focused scenario under `tools/` with Playwright and Chromium installed. |
+| Tablet mode or Tower integration | Run `npm run test:seat` and `npm run test:tower`. Run `npm run test:tablet -- ../centaur-tower` only with a trusted, compatible Centaur Tower checkout. This loads its code in Electron and uses its local demo. Build both previews with `npm run preview` and `npm run preview:tablet`. Check both with `npm run test:public -- --tablet`. Run `python tools/tablet-test.py` with Playwright Chromium for the touch workflow and session changes. |
 | Terminal input or focus | Check Korean IME composition, Enter and paste on Windows. Confirm that switching projects preserves the draft in the original terminal. |
 | Markdown links or headings | `npm run preview`, then `npm run test:public`. It checks file links, section anchors and the guides packaged into the ZIP. |
 

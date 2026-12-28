@@ -42,8 +42,8 @@
 
   class Over {
     // go(key), say(key, text) -> sent?, draft(key, text?) reads or keeps the words
-    constructor(node, { go, say, draft }) {
-      Object.assign(this, { node, go, say, draft });
+    constructor(node, { go, say, draft, reviewDraft }) {
+      Object.assign(this, { node, go, say, draft, reviewDraft });
       this.rows = new Map();
     }
     #el(tag, cls, text) {
@@ -65,19 +65,25 @@
       r.words.setAttribute('aria-label', '이 세션에 할 말');
       r.words.oninput = () => {
         this.draft(key, r.words.value);
+        if (!r.words.value && !r.review.hidden) {
+          r.review.hidden = true;
+          r.send.disabled = !!r.busy;
+        }
         this.#grow(r.words);
       };
       r.words.onkeydown = (e) => {
-        if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
+        if (e.key !== 'Enter' || e.shiftKey || e.isComposing || e.keyCode === 229) return;
         e.preventDefault();
-        void this.#send(r);
+        if (!e.repeat) void this.#send(r);
       };
       r.send = el('button', 'btn main', '보내기');
+      r.review = el('div', 'draftReview');
+      r.review.hidden = true;
       r.form.onsubmit = (e) => {
         e.preventDefault();
         void this.#send(r);
       };
-      r.form.append(r.words, r.send);
+      r.form.append(r.words, r.send, r.review);
       box.append(head, r.mine, r.came, r.picks, r.hint, r.form);
       return r;
     }
@@ -87,7 +93,7 @@
     }
     async #send(r) {
       const text = r.words.value.trim();
-      if (!text || r.busy) return;
+      if (!text || r.busy || r.form.hidden || this.rows.get(r.key) !== r) return;
       r.busy = r.send.disabled = true;
       r.send.textContent = '보내는 중…';
       try {
@@ -135,7 +141,7 @@
         const able = (t.hands === 'on' || t.hands === 'reach') && t.now?.state !== 'wait';
         r.form.hidden = !able;
         r.words.placeholder = t.now?.state === 'work' ? '작업 중에 끼워 넣을 말' : '다음 지시';
-        if (!r.busy) r.send.disabled = false;
+        if (!r.busy) r.send.disabled = !!this.reviewDraft?.(r.review, t, r.words);
         if (document.activeElement !== r.words && !r.busy) r.words.value = this.draft(t.key);
         if (this.node.children[i] !== r.box) this.node.insertBefore(r.box, this.node.children[i] || null);
         this.#grow(r.words);

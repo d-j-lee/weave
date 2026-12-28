@@ -413,6 +413,9 @@ pre.new { border-left: 3px solid var(--done); }
 .oneSay textarea { flex: 1; min-height: 34px; max-height: 160px; resize: none; padding: 5px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); line-height: 1.55; }
 .oneSay textarea:focus { outline: none; border-color: var(--main); background: var(--paper); }
 .oneSay .btn { height: 34px; }
+#line:has(.draftReview:not([hidden])), .oneSay:has(.draftReview:not([hidden])) { flex-wrap: wrap; }
+.draftReview { order: -1; flex: 1 0 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-left: 10px; border-radius: 8px; background: var(--wait-wash); color: var(--wait); font-size: 13px; }
+.draftReview .btn { color: var(--ink); }
 
 /* A closer look lies over the conversation and gives it back untouched. */
 #files { display: flex; flex-direction: column; padding: 9px 6px 9px 11px; }
@@ -494,3 +497,63 @@ body.short .lane .b.inner { margin-block: 6px; }
 .told .led .work { display: none; }
 .told summary::before { visibility: hidden; }
 body.short #nowBox .tool { display: none; }
+
+/* The workspace chooses touch sizing explicitly, also with a mouse attached. */
+#closeSide, #closePicker { display: none; }
+body.tablet #closePicker { display: block; }
+body.tablet :is(.btn, .tab, .tab .x, .waitRest, .railRow, .hit, #find, .leafTab, #stepKinds label, #stepList button, .choice, .own, #words, .oneHead, .oneSay textarea) {
+  min-width: 44px;
+  min-height: 44px;
+}
+body.tablet :is(.btn, .tab, .choice, .hit, .oneHead) { touch-action: manipulation; }
+body.tablet:not(.slim) .tab { position: relative; padding-right: 46px; min-height: 56px; justify-content: center; }
+body.tablet .tab .x { position: absolute; right: 0; top: 50%; transform: translateY(-50%); opacity: 1; font-size: 18px; }
+body.tablet .tab .low { overflow: hidden; }
+body.tablet .railRow { align-items: center; }
+body.tablet .oneHead { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; row-gap: 0; }
+body.tablet .oneHead .place { grid-column: 2 / -1; margin-left: 0; }
+body.tablet #side { overflow-y: auto; }
+body.tablet #side .leaf { min-height: 160px; }
+body.tablet:not(.short) #who { grid-template-areas: 'st acts' 'name acts' 'place place' 'facts facts'; }
+body.tablet #who .facts { grid-area: facts; justify-self: start; padding: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+body.tablet #more { align-self: flex-start; }
+body.tablet #stage { padding: 8px 10px; }
+body.tablet #head { padding-bottom: 6px; }
+body.tablet .acts .btn { padding-inline: 8px; font-size: 13px; }
+body.tablet #hand > span { overflow-wrap: anywhere; }
+body.tablet #words { max-height: min(22vh, 140px); }
+body.tablet #notice { top: 10px; bottom: auto; }
+/* Keep the decision and the terminal in reach when the keyboard takes space. */
+body.tablet #flow:has(#deep[hidden]):has(#card:not([hidden])) { overflow-y: auto; }
+body.tablet #card { margin: 0 6px 6px; flex: 0 1 auto; min-height: 200px; max-height: 86%; overflow-wrap: anywhere; overflow-y: auto; }
+body.tablet .cardBody { flex-basis: auto; min-height: 64px; }
+body.tablet #card fieldset, body.tablet .choice > span { min-width: 0; }
+body.tablet .choice { align-items: center; }
+body.tablet .choice input { flex: none; width: 18px; height: 18px; }
+body.tablet #card .own { scroll-margin-block: 3px; }
+body.tablet .cardFoot { flex: none; flex-wrap: wrap; gap: 6px 12px; }
+body.tablet .cardFoot .dim, body.tablet .cardSay { order: -1; flex: 1 0 100%; }
+body.tablet .cardSay:empty { display: none; }
+body.tablet .cardFoot button:last-child { margin-left: auto; }
+body.tablet #flow:has(#card:not([hidden])) #toEnd { position: static; align-self: end; }
+@media (max-width: 1080px) {
+  body.tablet.panel #closeSide { display: block; align-self: flex-end; }
+}
+@media (max-height: 510px) {
+  body.tablet #who .facts { display: none; }
+  body.tablet #stage:has(#views[data-face='flow'] #card:not([hidden])):has(#deep[hidden]) #hand:has(.warn):not(:focus-within) { display: none; }
+  /* The answer comes before the composer. When both cannot fit above the
+     keyboard the composer stays reachable by scrolling the column. */
+  body.tablet #stage:has(#views[data-face='flow'] #card:not([hidden])):has(#deep[hidden]) {
+    overflow-y: auto;
+    #views { min-height: clamp(224px, 100dvh - 80px, 300px); }
+  }
+}
+@media (max-height: 410px) {
+  body.tablet #card > .label { padding-top: 4px; }
+  body.tablet #card .cardBody { padding-block: 3px; }
+  body.tablet #card fieldset { margin: 0; }
+  body.tablet #card fieldset:has(.own) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  body.tablet #card .own { grid-column: 1 / -1; margin: 0; }
+  body.tablet .cardFoot { padding-block: 4px; }
+}

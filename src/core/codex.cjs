@@ -249,8 +249,12 @@ class CodexSession {
     w.routing?.assertDirect();
     check(!this.inputBlocked, accountHold);
     const prompt = text(message, 32000);
+    // A visit can end and restart within a single account read. Only a
+    // pre-authorized wake may continue independently of the visible project.
+    const sameVisit = w.captureVisit();
     const current = () =>
-      this.live && !w.closing && this.id === w.journal.data.session && (waking || w.isCurrent());
+      this.live && !w.closing && this.id === w.journal.data.session &&
+      (waking || (sameVisit() && w.isCurrent()));
     check(
       this.id && current() && prompt && !this.busy && w.phase === 'ready',
       '연결 상태와 입력 내용을 확인하세요.'
@@ -469,6 +473,7 @@ class CodexSession {
       w = this.w;
     if (!req || req.nonce !== nonce || req.reviewing || !this.live || !w.isForeground()) return false;
     const { turn, p, item, method, detail } = req;
+    const sameVisit = w.captureVisit();
     const valid = (options) => {
       if (!this.canReview(options)) return false;
       const age = w.flight.clock() - req.at;
@@ -477,6 +482,7 @@ class CodexSession {
         this.permission === req &&
         !w.closing &&
         w.phase === 'approval' &&
+        sameVisit() &&
         w.isForeground() &&
         age >= 0 &&
         age < permissionTimeout &&

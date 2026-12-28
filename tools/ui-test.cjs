@@ -428,6 +428,7 @@ app.once('browser-window-created', (_, win) => {
         const { EventEmitter } = require('node:events');
         const id = require('node:crypto').randomUUID();
         const prompts = [];
+        const server = { replies: [], turns: [] };
         const t = Math.floor(Date.now() / 1000);
         pilotWorkspace.bin = { ...bin, codex: 'test-only.exe' };
         pilotWorkspace.childFactory = () => {
@@ -437,10 +438,13 @@ app.once('browser-window-created', (_, win) => {
             kill() {},
           });
           const write = (m) => child.stdout.write(JSON.stringify(m) + '\n');
+          server.write = write;
           child.stdin.on('data', (data) => {
             const q = JSON.parse(data);
             if (!q.id) return;
+            if (!q.method) return server.replies.push(q);
             const cwd = pilotWorkspace.cwd;
+            const turn = { id: 'turn-' + (server.turns.length + 1) };
             const result = {
               initialize: {},
               'account/read': {
@@ -463,23 +467,30 @@ app.once('browser-window-created', (_, win) => {
                 approvalPolicy: 'on-request',
                 approvalsReviewer: 'user',
               },
-              'turn/start': { turn: { id: 'one' } },
+              'turn/start': { turn },
             }[q.method];
+            if (q.method === 'account/read' && server.onRead) {
+              const notify = server.onRead;
+              server.onRead = null;
+              return notify(() => write({ id: q.id, result }));
+            }
             setImmediate(() => {
               write({ id: q.id, result });
               if (q.method === 'turn/start') {
                 prompts.push(q.params.input[0].text);
+                server.turns.push({ ...q.params, turnId: turn.id });
+                if (server.hold) return;
                 write({
                   method: 'item/completed',
                   params: {
                     threadId: id,
-                    turnId: 'one',
+                    turnId: turn.id,
                     item: { id: 'summary', type: 'agentMessage', text: '검증 결과' },
                   },
                 });
                 write({
                   method: 'turn/completed',
-                  params: { threadId: id, turn: { id: 'one', status: 'completed' } },
+                  params: { threadId: id, turn: { ...turn, status: 'completed' } },
                 });
               }
             });
@@ -504,6 +515,9 @@ app.once('browser-window-created', (_, win) => {
         assert.deepEqual(prompts, ['한글 작업 요청']);
         assert(await js("document.querySelector('#autopilot').textContent.includes('15분')"));
         assert(await js('term.options.disableStdin'));
+        await require('./tablet-actions.cjs')({
+          win, dir, js, click, until, closeAndObserve, workspace: pilotWorkspace, server, id,
+        });
         await click('#subscriptions');
         assert(await js("document.querySelector('#choose-claude').disabled"));
         pilotWorkspace.kill();

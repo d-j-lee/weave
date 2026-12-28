@@ -123,6 +123,7 @@ const deskUI = (() => {
         '이 창의 보기 설정을 이 기기에 저장합니다. 터미널 크기를 바꾸면 화면 줄바꿈이 달라질 수 있습니다.'
       )
     );
+    set.append(tabletUI.settings());
     // Unlike view settings this choice is shared by both windows and
     // scoped to the current app process. The host owns the actual value.
     const previous = cueEnabled;
@@ -290,6 +291,8 @@ const deskUI = (() => {
       ]),
       ...signals.filter((r) => !ours.includes(r)),
     ];
+    const count = ours.length + turns.length;
+    tabletUI.mine(count, count ? allRows[0] : null);
   }
   function sync(a, live, locate) {
     groups = live;

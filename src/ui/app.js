@@ -107,19 +107,47 @@ const timeFormat = new Intl.DateTimeFormat('ko-KR', {
   minute: '2-digit',
 });
 const time = (t) => (Number.isFinite(+t) ? timeFormat.format(+t) : '');
+let dialogVersion = 0;
+function clearDialogNotice() {
+  const notice = $('dialogNotice');
+  notice.textContent = '';
+  notice.removeAttribute('tabindex');
+}
+$('dialog').addEventListener('input', clearDialogNotice);
+$('dialog').addEventListener('close', () => {
+  if ($('dialog').open) return;
+  dialogVersion++;
+  clearDialogNotice();
+});
 const tell = (msg) => {
-  clearTimeout(timeout);
-  $('toast').textContent = msg;
-  show($('toast'));
-  timeout = setTimeout(() => show($('toast'), false), 3900);
+  // An action can close its dialog immediately after reporting success.
+  // Choose the visible surface once it returns, before the next paint.
+  const version = dialogVersion;
+  queueMicrotask(() => {
+    if (version !== dialogVersion) return;
+    if ($('dialog').open) {
+      const notice = $('dialogNotice');
+      notice.textContent = msg;
+      notice.scrollTop = 0;
+      if (notice.scrollHeight > notice.clientHeight) notice.tabIndex = 0;
+      else notice.removeAttribute('tabindex');
+      return;
+    }
+    clearTimeout(timeout);
+    $('toast').textContent = msg;
+    show($('toast'));
+    timeout = setTimeout(() => show($('toast'), false), 3900);
+  });
 };
 const safe =
   (fn) =>
   async (...args) => {
+    // A button may finish after another panel has taken over the dialog.
+    const version = args[0]?.currentTarget?.closest?.('#dialog') ? dialogVersion : null;
     try {
       return await fn(...args);
     } catch (e) {
-      tell(e.message || String(e));
+      if (version === null || version === dialogVersion) tell(e.message || String(e));
     }
   };
 const on = (id, fn) => ($(id).onclick = safe(fn));
@@ -136,6 +164,11 @@ function leaveDialog() {
 function modal(title, content, actions = []) {
   if ($('dialog').open) workUI.cancelJump();
   if (tab === 'web') api.hide();
+  dialogVersion++;
+  clearTimeout(timeout);
+  show($('toast'), false);
+  $('toast').textContent = '';
+  clearDialogNotice();
   $('title').textContent = title;
   $('body').replaceChildren(...content);
   $('actions').replaceChildren(...actions);
@@ -181,21 +214,22 @@ const detailGuard = (() => {
   $('dialog').addEventListener('close', sync);
   return { track, sync, scope };
 })();
-function noteButton(input, label, { prefix = '', primary = false } = {}) {
+function noteButton(input, label, { prefix = '', primary = false, limit = input.maxLength, busy } = {}) {
   const owner = api;
   const current = () => owner === api && input.isConnected && $('dialog').open;
+  const saving = busy || ((value) => (save.disabled = value));
   const feedback = node('small', 'criterionError');
   feedback.setAttribute('role', 'alert');
   const save = button(
     label,
     async () => {
       if (save.disabled || !current()) return;
-      save.disabled = true;
+      saving(true);
       const draft = input.value;
       try {
         if (!draft.trim()) throw Error('기록할 내용을 입력하세요.');
-        if (draft.length > input.maxLength)
-          throw Error('기록할 내용을 ' + input.maxLength + '자 이내로 줄여 주세요.');
+        if (draft.length > limit)
+          throw Error('기록할 내용을 ' + limit + '자 이내로 줄여 주세요.');
         const result = await owner.note(prefix + draft.trim());
         if (!current()) return;
         if (input.value !== draft) {
@@ -211,7 +245,7 @@ function noteButton(input, label, { prefix = '', primary = false } = {}) {
         input.after(feedback);
         input.focus();
       } finally {
-        save.disabled = false;
+        saving(false);
       }
     },
     primary ? 'primary' : ''
@@ -678,6 +712,7 @@ let presented = true,
   restoreOnReturn = null;
 function setPresented(next) {
   if (presented === next) return;
+  cancelPress();
   presented = next;
   if (!next) {
     // Reviews and checks above the journal may grow while we are away.
@@ -1154,6 +1189,10 @@ function showAgents() {
 function sync(s) {
   if (!s) return;
   const last = state;
+  // A conversation or account can change under a finger while the same
+  // terminal input and submit button stay mounted.
+  if (!last || s.active !== last.active || s.inputBlocked !== last.inputBlocked ||
+      tabletUI.draftScope(s) !== tabletUI.draftScope(last)) cancelPress();
   const restore = presented ? anchorPage() : null;
   state = s;
   if ($('dialog').open) {
@@ -1253,6 +1292,7 @@ function updateConnection(s, last) {
       : 'ConPTY';
   if ($('term').classList.contains('ended')) $('via').textContent = '종료한 세션 · 읽기 전용';
   subscriptions.sync(last);
+  tabletUI.update();
   if (!s.active && s.resumeBlocked) {
     show($('resume'), false);
     if ($('setupRouting').hidden) $('runText').textContent = s.resumeBlocked;
@@ -1307,6 +1347,7 @@ async function refreshGit(requested) {
       repo.files.length !== res.files.length ||
       repo.files.some((f, i) => f.name !== res.files[i].name || f.status !== res.files[i].status);
     repo = res;
+    tabletUI.update();
     monitor.refresh(changed && !!document.querySelector('.output-block.expanded'));
     $('branch').replaceChildren();
     if (res.branch) $('branch').append(icon('branch'), document.createTextNode(res.branch));
@@ -1576,6 +1617,7 @@ function jumpTo(t) {
   if (t !== 'term') el.focus({ preventScroll: true });
 }
 function switchTab(t, requested) {
+  if (t !== tab) cancelPress();
   workUI.cancelJump();
   handbook.leave(false);
   if (!state) return;
@@ -2070,19 +2112,27 @@ on('go', () =>
 );
 on('back', () => api.previous?.());
 on('reload', () => api.refresh?.());
+const submitting = new WeakSet();
 on('demoSubmit', async () => {
+  if (!state || submitting.has(api)) return;
   const input = $('demoInput'),
     message = input.value,
     session = state.session,
     provider = state.provider,
     owner = api;
   if (!message.trim()) return;
-  if (isCodex()) await api.codexSend({ session: state.session, message });
-  else if (example) api.input(message);
+  submitting.add(owner);
+  try {
+    if (isCodex()) await owner.codexSend({ session, message });
+    else if (example) owner.input(message);
+    else return;
+  } finally {
+    submitting.delete(owner);
+  }
   if (
     owner === api &&
-    session === state.session &&
-    provider === state.provider &&
+    session === state?.session &&
+    provider === state?.provider &&
     message === input.value
   ) {
     input.value = '';
@@ -2091,6 +2141,10 @@ on('demoSubmit', async () => {
 });
 $('demoInput').onkeydown = (e) => {
   if (e.isComposing || e.keyCode === 229) return;
+  if (e.repeat && (e.key === 'Enter' || e.key === 'Escape')) {
+    e.preventDefault();
+    return;
+  }
   if (e.key === 'Escape' && isCodex()) {
     e.preventDefault();
     api.input('\x1b');

@@ -26,7 +26,8 @@
   const faces = new Map(); // tab key -> face
   const asked = new Map(); // tab key -> the prompt its terminal was brought up for
   const outline = new Map(); // sid -> items
-  let drafts = saved('drafts', {});
+  const drafts = saved('drafts', {});
+  const draftSids = saved('draftSids', {});
   let kinds = new Set(saved('kinds', ['me', 'ask', 'report', 'compact']));
   const now = () => tabs.find((t) => t.key === front);
   // Words can go there: held here, or open in a terminal of its own.
@@ -75,6 +76,7 @@
   // Only what matters: a choice of the person, kept until they take it back.
   let short = saved('short', false) === true;
   function focusOn(on) {
+    if (on) panel(false);
     short = on;
     save('short', on);
     $('focus').setAttribute('aria-pressed', String(on));
@@ -93,7 +95,7 @@
   }
   $('focus').onclick = () => focusOn(!short);
   // The rail folds to marks in the short form and in a narrow window.
-  const slim = () => document.body.classList.toggle('slim', short || innerWidth < 860);
+  const slim = () => document.body.classList.toggle('slim', short || (innerWidth < 860 && !document.body.classList.contains('tablet')));
   addEventListener('resize', () => {
     slim();
     drawQueue();
@@ -103,11 +105,22 @@
   $('focus').setAttribute('aria-pressed', String(short));
   // In a narrow window what is kept beside the work opens over it, and closes with Esc.
   const panel = (on) => {
+    if (document.body.classList.contains('panel') === on) return;
+    cancelPress();
     document.body.classList.toggle('panel', on);
     $('more').setAttribute('aria-pressed', String(on));
+    exposeCard();
   };
+  matchMedia('(max-width: 1080px)').addEventListener('change', () => panel(false));
   $('more').onclick = () => panel(!document.body.classList.contains('panel'));
-  addEventListener('keydown', (e) => e.key === 'Escape' && document.body.classList.contains('panel') && panel(false));
+  // The cover hides its opener. Leave a way back without a physical Esc key.
+  const closeSide = button('닫기', '곁에 둘 것 닫기', () => {
+    panel(false);
+    $('more').focus();
+  });
+  closeSide.id = 'closeSide';
+  $('side').prepend(closeSide);
+  addEventListener('keydown', (e) => e.key === 'Escape' && !e.isComposing && e.keyCode !== 229 && panel(false));
   $('toEnd').onclick = () => (past ? present() : lane.toEnd());
   // An earlier moment opens over the live conversation, which keeps its place.
   let past = null;
@@ -150,12 +163,14 @@
   function turn(to, focus = true) {
     const tab = now();
     if (to === 'screen' && !(tab && faced(tab) && (tab.hands === 'reach' || terms.has(tab.key)))) to = 'flow';
+    if (face !== to) cancelPress();
     face = to;
     if (tab) faces.set(tab.key, face);
     $('views').dataset.face = face;
     $('screens').setAttribute('aria-hidden', String(face !== 'screen'));
     $('flow').inert = face === 'screen';
     $('screens').inert = face !== 'screen';
+    exposeCard();
     mirror();
     if (focus) face === 'screen' ? terms.focus() : (terms.blur(), $('words').focus());
     hand();
@@ -182,7 +197,7 @@
         const r = await api.reply(t.key, ask.id, reply);
         // Words that did not get through must not be lost with the card.
         const lost = r.spent && !r.done && (reply.reason || reply.choices?.map((c) => c.own).filter(Boolean).join(' '));
-        if (lost && front === t.key && !words.value.trim()) {
+        if (lost && front === t.key && now()?.sid === t.sid && !words.value.trim()) {
           words.value = lost;
           words.dispatchEvent(new Event('input'));
         } else if (lost && t.sid) {
@@ -202,6 +217,22 @@
     },
     terminal: () => turn('screen'),
   });
+  function exposeCard() {
+    card.expose(!document.hidden && !overall && face === 'flow' && !digging && !$('picker').open && !document.body.classList.contains('panel'));
+  }
+  // When a touch keyboard opens, the answer can stay focused behind the
+  // footer. Move only the scroll positions, never the input or its selection.
+  const answerSize = new ResizeObserver(() => {
+    const input = document.activeElement;
+    if (!card.visible || !input?.matches('#card .own')) return;
+    $('card').scrollIntoView({ block: 'nearest' });
+    input.scrollIntoView({ block: 'nearest' });
+  });
+  answerSize.observe($('stage'));
+  answerSize.observe($('flow'));
+  answerSize.observe($('card'));
+  document.addEventListener('visibilitychange', exposeCard);
+  $('picker').addEventListener('close', exposeCard);
   const open = (t) => (t.hands === 'on' && t.now?.state === 'wait' ? asks[t.sid] || [] : []);
   // In a terminal of its own the desk has read the window already. Only a
   // question it saw all of gets a card.
@@ -430,8 +461,10 @@
   // When each document was last read here, by its path.
   let readAt = saved('readAt', {});
   async function dig(what) {
+    cancelPress();
     digging = what && { sid: now()?.sid, size: -1, ...what };
     $('deep').hidden = !digging;
+    exposeCard();
     hand();
     files.mark(digging?.file || '');
     deep.clear();
@@ -820,6 +853,56 @@
   // --- words to the session --------------------------------------------------
   const words = $('words');
   let sending = '';
+  let composing = false;
+  let awaitingFocus = false;
+  words.addEventListener('compositionstart', () => (composing = true));
+  words.addEventListener('compositionend', () => (composing = false));
+  words.addEventListener('focus', () => (awaitingFocus = false));
+  // A terminal's tab keeps the draft through /clear and /resume. The
+  // permission to send it belongs to the conversation it was written in.
+  // Keep that id separately so older versions can still read the words.
+  function remember(key, text) {
+    const was = drafts[key];
+    if (text) drafts[key] = text;
+    else delete drafts[key];
+    if (text && !was) {
+      draftSids[key] = tabs.find((t) => t.key === key)?.sid || '';
+      save('draftSids', draftSids);
+    } else if (!text && was) {
+      delete draftSids[key];
+      save('draftSids', draftSids);
+    }
+    save('drafts', drafts);
+  }
+  function needsReview(t) {
+    return !!drafts[t.key] && draftSids[t.key] !== (t.sid || '');
+  }
+  // Confirming only puts the draft in this conversation. Sending takes
+  // a separate action, even when Enter just ended a Korean composition.
+  function reviewDraft(box, t, field) {
+    box.hidden = !needsReview(t);
+    if (box.hidden) return false;
+    const sid = t.sid || '';
+    const before = draftSids[t.key] || '';
+    if (box.dataset.key !== t.key || box.dataset.sid !== sid || box.dataset.from !== before) {
+      box.dataset.key = t.key;
+      box.dataset.sid = sid;
+      box.dataset.from = before;
+      const route = before ? '대화 변경 · ' + before.slice(-8) + ' → ' : '초안의 대상 확인 · 현재 ';
+      const label = el('span', '', route + (sid.slice(-8) || '연결 중') + ' · 전송 보류');
+      label.setAttribute('role', 'status');
+      const use = button('이 대화에서 쓰기', '보내지 않고 초안의 대상만 현재 대화로 바꿉니다', () => {
+        if (!use.isConnected || !use.checkVisibility() || !tabs.some((x) => x.key === t.key && x.sid === t.sid)) return;
+        save('draftSids', { ...draftSids, [t.key]: sid });
+        draftSids[t.key] = sid;
+        field.focus();
+        hand();
+        if (overall) over.show(tabs, asks);
+      });
+      box.replaceChildren(label, use);
+    }
+    return true;
+  }
   function grow() {
     words.style.height = 'auto';
     words.style.height = Math.min(words.scrollHeight + 2, Math.round(innerHeight * 0.4)) + 'px';
@@ -831,12 +914,14 @@
     const node = $('hand');
     node.replaceChildren();
     const waiting = t.now?.state === 'wait';
+    const review = reviewDraft($('draftReview'), t, words);
     if (t.taken) node.append(el('span', '', '다른 창에서 이 세션을 열어 여기 연결이 넘어갔습니다.'));
     else if (t.error) node.append(el('span', 'bad', t.error));
     else if (t.shared) node.append(el('span', '', '다른 창에 붙어 있는 세션입니다. 연결하면 이쪽으로 옮겨 옵니다.'));
     else if (h.text) node.append(el('span', '', h.text));
     else if (t.waking) node.append(el('span', 'dim', '세션이 깨어나는 중입니다. 지금 보낸 말은 준비되는 대로 들어갑니다'));
     else if (waiting) node.append(el('span', 'warn', W.state(t.now).long + '. ' + (face === 'screen' ? '터미널을 누르거나 Ctrl+` 로 들어가 답하세요.' : !card.id ? '답하기 전에는 보내지 않습니다.' : digging ? '답할 카드는 이 화면 뒤의 대화에 있습니다.' : '위의 카드에서 답하세요.')));
+    else if (review) node.append(el('span', 'dim', '대상과 초안을 확인하세요. 대화를 선택한 뒤에 직접 보낼 수 있습니다.'));
     else node.append(el('span', 'dim', (t.now?.state === 'work' ? '지금 보내면 작업 중에 끼워 넣습니다' : 'Enter 보내기 · Shift+Enter 줄 바꿈') + (t.hands === 'reach' ? ' · 떠 있는 그 터미널에 그대로 들어갑니다' : '')));
     // What is read here covers the card. It is one step away.
     if (waiting && card.id && digging && face !== 'screen') node.append(button('카드 보기', 'Esc', () => dig(null)));
@@ -850,7 +935,7 @@
       b.classList.toggle('main', face !== 'screen' && (waiting || t.hands === 'trust'));
       node.append(b);
     }
-    $('send').disabled = !able(t) || waiting || sending === t.key;
+    $('send').disabled = review || !able(t) || waiting || sending === t.key;
     $('send').textContent = sending === t.key ? '보내는 중…' : '보내기';
     words.placeholder = able(t) ? '이 세션에 할 말' : '적어 두면 연결한 뒤 보낼 수 있습니다';
   }
@@ -861,9 +946,7 @@
   }
   function took(key, text) {
     const more = Later.rest(front === key ? words.value : drafts[key] || '', text);
-    if (more) drafts[key] = more;
-    else delete drafts[key];
-    save('drafts', drafts);
+    remember(key, more);
     if (front === key && words.value !== more) {
       words.value = more;
       grow();
@@ -879,6 +962,7 @@
     // The next words stay in the box until the last ones are confirmed.
     if (sending) return tell('앞의 말이 들어갔는지 확인하는 중입니다. 잠시 뒤 다시 보내세요.');
     if (!able(t)) return tell('먼저 세션을 연결하세요.', true);
+    if (t.now?.state === 'wait') return tell('답하기 전에는 보내지 않습니다.');
     // A prepared sentence leaves open what the person never decided.
     const blank = words.value.match(/〔[^〕\n]{0,80}〕/);
     if (blank && warned !== words.value) {
@@ -892,6 +976,11 @@
   }
   // True once the session has it.
   async function deliver(t, text) {
+    if (needsReview(t)) {
+      // Keep the name and folder visible above the inline warning.
+      document.activeElement.closest('form')?.querySelector('.draftReview')?.scrollIntoView({ block: 'nearest' });
+      return false;
+    }
     tell('');
     sending = t.key;
     hand();
@@ -927,6 +1016,7 @@
   // --- every session at once -------------------------------------------------
   let overall = false;
   const over = new Over($('over'), {
+    reviewDraft,
     go: safe((key) => {
       look(false);
       return api.select(key);
@@ -944,12 +1034,11 @@
     },
     // The same words as in the session's own box.
     draft: (key, text) => {
-      if (text === undefined) return (key === front ? words.value : drafts[key]) || '';
+      // The front key changes before the single-session box is repainted.
+      if (text === undefined) return drafts[key] || '';
       // Words are being written for it. It must not leave with its session.
       if (text && !drafts[key]) void api.keep(key).catch(() => {});
-      if (text) drafts[key] = text;
-      else delete drafts[key];
-      save('drafts', drafts);
+      remember(key, text);
       if (key === front) {
         words.value = text;
         grow();
@@ -957,9 +1046,12 @@
     },
   });
   function look(on) {
+    if (overall !== (on && !!tabs.length)) cancelPress();
+    if (on) panel(false);
     overall = on && !!tabs.length;
     $('over').hidden = !overall;
     $('room').hidden = overall || !now();
+    exposeCard();
     $('overall').setAttribute('aria-pressed', String(overall));
     if (overall) {
       mirror();
@@ -969,6 +1061,7 @@
       if (face === 'screen') terms.fit();
       (past || lane)?.show(true);
       mirror();
+      hand();
       words.focus();
     }
   }
@@ -1022,9 +1115,8 @@
     send();
   };
   words.oninput = () => {
-    drafts[front] = words.value;
-    if (!words.value) delete drafts[front];
-    save('drafts', drafts);
+    remember(front, words.value);
+    if (!words.value && !$('draftReview').hidden) hand();
     grow();
   };
   words.onkeydown = (e) => {
@@ -1032,7 +1124,7 @@
     if (e.isComposing || e.keyCode === 229) return;
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
-      send();
+      if (!e.repeat) send();
     }
     if (e.code === 'KeyS' && e.ctrlKey && !e.altKey && !e.shiftKey) {
       e.preventDefault();
@@ -1045,7 +1137,9 @@
   let list = [];
   let at = 0;
   const pick = safe(async () => {
+    cancelPress();
     $('picker').showModal();
+    exposeCard();
     $('find').value = '';
     $('found').replaceChildren(el('div', 'dim pad', '세션을 찾는 중입니다…'));
     list = await api.list();
@@ -1091,12 +1185,15 @@
   });
   $('add').onclick = pick;
   $('fresh').onclick = begin;
+  const closePicker = button('닫기', '세션 고르기 닫기', () => $('picker').close());
+  closePicker.id = 'closePicker';
+  $('fresh').after(closePicker);
   $('find').oninput = () => {
     at = 0;
     found();
   };
   $('find').onkeydown = (e) => {
-    if (e.isComposing) return;
+    if (e.isComposing || e.keyCode === 229) return;
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
       at += e.key === 'ArrowDown' ? 1 : -1;
@@ -1104,7 +1201,7 @@
     } else if (e.key === 'Enter') {
       e.preventDefault();
       const s = matches()[at];
-      if (s) choose(s);
+      if (s && !e.repeat) choose(s);
     }
   };
 
@@ -1113,7 +1210,11 @@
   addEventListener(
     'keydown',
     (e) => {
-      if (e.isComposing || $('picker').open) return;
+      // Enter on a focused submit button also sends the form, outside the
+      // textarea's handler. Both the overview and the session have one.
+      const composing = e.isComposing || e.keyCode === 229;
+      if (e.key === 'Enter' && e.target?.type === 'submit' && (composing || e.repeat)) e.preventDefault();
+      if (composing || $('picker').open) return;
       if (e.key === 'Escape' && overall && !document.activeElement?.value) return look(false);
       if (e.key === 'Escape' && digging && !writing(document.activeElement)) return void dig(null);
       if (e.key === 'Escape' && past && !writing(document.activeElement)) return present();
@@ -1211,8 +1312,22 @@
   // --- news from the desk ----------------------------------------------------
   function show(message) {
     const before = now();
+    // Commit the current syllable to its own tab before the shared input
+    // changes hands. A late IME commit and Enter must find no new editor.
+    if (front !== message.front) {
+      awaitingFocus = composing;
+      if (composing) {
+        words.blur();
+        // Chromium can commit into the editor at the old selection even
+        // after blur, then focus it again. End that selection here.
+        document.getSelection()?.removeAllRanges();
+      }
+    }
     for (const t of message.tabs) {
       const had = tabs.find((x) => x.key === t.key);
+      // A background row has its own send button. /clear or /resume
+      // changes its conversation without changing the terminal's tab id.
+      if (overall && had && had.sid !== t.sid) cancelPress();
       if (had && had.sid !== t.sid && later[had.sid]) {
         later = Later.move(later, had.sid, t.sid);
         save('later', later);
@@ -1237,6 +1352,7 @@
     document.title = (tabs.some((x) => x.now?.state === 'wait') ? '● ' : '') + (t ? t.name + ' · Weave' : home);
     if (!t) return welcome();
     const moved = before?.key !== t.key;
+    if (moved || before?.sid !== t.sid) cancelPress();
     for (const [sid, view] of lanes)
       if (!tabs.some((x) => x.sid === sid)) {
         view.node.remove();
@@ -1256,7 +1372,7 @@
       words.value = drafts[t.key] || '';
       grow();
       terms.show(t.key);
-      turn(faces.get(t.key) || 'flow', document.hasFocus() && !$('picker').open && t.now?.state !== 'wait');
+      turn(faces.get(t.key) || 'flow', !awaitingFocus && document.hasFocus() && !$('picker').open && t.now?.state !== 'wait');
     } else if (face === 'screen' && !faced(t)) turn('flow', false);
     mirror();
     if (moved && !near) back = null;
@@ -1279,6 +1395,10 @@
   }
   const heard = {
     tabs: show,
+    interrupt() {
+      cancelPress();
+      card.pause();
+    },
     lane: (m) => {
       laneOf(m.sid).apply(m);
       if (m.sid !== shownSid) return;
@@ -1297,6 +1417,9 @@
     // The app has one theme and one size of letters, and this page follows.
     wear: (m) => {
       document.documentElement.style.colorScheme = m.dark ? 'dark' : 'light';
+      document.body.classList.toggle('tablet', !!m.tablet);
+      slim();
+      drawQueue();
       terms.letter(m.font);
     },
     // The rail of the workspace or another program pointed at a session. The page
@@ -1304,7 +1427,7 @@
     // method needs it before the first of them.
     opened: () => {
       if (overall) look(false);
-      if (!$('picker').open && now()?.now?.state !== 'wait') turn(face);
+      if (!awaitingFocus && !$('picker').open && now()?.now?.state !== 'wait') turn(face);
     },
     asks: (m) => {
       asks = m.all;

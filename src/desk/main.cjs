@@ -2,6 +2,7 @@
 // The sessions that run on this PC, as one part of the app. The app gives it a
 // place in its window. The page, its storage and its bridge are its own.
 const { app, WebContentsView, clipboard, dialog, ipcMain, session, shell } = require('electron');
+const { once } = require('node:events');
 const fs = require('node:fs');
 const path = require('node:path');
 const { Worker } = require('node:worker_threads');
@@ -40,6 +41,7 @@ const assets = {
   '/card.js': [ui('card.js'), 'text/javascript'],
   '/terminal-look.js': [path.join(__dirname, '..', 'ui', 'terminal-look.js'), 'text/javascript'],
   '/rail.js': [path.join(__dirname, '..', 'ui', 'rail.js'), 'text/javascript'],
+  '/press.js': [path.join(__dirname, '..', 'ui', 'press.js'), 'text/javascript'],
   '/term.js': [ui('term.js'), 'text/javascript'],
   '/desk.js': [ui('desk.js'), 'text/javascript'],
   '/xterm.js': [vendor('xterm/lib/xterm.js'), 'text/javascript'],
@@ -161,14 +163,22 @@ function begin({ win, dir: base, argv, shown, bring, tell, ours, work: toWork, p
   });
   const wc = view.webContents;
   const wire = channel((name, value) => post(name === 'data' ? { type: 'terms', data: JSON.parse('[' + value.slice(0, -1) + ']') } : value));
+  let visit = 0;
+  let front = '';
   const post = (message) => {
     if (message.type === 'tabs') {
+      // Leaving this tab also ends the visit, even if it comes back in front.
+      if (message.front !== front) {
+        front = message.front;
+        visit++;
+      }
       queue = message.queue;
       railing();
     }
     if (!wc.isDestroyed()) wc.send('desk', message);
   };
-  const looking = () => !win.isDestroyed() && shown() && win.isFocused();
+  const inView = () => !win.isDestroyed() && shown() && win.isVisible() && !win.isMinimized();
+  const looking = () => inView() && win.isFocused();
   // A burst from a terminal is many small writes. Send one turn of it at once.
   const emit = (message) => (message.type === 'term' ? wire.send('data', JSON.stringify(message) + ',') : post(message));
 
@@ -308,7 +318,12 @@ function begin({ win, dir: base, argv, shown, bring, tell, ours, work: toWork, p
     },
     detach: (key) => desk.detach(key),
     stop: async (key) => {
-      const { name } = desk.view(desk.tab(key));
+      const here = visit;
+      const tab = desk.tab(key);
+      const { sid, job } = tab;
+      const current = () => visit === here && inView() && desk.front === key && tab.sid === sid && tab.job === job;
+      if (!current()) return false;
+      const { name } = desk.view(tab);
       const { response } = await dialog.showMessageBox(win, {
         type: 'question',
         message: '「' + name + '」 세션을 끝낼까요?',
@@ -318,8 +333,20 @@ function begin({ win, dir: base, argv, shown, bring, tell, ours, work: toWork, p
         cancelId: 0,
         noLink: true,
       });
-      if (response === 1) await desk.stop(key);
-      return response === 1;
+      if (response !== 1 || !current()) return false;
+      // A native dialog can resolve before the window gets focus back.
+      // Wait for the owner without pulling the user away from another window.
+      if (!win.isFocused()) {
+        try {
+          await once(win, 'focus', { signal: AbortSignal.timeout(1000) });
+        } catch (error) {
+          if (error.name !== 'AbortError') throw error;
+        }
+      }
+      if (!current()) return false;
+      check(win.isFocused(), '세션을 끝내지 않았습니다. 창으로 돌아와 다시 시도하세요.');
+      await desk.stop(key);
+      return true;
     },
     pick: async () => {
       const { filePaths } = await dialog.showOpenDialog(win, { properties: ['openDirectory'], title: '새 세션을 시작할 폴더' });
@@ -390,15 +417,31 @@ function begin({ win, dir: base, argv, shown, bring, tell, ours, work: toWork, p
   }
   const point = (sid) => bring(go(sid));
   const local = (e) => e.senderFrame === wc.mainFrame && e.senderFrame?.url === origin;
+  // The page stays alive behind a project or Tower. Reading, drawing the
+  // terminal and keeping the draft on blur can continue there. A late Enter,
+  // answer or navigation cannot act on behalf of the page now in front.
+  const background = new Set([
+    'boot', 'list', 'changes', 'read', 'agent', 'older', 'from', 'mirror', 'keep', 'rename',
+  ]);
   ipcMain.handle('desk', async (e, name, args) => {
     try {
       check(local(e) && Object.hasOwn(calls, name) && Array.isArray(args), '알 수 없는 요청입니다.');
+      check(background.has(name) || looking(), '세션 화면으로 돌아와 다시 시도하세요.');
       return { value: await calls[name](...args) };
     } catch (error) {
       return { error: error.message };
     }
   });
-  ipcMain.on('desk:type', (e, key, data) => local(e) && desk.type(key, data));
+  // An attached PTY can ask xterm for its position, focus or capabilities
+  // while out of sight. Accept only a whole report, never mouse input or a
+  // report followed by text. A mirrored external console gets none of it.
+  const report = /^\x1b\[(?:[IO]|0n|\??\d+;\d+R|[?>][\d;]+c|\??\d+;\d+\$y|8;\d+;\d+t)$/;
+  ipcMain.on('desk:type', (e, key, data) => {
+    if (!local(e) || typeof data !== 'string') return;
+    if (looking() && key === desk.front) desk.type(key, data);
+    else if (data.length <= 64 && report.test(data) && desk.tabs.some((t) => t.key === key && t.pty))
+      desk.type(key, data);
+  });
   ipcMain.on('desk:screen', (e, id, lines) => {
     const done = local(e) && looks.get(id);
     if (!done) return;
@@ -432,8 +475,14 @@ function begin({ win, dir: base, argv, shown, bring, tell, ours, work: toWork, p
     },
     // It came on screen or left it. The session in front is seen, or waits like the others.
     turned() {
+      visit++;
       desk.seen();
       if (shown()) void account();
+    },
+    // The page can stay attached through a lock, suspend or minimization.
+    interrupt() {
+      visit++;
+      post({ type: 'interrupt' });
     },
     // Among the tabs, and nobody goes there. Gives its name.
     put: async (sid) => desk.view(await desk.open(sid, true)).name,

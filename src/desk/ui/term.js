@@ -58,7 +58,7 @@
       if (reset) it.term.reset();
       if (it.mirror) {
         it.mirror = false;
-        it.box.classList.remove('stale');
+        it.box.classList.remove('stale', 'mirror');
         it.term.options.fontSize = this.letters;
       }
       if (data) it.term.write(data);
@@ -72,6 +72,7 @@
       if (stale) return;
       if (!it.mirror) {
         it.mirror = true;
+        it.box.classList.add('mirror');
         it.term.reset();
         // What is pasted here must arrive there marked as pasted.
         it.term.write('\x1b[?2004h');

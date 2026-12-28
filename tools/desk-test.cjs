@@ -723,6 +723,23 @@ app.on('web-contents-created', (_event, wc) => {
           const r = screens.getBoundingClientRect();
           return r.height >= 120 && screens.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
         })()`), true, 'there is room to see the terminal');
+        // A mirror keeps the external console's rows even when they cannot
+        // fit above the keyboard. The last prompt must still be reachable.
+        const tabKey = told.tabs.find((t) => t.sid === A).key;
+        send('desk', { type: 'mirror', key: tabKey, cols: 80, rows: 24, data: '\x1b[2J\x1b[Hfirst\x1b[24;1H> last' });
+        const row = `document.querySelector('.screen.front .xterm-rows > div:last-child')`;
+        await until(`${row}?.textContent.includes('last')`, 'the last line of the mirror');
+        assert.equal(await js(`(() => {
+          const pane = document.querySelector('.screen.front');
+          if (!['auto', 'scroll'].includes(getComputedStyle(pane).overflowY)) return false;
+          pane.scrollTop = pane.scrollHeight;
+          const p = pane.getBoundingClientRect(), r = ${row}.getBoundingClientRect();
+          return r.height > 0 && r.top >= p.top && r.bottom <= p.top + pane.clientHeight + 1;
+        })()`), true, 'can scroll the last line of the mirror into view');
+        send('desk', { type: 'mirror', key: tabKey, stale: true });
+        await until(`document.querySelector('.screen.front.stale') &&
+          getComputedStyle(document.getElementById('screens'), '::after').content.includes('다시 읽는 중') &&
+          document.getElementById('screens').scrollTop === 0`, 'the stale warning stays over the visible pane');
         await reach('#hand button:last-child');
         await js(`document.querySelector('#hand button:last-child').click()`);
         await until(`document.getElementById('views').dataset.face === 'flow'`, 'the conversation again');

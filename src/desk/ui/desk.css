@@ -393,7 +393,7 @@ pre.new { border-left: 3px solid var(--done); }
 #kept.ready { color: var(--done); }
 #kept.ready .btn { border-color: var(--done); }
 .screen.stale { opacity: 0.45; }
-.screen.stale::after { content: '화면을 다시 읽는 중입니다. 지금은 키가 들어가지 않습니다'; position: absolute; inset: auto 0 40% 0; text-align: center; font: 600 14px var(--font); color: #fff; }
+#screens:has(.screen.front.stale)::after { content: '화면을 다시 읽는 중입니다. 지금은 키가 들어가지 않습니다'; pointer-events: none; position: absolute; inset: auto 0 40% 0; text-align: center; font: 600 14px var(--font); color: #fff; }
 
 /* Every session at once. One column: the eye goes down, not around. */
 #overall { flex: none; }
@@ -518,6 +518,10 @@ body.tablet:not(.short) #who { grid-template-areas: 'st acts' 'name acts' 'place
 body.tablet #who .facts { grid-area: facts; justify-self: start; padding: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 body.tablet #more { align-self: flex-start; }
 body.tablet #stage { padding: 8px 10px; }
+/* An external console keeps its row count. Scroll each mirror independently
+   and leave the stale warning on the frame, outside the scrolled content. */
+body.tablet .screen.mirror { overflow: hidden; }
+body.tablet #views[data-face='screen'] .screen.front.mirror { overflow: auto; }
 body.tablet #head { padding-bottom: 6px; }
 body.tablet .acts .btn { padding-inline: 8px; font-size: 13px; }
 body.tablet #hand > span { overflow-wrap: anywhere; }

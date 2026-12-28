@@ -94,7 +94,10 @@
   $('focus').onclick = () => focusOn(!short);
   // The rail folds to marks in the short form and in a narrow window.
   const slim = () => document.body.classList.toggle('slim', short || innerWidth < 860);
-  addEventListener('resize', slim);
+  addEventListener('resize', () => {
+    slim();
+    drawQueue();
+  });
   document.body.classList.toggle('short', short);
   slim();
   $('focus').setAttribute('aria-pressed', String(short));
@@ -340,7 +343,7 @@
   function drawQueue() {
     const own = queue.map((q) => ({ id: 's:' + q.sid, session: q.sid, key: q.key, kind: W.kind(q), name: q.name, since: q.since, elsewhere: q.elsewhere, ...W.waits(q) }));
     const title = (row) => (row.project ? '작업실에서 엽니다' : row.elsewhere ? '다른 터미널에 열려 있어, 답은 그 창에서 합니다' : '');
-    Rail.waits($('queue'), Rail.order([...others, ...own]), goto, { brief: short, title });
+    Rail.waits($('queue'), Rail.order([...others, ...own]), goto, { brief: document.body.classList.contains('slim'), title });
   }
   setInterval(() => !document.hidden && !$('queue').hidden && drawQueue(), 30000);
 
@@ -1124,8 +1127,9 @@
         if (overall) look(false);
         safe(() => api.select(tabs[digit - 1].key))();
       } else if (mine && e.code === 'Digit0') {
-        // From one decision to the next.
+        // From one decision to the next. A key held down is one press.
         e.preventDefault();
+        if (e.repeat) return;
         void safe(async () => {
           const row = await api.next();
           if (!row) return tell('나를 기다리는 것이 없습니다.');

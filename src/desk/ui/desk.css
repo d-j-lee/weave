@@ -472,7 +472,7 @@ body.short #stage { width: min(100%, 980px); margin-inline: auto; padding-inline
 /* The rail folded to marks: in the short form, and when the window is narrow. */
 body.slim { --rail: 62px; }
 body.slim #bar { padding-inline: 6px; align-items: stretch; }
-body.slim #brand, body.slim #works, body.slim #tabsName, body.slim #meter .label, body.slim #add, body.slim .tab .low, body.slim .tab .name, body.slim .tab .x, body.slim #queue .railRow :is(b, small, em), body.slim #queue .waitName, body.slim #queue .waitRest, body.slim #queue > .dim, body.slim #queue kbd, body.slim #meter > b, body.slim .limit i, body.slim .limit .dim { display: none; }
+body.slim #brand, body.slim #works, body.slim #tabsName, body.slim #meter .label, body.slim #add, body.slim .tab .low, body.slim .tab .name, body.slim .tab .x, body.slim #queue .railRow :is(b, small, em), body.slim #queue .waitName, body.slim #queue > .dim, body.slim #queue kbd, body.slim #meter > b, body.slim .limit i, body.slim .limit .dim { display: none; }
 body.slim #modes { grid-template-columns: 1fr; }
 body.slim #modes .btn { padding: 0; font-size: 11.5px; letter-spacing: -0.03em; }
 body.slim .tab { padding: 8px 0; border-left-width: 3px; }
@@ -481,6 +481,7 @@ body.slim .tab .num { order: 0; opacity: 1; }
 body.slim .tab .glyph { animation: none; }
 body.slim #queue { padding: 4px 0; align-items: center; }
 body.slim #queue .railRow { display: block; padding: 3px 8px; }
+body.slim #queue .waitRest { justify-self: center; padding: 2px 0; font-size: 11.5px; }
 body.slim #meter { padding-inline: 0; align-items: center; }
 body.slim .limit { display: block; text-align: center; font-size: 11px; }
 /* A limit is worth the eye only when it is near. */

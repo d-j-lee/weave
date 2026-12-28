@@ -167,6 +167,16 @@ const keyboard = (() => {
     tap,
     alt: (char) => tap(char, alt),
     control: (char) => tap(char, control),
+    // Down for a while, as a hand that rests on it. The server repeats the key then.
+    async rest(char, ms) {
+      press(control, true);
+      press(char.charCodeAt(0), true);
+      sync(display, 0);
+      await wait(ms);
+      press(char.charCodeAt(0), false);
+      press(control, false);
+      sync(display, 0);
+    },
     // The windows at a place as the server has them now, from the outermost one in.
     under(x, y) {
       const found = [];
@@ -909,6 +919,34 @@ const walked = {
     const again = await written();
     keyboard.control('0');
     await arrive(other.sid, again, () => type('again'));
+    // A key held down is one press, on the page it began on and on the next one.
+    keyboard.alt('5');
+    await reached(() => !seated(), 'the project again');
+    await enter(one.host.isForeground() ? one : two);
+    const steps = [seated()];
+    const see = setInterval(() => seated() !== steps.at(-1) && steps.push(seated()), 5);
+    await keyboard.rest('0', 1200);
+    clearInterval(see);
+    assert.deepEqual(steps, [false, true]);
+    keyboard.alt('5');
+    await reached(() => !seated(), 'the project once more');
+    // Also between two projects that both wait.
+    running(false, process.ppid, other.sid, 'bbbbbbbb');
+    two.host.phase = 'failed';
+    two.host.update();
+    const [here, there] = one.host.isForeground() ? [one, two] : [two, one];
+    await until(here.page, `document.querySelectorAll('#waits .railRow').length === 1`, 'the other project');
+    await enter(here);
+    let went = 0;
+    let at = here;
+    const look = setInterval(() => {
+      const now = one.host.isForeground() ? one : two;
+      if (now !== at) went++;
+      at = now;
+    }, 5);
+    await keyboard.rest('0', 1200);
+    clearInterval(look);
+    assert.deepEqual([went, at === there], [1, true]);
   },
 
   async railproject() {

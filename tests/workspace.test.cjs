@@ -1024,3 +1024,27 @@ test('a closed workspace cannot register another profile observer', async () => 
   assert.equal(closed.releaseProfile, undefined);
   assert.equal(closed.routing.observed, undefined);
 });
+
+test('a session that broke off waits for the person, and a talk that cannot be resumed does not', () => {
+  const { waits } = require('../src/core/worklist.js');
+  const all = (w) => waits([w.entry('one', 0)]).map((r) => r.signal);
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'weave-test-'));
+  const routing = {
+    broken: false,
+    settings: { scope: 'unset' },
+    snapshot: () => ({ scope: 'unset' }),
+    dispose() {},
+  };
+  const w = new Workspace({ cwd: base, base, bin: {}, cap: {}, routing, send() {} });
+  try {
+    assert.equal(w.entry('one', 0).signals, undefined);
+    w.journal.set({ session: crypto.randomUUID() });
+    assert.deepEqual(w.entry('one', 0).signals, ['failed']);
+    assert.deepEqual(all(w), []);
+    w.problem = 'Claude Code가 종료되었습니다. 종료 코드 1';
+    assert.deepEqual(all(w), ['stopped']);
+  } finally {
+    w.dispose();
+    fs.rmSync(base, { force: true, recursive: true });
+  }
+});

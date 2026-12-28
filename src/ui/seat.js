@@ -34,14 +34,7 @@ const seat = (() => {
     again();
     deskUI.mine(rows);
   }
-  // Two folders of one name are told apart as in the list of the projects.
-  const again = () =>
-    Rail.waits(
-      $('waits'),
-      news.waits.map((row) => ({ ...row, name: deskUI.named(row.project) || row.name })),
-      go,
-      { key: !!host?.seat }
-    );
+  const again = () => Rail.waits($('waits'), news.waits, go, { key: !!host?.seat });
   setInterval(() => news.waits.length && again(), 30000);
   // It is only a way there. Nothing is answered or approved by it. What a project
   // waited for can be over by the time of the press. The project is still there.

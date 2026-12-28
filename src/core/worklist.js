@@ -35,15 +35,23 @@
     if (!lens.signal(events).failures) return null;
     return events.findLast((e) => e.kind === 'PostToolUseFailure' || e.kind === 'StopFailure');
   }
+  // A limit or an error ended the last turn, or the session itself. Codex goes
+  // back to its prompt then. Its record still says how the turn ended.
+  const halted = (s) =>
+    s.phase === 'failed' ||
+    !!s.broken ||
+    (s.phase === 'ready' && turnFailure(s)?.kind === 'StopFailure');
   // The sidebar needs one primary status. The cross-project inbox can show
   // several independent decisions. Derive their shared facts once per entry.
   function facts(s, now) {
     const f = s.flight;
+    const wake = f?.armed && ['cooldown', 'parking', 'parked', 'waking'].includes(f.status);
     return {
       pilot: pilot(s, now),
       approval: !s.inputBlocked && s.active && s.phase === 'approval',
       failed: !!s.problem || s.phase === 'failed',
-      wake: f?.armed && ['cooldown', 'parking', 'parked', 'waking'].includes(f.status),
+      stopped: !wake && halted(s),
+      wake,
       hold: R.cooldownHold(f),
       confirming: f?.armed && f.confirming === true,
       quota: f?.enabled && ['limited', 'wait'].includes(f.view?.level),
@@ -177,6 +185,12 @@
       '입력이 보류됐습니다. 해당 세션에서 계정 안내를 확인하세요.',
       'term',
     ],
+    stopped: [
+      'risk',
+      '세션 멈춤',
+      '한도나 오류로 멈췄습니다. 마지막 출력에서 원인을 확인하세요.',
+      'term',
+    ],
     failed: ['risk', '세션 점검', '세션 연결과 마지막 오류를 확인하세요.', 'term'],
     flightError: [
       'risk',
@@ -240,15 +254,21 @@
     ],
     proposal: ['info', '변경안 최종 검토', '원본과 변경안을 대조해 적용 여부를 결정하세요.', 'board'],
   };
-  // Severity and the need for a decision are independent. A clear proposal
-  // still needs a person. A failed tool call alone is evidence to inspect.
+  // Severity and the need for a decision are independent. What goes no further
+  // until a person does something is theirs, also a delegated run that was cut
+  // off or blocked. A failed tool call alone is evidence to inspect.
   const lanes = Object.freeze({ decide: '내 차례', check: '문제 점검', watch: '진행·대기' });
   const decisions = new Set([
     'approval',
     'account',
-    'failed',
+    'stopped',
+    'flightError',
+    'delegateFailure',
     'assignment',
+    'stale',
+    'blocked',
     'decision',
+    'comparison',
     'proposal',
     'criteria',
     'director',
@@ -268,7 +288,8 @@
     const hits = new Set();
     if (s.inputBlocked) hits.add('account');
     if (f.approval) hits.add('approval');
-    if (f.failed) hits.add('failed');
+    if (f.stopped) hits.add('stopped');
+    else if (f.failed) hits.add('failed');
     if (s.flight?.status === 'error') hits.add('flightError');
     // A scheduled wait already has a recovery path. An actual limit takes priority.
     if (f.pilot?.stage === 'expiry') hits.add('directorExpiry');
@@ -289,7 +310,7 @@
     if (review?.kind === 'ReviewFailed') hits.add('reviewFailed');
     if (gap.blocked) hits.add('criteria');
     else if (gap.stale) hits.add('criteriaStale');
-    if (s.director?.needsReview && !f.approval && !f.failed) hits.add('director');
+    if (s.director?.needsReview && !f.approval && !f.failed && !f.stopped) hits.add('director');
     if (s.coach?.result?.decision === 'human') hits.add('human');
     // Only the next actionable step for a given proposal belongs in the queue.
     if (run && !run.archived && !run.applied) {
@@ -356,17 +377,26 @@
     }
     return rows;
   }
+  // Two folders can have one name. Every list tells them apart the same way.
+  function names(items) {
+    const plain = (p) => String(p.name).toLowerCase();
+    const twice = (p) => items.some((other) => other !== p && plain(other) === plain(p));
+    return new Map(
+      items.map((p) => [p.id, twice(p) ? '[' + p.id.slice(0, 6) + '] ' + p.name : p.name])
+    );
+  }
   // What waits for the person, one row for each project: an answer, something
   // that is stuck, a decision, or a turn that ended while they were away. What
   // goes on by itself waits for nobody. The rail puts them in their order,
   // together with the sessions that run beside the projects.
-  const asks = { approval: 'ask', account: 'stuck', failed: 'stuck' };
+  const asks = { approval: 'ask', account: 'stuck', stopped: 'stuck', flightError: 'stuck' };
   const kind = (signal) => asks[signal] || 'decide';
   function waits(items) {
+    const called = names(items);
     return items.flatMap((item) => {
-      const { id, name, pulse: at = {} } = item;
+      const { id, pulse: at = {} } = item;
       const signal = order.find((key) => item.signals?.includes(key) && lane({ id: key }) === 'decide');
-      const row = { id: 'p:' + id, project: id, name };
+      const row = { id: 'p:' + id, project: id, name: called.get(id) };
       const since = timestamp(at.lastAt);
       if (signal)
         return {
@@ -669,6 +699,7 @@
     lanes,
     waits,
     kind,
+    names,
     entry,
     pulse: (s, run, away) => pulse(s, run, away, R.cooldownHold(s.flight)),
     pilotLabel,

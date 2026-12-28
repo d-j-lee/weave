@@ -286,6 +286,8 @@ class Workspace {
         phase: this.phase,
         inputBlocked: this.inputBlocked,
         problem: !!this.problem || (!this.pty && !!resumeIssue(this)),
+        // It ended with an error. A conversation that cannot be resumed did not.
+        broken: !this.pty && !!this.problem,
         // Only the absolute deadline leaves this view. The permission ticket
         // and the requested operation never travel in the project roster.
         pendingPermissionUntil: this.provider === 'codex' ? this.pty?.pendingPermissionUntil : null,

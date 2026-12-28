@@ -234,7 +234,48 @@ app.on('web-contents-created', (_event, wc) => {
       await until(`document.querySelectorAll('#queue .railRow').length === 2`, 'a project that waits');
       await js(`document.querySelectorAll('#queue .railRow')[1].click()`);
       await until(`document.getElementById('notice').innerText.includes('프로젝트가 닫혔습니다')`, 'the word about it');
+      // A pointer that never rests does not hold the list for good.
+      const row = `document.querySelectorAll('#queue .railRow').length`;
+      const move = `document.getElementById('works').dispatchEvent(new PointerEvent('pointermove', { bubbles: true }))`;
+      const queue = `document.getElementById('queue')`;
+      await js(move);
       beside();
+      await sleep(100);
+      assert.equal(await js(row), 2);
+      await js(`${queue}.held -= 4001; ${move}`);
+      beside(work('y', 'decide', '변경안 최종 검토'), work('z', 'decide', '변경안 최종 검토'));
+      await sleep(100);
+      assert.equal(await js(row), 3);
+      // The number of the rest is pressed while the list holds still. It shows what is.
+      beside(...['a', 'b', 'c', 'd', 'e'].map((n) => work(n, 'done', '턴이 끝났습니다')));
+      await until(`document.querySelector('#queue .waitRest').textContent === '외 2개'`, 'the rest again');
+      await js(move);
+      beside();
+      await sleep(100);
+      await js(`document.querySelector('#queue .waitRest').click()`);
+      assert.equal(await js(row), 1);
+      // In the rail of marks there is room for the number only.
+      beside(...['a', 'b', 'c'].map((n) => work(n, 'done', '턴이 끝났습니다')));
+      await until(`${row} === 4`, 'the turns that ended');
+      await js(`document.getElementById('focus').click()`);
+      const rest = `document.querySelector('#queue .waitRest')`;
+      await until(`document.body.classList.contains('slim') && ${rest}.offsetWidth > 0`, 'the number in the short form');
+      assert.deepEqual(await js(`[${row}, ${rest}.textContent, ${rest}.title]`), [1, '+3', '외 3개']);
+      await js(`document.getElementById('focus').click()`);
+      await until(`!document.body.classList.contains('slim')`, 'the names again');
+      beside();
+      // Ctrl+0 goes from one session to another, once however long it is held.
+      const ctrl = (...more) => wc.sendInputEvent({ type: 'keyDown', keyCode: '0', modifiers: ['control', ...more] });
+      const name = `document.querySelector('#who h1')?.textContent`;
+      const was = await js(name);
+      assert.notEqual(was, '설정 화면 문구');
+      ctrl('isAutoRepeat');
+      await sleep(200);
+      assert.equal(await js(name), was);
+      ctrl();
+      await until(`${name} === '설정 화면 문구'`, 'the session that waits');
+      await js(`document.querySelectorAll('#tabs .tab')[0].click()`);
+      await until(`${name} === ${JSON.stringify(was)}`, 'the one before');
       console.log('PASS the projects wait in one list with the sessions');
 
       // The limits come from what the status line last said. The sign-in is asked

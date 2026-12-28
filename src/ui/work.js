@@ -384,11 +384,7 @@ const workUI = (() => {
     const signal = attention && signals?.[0];
     return api.switchWork(signal ? { id, signal } : { id, attention });
   }
-  function displayName(p) {
-    const duplicate =
-      snapshot.items.filter((other) => other.name.toLowerCase() === p.name.toLowerCase()).length > 1;
-    return duplicate ? '[' + p.id.slice(0, 6) + '] ' + p.name : p.name;
-  }
+  const displayName = (p) => W.names(snapshot.items).get(p.id) || p.name;
   function headerLabel() {
     return current() ? displayName(current()) : state?.name;
   }

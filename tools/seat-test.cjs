@@ -479,12 +479,12 @@ async function run(win) {
   part.waits = [waits(1, 'ask', 3), waits(2, 'done', 9)];
   part.given.tell();
   const list = (box) => "[...document.querySelectorAll('" + box + " .railRow')].map((b) => [...b.children].map((n) => n.textContent).join('|'))";
-  const lines = ['!|세션 1|3분 전|상태 1', '✕|기본 작업|방금|프로젝트 · 세션 점검', '✓|세션 2|9분 전|상태 2'];
+  const lines = ['!|세션 1|3분 전|상태 1', '✕|기본 작업|방금|프로젝트 · 세션 멈춤', '✓|세션 2|9분 전|상태 2'];
   await until(beside, "document.querySelectorAll('#waits .railRow').length === 3 && !$('waits').hidden");
   assert.deepEqual(await js(beside, list('#waits')), lines);
   assert.equal(await js(beside, turn), '내 차례 3');
   // The other screen gets those of the projects, and puts its own beside them.
-  assert.deepEqual(part.shared.at(-1).waits.map((r) => [r.kind, r.name, r.signal]), [['stuck', '기본 작업', 'failed']]);
+  assert.deepEqual(part.shared.at(-1).waits.map((r) => [r.kind, r.name, r.signal]), [['stuck', '기본 작업', 'stopped']]);
   part.read.length = 0;
   // The dialog has them first, with every other state of the projects after them.
   await js(beside, "$('allIssues').click()");
@@ -500,12 +500,15 @@ async function run(win) {
   ctrl(beside);
   await until(beside, seated);
   assert.deepEqual(part.read.splice(0), ['s1']);
-  part.waits = [waits(2, 'done', 9)];
   arrivals.length = 0;
   assert.equal((await part.given.next()).project, part.shared.at(-1).projects.find((p) => p.name === '기본 작업').id);
   assert.equal(on(), false);
   assert.equal(first.isForeground(), true);
-  part.waits = [waits(1, 'ask', 3), waits(2, 'done', 9)];
+  // The project on screen is not in its own list. It is in that of the others.
+  part.given.tell();
+  await until(root, "document.querySelectorAll('#waits .railRow').length === 2");
+  assert.deepEqual(await js(root, list('#waits')), [lines[0], lines[2]]);
+  assert.deepEqual(await js(beside, list('#waits')), lines);
   ctrl(root);
   await until(root, seated);
   assert.deepEqual(part.read.splice(0), ['s2'], 'The one that was passed comes after the others');
@@ -687,6 +690,20 @@ async function run(win) {
   app.emit('second-instance', {}, ['Weave.exe', named]);
   assert.deepEqual([part.put.length, part.asked, moved], [1, [['Weave.exe', named]], ['focus']]);
   BaseWindow.getFocusedWindow = real;
+
+  // A project that is closed leaves the number of what waits in its header.
+  part.waits = [waits(1, 'ask', 3)];
+  focused = win;
+  side.emit('blur');
+  win.emit('focus');
+  part.given.work({ row: null, cwd: projects[0] });
+  await reached(() => hosts.length === 7, 'the first project once more');
+  await until(root, "!!state && !$('allIssues').hidden");
+  answer = 1;
+  await call(root, 'closeWork');
+  await reached(() => hosts[6].disposed, 'the project closed');
+  await until(root, '!state && ' + turn + " === '내 차례 1'");
+  console.log('PASS the first screen says how many wait, also after a project');
   clearTimeout(timeout);
   await new Promise((resolve) => {
     win.once('closed', resolve);

@@ -452,6 +452,20 @@ test('hard limit and explicit backend denial override credits and cancel the cha
   assert.equal(x.prompts().length, 1);
   assert(!x.calls.some((m) => m.method?.includes('resetCredit')));
 });
+test('a Codex turn that a limit or an error ended waits for the person until the next one', async (t) => {
+  const { waits } = require('../src/core/worklist.js');
+  for (const error of [{ codexErrorInfo: 'usageLimitExceeded' }, { message: 'broken' }]) {
+    const x = setup(t),
+      w = x.w;
+    await x.start();
+    const now = () => waits([w.entry('one', 0)]).map((r) => [r.kind, r.signal]);
+    await w.pty.submit('check');
+    assert.deepEqual(now(), []);
+    await x.done('failed', error);
+    assert.equal(w.phase, 'ready');
+    assert.deepEqual(now(), [['stuck', 'stopped']]);
+  }
+});
 async function parked(t, limit) {
   const x = setup(t),
     w = x.w;

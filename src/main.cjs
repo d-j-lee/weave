@@ -151,6 +151,7 @@ const bin = binaries();
 const { randomUUID } = require('node:crypto');
 const work = require('./core/worklist.js');
 const Rail = require('./ui/rail.js');
+const { Standing } = require('./core/standing.cjs');
 const { locate, inherit, suspend } = require('./core/projects.cjs');
 const slots = new Map();
 const attentionCue = require('./core/attention-cue.cjs').createAttentionCue();
@@ -317,7 +318,9 @@ async function come(ready, slot, here) {
     clearTimeout(slow);
     if (coming === step) coming = null;
   }
-  if (wanted()) sit(true);
+  if (!wanted()) return false;
+  sit(true);
+  return true;
 }
 // Every page of the app hands its keys and presses here first. Words that go on
 // after their project broke down for good are not for what comes in its place.
@@ -390,11 +393,13 @@ function stand() {
 // of the other what it takes to see it and go there.
 function told(slot) {
   const news = { here: !!guest, shown: seated };
+  const items = entries();
+  const rows = awaited(items);
   for (const s of slot ? [slot] : slots.values()) {
     const all = {
       ...news,
       front: s === front,
-      waits: waiting(s),
+      waits: waiting(s, rows),
       sessions: guest?.rail(s.ws?.cwd) || [],
       limits: limits(s.ws),
       talk: !!talk(s.ws),
@@ -406,34 +411,29 @@ function told(slot) {
     send(s, 'seat', all);
   }
   if (slot || !guest) return;
+  const names = work.names(items);
   guest.share({
     limits: limits(null),
-    projects: entries().map((p) => ({ id: p.id, name: p.name, state: p.label, tone: tone(p) })),
-    waits: work.waits(entries()),
+    projects: items.map((p) => ({ id: p.id, name: names.get(p.id), state: p.label, tone: tone(p) })),
+    waits: rows.filter((row) => row.project),
   });
 }
 // What waits for the person, from the projects and the sessions, in one order.
 // What a page shows itself is left out of its list: the person is already there.
 // Of a session only its name and its state come here, never what it says.
-function waiting(slot) {
+const standing = new Standing();
+const awaited = (items = entries()) =>
+  standing.keep(
+    [...work.waits(items), ...(guest?.waits() || [])],
+    items.map((p) => p.id)
+  );
+function waiting(slot, rows = awaited()) {
   const here = seated && slot === front ? null : slot?.id;
-  const own = work.waits(entries()).filter((row) => row.project !== here);
-  return Rail.order([...own, ...(guest?.waits() || [])]);
+  return Rail.order(rows.filter((row) => !row.project || row.project !== here));
 }
 // Ctrl+0 goes from one to the next, on any page. One that was passed comes again
 // after the others, or when it waits for something new.
-const passed = new Map();
-function next(slot) {
-  const rows = waiting(slot);
-  const what = (row) => [row.kind, row.signal, row.since].join();
-  let row = rows.find((r) => passed.get(r.id) !== what(r));
-  if (!row) {
-    passed.clear();
-    [row] = rows;
-  }
-  if (row) passed.set(row.id, what(row));
-  return row;
-}
+const next = (slot) => standing.next(waiting(slot));
 function nextKey(e, k, slot) {
   if (k.type !== 'keyDown' || k.code !== 'Digit0' || !k.control || k.alt || k.shift || k.meta) return;
   e.preventDefault();
@@ -445,7 +445,11 @@ function nextKey(e, k, slot) {
 }
 // To what a row stands for. It is only a way: nothing is answered or approved.
 async function meet(row, slot) {
-  if (row.session) return come(guest.read(row.session), slot, stays(owner(slot)));
+  if (row.session) {
+    if (!(await come(guest.read(row.session), slot, stays(owner(slot))))) standing.missed(row);
+    return;
+  }
+  if (opening) standing.missed(row);
   try {
     visit({ id: row.project, ...(row.signal ? { signal: row.signal } : {}) });
   } catch (error) {

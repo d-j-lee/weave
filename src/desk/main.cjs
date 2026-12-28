@@ -202,13 +202,8 @@ function begin({ win, dir: base, argv, shown, bring, tell, ours, work: toWork, p
         const s = W.state(v.now, v.unseen);
         return { sid: v.sid, name: v.name, tone: s.tone, mark: s.mark, state: s.short, folder: path.win32.basename(v.cwd), near: !!folder && within(v.cwd, folder) };
       });
-  // Those that wait, for the rail of the workspace. It gets what they wait for in
-  // our words. What the session asks stays on this screen.
-  const waits = () =>
-    queue.map((q) => {
-      const s = W.state({ state: q.kind, waiting: q.why, why: q.why }, true);
-      return { id: 's:' + q.sid, session: q.sid, kind: W.kind(q), mark: s.mark, name: q.name, text: s.long, since: q.since };
-    });
+  // Those that wait, for the rail of the workspace.
+  const waits = () => queue.map(W.outside);
   function railing() {
     const next = JSON.stringify([waits(), rail()]);
     if (next === railed) return;

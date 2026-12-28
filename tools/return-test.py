@@ -57,7 +57,7 @@ with sync_playwright() as pw:
     click('.recapNow button')
     assert page.get_attribute('#scopeHere','aria-pressed') == 'true'
     assert page.get_attribute('#queueCount [data-lane=decide]','aria-pressed') == 'true'
-    assert page.locator('#inboxRows .issue').count() == 1
+    assert page.locator('#inboxRows .issue').count() == 2
     assert js("document.activeElement.matches('#queueCount [data-lane=decide]')")
     assert page.is_visible('#queueOutside')
     assert js("state.read") == before

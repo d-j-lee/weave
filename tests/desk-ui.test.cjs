@@ -224,3 +224,15 @@ test('no grid around the conversation asks how tall all of it would be', () => {
     assert.match(rule, /grid-template(?:-rows)?: minmax\(0, 1fr\)/, '#' + id);
   }
 });
+
+test('the workspace gets the name and the state of a session, and never what it asks or says', () => {
+  const secret = '운영 서버 주소가 무엇인가요?';
+  const rows = [
+    { sid: 's1', key: 'k', name: '하나', kind: 'wait', why: secret, since: 5, text: secret, elsewhere: true },
+    { sid: 's2', key: '', name: '둘', kind: 'halt', why: 'limit', since: 6, text: secret, elsewhere: false },
+    { sid: 's3', key: '', name: '셋', kind: 'done', why: '', since: 7, text: secret, elsewhere: false },
+  ].map(W.outside);
+  assert(!JSON.stringify(rows).includes(secret));
+  assert.deepEqual(rows[0], { id: 's:s1', session: 's1', kind: 'ask', mark: '!', name: '하나', text: '답을 기다립니다', since: 5 });
+  assert.deepEqual(rows.map((r) => [r.kind, r.text]).slice(1), [['stuck', '사용 한도에 닿아 멈췄습니다'], ['done', '턴이 끝났습니다. 다음 지시를 기다립니다']]);
+});

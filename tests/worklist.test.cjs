@@ -97,7 +97,7 @@ test('a failure signal resolves only to the latest matching journal event in the
   assert.equal(turnFailure({ ...s, provider: 'codex' }), s.events[5]);
   assert.equal(turnFailure({ ...s, coach: { since: 5 } }), null);
   assert.equal(turnFailure({ ...s, active: false }), null);
-  assert.deepEqual(signals(s), ['tool']);
+  assert.deepEqual(signals(s), ['stopped', 'tool']);
   for (const kind of ['Started', 'SessionStart', 'UserPromptSubmit', 'SessionEnd', 'Closed', 'Exited']) {
     const fresh = { ...s, events: [...s.events, { seq: 9, kind }], seq: 9 };
     assert.equal(turnFailure(fresh), null);
@@ -208,7 +208,7 @@ test('quiet projects omit the new field and never infer approval or failure from
   }
   assert.deepEqual(signals({ ...s, active: false, phase: 'approval' }), []);
   s.events.push({ seq: 7, kind: 'StopFailure' });
-  assert.deepEqual(signals(s), ['tool']);
+  assert.deepEqual(signals(s), ['stopped', 'tool']);
   s.coach = { since: 8 };
   assert.deepEqual(signals(s), []);
   s.events.push({ seq: 8, kind: 'ReviewFailed' });
@@ -630,7 +630,7 @@ test('human decisions, problems and automatic progress are independent of severi
   assert.equal(lane({ id: 'test', signal: 'validation' }), 'check');
   assert.equal(lane({ id: 'test' }), 'watch');
   assert.equal(lane({ id: 'review', signal: 'assignment' }), 'decide');
-  assert.equal(lane({ id: 'review', signal: 'stale' }), 'check');
+  assert.equal(lane({ id: 'review', signal: 'testStale' }), 'check');
   assert.equal(lane({ id: 'running' }), 'watch');
 });
 test('a returning pilot keeps the allowance separate from unrelated reservations', () => {
@@ -716,10 +716,25 @@ test('what waits for the person is one row for each project, and what goes on al
       r.signal,
     ]),
     [
-      ['stuck', 'failed'],
+      ['stuck', 'stopped'],
       ['decide', 'criteria'],
     ]
   );
+  // A delegated run that goes no further by itself waits, whatever became of it.
+  const run = { status: 'ready', verdict: 'clear', patchOK: true };
+  const given = (more) => waits([entry('a', base(), { ...run, ...more })])[0]?.signal;
+  assert.deepEqual(
+    [
+      { status: 'failed' },
+      { stale: true },
+      { verdict: 'block' },
+      { verdict: 'mixed' },
+      { status: 'running' },
+      { archived: true },
+    ].map(given),
+    ['delegateFailure', 'stale', 'blocked', 'decision', undefined, undefined]
+  );
+  assert.deepEqual(one({ ...base(), flight: { status: 'error' } }).kind, 'stuck');
   // A turn that ended while the person was away, and only then.
   assert.deepEqual(one(ended(), 0), {
     id: 'p:a',
@@ -764,4 +779,84 @@ test('one order for the projects and the sessions, on both screens', () => {
     [0, now, now - 59000, now - 61000, now - 3600000, now - 90000000, now + 90000].map((t) => ago(t, now)),
     ['', '방금', '방금', '1분 전', '1시간 전', '1일 전', '']
   );
+});
+
+test('a session that a limit or an error stopped waits, with either provider', () => {
+  const at = 1900000000000;
+  const events = (provider, ...kinds) =>
+    kinds.map((kind, i) => ({ seq: i + 1, kind, provider, time: at + i }));
+  const one = (more) => waits([entry('a', { ...base(), seq: 9, ...more }, null, 0)])[0];
+  const codex = (...kinds) => one({ provider: 'codex', events: events('codex', ...kinds) });
+  // Codex is back at its prompt after it. Only the record says how the turn ended.
+  const halt = codex('SessionStart', 'UserPromptSubmit', 'StopFailure');
+  assert.deepEqual([halt.kind, halt.signal, halt.text], ['stuck', 'stopped', '세션 멈춤']);
+  assert.equal(codex('UserPromptSubmit', 'StopFailure', 'UserPromptSubmit', 'Stop').kind, 'done');
+  assert.equal(codex('UserPromptSubmit', 'StopFailure', 'SessionStart'), undefined, 'Begun anew');
+  assert.equal(codex('UserPromptSubmit', 'Interrupt'), undefined, 'The person stopped it');
+  const busy = { provider: 'codex', phase: 'busy', events: events('codex', 'StopFailure') };
+  assert.equal(one(busy), undefined, 'It goes on');
+  // One that comes back by itself waits for nobody.
+  const wake = { armed: true, status: 'parked', view: { level: 'limited' } };
+  assert.equal(one({ phase: 'failed', flight: wake }), undefined);
+  // The last conversation cannot be resumed. Nothing has stopped, it is only to look at.
+  const old = { ...base(), active: false, phase: 'idle', problem: true };
+  assert.equal(one(old), undefined);
+  assert.deepEqual(entry('a', old).signals, ['failed']);
+  assert.equal(lane({ id: 'failed' }), 'check');
+  assert.equal(one({ ...old, broken: true }).signal, 'stopped');
+  assert.equal(one({ phase: 'busy', problem: true }), undefined, 'It works');
+});
+
+test('two folders of one name are told apart in every list', () => {
+  const { names } = require('../src/core/worklist.js');
+  const items = [
+    { ...entry('aaaaaaaa', { ...base(), phase: 'failed' }), name: 'App' },
+    { ...entry('bbbbbbbb', { ...base(), phase: 'failed' }), name: 'app' },
+    { ...entry('cccccccc', { ...base(), phase: 'failed' }), name: 'other' },
+  ];
+  const told = ['[aaaaaa] App', '[bbbbbb] app', 'other'];
+  assert.deepEqual([...names(items).values()], told);
+  assert.deepEqual(
+    waits(items).map((r) => r.name),
+    told
+  );
+});
+
+test('what waits keeps its time and its turn until it is over', () => {
+  const { Standing } = require('../src/core/standing.cjs');
+  let now = 1000;
+  const s = new Standing(() => now);
+  const plan = { id: 'p:a', project: 'a', kind: 'decide', signal: 'proposal', since: 0 };
+  const halt = { id: 'p:b', project: 'b', kind: 'stuck', signal: 'stopped', since: 700 };
+  const talk = { id: 's:1', session: '1', kind: 'ask', since: 500 };
+  // When it came up in a project that was just opened nobody knows.
+  assert.deepEqual(
+    s.keep([plan, halt, talk], ['a', 'b']).map((r) => r.since),
+    [0, 700, 500]
+  );
+  s.keep([halt, talk], ['a', 'b']);
+  now = 2000;
+  // A later record of the project does not make it wait anew.
+  const rows = s.keep([talk, { ...halt, since: 1900 }, plan], ['a', 'b']);
+  assert.deepEqual(
+    rows.map((r) => r.since),
+    [500, 700, 2000]
+  );
+  const next = () => s.next(rows).id;
+  assert.deepEqual([next(), next()], ['s:1', 'p:b']);
+  // The person did not get there: it is the next one still.
+  s.missed(halt);
+  assert.deepEqual([next(), next(), next()], ['p:b', 'p:a', 's:1']);
+  // The question was answered and another one came.
+  const asked = s.keep([{ ...talk, since: 2500 }, halt, plan], ['a', 'b']);
+  assert.equal(s.next(asked).id, 's:1');
+  // A plan that was decided is forgotten. The next plan is a new one.
+  assert.deepEqual([s.next(asked).id, s.next(asked).id], ['p:b', 'p:a']);
+  s.keep([asked[0], halt], ['a', 'b']);
+  now = 3000;
+  const again = s.keep([asked[0], halt, plan], ['a', 'b']);
+  assert.equal(again[2].since, 3000);
+  assert.equal(s.next(again).id, 'p:a');
+  assert.equal(s.next([]), undefined);
+  assert.equal(s.rows.size, 3);
 });

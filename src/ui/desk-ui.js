@@ -255,7 +255,6 @@ const deskUI = (() => {
     seat.alone(own.filter((row) => row.project !== list.self));
     refreshInbox();
   }
-  const named = (id) => projects.find((p) => p.id === id)?.name;
   // What waits for the person outside this project, as the rail has it.
   function mine(rows) {
     waiting = rows;
@@ -264,8 +263,14 @@ const deskUI = (() => {
   // Every state of the projects. What waits for the person comes first, in the
   // order of the rail, with the sessions that wait beside the projects.
   function merge() {
-    const ours = signals.filter((r) => WeaveWork.lane(r) === 'decide');
-    const seen = (r) => own.find((o) => o.project === r.projectId && o.signal === r.id);
+    // Those of one age stand as the projects do, like in the rail. The app knows
+    // since when each of the other projects waits.
+    const place = (r) => projects.findIndex((p) => p.id === r.projectId);
+    const ours = signals
+      .filter((r) => WeaveWork.lane(r) === 'decide')
+      .sort((a, b) => place(a) - place(b));
+    const seen = (r) =>
+      [...waiting, ...own].find((o) => o.project === r.projectId && o.signal === r.id);
     const turns = [
       ...waiting.filter((r) => r.session),
       ...own.filter((r) => r.kind === 'done'),
@@ -845,5 +850,5 @@ const deskUI = (() => {
     repaint();
     modal('검토 버전 비교', [panel], [inspect, button('닫기', dismiss, 'primary')]);
   }
-  return { init, roster, mine, named, sync, clear, font, tick, pinButton, compare, inbox, openPins, display };
+  return { init, roster, mine, sync, clear, font, tick, pinButton, compare, inbox, openPins, display };
 })();

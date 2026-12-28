@@ -74,7 +74,8 @@
     return m < 1440 ? Math.floor(m / 60) + '시간 전' : Math.floor(m / 1440) + '일 전';
   }
   // The list under its name. What does not fit is a number that opens the rest.
-  // go(row): one was pressed. brief: turns that ended wait behind that number.
+  // go(row): one was pressed. brief: a rail of marks. Turns that ended wait behind
+  // the number there, which has no room for words.
   // key: Ctrl+0 leads there. In a browser that key is its own.
   // A list that grows moves the rows under it. While the pointer is on its way over
   // the rail that waits a moment, so that a press lands on what the person saw.
@@ -104,9 +105,11 @@
       list.className = 'waitRows';
       rest.className = 'waitRest';
       rest.type = 'button';
+      // This press is where it was meant. The list can show what it is by now.
       rest.onclick = () => {
         box.open = !box.open;
-        box.again();
+        box.moved = -Infinity;
+        box.latest();
       };
       way(rest);
       box.append(name, list, rest);
@@ -115,9 +118,7 @@
     }
     box.latest = () => waits(box, rows, go, { brief, key, title });
     if (moving(box, rows)) return;
-    // Opened or closed, it shows what is drawn. A row that stays goes where it
-    // leads now, not where it led when it was made.
-    box.again = box.latest;
+    // A row that stays goes where it leads now, not where it led when it was made.
     box.waiting = rows;
     box.go = go;
     const [, list, rest] = box.children;
@@ -141,7 +142,10 @@
       }
     );
     const more = rows.length - first.length;
-    put(rest, box.open ? '접기' : first.length ? '외 ' + more + '개' : '끝난 턴 ' + more + '개');
+    const words = first.length ? '외 ' + more + '개' : '끝난 턴 ' + more + '개';
+    const mark = (first.length ? '+' : kinds.done[1] + ' ') + more;
+    put(rest, box.open ? '접기' : brief ? mark : words);
+    rest.title = box.open ? '' : words;
     rest.setAttribute('aria-expanded', String(!!box.open));
     rest.hidden = !more;
     box.hidden = !rows.length;

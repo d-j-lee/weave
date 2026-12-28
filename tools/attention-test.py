@@ -53,7 +53,11 @@ with sync_playwright() as pw:
         "key": "7", "code": "Digit7", "altKey": True, "isComposing": True
     })
     expect(loc("#dialog")).to_be_hidden()
-    expect(loc("#allIssues")).to_have_accessible_name("전체 프로젝트 주요 상태 4건 · 권한 확인 1건")
+    expect(loc("#allIssues")).to_have_accessible_name("나를 기다리는 것 1건 · 프로젝트의 권한 확인 1건 · 전체 프로젝트 주요 상태 4건")
+    # The rail says it by name. The project on screen is left out of its own list.
+    expect(loc("#waits .railRow")).to_have_count(1)
+    expect(loc("#waits .railRow")).to_contain_text("identity-api")
+    expect(loc("#waits .railRow")).to_contain_text("프로젝트 · 권한 확인")
     expect(loc("#inbox")).to_have_accessible_name("현재 프로젝트 확인할 일 3건")
     before = js("[state.seq, state.read, state.session]")
     click("#allIssues")
@@ -62,7 +66,7 @@ with sync_playwright() as pw:
     check = loc('#queueCount [data-lane="check"]')
     progress = loc('#queueCount [data-lane="watch"]')
     outside = loc('#queueOutside')
-    expect(decide).to_have_text("직접 판단 2")
+    expect(decide).to_have_text("내 차례 2")
     expect(check).to_have_text("문제 점검 2")
     expect(progress).to_have_text("진행·대기 0")
     decide.click()
@@ -101,7 +105,7 @@ with sync_playwright() as pw:
     expect(approval).to_be_visible()
     page.select_option("#queueProject", label="storefront-web")
     expect(rows).to_have_count(0)
-    expect(decide).to_have_text("직접 판단 0")
+    expect(decide).to_have_text("내 차례 0")
     expect(check).to_have_text("문제 점검 0")
     expect(progress).to_have_text("진행·대기 0")
     expect(outside).to_be_visible()
@@ -140,7 +144,9 @@ with sync_playwright() as pw:
     js("identityFixture.input('/deny')")
     expect(approval).to_have_count(0)
     expect(loc("#scopeAll")).to_be_focused()
-    expect(loc("#allIssues")).not_to_contain_text("권한")
+    expect(loc("#allIssues")).to_have_accessible_name("나를 기다리는 것 1건 · 전체 프로젝트 주요 상태 3건")
+    # Without the permission its turn came to an end. That waits for the next words.
+    assert "프로젝트 · 턴이 끝났습니다" in loc("#waits .railRow").text_content()
     assert js("""async () => {
         try { await api.switchWork({id: identityFixture.id, signal: "approval"}); }
         catch { return true; }

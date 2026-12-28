@@ -380,7 +380,7 @@ const sessionUI = (() => {
         ['연결 세션', list.filter((p) => p.active).length + ' / ' + list.length],
         ['실행 중인 보조·위임', list.reduce((n, p) => n + p.pulse.helpers + p.pulse.workers, 0)],
         [
-          '직접 판단 / 전체 상태',
+          '내 차례 / 전체 상태',
           inbox.filter((r) => WeaveWork.lane(r) === 'decide').length + ' / ' + inbox.length,
         ],
         ['자동 예약', list.reduce((n, p) => n + p.reserved, 0) + '회'],

@@ -739,7 +739,7 @@ const workUI = (() => {
     const decisionsDue = W.queue([p]).filter((r) => W.lane(r) === 'decide').length;
     if (decisionsDue) {
       now.append(
-        button('직접 판단 ' + decisionsDue + '건 보기', () => {
+        button('내 차례 ' + decisionsDue + '건 보기', () => {
           if (api !== source || scope !== WeaveReturn.scope(state)) return;
           if (!current(W.entry(p.id, state, latestRun))) return recap(includeEarlier);
           deskUI.inbox(false, '', 'decide');

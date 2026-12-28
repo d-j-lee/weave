@@ -29,6 +29,7 @@ const walks = {
   button: 'to the sessions by their button and back with Alt+5',
   railsession: 'from the rail of a project to another session',
   railproject: 'from the rail of the sessions to a project',
+  next: 'Ctrl+0 to a session that waits, on to a project that waits, and back',
   railaway: 'a session asked for in the rail, and given up for another project',
   railaside: 'the same, given up for a project in its own window',
   raillate: 'a session asked for in the rail while the page is busy for long',
@@ -292,7 +293,7 @@ const first = { key: randomUUID(), sid, cwd: root, held: true };
 const other = { key: randomUUID(), sid: randomUUID(), cwd: root };
 past(other.sid, 'the other');
 for (let i = 0; i < 300; i++) past(randomUUID(), 'long ago');
-function running(unwatched, pid = process.pid, sessionId = sid, jobId = 'aaaaaaaa') {
+function running(unwatched, pid = process.pid, sessionId = sid, jobId = 'aaaaaaaa', more = {}) {
   fs.writeFileSync(
     path.join(config, 'sessions', pid + '.json'),
     JSON.stringify({
@@ -305,6 +306,7 @@ function running(unwatched, pid = process.pid, sessionId = sid, jobId = 'aaaaaaa
       startedAt: Date.now(),
       statusUpdatedAt: Date.now(),
       unwatched,
+      ...more,
     })
   );
 }
@@ -878,6 +880,35 @@ const walked = {
       keyboard.alt('5');
       await reached(() => !seated(), 'the project again');
     }
+  },
+
+  async next() {
+    const one = await project();
+    const two = await project();
+    await enter(two);
+    // A session waits for an answer. In the project behind, the session broke off.
+    running(false, process.ppid, other.sid, 'bbbbbbbb', { status: 'waiting', waitingFor: 'input needed' });
+    one.host.phase = 'failed';
+    one.host.update();
+    await until(two.page, `document.querySelectorAll('#waits .railRow').length === 2`, 'both in the list');
+    const had = await written();
+    keyboard.control('0');
+    await arrive(other.sid, had);
+    // On to the project. The words go to its terminal, and none to the session.
+    const left = await written();
+    keyboard.control('0');
+    await reached(() => !seated() && one.host.isForeground(), 'the project that waits');
+    await until(one.page, 'document.hasFocus()');
+    await until(one.page, `document.activeElement?.closest('.xterm')`, 'its terminal');
+    await type('there');
+    await wait(300);
+    assert.deepEqual([only(one.host.end.typed), only(two.host.end.typed)], ['there', '']);
+    one.host.end.typed.length = 0;
+    assert.deepEqual(await written(), left);
+    // It has gone round. The one that still waits comes again.
+    const again = await written();
+    keyboard.control('0');
+    await arrive(other.sid, again, () => type('again'));
   },
 
   async railproject() {

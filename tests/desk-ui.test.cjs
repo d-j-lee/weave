@@ -135,7 +135,7 @@ test('what waits for me: blocked first, the longest wait first, never the one on
   // Not knowing who runs hides nothing that is known.
   assert.deepEqual(waiting({ tabs, front: 'ka', rows: null }).map((i) => i.sid), ['c', 'b']);
   const W = require('../src/desk/ui/words.js');
-  assert.deepEqual(q.map((i) => [W.waits(i).tone, W.waits(i).text]), [['wait', '언제 할까요?'], ['wait', 'Bash 서밋'], ['halt', '사용 한도에 닿아 멈췄습니다'], ['done', '턴이 끝났습니다. 다음 지시를 기다립니다']]);
+  assert.deepEqual(q.map((i) => [W.kind(i), W.waits(i).text]), [['ask', '언제 할까요?'], ['ask', 'Bash 서밋'], ['stuck', '사용 한도에 닿아 멈췄습니다'], ['done', '턴이 끝났습니다. 다음 지시를 기다립니다']]);
 });
 
 test('only words that went in leave the box, never the beginning of others', () => {

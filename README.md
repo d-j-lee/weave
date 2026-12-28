@@ -21,10 +21,11 @@ Run two sessions side by side, follow a failed test back to its output, and revi
 
 | To | Do this |
 | --- | --- |
-| See what runs | Press **세션** in the header (Alt+9). Running sessions are in the rail. Alt+5 goes back to the workspace, where the button counts the sessions that wait for you. Find a closed one under **+ 세션** (Ctrl+T) and carry it on. Ctrl+1–9 switches |
+| See what runs | Press **세션** in the header (Alt+9). Running sessions are in the rail. Alt+5 goes back to the workspace. Find a closed one under **+ 세션** (Ctrl+T) and carry it on. Ctrl+1–9 switches |
 | See where one stands | The first box on the right always holds your last words, what came of them and what is asked now. It comes from the record and calls no model |
 | Speak | Type in the box and press Enter. During a turn your words are inserted. `/commands` and `!shell` work the same. Ctrl+S keeps words for later |
-| Look over all of them | **한눈에** (Ctrl+H) shows for each session your last words, what it is doing and what it asks, and sends from there. Ctrl+0 goes to the next one that waits for you |
+| Look over all of them | **한눈에** (Ctrl+H) shows for each session your last words, what it is doing and what it asks, and sends from there |
+| Go through what waits for you | **나를 기다리는 것** stands first in the rail of both screens, in one order: sessions and projects that need an answer, what is stuck, what there is to decide, and turns that ended while you were away. Press one to go there, or **Ctrl+0** anywhere for the next. **내 차례** in the header is how many there are |
 | Work on it as a project | **작업실에서 열기** at the head of a session opens its folder in the workspace. The rail lists the projects and the running sessions on both screens and leads to each. A session that the workspace runs stands there as its project. **대화로 읽기** over its terminal opens what was said here, to be read. It is spoken to there |
 | Answer a question | The question and its choices stand as a card. Several questions are answered page by page, and you send them yourself at the end |
 | Read only what matters | **핵심만** (Ctrl+J) keeps your words, the answers, questions and the work going on. Everything between folds into one line |
@@ -54,7 +55,7 @@ Open **비서** in a personal project for an evidence-based briefing. Pairing al
 ## Find the decision that needs you
 
 1. Read the line under the goal. Open it for completed, current and remaining work. Select **작업 흐름** to search by turn and jump to the original output. A failure cue helps you find evidence. Only a recorded check can establish the result.
-2. Switch projects with **Alt+8**. A pending Codex approval shows its remaining time. Opening the project leaves the decision with you. **Alt+7 → 직접 판단** filters for decisions. **문제 점검** groups problems to investigate and **진행·대기** shows progress and waits. A separate link brings back permission requests outside the active filter. On Windows, **보기 설정 → Codex 권한 대기 알림 → 작업 표시줄 강조** lets the taskbar signal a live, time-limited personal Codex request while you work in another app. It resets on exit.
+2. Switch projects with **Alt+8**. A pending Codex approval shows its remaining time. Opening the project leaves the decision with you. **Alt+7 → 내 차례** filters for what waits for you, sessions included. **문제 점검** groups problems to investigate and **진행·대기** shows progress and waits. A separate link brings back permission requests outside the active filter. On Windows, **보기 설정 → Codex 권한 대기 알림 → 작업 표시줄 강조** lets the taskbar signal a live, time-limited personal Codex request while you work in another app. It resets on exit.
 3. Return to **복귀 요약** after a project or window switch. If a delegation expired without a new terminal event, the card still shows the decision and its reason. Reading it leaves permissions and interruption checkpoints intact. Open **한도 대기 중 만료 예상** to compare the next estimated call with the deadline.
 4. Try **▶ 체험 → 예시 상황 → 중단 후 다시 열기 → 자동 개입 켜기 → 위임 시작**. The host disappears during a turn. On return, check the last saved stage and two debits. No grant or automatic retry survives. Compare the files and test results before approving further work.
 5. Use **내 판단 남기기** to record your choice, reason and expected impact. Search the last 80 decisions by actor or impact. A handoff can include a status summary. Your private rationale stays out of it.

@@ -62,10 +62,12 @@
         return { tone: 'off', mark: '?', short: '확인 중', long: '상태를 아직 읽지 못했습니다' };
     }
   }
+  // What kind of waiting it is, next to what waits in the projects.
+  const kind = (q) => ({ wait: 'ask', halt: 'stuck' })[q.kind] || 'done';
   // One line for something that waits in another session.
   function waits(q) {
     const s = state({ state: q.kind, waiting: q.why, why: q.why }, true);
-    return { tone: s.tone, mark: s.mark, text: q.text || s.long };
+    return { mark: s.mark, text: q.text || s.long };
   }
   const HANDS = {
     on: { text: '', act: '' },
@@ -139,5 +141,5 @@
     const denied = items.filter((i) => i.state === 'denied').length;
     return { ms: to > from ? to - from : 0, files: r.files.map((f) => f.name), agents, failed, denied };
   }
-  return { work, left, clock, day, sameDay, when, names, span, ago, tokens, state, waits, HANDS, MODES, model, run, WAITING, HALT, FAMILIES };
+  return { work, left, clock, day, sameDay, when, names, span, ago, tokens, state, kind, waits, HANDS, MODES, model, run, WAITING, HALT, FAMILIES };
 });

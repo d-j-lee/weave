@@ -242,10 +242,11 @@
   };
   // Severity and the need for a decision are independent. A clear proposal
   // still needs a person. A failed tool call alone is evidence to inspect.
-  const lanes = Object.freeze({ decide: '직접 판단', check: '문제 점검', watch: '진행·대기' });
+  const lanes = Object.freeze({ decide: '내 차례', check: '문제 점검', watch: '진행·대기' });
   const decisions = new Set([
     'approval',
     'account',
+    'failed',
     'assignment',
     'decision',
     'proposal',
@@ -255,6 +256,8 @@
     'wakeReview',
   ]);
   function lane(row) {
+    // A row of waits() has a kind. All of them are the person's.
+    if (row.kind) return 'decide';
     const id = row.signal || row.id;
     if (decisions.has(id)) return 'decide';
     if (['wake', 'confirming', 'running', 'test'].includes(id)) return 'watch';
@@ -352,6 +355,34 @@
           });
     }
     return rows;
+  }
+  // What waits for the person, one row for each project: an answer, something
+  // that is stuck, a decision, or a turn that ended while they were away. What
+  // goes on by itself waits for nobody. The rail puts them in their order,
+  // together with the sessions that run beside the projects.
+  const asks = { approval: 'ask', account: 'stuck', failed: 'stuck' };
+  const kind = (signal) => asks[signal] || 'decide';
+  function waits(items) {
+    return items.flatMap((item) => {
+      const { id, name, pulse: at = {} } = item;
+      const signal = order.find((key) => item.signals?.includes(key) && lane({ id: key }) === 'decide');
+      const row = { id: 'p:' + id, project: id, name };
+      const since = timestamp(at.lastAt);
+      if (signal)
+        return {
+          ...row,
+          kind: kind(signal),
+          signal,
+          text: catalog[signal][1],
+          since: asks[signal] ? since : 0,
+          ...(signal === 'approval' && timestamp(item.permissionUntil)
+            ? { until: item.permissionUntil }
+            : {}),
+        };
+      const ended = item.active && at.phase === 'ready' && item.delta > 0 && at.turns > 0;
+      const alone = item.pilot || !['off', ...inactiveFlight].includes(at.flight);
+      return ended && !alone ? { ...row, kind: 'done', text: '턴이 끝났습니다', since } : [];
+    });
   }
   function entry(id, s, run, away, now) {
     const f = facts(s, now);
@@ -636,6 +667,8 @@
     queue,
     lane,
     lanes,
+    waits,
+    kind,
     entry,
     pulse: (s, run, away) => pulse(s, run, away, R.cooldownHold(s.flight)),
     pilotLabel,

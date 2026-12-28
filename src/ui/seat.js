@@ -7,7 +7,7 @@ const seat = (() => {
   const root = document.documentElement;
   const header = document.querySelector('body > header');
   const opener = $('openSeat');
-  let news = { here: false, shown: false, waiting: 0, sessions: [], limits: null };
+  let news = { here: false, shown: false, waits: [], sessions: [], limits: null };
 
   const ask = (arg) => host.seat(arg).catch((error) => tell(error.message));
   const end = () => Math.round(header.getBoundingClientRect().bottom);
@@ -20,19 +20,37 @@ const seat = (() => {
     show(opener, next.here);
     document.body.classList.toggle('seated', next.shown);
     opener.setAttribute('aria-pressed', String(next.shown));
-    const count = $('seatCount');
-    show(count, next.waiting > 0 && !next.shown);
-    putText(count, next.waiting > 99 ? '99+' : String(next.waiting));
-    opener.setAttribute(
-      'aria-label',
-      '세션' + (next.waiting ? ' · 나를 기다리는 것 ' + next.waiting : '')
-    );
     show($('readTalk'), next.talk);
+    mine(next.waits);
     rail(next);
     // The built-in browser is a view of its own and was put away.
     if (back && next.front && state && tab === 'web' && !workspace.hidden && !main.hidden && !$('dialog').open)
       safe(() => host.reveal(bounds()))();
   }
+  // What waits for the person, here and in the sessions, in one list. The rail
+  // has it first on both screens, and the header says how many there are.
+  function mine(rows) {
+    news.waits = rows;
+    again();
+    deskUI.mine(rows);
+  }
+  // Two folders of one name are told apart as in the list of the projects.
+  const again = () =>
+    Rail.waits(
+      $('waits'),
+      news.waits.map((row) => ({ ...row, name: deskUI.named(row.project) || row.name })),
+      go,
+      { key: !!host?.seat }
+    );
+  setInterval(() => news.waits.length && again(), 30000);
+  // It is only a way there. Nothing is answered or approved by it. What a project
+  // waited for can be over by the time of the press. The project is still there.
+  const go = safe((row) => {
+    if (row.session) return ask({ session: row.session, top: end() });
+    const id = row.project;
+    if (!row.signal) return api.switchWork({ id });
+    return api.switchWork({ id, signal: row.signal }).catch(() => api.switchWork({ id }));
+  });
   // The rail is the same on both screens. A session is drawn in full there, and
   // here with what it takes to see it and go there.
   const most = 8;
@@ -111,5 +129,7 @@ const seat = (() => {
     });
     void ask({ top: end(), theme: root.dataset.theme, ...size() });
   }
-  return { draw, letters: () => host?.seat && innerWidth && ask({ font: deskUI.font() }) };
+  // Without the app there are no sessions, and the projects speak for themselves.
+  const alone = (rows) => !host?.seat && mine(rows);
+  return { draw, go, alone, letters: () => host?.seat && innerWidth && ask({ font: deskUI.font() }) };
 })();

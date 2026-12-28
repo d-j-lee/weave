@@ -156,9 +156,11 @@ app.on('web-contents-created', (_event, wc) => {
   // What the desk tells its window goes through here, so that the last step can have a question come in.
   const send = wc.send.bind(wc);
   let told = null;
+  let works = null;
   let asking = null;
   wc.send = (channel, message) => {
     if (message?.type === 'tabs') told = message;
+    if (message?.type === 'beside') works = message;
     if (!asking) return send(channel, message);
     if (message?.type === 'asks') return;
     send(channel, message?.type === 'tabs' ? asking(message) : message);
@@ -184,7 +186,7 @@ app.on('web-contents-created', (_event, wc) => {
       // The size it opens at, also where the screen is too small for it.
       win.setContentSize(1395, 960);
       // The projects open first. Their header has the way to the sessions, and says how many of them wait.
-      await until(`!document.getElementById('openSeat').hidden && document.getElementById('seatCount').textContent === '1'`, 'the way to the sessions', above);
+      await until(`!document.getElementById('openSeat').hidden && /^내 차례\\s*1$/.test(document.getElementById('allIssues').innerText.trim())`, 'the way to the sessions, and how many wait', above);
       const place = () => win.contentView.children.find((v) => v.webContents === wc)?.getBounds();
       assert.equal(place(), undefined);
       await above(`document.getElementById('openSeat').click()`);
@@ -206,6 +208,35 @@ app.on('web-contents-created', (_event, wc) => {
       // Two of them are running: one has come to its end, one waits for an answer, and that one is in the line of what waits for me.
       await until(`document.getElementById('queue').innerText.includes('설정 화면 문구')`, 'what waits for me');
       assert.match(await text('#queue'), /질문에 답을 기다립니다/);
+      // The projects of the workspace wait in the same list, in one order with the
+      // sessions. What does not fit is one press away.
+      const beside = (...list) => send('desk', { ...works, waits: list });
+      const work = (n, kind, words) => ({ id: 'p:' + n, project: n, kind, name: '프로젝트 ' + n, text: words, since: kind === 'done' ? Date.now() - 7200000 : 0, ...(kind === 'done' ? {} : { signal: 'proposal' }) });
+      const line = `[...document.querySelectorAll('#queue .railRow')].map((b) => b.children[0].textContent + b.children[1].textContent + '|' + b.children[3].textContent)`;
+      const asks = '!설정 화면 문구|질문에 답을 기다립니다';
+      beside(work('b', 'done', '턴이 끝났습니다'), work('a', 'decide', '변경안 최종 검토'), work('c', 'stuck', '세션 점검'));
+      await until(`document.querySelectorAll('#queue .railRow').length === 4`, 'the projects in the same list');
+      assert.deepEqual(await js(line), [asks, '✕프로젝트 c|프로젝트 · 세션 점검', '?프로젝트 a|프로젝트 · 변경안 최종 검토', '✓프로젝트 b|프로젝트 · 턴이 끝났습니다']);
+      assert.equal(await js(`document.querySelector('#queue .waitRest').hidden`), true);
+      beside(...['a', 'b', 'c', 'd', 'e'].map((n) => work(n, 'done', '턴이 끝났습니다')));
+      await until(`document.querySelector('#queue .waitRest').textContent === '외 2개'`, 'the number of the rest');
+      assert.equal(await js(`document.querySelectorAll('#queue .railRow').length`), 4);
+      await js(`document.querySelector('#queue .waitRest').click()`);
+      assert.deepEqual(await js(`[document.querySelectorAll('#queue .railRow').length, document.querySelector('#queue .waitRest').textContent]`), [6, '접기']);
+      // While the pointer is on its way over the rail the rows stay where they are.
+      await js(`document.getElementById('works').dispatchEvent(new PointerEvent('pointermove', { bubbles: true }))`);
+      beside();
+      await sleep(150);
+      assert.equal(await js(`document.querySelectorAll('#queue .railRow').length`), 6);
+      await until(`document.querySelectorAll('#queue .railRow').length === 1`, 'the list as it is, once the pointer rests');
+      // A project that is gone by then says so, and nothing else happens.
+      beside(work('x', 'decide', '변경안 최종 검토'));
+      await until(`document.querySelectorAll('#queue .railRow').length === 2`, 'a project that waits');
+      await js(`document.querySelectorAll('#queue .railRow')[1].click()`);
+      await until(`document.getElementById('notice').innerText.includes('프로젝트가 닫혔습니다')`, 'the word about it');
+      beside();
+      console.log('PASS the projects wait in one list with the sessions');
+
       // The limits come from what the status line last said. The sign-in is asked
       // only where Claude Code is installed, so it is not looked for here.
       await until(`/구독 잔여[\\s\\S]*5시간[\\s\\S]*62%[\\s\\S]*7일[\\s\\S]*79%/.test(document.getElementById('meter').innerText)`, 'the limits');
@@ -279,6 +310,7 @@ app.on('web-contents-created', (_event, wc) => {
       // The picture the guides show is this window, on these made-up records.
       if (process.env.WEAVE_DESK_SHOT) {
         win.setContentSize(1320, 780);
+        await js(`document.getElementById('notice').hidden = true`);
         // A window that has just been resized can refuse a few times.
         const shoot = async (one) => {
           for (let left = 8; left; left--) {
@@ -350,6 +382,9 @@ app.on('web-contents-created', (_event, wc) => {
       await js(`[...document.querySelectorAll('#hand .btn')].find((b) => b.textContent === '카드 보기').click()`);
       await until(`document.getElementById('deep').hidden && document.getElementById('hand').innerText.includes('위의 카드에서')`, 'the card itself');
       assert.match(await text('#card'), /키를 언제 선점할까요/);
+      // What it asks is read here. The workspace gets that it waits, and no more.
+      assert.match(await above(`document.getElementById('waits').textContent`), /결제 중복 승인 막기|설정 화면 문구/);
+      assert(!(await above(`document.documentElement.textContent`)).includes('키를 언제 선점할까요'));
       console.log('PASS a question that comes while a document is read says where its card is');
 
       // A key of the desk stays with the desk, also when it is pressed in the terminal.

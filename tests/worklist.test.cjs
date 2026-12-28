@@ -12,6 +12,7 @@ const {
   signals,
   lane,
   queue,
+  waits,
   changes,
   digest,
   modify,
@@ -676,4 +677,91 @@ test('global guidance reaches only projects in the same work scope', (t) => {
   assert.equal(c.coach.current.direction, before);
   assert.equal(c.coach.arm.remaining, 2);
   for (const { ws } of slots) ws.dispose();
+});
+
+test('what waits for the person is one row for each project, and what goes on alone is none', () => {
+  const at = 1900000000000;
+  const turn = [
+    { seq: 1, kind: 'UserPromptSubmit', time: at },
+    { seq: 2, kind: 'PostToolUse', tool: 'Edit', time: at + 1000 },
+    { seq: 3, kind: 'Stop', time: at + 2000 },
+  ];
+  const ended = (more = {}) => ({ ...base(), seq: 3, events: turn, ...more });
+  const one = (s, away) => waits([entry('a', s, null, away)])[0];
+  // Codex says until when. The words are fixed and name no command.
+  const asked = {
+    ...base(),
+    provider: 'codex',
+    phase: 'approval',
+    seq: 1,
+    events: [{ seq: 1, kind: 'PermissionRequest', provider: 'codex', time: at, message: 'secret' }],
+    pendingPermissionUntil: at + 9000,
+    criteria: [{ title: 'secret', status: 'blocked' }],
+  };
+  assert.deepEqual(waits([entry('a', asked)]), [
+    {
+      id: 'p:a',
+      project: 'a',
+      name: 'demo',
+      kind: 'ask',
+      signal: 'approval',
+      text: '권한 확인',
+      since: at,
+      until: at + 9000,
+    },
+  ]);
+  assert.deepEqual(
+    [one({ ...base(), phase: 'failed' }), one({ ...base(), criteria: asked.criteria })].map((r) => [
+      r.kind,
+      r.signal,
+    ]),
+    [
+      ['stuck', 'failed'],
+      ['decide', 'criteria'],
+    ]
+  );
+  // A turn that ended while the person was away, and only then.
+  assert.deepEqual(one(ended(), 0), {
+    id: 'p:a',
+    project: 'a',
+    name: 'demo',
+    kind: 'done',
+    text: '턴이 끝났습니다',
+    since: at + 2000,
+  });
+  assert.equal(one(ended()), undefined, 'In sight');
+  assert.equal(one(ended(), 3), undefined, 'Seen');
+  assert.equal(one(ended({ read: 3 }), 0), undefined, 'Confirmed');
+  assert.equal(one(ended({ phase: 'busy' }), 0), undefined);
+  assert.equal(one(ended({ active: false }), 0), undefined);
+  assert.equal(one(ended({ flight: { armed: true, status: 'active', remaining: 2 } }), 0), undefined);
+  assert.equal(one(ended({ director: { armed: true, left: 1 } }), 0), undefined);
+  assert.equal(one({ ...base(), seq: 1, events: [{ seq: 1, kind: 'SessionStart', time: at }] }, 0), undefined);
+  // A failed test is something to look into. It does not wait for an answer.
+  assert.equal(one({ ...base(), checks: [{ status: 'failed' }] }), undefined);
+});
+
+test('one order for the projects and the sessions, on both screens', () => {
+  const { order, ago } = require('../src/ui/rail.js');
+  const row = (id, kind, since, until) => ({ id, kind, since, until });
+  const rows = [
+    row('turn', 'done', 1),
+    row('choice', 'decide', 0),
+    row('halt', 'stuck', 5),
+    row('late', 'ask', 9),
+    row('early', 'ask', 2),
+    row('runs out', 'ask', 10, 100),
+    row('unknown', 'ask', 0),
+    row('second', 'decide', 0),
+  ];
+  assert.deepEqual(
+    order(rows).map((r) => r.id),
+    ['runs out', 'early', 'late', 'unknown', 'halt', 'choice', 'second', 'turn']
+  );
+  assert.equal(rows[0].id, 'turn', 'The given list stays as it is');
+  const now = 1900000000000;
+  assert.deepEqual(
+    [0, now, now - 59000, now - 61000, now - 3600000, now - 90000000, now + 90000].map((t) => ago(t, now)),
+    ['', '방금', '방금', '1분 전', '1시간 전', '1일 전', '']
+  );
 });

@@ -519,6 +519,14 @@ async function run(win) {
   first.phase = 'idle';
   await part.given.meet(gone);
   assert.equal(first.isForeground(), true);
+  // Who gives up a return is not told that it was missed.
+  const { flight } = first;
+  let told = null;
+  flight.cancel = () => (told = first.left);
+  first.left = true;
+  await call(root, 'autopilot', false);
+  assert.equal(told, false);
+  delete flight.cancel;
   part.waits = [];
   part.given.tell();
   await until(root, "$('waits').hidden && $('allIssues').hidden");

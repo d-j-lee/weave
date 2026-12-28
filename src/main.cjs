@@ -1542,8 +1542,9 @@ async function handle(slot, key, arg) {
     case 'autopilot': {
       if (arg === false) {
         if (ws.flight.grant?.directed) ws.director.cancel('세션 자동 진행 해제');
-        ws.flight.cancel('사용자가 자동 진행을 해제했습니다.');
+        // First: giving it up tells the page.
         ws.left = false;
+        ws.flight.cancel('사용자가 자동 진행을 해제했습니다.');
         return true;
       }
       check(
@@ -1934,8 +1935,8 @@ async function handle(slot, key, arg) {
         )) &&
         ws.pty === proc
       ) {
-        ws.kill();
         ws.left = false;
+        ws.kill();
       }
       break;
     }
@@ -1977,8 +1978,8 @@ async function handle(slot, key, arg) {
         ))
       )
         return false;
-      suspend(projects());
       for (const s of projects()) s.ws.left = false;
+      suspend(projects());
       return true;
     }
     case 'task': {

@@ -846,7 +846,6 @@ class Workspace {
     this.experience.clear();
     this.seen = false;
     this.problem = '';
-    this.begun(wakePrompt);
     this.closing = false;
     this.mode = '';
     this.meterApi = undefined;
@@ -920,6 +919,7 @@ class Workspace {
       });
       this.phase = 'started';
       this.stopped = false;
+      this.begun(wakePrompt);
 
       this.pending = id;
       this.resuming = resume;

@@ -1055,6 +1055,13 @@ test('a session the app closed and cannot come back to waits until someone speak
   hand.advance(8001);
   hand.advance(hand.fl.wakeAt - hand.clock() + 360000);
   assert.deepEqual(all(hand), missed);
+  const { ptyFactory } = hand.desk;
+  hand.desk.ptyFactory = () => {
+    throw Error('File not found: claude.exe');
+  };
+  assert.throws(() => hand.desk.start({ cols: 100, rows: 25 }), /File not found/);
+  assert.deepEqual(all(hand), missed, 'It is still closed');
+  hand.desk.ptyFactory = ptyFactory;
   hand.desk.start({ cols: 100, rows: 25 });
   assert.deepEqual(all(hand), []);
   // Whatever keeps it away: another login, no program, no room for the record.

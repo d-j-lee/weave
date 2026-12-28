@@ -729,13 +729,14 @@ app.on('web-contents-created', (_event, wc) => {
         send('desk', { type: 'mirror', key: tabKey, cols: 80, rows: 24, data: '\x1b[2J\x1b[Hfirst\x1b[24;1H> last' });
         const row = `document.querySelector('.screen.front .xterm-rows > div:last-child')`;
         await until(`${row}?.textContent.includes('last')`, 'the last line of the mirror');
-        assert.equal(await js(`(() => {
+        const promptInView = (scroll) => js(`(() => {
           const pane = document.querySelector('.screen.front');
           if (!['auto', 'scroll'].includes(getComputedStyle(pane).overflowY)) return false;
-          pane.scrollTop = pane.scrollHeight;
+          if (${scroll}) pane.scrollTop = pane.scrollHeight;
           const p = pane.getBoundingClientRect(), r = ${row}.getBoundingClientRect();
           return r.height > 0 && r.top >= p.top && r.bottom <= p.top + pane.clientHeight + 1;
-        })()`), true, 'can scroll the last line of the mirror into view');
+        })()`);
+        assert.equal(await promptInView(true), true, 'can scroll the last line of the mirror into view');
         send('desk', { type: 'mirror', key: tabKey, stale: true });
         await until(`document.querySelector('.screen.front.stale') &&
           getComputedStyle(document.getElementById('screens'), '::after').content.includes('다시 읽는 중') &&
@@ -743,6 +744,21 @@ app.on('web-contents-created', (_event, wc) => {
         await reach('#hand button:last-child');
         await js(`document.querySelector('#hand button:last-child').click()`);
         await until(`document.getElementById('views').dataset.face === 'flow'`, 'the conversation again');
+        // The answer card is taller than the terminal. It must not pull a
+        // mirror away from the prompt while the conversation covers it.
+        await js(`document.querySelector('#card .cardFoot button:last-child').click()`);
+        await until(`document.getElementById('views').dataset.face === 'screen'`, 'back to the same prompt');
+        assert.equal(await promptInView(false), true, 'the prompt is still visible after reading the conversation');
+        const otherKey = told.tabs.find((t) => t.sid === B).key;
+        send('desk', asking({ ...told, front: otherKey }));
+        await until(`!document.querySelector('.screen.front.stale') &&
+          document.getElementById('views').clientHeight > 0`, 'the other session');
+        send('desk', asking({ ...told, front: tabKey }));
+        await until(`document.querySelector('.screen.front.stale') &&
+          document.getElementById('views').dataset.face === 'screen'`, 'the same mirror again');
+        assert.equal(await promptInView(false), true, 'the prompt survives a session change');
+        await js(`document.querySelector('#hand button:last-child').click()`);
+        await until(`document.getElementById('views').dataset.face === 'flow'`, 'back to the card');
         await size(505);
         assert.deepEqual(unexpected, []);
       } finally {

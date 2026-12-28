@@ -164,12 +164,15 @@
     const tab = now();
     if (to === 'screen' && !(tab && faced(tab) && (tab.hands === 'reach' || terms.has(tab.key)))) to = 'flow';
     if (face !== to) cancelPress();
+    const reveal = to === 'screen' && face !== to;
     face = to;
     if (tab) faces.set(tab.key, face);
     $('views').dataset.face = face;
     $('screens').setAttribute('aria-hidden', String(face !== 'screen'));
     $('flow').inert = face === 'screen';
     $('screens').inert = face !== 'screen';
+    // A hidden mirror could not be measured while the window changed size.
+    if (reveal && tab.hands === 'reach') terms.fit();
     exposeCard();
     mirror();
     if (focus) face === 'screen' ? terms.focus() : (terms.blur(), $('words').focus());

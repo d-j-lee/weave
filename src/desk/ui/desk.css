@@ -518,10 +518,11 @@ body.tablet:not(.short) #who { grid-template-areas: 'st acts' 'name acts' 'place
 body.tablet #who .facts { grid-area: facts; justify-self: start; padding: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 body.tablet #more { align-self: flex-start; }
 body.tablet #stage { padding: 8px 10px; }
-/* An external console keeps its row count. Scroll each mirror independently
-   and leave the stale warning on the frame, outside the scrolled content. */
-body.tablet .screen.mirror { overflow: hidden; }
-body.tablet #views[data-face='screen'] .screen.front.mirror { overflow: auto; }
+/* Each external console keeps its row count and scroll position. Leave
+   hidden mirrors out of layout so a taller answer card in another session
+   cannot pull the prompt out of view. The stale warning stays on the frame. */
+body.tablet .screen.mirror { display: none; }
+body.tablet #views[data-face='screen'] .screen.front.mirror { display: block; overflow: auto; }
 body.tablet #head { padding-bottom: 6px; }
 body.tablet .acts .btn { padding-inline: 8px; font-size: 13px; }
 body.tablet #hand > span { overflow-wrap: anywhere; }

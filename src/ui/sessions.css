@@ -341,15 +341,61 @@ body.seated #modes .picked i {
 #modes #openSeat[aria-pressed='true'] i {
   color: var(--aqua);
 }
-#seatCount {
-  min-width: 18px;
-  padding: 0 5px;
-  border-radius: 9px;
-  background: var(--ochre);
-  color: var(--surface);
-  font-size: 11px;
-  line-height: 18px;
-  text-align: center;
+/* What waits for the person, first in the rail of both screens. */
+#waits {
+  display: grid;
+  gap: 2px;
+  margin-bottom: 12px;
+  padding: 8px 4px 6px;
+  border: 1px solid color-mix(in srgb, #f7c37c 45%, var(--rail-rule));
+  border-radius: 10px;
+  background: #3c3226;
+}
+#waits[hidden] {
+  display: none;
+}
+#waits .waitName {
+  display: flex;
+  justify-content: space-between;
+  padding: 0 6px 2px;
+  color: #f7c37c;
+  font-size: 12px;
+  font-weight: 700;
+}
+#waits kbd {
+  color: var(--sub);
+  font: 11px/1.6 var(--mono);
+}
+#waits .waitRows {
+  display: grid;
+  gap: 1px;
+  max-height: 45vh;
+  overflow-y: auto;
+}
+#waits .railRow {
+  gap: 0 6px;
+  padding: 4px 6px;
+}
+#waits .railRow em {
+  grid-column: 2 / -1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--sub);
+  font-size: 12px;
+  font-style: normal;
+  line-height: 1.35;
+}
+#monitor #waits .waitRest {
+  justify-self: start;
+  padding: 3px 6px 3px 26px;
+  background: transparent;
+  border: 0;
+  color: var(--sub);
+  font-size: 12px;
+}
+#monitor #waits .waitRest:hover {
+  text-decoration: underline;
 }
 /* The sessions that run beside the projects, and what is left of the subscription. */
 #beside {
@@ -461,6 +507,6 @@ body.seated #modes .picked i {
   color: var(--tone);
   text-align: end;
 }
-.fold-rail :is(#beside, #railLimits) {
+.fold-rail :is(#waits, #beside, #railLimits) {
   display: none;
 }

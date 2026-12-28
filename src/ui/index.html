@@ -51,7 +51,7 @@
           <i data-i="desk"></i>작업실<span id="monFlag" hidden></span>
         </button>
         <button id="openSeat" aria-pressed="false" title="이 PC에 떠 있는 Claude Code 세션을 읽고 답합니다 (Alt + 9)" hidden>
-          <i data-i="chat"></i>세션<b id="seatCount" hidden></b>
+          <i data-i="chat"></i>세션
         </button>
         <button id="openBoard" aria-controls="board" hidden>
           <i data-i="route"></i>위임 검토 <span id="decisionLabel"></span
@@ -82,6 +82,7 @@
     <section id="monitor" hidden>
       <div class="lens-layout">
         <aside class="lens-index">
+          <nav id="waits" aria-label="나를 기다리는 것" hidden></nav>
           <div class="lens-label workLabel">
             <button id="openSessions" aria-haspopup="dialog" title="병렬 세션 관리 (Alt+8)"><i data-i="stack"></i>프로젝트<span id="workTotal"></span><i data-i="chevron"></i></button>
             <button class="icon" id="openMore" title="프로젝트 추가" aria-label="프로젝트 추가">

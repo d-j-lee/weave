@@ -34,7 +34,8 @@ const deskUI = (() => {
     root.dataset.density = pref('density') === 'read' ? 'read' : 'standard';
     root.dataset.motion = pref('motion') === 'reduce' ? 'reduce' : 'auto';
     on('inbox', inbox);
-    on('allIssues', () => inbox(true));
+    // Before a project is open there is no more to see than what waits.
+    on('allIssues', () => (state ? inbox(true) : waiting[0] && seat.go(waiting[0])));
     on('teamPulse', () => studio.go('board'));
     on('pinList', openPins);
     on('display', display);
@@ -231,6 +232,9 @@ const deskUI = (() => {
     tick();
   }
   let allRows = [],
+    signals = [],
+    own = [],
+    waiting = [],
     projects = [],
     viewingAll = false,
     filterProject = '',
@@ -245,9 +249,47 @@ const deskUI = (() => {
       scope: p.scope === 'work' ? '회사' : p.scope === 'personal' ? '개인' : '미분류',
       deadline: p.permissionUntil || 0,
     }));
-    allRows = WeaveWork.queue(list.items);
+    signals = WeaveWork.queue(list.items);
+    own = WeaveWork.waits(list.items);
     if (!projects.some((p) => p.id === filterProject)) filterProject = '';
+    seat.alone(own.filter((row) => row.project !== list.self));
     refreshInbox();
+  }
+  // What waits for the person outside this project, as the rail has it.
+  function mine(rows) {
+    waiting = rows;
+    refreshInbox();
+  }
+  // Every state of the projects. What waits for the person comes first, in the
+  // order of the rail, with the sessions that wait beside the projects.
+  function merge() {
+    // Those of one age stand as the projects do, like in the rail. The app knows
+    // since when each of the other projects waits.
+    const place = (r) => projects.findIndex((p) => p.id === r.projectId);
+    const ours = signals
+      .filter((r) => WeaveWork.lane(r) === 'decide')
+      .sort((a, b) => place(a) - place(b));
+    const seen = (r) =>
+      [...waiting, ...own].find((o) => o.project === r.projectId && o.signal === r.id);
+    const turns = [
+      ...waiting.filter((r) => r.session),
+      ...own.filter((r) => r.kind === 'done').map((r) => waiting.find((o) => o.id === r.id) || r),
+    ].map((r) => ({
+      ...r,
+      projectId: r.project,
+      title: r.text,
+      level: { ask: 'risk', stuck: 'risk' }[r.kind] || 'info',
+      detail: r.session
+        ? '세션 화면에서 읽고 답합니다. 여기서는 그 세션으로 가기만 합니다.'
+        : '결과를 확인하고 다음 지시를 보내세요.',
+    }));
+    allRows = [
+      ...Rail.order([
+        ...ours.map((r) => ({ ...r, kind: WeaveWork.kind(r.id), since: seen(r)?.since, until: seen(r)?.until })),
+        ...turns,
+      ]),
+      ...signals.filter((r) => !ours.includes(r)),
+    ];
   }
   function sync(a, live, locate) {
     groups = live;
@@ -261,16 +303,18 @@ const deskUI = (() => {
     // The board can be open while monitor updates (and its terminal clues)
     // are suspended. Keep decisions current without reusing an old excerpt.
     if (workspace.hidden && state) entries = D.queue(state, latestRun);
+    merge();
     const trigger = $('inbox');
     const global = $('allIssues');
     const approvals = allRows.filter((r) => r.id === 'approval').length;
     const multi = projects.length > 1;
-    const total = allRows.length;
-    const key = [entries.length, entries[0]?.level, total, approvals, multi, allRows[0]?.level].join('|');
+    const total = signals.length;
+    const mine = waiting.length;
+    const key = [entries.length, entries[0]?.level, total, approvals, multi, signals[0]?.level, mine, waiting[0]?.kind].join('|');
     if (trigger.dataset.key !== key) {
       trigger.dataset.key = key;
       const here = entries.length;
-      trigger.dataset.level = entries[0]?.level || allRows[0]?.level || '';
+      trigger.dataset.level = entries[0]?.level || signals[0]?.level || '';
       putText(trigger.querySelector('b'), here || total);
       putText(trigger.querySelector('span'), !here ? '전체 확인' : multi ? '현재 확인' : '확인할 일');
       trigger.title = (here ? '현재 프로젝트 확인할 일 ' + here : '전체 프로젝트 주요 상태 ' + total) + '건';
@@ -279,14 +323,21 @@ const deskUI = (() => {
 
       // The local queue includes terminal observations. The cross-project
       // queue contains only host signals and must never expose an excerpt.
-      const title = '전체 프로젝트 주요 상태 ' + total + '건';
-      const urgent = approvals ? '권한 확인 ' + approvals + '건' : '';
-      putText(global.querySelector('span'), approvals ? '권한 ' + approvals : '전체 확인');
-      putText($('workBadge'), approvals ? '전체 ' + total : total);
-      global.dataset.level = allRows[0]?.level || '';
-      global.title = [title, urgent, 'Alt+7'].filter(Boolean).join(' · ');
-      global.setAttribute('aria-label', [title, urgent].filter(Boolean).join(' · '));
-      show(global, multi && !!total);
+      // The number is what waits for the person, here and in the sessions. The
+      // rest is one press away and does not ask for them.
+      const title = [
+        mine ? '나를 기다리는 것 ' + mine + '건' : '',
+        approvals ? '프로젝트의 권한 확인 ' + approvals + '건' : '',
+        total ? '전체 프로젝트 주요 상태 ' + total + '건' : '',
+      ].filter(Boolean);
+      putText(global.querySelector('span'), mine ? '내 차례' : '전체 확인');
+      putText($('workBadge'), mine || total);
+      global.dataset.level = mine
+        ? { ask: 'risk', stuck: 'risk', decide: 'ask' }[waiting[0].kind] || 'info'
+        : signals[0]?.level || '';
+      global.title = [...title, state ? 'Alt+7' : ''].filter(Boolean).join(' · ');
+      global.setAttribute('aria-label', title.join(' · '));
+      show(global, !!mine || (multi && !!total));
     }
     if ($('inboxRows') && $('dialog').open) renderInbox($('inboxRows'));
   }
@@ -357,6 +408,10 @@ const deskUI = (() => {
         '',
         async () => {
           if (!row.isConnected || !list.contains(row)) return;
+          if (e.session || e.kind === 'done') {
+            dismiss();
+            return seat.go(e);
+          }
           if (!p && !entries.some((x) => JSON.stringify(x) === JSON.stringify(e))) return;
           if (p || (e.signal && e.target !== 'evidence')) {
             // Dispatch a navigation request only. The host derives the target
@@ -379,7 +434,7 @@ const deskUI = (() => {
       );
       row.dataset.issue = e.id;
       row.dataset.item = [
-        p?.id || 'local',
+        p?.id || e.session || 'local',
         e.signal || e.id,
         e.id === 'approval' && (p || here)?.deadline,
       ].join('/');
@@ -388,7 +443,9 @@ const deskUI = (() => {
       row.dataset.lane = lane;
       const origin = p
         ? [p.name, p.scope + ' ' + p.service, p.here && '현재'].filter(Boolean).join(' · ')
-        : e.origin;
+        : e.session
+          ? e.name + ' · 세션'
+          : e.origin;
       const text = box(
         'issueText',
         node('span', '', origin),
@@ -522,12 +579,12 @@ const deskUI = (() => {
       $('actions').replaceChildren();
     }
     pins = [];
-    entries = [];
+    entries = signals = own = [];
     source = null;
     groups = () => [];
     pulseKey = '';
     show($('inbox'), false);
-    show($('allIssues'), false);
+    show($('allIssues'), !!waiting.length);
     show($('teamPulse'), false);
     delete $('inbox').dataset.key;
     pinCount();
@@ -793,5 +850,5 @@ const deskUI = (() => {
     repaint();
     modal('검토 버전 비교', [panel], [inspect, button('닫기', dismiss, 'primary')]);
   }
-  return { init, roster, sync, clear, font, tick, pinButton, compare, inbox, openPins, display };
+  return { init, roster, mine, sync, clear, font, tick, pinButton, compare, inbox, openPins, display };
 })();

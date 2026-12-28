@@ -150,6 +150,8 @@ let win,
 const bin = binaries();
 const { randomUUID } = require('node:crypto');
 const work = require('./core/worklist.js');
+const Rail = require('./ui/rail.js');
+const { Standing } = require('./core/standing.cjs');
 const { locate, inherit, suspend } = require('./core/projects.cjs');
 const slots = new Map();
 const attentionCue = require('./core/attention-cue.cjs').createAttentionCue();
@@ -316,7 +318,9 @@ async function come(ready, slot, here) {
     clearTimeout(slow);
     if (coming === step) coming = null;
   }
-  if (wanted()) sit(true);
+  if (!wanted()) return false;
+  sit(true);
+  return true;
 }
 // Every page of the app hands its keys and presses here first. Words that go on
 // after their project broke down for good are not for what comes in its place.
@@ -388,11 +392,14 @@ function stand() {
 // them, and what is left of the subscription. Each draws its own in full, and
 // of the other what it takes to see it and go there.
 function told(slot) {
-  const news = { here: !!guest, shown: seated, waiting: guest?.waiting() || 0 };
+  const news = { here: !!guest, shown: seated };
+  const items = entries();
+  const rows = awaited(items);
   for (const s of slot ? [slot] : slots.values()) {
     const all = {
       ...news,
       front: s === front,
+      waits: waiting(s, rows),
       sessions: guest?.rail(s.ws?.cwd) || [],
       limits: limits(s.ws),
       talk: !!talk(s.ws),
@@ -404,10 +411,52 @@ function told(slot) {
     send(s, 'seat', all);
   }
   if (slot || !guest) return;
+  const names = work.names(items);
   guest.share({
     limits: limits(null),
-    projects: entries().map((p) => ({ id: p.id, name: p.name, state: p.label, tone: tone(p) })),
+    projects: items.map((p) => ({ id: p.id, name: names.get(p.id), state: p.label, tone: tone(p) })),
+    waits: rows.filter((row) => row.project),
   });
+}
+// What waits for the person, from the projects and the sessions, in one order.
+// What a page shows itself is left out of its list: the person is already there.
+// Of a session only its name and its state come here, never what it says.
+const standing = new Standing();
+const awaited = (items = entries()) =>
+  standing.keep(
+    [...work.waits(items, true), ...(guest?.waits() || [])],
+    items.map((p) => p.id)
+  );
+function waiting(slot, rows = awaited()) {
+  const here = seated && slot === front ? null : slot?.id;
+  return Rail.order(rows.filter((row) => !row.project || row.project !== here));
+}
+// Ctrl+0 goes from one to the next, on any page. One that was passed comes again
+// after the others, or when it waits for something new.
+const next = (slot) => standing.next(waiting(slot));
+function nextKey(e, k, slot) {
+  if (k.type !== 'keyDown' || k.code !== 'Digit0' || !k.control || k.alt || k.shift || k.meta) return;
+  e.preventDefault();
+  if (k.isAutoRepeat || !slot) return;
+  broken = 0;
+  const row = next(slot);
+  if (!row) return send(slot, 'fault', '나를 기다리는 것이 없습니다.');
+  void meet(row, slot).catch((error) => send(slot, 'fault', error.message));
+}
+// To what a row stands for. It is only a way: nothing is answered or approved.
+async function meet(row, slot) {
+  if (row.session) {
+    if (!(await come(guest.read(row.session), slot, stays(owner(slot))))) standing.missed(row);
+    return;
+  }
+  if (opening) standing.missed(row);
+  try {
+    visit({ id: row.project, ...(row.signal ? { signal: row.signal } : {}) });
+  } catch (error) {
+    // What it waited for can be over by now. The project is still there.
+    if (!row.signal || !projects().some((s) => s.id === row.project)) throw error;
+    visit({ id: row.project });
+  }
 }
 const tone = (p) =>
   p.rank === 0 ? 'wait' : p.rank === 1 ? 'halt' : p.rank === 4 ? 'work' : p.active ? 'rest' : 'off';
@@ -463,6 +512,23 @@ function toWork({ row, cwd }) {
   offer = { id: randomUUID(), cwd };
   activate(front);
   send(front, 'seat', { folder: offer.id });
+}
+// To a project, or to what waits in it.
+function visit(arg) {
+  check(!opening, '프로젝트를 여는 중입니다.');
+  const dest = projects().find((s) => s.id === arg?.id);
+  check(dest, '프로젝트가 닫혔습니다.');
+  let target;
+  if (Object.hasOwn(arg, 'signal')) {
+    // Resolve only an existing signal against the owning workspace now. A
+    // renderer can request navigation, never a destination or an approval.
+    check(Object.keys(arg).length === 2 && typeof arg.signal === 'string');
+    const row = work.queue([dest.ws.entry(dest.id, dest.away)]).find((r) => r.id === arg.signal);
+    check(row, '확인할 일이 바뀌었습니다. 최신 목록에서 다시 선택하세요.');
+    target = row.target;
+  } else if (arg.attention === true) target = dest.ws.entry(dest.id, dest.away).target;
+  activate(dest, target, arg.signal);
+  return true;
 }
 // The page that draws the header says where it ends and which theme it wears.
 async function seating(slot, arg = {}) {
@@ -775,6 +841,7 @@ function register(wc, view = null) {
     )
       e.preventDefault();
     seatKey(e, k, slots.get(wc));
+    nextKey(e, k, slots.get(wc));
     typed(e, k);
   });
   wc.on('before-mouse-event', pressed);
@@ -1176,22 +1243,7 @@ async function handle(slot, key, arg) {
       opened();
     }
   }
-  if (key === 'switchWork') {
-    check(!opening, '프로젝트를 여는 중입니다.');
-    const dest = projects().find((s) => s.id === arg?.id);
-    check(dest, '프로젝트가 닫혔습니다.');
-    let target;
-    if (Object.hasOwn(arg, 'signal')) {
-      // Resolve only an existing signal against the owning workspace now. A
-      // renderer can request navigation, never a destination or an approval.
-      check(Object.keys(arg).length === 2 && typeof arg.signal === 'string');
-      const row = work.queue([dest.ws.entry(dest.id, dest.away)]).find((r) => r.id === arg.signal);
-      check(row, '확인할 일이 바뀌었습니다. 최신 목록에서 다시 선택하세요.');
-      target = row.target;
-    } else if (arg.attention === true) target = dest.ws.entry(dest.id, dest.away).target;
-    activate(dest, target, arg.signal);
-    return true;
-  }
+  if (key === 'switchWork') return visit(arg);
   if (key === 'closeWork') {
     const closable = () => ws && !opening && !ws.batch.locked;
     check(closable(), '프로젝트 열기 또는 패치 적용이 끝날 때까지 기다리세요.');
@@ -1484,11 +1536,14 @@ async function handle(slot, key, arg) {
         );
         ws.drain();
       }
+      if (arg?.op === 'stop') ws.left = false;
       return ws.director.command(arg, ask, isFront);
     }
     case 'autopilot': {
       if (arg === false) {
         if (ws.flight.grant?.directed) ws.director.cancel('세션 자동 진행 해제');
+        // First: giving it up tells the page.
+        ws.left = false;
         ws.flight.cancel('사용자가 자동 진행을 해제했습니다.');
         return true;
       }
@@ -1879,8 +1934,10 @@ async function handle(slot, key, arg) {
           '종료'
         )) &&
         ws.pty === proc
-      )
+      ) {
+        ws.left = false;
         ws.kill();
+      }
       break;
     }
     case 'arm': {
@@ -1921,6 +1978,7 @@ async function handle(slot, key, arg) {
         ))
       )
         return false;
+      for (const s of projects()) s.ws.left = false;
       suspend(projects());
       return true;
     }
@@ -1981,6 +2039,7 @@ async function handle(slot, key, arg) {
         slot.emit('flow', null);
         ws.helpers.clear();
         ws.problem = '';
+        ws.begun();
         ws.seen = false;
         ws.update();
         visits.sync(slot);
@@ -2214,6 +2273,15 @@ app
             const s = projects().find((p) => p.id === id);
             check(s, '닫힌 프로젝트입니다.');
             activate(s);
+          },
+          // From the sessions. A project is met here, a session by its own page.
+          async meet(row) {
+            if (row?.project) await meet(row, front);
+          },
+          async next() {
+            const row = next(front);
+            if (row?.project) await meet(row, front);
+            return row || null;
           },
         });
         guest.view.webContents.on('before-input-event', (e, k) => {

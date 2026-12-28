@@ -452,6 +452,20 @@ test('hard limit and explicit backend denial override credits and cancel the cha
   assert.equal(x.prompts().length, 1);
   assert(!x.calls.some((m) => m.method?.includes('resetCredit')));
 });
+test('a Codex turn that a limit or an error ended waits for the person until the next one', async (t) => {
+  const { waits } = require('../src/core/worklist.js');
+  for (const error of [{ codexErrorInfo: 'usageLimitExceeded' }, { message: 'broken' }]) {
+    const x = setup(t),
+      w = x.w;
+    await x.start();
+    const now = () => waits([w.entry('one', 0)]).map((r) => [r.kind, r.signal]);
+    await w.pty.submit('check');
+    assert.deepEqual(now(), []);
+    await x.done('failed', error);
+    assert.equal(w.phase, 'ready');
+    assert.deepEqual(now(), [['stuck', 'stopped']]);
+  }
+});
 async function parked(t, limit) {
   const x = setup(t),
     w = x.w;
@@ -473,6 +487,32 @@ async function parked(t, limit) {
   x.limits = sample(x.now, 1);
   return x;
 }
+test('a Codex return that came too late, or a process that broke off, waits for the person', async (t) => {
+  const { waits } = require('../src/core/worklist.js');
+  // The turn before all this has not been seen. It is not what this is about.
+  const all = (w) =>
+    waits([w.entry('one', 0)]).flatMap((r) => (r.kind === 'done' ? [] : r.signal));
+  const x = await parked(t);
+  assert.deepEqual(all(x.w), []);
+  x.now = x.w.flight.wakeAt + 360000;
+  x.w.flight.tick();
+  assert.deepEqual(all(x.w), ['wakeMissed']);
+  await x.start();
+  assert.deepEqual(all(x.w), []);
+  // Asking for the account is not a session.
+  x.w.pty.exit('연결이 끊겼습니다.');
+  await x.w.refreshAccount();
+  assert.deepEqual(all(x.w), ['stopped']);
+  // One that came back and says that all is done has missed nothing.
+  const y = await parked(t);
+  y.w.flight.tick();
+  await until(() => y.prompts().length === 2 && !!y.w.pty.turn.id && !y.w.pty.sending);
+  assert.deepEqual(all(y.w), []);
+  y.push('item/completed', { item: { id: 'last', type: 'agentMessage', text: 'WEAVE_DONE' } });
+  await y.done();
+  assert(!y.w.flight.armed);
+  assert.deepEqual(all(y.w), []);
+});
 for (const changed of [false, true])
   test(
     'pre-limit parking and same-thread wake ' +

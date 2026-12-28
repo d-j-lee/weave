@@ -384,11 +384,7 @@ const workUI = (() => {
     const signal = attention && signals?.[0];
     return api.switchWork(signal ? { id, signal } : { id, attention });
   }
-  function displayName(p) {
-    const duplicate =
-      snapshot.items.filter((other) => other.name.toLowerCase() === p.name.toLowerCase()).length > 1;
-    return duplicate ? '[' + p.id.slice(0, 6) + '] ' + p.name : p.name;
-  }
+  const displayName = (p) => W.names(snapshot.items).get(p.id) || p.name;
   function headerLabel() {
     return current() ? displayName(current()) : state?.name;
   }
@@ -739,7 +735,7 @@ const workUI = (() => {
     const decisionsDue = W.queue([p]).filter((r) => W.lane(r) === 'decide').length;
     if (decisionsDue) {
       now.append(
-        button('직접 판단 ' + decisionsDue + '건 보기', () => {
+        button('내 차례 ' + decisionsDue + '건 보기', () => {
           if (api !== source || scope !== WeaveReturn.scope(state)) return;
           if (!current(W.entry(p.id, state, latestRun))) return recap(includeEarlier);
           deskUI.inbox(false, '', 'decide');

@@ -105,7 +105,7 @@ async function breakDown(page, host) {
   console.error = say;
 }
 // What src/app.cjs seats, reduced to what the window asks of it.
-const part = { waiting: 0, rows: [], usage: null, shared: [], read: [], turned: [], themes: [], letters: [], asked: [], put: [], said: [], ended: 0 };
+const part = { waits: [], rows: [], usage: null, shared: [], read: [], turned: [], themes: [], letters: [], asked: [], put: [], said: [], ended: 0 };
 const guest = {
   begin(given) {
     part.given = given;
@@ -113,7 +113,7 @@ const guest = {
     part.view.webContents.loadURL('data:text/html,<title>seat</title><input autofocus>');
     return {
       view: part.view,
-      waiting: () => part.waiting,
+      waits: () => part.waits,
       rail: (folder) => part.rows.map((r) => ({ ...r, near: r.at === folder })),
       usage: () => part.usage,
       share: (next) => part.shared.push(next),
@@ -156,6 +156,23 @@ async function run(win) {
   assert.deepEqual(part.given.argv, ['Weave.exe', EARLY]);
   assert.deepEqual(part.themes, [false], 'It is told the theme from the start');
   assert.equal(on(), false);
+  // What waits in the sessions is in sight before a project is open, and one press away.
+  const opened = Date.now();
+  const waits = (n, kind, minutes) => ({ id: 's:s' + n, session: 's' + n, kind, name: '세션 ' + n, text: '상태 ' + n, since: opened - minutes * 60000 });
+  const turn = "!$('allIssues').hidden && $('allIssues').innerText.replace(/\\s+/g, ' ').trim()";
+  assert.equal(await js(root, "$('allIssues').hidden"), true);
+  part.waits = [waits(1, 'ask', 3)];
+  part.given.tell();
+  await until(root, turn + " === '내 차례 1'");
+  await js(root, "$('allIssues').click()");
+  await until(root, seated);
+  assert.deepEqual(part.read.splice(0), ['s1']);
+  alt(part.view.webContents, '5');
+  await until(root, '!' + seated);
+  part.waits = [];
+  part.given.tell();
+  await until(root, "$('allIssues').hidden");
+  part.turned.length = 0;
 
   await js(root, "document.querySelector('#choose').click()");
   await until(root, "!!document.querySelector('.xterm')");
@@ -204,12 +221,14 @@ async function run(win) {
   assert.deepEqual(first.typed, ['before', 'after']);
   console.log('PASS behind the sessions a project is away: no input, no request, and a return with what is new');
 
-  // The number of those who wait shows in the header, and not over the sessions themselves.
-  part.waiting = 3;
+  // The number of what waits stays in the header over the sessions, too.
+  part.waits = [waits(1, 'ask', 3), waits(2, 'done', 9), waits(3, 'stuck', 1)];
   part.given.tell();
-  await until(root, "$('seatCount').textContent === '3' && !$('seatCount').hidden");
+  await until(root, turn + " === '내 차례 3'");
   alt(root, '9');
-  await until(root, seated + " && $('seatCount').hidden");
+  await until(root, seated + ' && ' + turn + " === '내 차례 3'");
+  part.waits = [];
+  part.given.tell();
   // The rest of the header belongs to the project and goes back to it first.
   await js(root, "$('workMenu').click()");
   await until(root, '!' + seated + " && $('dialog').open");
@@ -454,6 +473,69 @@ async function run(win) {
   await reached(() => second.isForeground(), 'the second project in front');
   const beside = win.contentView.children.at(-1).webContents;
   await until(beside, "!$('openSeat').hidden && document.documentElement.dataset.theme === 'dark'");
+  // What waits in the projects and in the sessions is one list, first in both rails:
+  // an answer, what is stuck, a decision, and turns that ended.
+  first.phase = 'failed';
+  part.waits = [waits(1, 'ask', 3), waits(2, 'done', 9)];
+  part.given.tell();
+  const list = (box) => "[...document.querySelectorAll('" + box + " .railRow')].map((b) => [...b.children].map((n) => n.textContent).join('|'))";
+  const lines = ['!|세션 1|3분 전|상태 1', '✕|기본 작업|방금|프로젝트 · 세션 멈춤', '✓|세션 2|9분 전|상태 2'];
+  await until(beside, "document.querySelectorAll('#waits .railRow').length === 3 && !$('waits').hidden");
+  assert.deepEqual(await js(beside, list('#waits')), lines);
+  assert.equal(await js(beside, turn), '내 차례 3');
+  // The other screen gets those of the projects, and puts its own beside them.
+  assert.deepEqual(part.shared.at(-1).waits.map((r) => [r.kind, r.name, r.signal]), [['stuck', '기본 작업', 'stopped']]);
+  part.read.length = 0;
+  // The dialog has them first, with every other state of the projects after them.
+  await js(beside, "$('allIssues').click()");
+  await until(beside, "$('dialog').open && document.querySelectorAll('#inboxRows .issue').length === 3");
+  assert.deepEqual(await js(beside, "[...document.querySelectorAll('#inboxRows .issue')].map((b) => b.querySelector('.issueNo').textContent + '|' + b.querySelector('.issueText').firstElementChild.textContent)"), ['내 차례|세션 1 · 세션', '내 차례|기본 작업 · 미분류 Claude', '내 차례|세션 2 · 세션']);
+  await js(beside, "document.querySelectorAll('#inboxRows .issue')[2].click()");
+  await until(beside, seated);
+  assert.deepEqual(part.read.splice(0), ['s2']);
+  // Ctrl+0 goes from one to the next on any page, and to those it passed after the others.
+  const ctrl = (wc) => wc.sendInputEvent({ type: 'keyDown', keyCode: '0', modifiers: ['control'] });
+  alt(part.view.webContents, '5');
+  await until(beside, '!' + seated);
+  ctrl(beside);
+  await until(beside, seated);
+  assert.deepEqual(part.read.splice(0), ['s1']);
+  arrivals.length = 0;
+  assert.equal((await part.given.next()).project, part.shared.at(-1).projects.find((p) => p.name === '기본 작업').id);
+  assert.equal(on(), false);
+  assert.equal(first.isForeground(), true);
+  // The project on screen is not in its own list. It is in that of the others.
+  part.given.tell();
+  await until(root, "document.querySelectorAll('#waits .railRow').length === 2");
+  assert.deepEqual(await js(root, list('#waits')), [lines[0], lines[2]]);
+  assert.deepEqual(await js(beside, list('#waits')), lines);
+  ctrl(root);
+  await until(root, seated);
+  assert.deepEqual(part.read.splice(0), ['s2'], 'The one that was passed comes after the others');
+  part.waits = [waits(1, 'ask', 3)];
+  assert.equal((await part.given.next()).session, 's1');
+  // What it waited for can be over by the time of the press. The project is still there.
+  const gone = { ...part.shared.at(-1).waits[0] };
+  first.phase = 'idle';
+  await part.given.meet(gone);
+  assert.equal(first.isForeground(), true);
+  // Who gives up a return is not told that it was missed.
+  const { flight } = first;
+  let told = null;
+  flight.cancel = () => (told = first.left);
+  first.left = true;
+  await call(root, 'autopilot', false);
+  assert.equal(told, false);
+  delete flight.cancel;
+  part.waits = [];
+  part.given.tell();
+  await until(root, "$('waits').hidden && $('allIssues').hidden");
+  part.said.length = 0;
+  ctrl(root);
+  await until(root, "document.body.innerText.includes('나를 기다리는 것이 없습니다.')");
+  part.given.project(part.shared.at(-1).projects.find((p) => p.name !== '기본 작업').id);
+  await reached(() => second.isForeground(), 'the second project again');
+  console.log('PASS what waits in the projects and in the sessions is one list, and one key goes through it');
   // A page that is covered has no use for the keys.
   await wait(300);
   let back = 0;
@@ -616,6 +698,20 @@ async function run(win) {
   app.emit('second-instance', {}, ['Weave.exe', named]);
   assert.deepEqual([part.put.length, part.asked, moved], [1, [['Weave.exe', named]], ['focus']]);
   BaseWindow.getFocusedWindow = real;
+
+  // A project that is closed leaves the number of what waits in its header.
+  part.waits = [waits(1, 'ask', 3)];
+  focused = win;
+  side.emit('blur');
+  win.emit('focus');
+  part.given.work({ row: null, cwd: projects[0] });
+  await reached(() => hosts.length === 7, 'the first project once more');
+  await until(root, "!!state && !$('allIssues').hidden");
+  answer = 1;
+  await call(root, 'closeWork');
+  await reached(() => hosts[6].disposed, 'the project closed');
+  await until(root, '!state && ' + turn + " === '내 차례 1'");
+  console.log('PASS the first screen says how many wait, also after a project');
   clearTimeout(timeout);
   await new Promise((resolve) => {
     win.once('closed', resolve);

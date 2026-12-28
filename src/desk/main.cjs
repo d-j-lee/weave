@@ -121,12 +121,13 @@ function store(file) {
 // shown() -> is it on screen now. bring(ready): put it there once ready ends, or say why it fails.
 // tell(): what its rail says has changed.
 // ours(row) -> does a project of the workspace run this session. work({ row, cwd }): go to it there, or open its folder.
-// project(id): go to that project.
-function begin({ win, dir: base, argv, shown, bring, tell, ours, work: toWork, project }) {
+// project(id): go to that project. meet(row): to what waits in one. next(): to
+// the next that waits, or the session it is in for the page to go to.
+function begin({ win, dir: base, argv, shown, bring, tell, ours, work: toWork, project, meet, next }) {
   let first = asked(argv);
   let desk;
   let look = null; // the theme and the size of the letters
-  let waits = 0;
+  let queue = []; // the sessions that wait for the person, as the page has them
   let railed = '';
   let usage = null;
   let beside = null; // the projects and what is left, as the workspace last said
@@ -162,7 +163,7 @@ function begin({ win, dir: base, argv, shown, bring, tell, ours, work: toWork, p
   const wire = channel((name, value) => post(name === 'data' ? { type: 'terms', data: JSON.parse('[' + value.slice(0, -1) + ']') } : value));
   const post = (message) => {
     if (message.type === 'tabs') {
-      waits = message.queue.length;
+      queue = message.queue;
       railing();
     }
     if (!wc.isDestroyed()) wc.send('desk', message);
@@ -201,8 +202,10 @@ function begin({ win, dir: base, argv, shown, bring, tell, ours, work: toWork, p
         const s = W.state(v.now, v.unseen);
         return { sid: v.sid, name: v.name, tone: s.tone, mark: s.mark, state: s.short, folder: path.win32.basename(v.cwd), near: !!folder && within(v.cwd, folder) };
       });
+  // Those that wait, for the rail of the workspace.
+  const waits = () => queue.map(W.outside);
   function railing() {
-    const next = JSON.stringify([waits, rail()]);
+    const next = JSON.stringify([waits(), rail()]);
     if (next === railed) return;
     railed = next;
     tell();
@@ -296,6 +299,8 @@ function begin({ win, dir: base, argv, shown, bring, tell, ours, work: toWork, p
     rename: (key, label) => desk.rename(key, label),
     connect: (key) => (desk.hands(desk.tab(key)) === 'work' ? calls.work(key) : desk.connect(key)),
     project: (id) => project(id),
+    meet: (row) => meet(row),
+    next: () => next(),
     // The same folder as a project, where a task is planned, checked and handed over.
     work: (key) => {
       const tab = desk.tab(key);
@@ -414,7 +419,7 @@ function begin({ win, dir: base, argv, shown, bring, tell, ours, work: toWork, p
   wc.loadURL(origin);
   return {
     view,
-    waiting: () => waits,
+    waits,
     rail,
     usage: () => (usage?.rows.length ? usage : null),
     // Both end when the page is there. read fails to the page that asked for it.

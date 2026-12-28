@@ -1203,6 +1203,7 @@ class Flight {
       const latest = this.view();
       if (R.cooldownHold(cooldown, latest))
         return this.cancel('복귀 한도 조건이 달라져 자동 진행을 해제했습니다.', 'quota', latest);
+      w.left = true;
       target.kill();
     } else if (this.status === 'parked' && now >= this.wakeAt) {
       if (now - this.wakeAt > 5 * 60000)

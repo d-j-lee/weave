@@ -784,6 +784,7 @@ class CodexSession {
     w.coach.end();
     w.experience.clear();
     if (reason) w.problem = reason;
+    w.broken = !!reason;
     try {
       w.flight.exited();
     } catch {
@@ -807,6 +808,7 @@ function start(w, resume, wakePrompt, probe = false) {
   }
   if (!wakePrompt) w.flight.cancel('수동 연결');
   w.problem = '';
+  if (!probe) w.begun(wakePrompt);
   w.closing = false;
   const driver = new CodexSession(w, probe);
   if (probe) w.probe = driver;

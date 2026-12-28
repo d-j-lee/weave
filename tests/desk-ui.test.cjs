@@ -128,6 +128,8 @@ test('what waits for me: blocked first, the longest wait first, never the one on
   const q = waiting({ tabs, front: 'ka', rows, asks });
   assert.deepEqual(q.map((i) => [i.sid, i.key, i.kind, i.text]), [['x', '', 'wait', '언제 할까요?'], ['f', 'kf', 'wait', 'Bash 서밋'], ['c', 'kc', 'halt', ''], ['b', 'kb', 'done', '']]);
   assert.deepEqual([q[0].elsewhere, q[0].name, q[1].name], [true, 'r-x', 't-f']);
+  // Two programs that hold one conversation are one that waits.
+  assert.deepEqual(waiting({ tabs, front: 'ka', rows: [...rows, row('f', { pid: 2 })], asks }), q);
   // The closing words say what a turn came to, if they answer the last request. A board says it better.
   const said = (at, told) => waiting({ tabs: [tab('b', { unseen: true, now: { state: 'done', since: 10 }, said: { at }, told })], front: '', rows: [] })[0].text;
   assert.deepEqual([said(5, { at: 9, text: '배포할까요?' }), said(9, { at: 5, text: '옛 답' })], ['배포할까요?', '']);
@@ -135,7 +137,7 @@ test('what waits for me: blocked first, the longest wait first, never the one on
   // Not knowing who runs hides nothing that is known.
   assert.deepEqual(waiting({ tabs, front: 'ka', rows: null }).map((i) => i.sid), ['c', 'b']);
   const W = require('../src/desk/ui/words.js');
-  assert.deepEqual(q.map((i) => [W.waits(i).tone, W.waits(i).text]), [['wait', '언제 할까요?'], ['wait', 'Bash 서밋'], ['halt', '사용 한도에 닿아 멈췄습니다'], ['done', '턴이 끝났습니다. 다음 지시를 기다립니다']]);
+  assert.deepEqual(q.map((i) => [W.kind(i), W.waits(i).text]), [['ask', '언제 할까요?'], ['ask', 'Bash 서밋'], ['stuck', '사용 한도에 닿아 멈췄습니다'], ['done', '턴이 끝났습니다. 다음 지시를 기다립니다']]);
 });
 
 test('only words that went in leave the box, never the beginning of others', () => {
@@ -223,4 +225,16 @@ test('no grid around the conversation asks how tall all of it would be', () => {
     assert.match(rule, /display: grid/);
     assert.match(rule, /grid-template(?:-rows)?: minmax\(0, 1fr\)/, '#' + id);
   }
+});
+
+test('the workspace gets the name and the state of a session, and never what it asks or says', () => {
+  const secret = '운영 서버 주소가 무엇인가요?';
+  const rows = [
+    { sid: 's1', key: 'k', name: '하나', kind: 'wait', why: secret, since: 5, text: secret, elsewhere: true },
+    { sid: 's2', key: '', name: '둘', kind: 'halt', why: 'limit', since: 6, text: secret, elsewhere: false },
+    { sid: 's3', key: '', name: '셋', kind: 'done', why: '', since: 7, text: secret, elsewhere: false },
+  ].map(W.outside);
+  assert(!JSON.stringify(rows).includes(secret));
+  assert.deepEqual(rows[0], { id: 's:s1', session: 's1', kind: 'ask', mark: '!', name: '하나', text: '답을 기다립니다', since: 5 });
+  assert.deepEqual(rows.map((r) => [r.kind, r.text]).slice(1), [['stuck', '사용 한도에 닿아 멈췄습니다'], ['done', '턴이 끝났습니다. 다음 지시를 기다립니다']]);
 });

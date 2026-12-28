@@ -35,15 +35,23 @@
     if (!lens.signal(events).failures) return null;
     return events.findLast((e) => e.kind === 'PostToolUseFailure' || e.kind === 'StopFailure');
   }
+  // A limit or an error ended the last turn, or the session itself. Codex goes
+  // back to its prompt then. Its record still says how the turn ended.
+  const halted = (s) =>
+    s.phase === 'failed' ||
+    !!s.broken ||
+    (s.phase === 'ready' && turnFailure(s)?.kind === 'StopFailure');
   // The sidebar needs one primary status. The cross-project inbox can show
   // several independent decisions. Derive their shared facts once per entry.
   function facts(s, now) {
     const f = s.flight;
+    const wake = f?.armed && ['cooldown', 'parking', 'parked', 'waking'].includes(f.status);
     return {
       pilot: pilot(s, now),
       approval: !s.inputBlocked && s.active && s.phase === 'approval',
       failed: !!s.problem || s.phase === 'failed',
-      wake: f?.armed && ['cooldown', 'parking', 'parked', 'waking'].includes(f.status),
+      stopped: !wake && halted(s),
+      wake,
       hold: R.cooldownHold(f),
       confirming: f?.armed && f.confirming === true,
       quota: f?.enabled && ['limited', 'wait'].includes(f.view?.level),
@@ -177,6 +185,18 @@
       '입력이 보류됐습니다. 해당 세션에서 계정 안내를 확인하세요.',
       'term',
     ],
+    stopped: [
+      'risk',
+      '세션 멈춤',
+      '한도나 오류로 멈췄습니다. 마지막 출력에서 원인을 확인하세요.',
+      'term',
+    ],
+    wakeMissed: [
+      'risk',
+      '자동 복귀 멈춤',
+      '예약한 자동 복귀를 하지 못했습니다. 까닭을 확인하고 세션을 직접 이어 가세요.',
+      'flight',
+    ],
     failed: ['risk', '세션 점검', '세션 연결과 마지막 오류를 확인하세요.', 'term'],
     flightError: [
       'risk',
@@ -240,14 +260,21 @@
     ],
     proposal: ['info', '변경안 최종 검토', '원본과 변경안을 대조해 적용 여부를 결정하세요.', 'board'],
   };
-  // Severity and the need for a decision are independent. A clear proposal
-  // still needs a person. A failed tool call alone is evidence to inspect.
-  const lanes = Object.freeze({ decide: '직접 판단', check: '문제 점검', watch: '진행·대기' });
+  // Severity and the need for a decision are independent. What goes no further
+  // until a person does something is theirs, also a delegated run that was cut
+  // off or blocked. A failed tool call alone is evidence to inspect.
+  const lanes = Object.freeze({ decide: '내 차례', check: '문제 점검', watch: '진행·대기' });
   const decisions = new Set([
     'approval',
     'account',
+    'stopped',
+    'wakeMissed',
+    'delegateFailure',
     'assignment',
+    'stale',
+    'blocked',
     'decision',
+    'comparison',
     'proposal',
     'criteria',
     'director',
@@ -255,6 +282,8 @@
     'wakeReview',
   ]);
   function lane(row) {
+    // A row of waits() has a kind. All of them are the person's.
+    if (row.kind) return 'decide';
     const id = row.signal || row.id;
     if (decisions.has(id)) return 'decide';
     if (['wake', 'confirming', 'running', 'test'].includes(id)) return 'watch';
@@ -265,7 +294,9 @@
     const hits = new Set();
     if (s.inputBlocked) hits.add('account');
     if (f.approval) hits.add('approval');
-    if (f.failed) hits.add('failed');
+    if (f.stopped) hits.add('stopped');
+    else if (f.failed) hits.add('failed');
+    if (s.missed) hits.add('wakeMissed');
     if (s.flight?.status === 'error') hits.add('flightError');
     // A scheduled wait already has a recovery path. An actual limit takes priority.
     if (f.pilot?.stage === 'expiry') hits.add('directorExpiry');
@@ -286,7 +317,7 @@
     if (review?.kind === 'ReviewFailed') hits.add('reviewFailed');
     if (gap.blocked) hits.add('criteria');
     else if (gap.stale) hits.add('criteriaStale');
-    if (s.director?.needsReview && !f.approval && !f.failed) hits.add('director');
+    if (s.director?.needsReview && !f.approval && !f.failed && !f.stopped) hits.add('director');
     if (s.coach?.result?.decision === 'human') hits.add('human');
     // Only the next actionable step for a given proposal belongs in the queue.
     if (run && !run.archived && !run.applied) {
@@ -353,6 +384,48 @@
     }
     return rows;
   }
+  // Two folders can have one name. Every list tells them apart the same way.
+  function names(items) {
+    const plain = (p) => String(p.name).toLowerCase();
+    const twice = (p) => items.some((other) => other !== p && plain(other) === plain(p));
+    return new Map(
+      items.map((p) => [p.id, twice(p) ? '[' + p.id.slice(0, 6) + '] ' + p.name : p.name])
+    );
+  }
+  // What waits for the person, one row for each project: an answer, something
+  // that is stuck, a decision, or a turn that ended while they were away. What
+  // goes on by itself waits for nobody. The rail puts them in their order,
+  // together with the sessions that run beside the projects.
+  const asks = { approval: 'ask', account: 'stuck', stopped: 'stuck', wakeMissed: 'stuck' };
+  const kind = (signal) => asks[signal] || 'decide';
+  function waits(items, all) {
+    const called = names(items);
+    return items.flatMap((item) => {
+      const { id, pulse: at = {} } = item;
+      const row = { id: 'p:' + id, project: id, name: called.get(id) };
+      const last = timestamp(at.lastAt);
+      const rows = order
+        .filter((key) => item.signals?.includes(key) && lane({ id: key }) === 'decide')
+        .map((signal) => ({
+          ...row,
+          kind: kind(signal),
+          signal,
+          text: catalog[signal][1],
+          // The record ends with these. Since when the others wait it does not say.
+          since: ['approval', 'stopped'].includes(signal) ? last : 0,
+          ...(signal === 'approval' && item.asked ? { asked: item.asked } : {}),
+          ...(signal === 'approval' && timestamp(item.permissionUntil)
+            ? { until: item.permissionUntil }
+            : {}),
+        }));
+      // all: also what stands behind the first one, for who keeps their time.
+      if (rows.length) return all ? rows : rows.slice(0, 1);
+      const ended = item.active && at.phase === 'ready' && item.delta > 0 && at.turns > 0;
+      const alone = item.pilot || !['off', ...inactiveFlight].includes(at.flight);
+      return ended && !alone ? { ...row, kind: 'done', text: '턴이 끝났습니다', since: last } : [];
+    });
+  }
+  const asked = (s) => s.events?.findLast((e) => e.kind === 'PermissionRequest' && belongs(e, s))?.seq;
   function entry(id, s, run, away, now) {
     const f = facts(s, now);
     const ids = signalIds(s, run, f);
@@ -366,6 +439,8 @@
         ? { actor: s.routing.kind }
         : {}),
       ...primary(s, run, f, ids),
+      // The number of its record tells one request from the next.
+      ...(f.approval && asked(s) ? { asked: count(asked(s), Number.MAX_SAFE_INTEGER) } : {}),
       ...(f.approval && s.provider === 'codex' && timestamp(s.pendingPermissionUntil)
         ? { permissionUntil: s.pendingPermissionUntil }
         : {}),
@@ -636,6 +711,9 @@
     queue,
     lane,
     lanes,
+    waits,
+    kind,
+    names,
     entry,
     pulse: (s, run, away) => pulse(s, run, away, R.cooldownHold(s.flight)),
     pilotLabel,

@@ -57,7 +57,7 @@ with sync_playwright() as pw:
     click('.recapNow button')
     assert page.get_attribute('#scopeHere','aria-pressed') == 'true'
     assert page.get_attribute('#queueCount [data-lane=decide]','aria-pressed') == 'true'
-    assert page.locator('#inboxRows .issue').count() == 1
+    assert page.locator('#inboxRows .issue').count() == 2
     assert js("document.activeElement.matches('#queueCount [data-lane=decide]')")
     assert page.is_visible('#queueOutside')
     assert js("state.read") == before
@@ -139,12 +139,12 @@ with sync_playwright() as pw:
     click("#actions .primary")
     js("workUI.recap()")
     observed = js("[state.seq,state.read,state.director.revision]")
-    assert "직접 판단 1건" in page.inner_text(".recapNow")
+    assert "내 차례 1건" in page.inner_text(".recapNow")
     wait("!!latestRun?.awaiting")
     assert page.is_visible(".recapRefresh")
     assert "확인할 일 변경" in page.inner_text(".recapRefresh")
     click(".recapRefresh")
-    assert "직접 판단 2건" in page.inner_text(".recapNow")
+    assert "내 차례 2건" in page.inner_text(".recapNow")
     assert js("[state.seq,state.read,state.director.revision]") == observed
     assert js("!!latestRun.awaiting")
     assert not errors and not network, (errors, network)

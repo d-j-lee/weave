@@ -80,6 +80,9 @@ class Workspace {
     this.closing = false;
     this.disposed = false;
     this.problem = '';
+    // How the session closed: with an error, or by the app to come back to it by
+    // itself. The second holds until someone speaks in it again.
+    this.broken = this.left = false;
     this.phase = 'idle';
     this.stopped = false;
     this.observerMuted = false;
@@ -163,6 +166,7 @@ class Workspace {
     this.coach.end();
     this.coach.since = this.journal.data.seq + 1;
     this.problem = '';
+    this.begun();
     this.mode = '';
     this.seen = false;
     this.closing = false;
@@ -286,6 +290,8 @@ class Workspace {
         phase: this.phase,
         inputBlocked: this.inputBlocked,
         problem: !!this.problem || (!this.pty && !!resumeIssue(this)),
+        broken: this.broken,
+        missed: this.missed,
         // Only the absolute deadline leaves this view. The permission ticket
         // and the requested operation never travel in the project roster.
         pendingPermissionUntil: this.provider === 'codex' ? this.pty?.pendingPermissionUntil : null,
@@ -352,6 +358,8 @@ class Workspace {
       observerMuted: this.observerMuted,
       phase: this.phase,
       problem: this.problem || (!this.pty && resumeBlocked) || '',
+      broken: this.broken,
+      missed: this.missed,
       helpers: [...this.helpers.values()].map(({ proc, cancel, ...h }) => h),
     };
     // A peer can remeasure a shared meter. Its new reading does not restore
@@ -532,8 +540,19 @@ class Workspace {
       throw Error('판단 기록을 저장하지 못했습니다. 저장 공간과 폴더 권한을 확인하세요.');
     }
   }
+  // A session begins, or the person wants no return. One that the app begins by
+  // itself has come back only once its words have arrived.
+  begun(byItself) {
+    this.broken = false;
+    if (!byItself) this.left = false;
+  }
+  // The app closed the session, and will not come back to it.
+  get missed() {
+    return this.left && !this.flight.armed;
+  }
   record(kind, fields = {}, defer = false, learn = true) {
     if (this.disposed) return false;
+    if (kind === 'UserPromptSubmit' && !fields.nested) this.left = false;
     const before = this.journal.data.criteria;
     try {
       const event = { ...fields, kind };
@@ -888,16 +907,19 @@ class Workspace {
         } catch {
           this.problem = this.flight.note;
         }
-        if (exitCode !== 0 && !this.stopped && !parked)
+        if (exitCode !== 0 && !this.stopped && !parked) {
+          this.broken = true;
           this.problem = [this.problem, 'Claude Code가 종료되었습니다. 종료 코드 ' + exitCode]
             .filter(Boolean)
             .join(' ');
+        }
         this.experience.clear();
         this.director.cancel('핵심 세션 종료', 'pilot');
         this.record(this.stopped ? 'Closed' : 'Exited');
       });
       this.phase = 'started';
       this.stopped = false;
+      this.begun(wakePrompt);
 
       this.pending = id;
       this.resuming = resume;

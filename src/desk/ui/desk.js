@@ -94,7 +94,10 @@
   $('focus').onclick = () => focusOn(!short);
   // The rail folds to marks in the short form and in a narrow window.
   const slim = () => document.body.classList.toggle('slim', short || innerWidth < 860);
-  addEventListener('resize', slim);
+  addEventListener('resize', () => {
+    slim();
+    drawQueue();
+  });
   document.body.classList.toggle('short', short);
   slim();
   $('focus').setAttribute('aria-pressed', String(short));
@@ -328,30 +331,21 @@
   }
   // How full the conversation is. 100만 is the largest window in use today.
   // --- what waits for me elsewhere ---------------------------------------------
+  // The same list as in the workspace, in the same order. Only here a session
+  // says what it asks.
   let queue = [];
-  const goto = safe((q) => {
+  let others = []; // what waits in the projects
+  const goto = safe((row) => {
+    if (row.project) return api.meet(row);
     if (overall) look(false);
-    return q.key ? api.select(q.key) : api.open(q.sid);
+    return row.key ? api.select(row.key) : api.open(row.session);
   });
   function drawQueue() {
-    const box = $('queue');
-    box.hidden = !queue.length;
-    if (!queue.length) return box.replaceChildren();
-    // What is stuck always shows. In the short form a finished turn can wait.
-    const stuck = short ? queue.filter((q) => q.kind === 'wait' || q.kind === 'halt') : queue;
-    const nodes = stuck.slice(0, 4).map((q) => {
-      const w = W.waits(q);
-      const b = el('button', 'wait1 tone-' + w.tone);
-      b.type = 'button';
-      b.append(el('span', 'glyph', w.mark), el('b', '', q.name), el('span', 'what', w.text), el('span', 'dim', W.ago(q.since)));
-      b.title = q.name + '\n' + w.text + (q.elsewhere ? '\n다른 터미널에 열려 있어, 답은 그 창에서 합니다' : '');
-      b.onclick = () => goto(q);
-      return b;
-    });
-    const more = queue.length - nodes.length;
-    box.replaceChildren(el('span', 'label', '나를 기다리는 것'), ...nodes, ...(more > 0 ? [el('span', 'dim', nodes.length ? '외 ' + more + '개' : '턴이 끝난 세션 ' + more)] : []), el('kbd', '', 'Ctrl+0'));
+    const own = queue.map((q) => ({ id: 's:' + q.sid, session: q.sid, key: q.key, kind: W.kind(q), name: q.name, since: q.since, elsewhere: q.elsewhere, ...W.waits(q) }));
+    const title = (row) => (row.project ? '작업실에서 엽니다' : row.elsewhere ? '다른 터미널에 열려 있어, 답은 그 창에서 합니다' : '');
+    Rail.waits($('queue'), Rail.order([...others, ...own]), goto, { brief: document.body.classList.contains('slim'), title });
   }
-  setInterval(() => !document.hidden && queue.length && drawQueue(), 30000);
+  setInterval(() => !document.hidden && !$('queue').hidden && drawQueue(), 30000);
 
   function gauge(t) {
     const n = el('span', 'gauge');
@@ -1133,10 +1127,14 @@
         if (overall) look(false);
         safe(() => api.select(tabs[digit - 1].key))();
       } else if (mine && e.code === 'Digit0') {
-        // From one decision to the next.
+        // From one decision to the next. A key held down is one press.
         e.preventDefault();
-        if (queue[0]) goto(queue[0]);
-        else tell('기다리는 세션이 없습니다.');
+        if (e.repeat) return;
+        void safe(async () => {
+          const row = await api.next();
+          if (!row) return tell('나를 기다리는 것이 없습니다.');
+          if (row.session) await goto({ ...row, key: tabs.find((t) => t.sid === row.session)?.key });
+        })();
       } else if (mine && e.code === 'Backquote') {
         e.preventDefault();
         if (overall) look(false);
@@ -1330,6 +1328,8 @@
     look: async (m) => api.screen(m.id, await terms.read(m.key)),
     beside: (m) => {
       drawWorks(m);
+      others = m.waits;
+      drawQueue();
       limits = m.limits;
       meter();
     },

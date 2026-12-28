@@ -96,4 +96,7 @@ const { count } = require('./check-links.cjs').checkLinks(names, guides, (page) 
   fs.readFileSync(path.join(dist, page), 'utf8')
 );
 console.log('PASS ' + count + ' local links across ' + guides.length + ' packaged guides');
+// Compare the contents of independently packaged folders even when
+// ZIP timestamps and compression differ.
+console.log('SHA-256 Weave-Package.json ' + image.id);
 console.log('Prepared ' + dist + ' (unsigned Windows x64, ' + image.files.length + ' verified files)');
